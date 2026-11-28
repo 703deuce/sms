@@ -1,4 +1,5 @@
 import 'server-only'
+import { repeatsLastAgentMessage } from '@/lib/agent-lab/repeat'
 
 /**
  * Transovo Agent Lab: server-side bridge to Rick's own OpenHands agent server.
@@ -531,7 +532,10 @@ function rawItems(events: RawEvent[]): AgentLabItem[] {
           // stripped to empty above and were skipped.
           break
         }
-        out.push({ ...base, type: 'message', role: e.source === 'user' ? 'user' : 'agent', text })
+        const item: AgentLabItem = { ...base, type: 'message', role: e.source === 'user' ? 'user' : 'agent', text }
+        // A reply that only repeats the one just above it (a second pass after a mid-run message) is not shown twice.
+        if (repeatsLastAgentMessage(out, item)) break
+        out.push(item)
         break
       }
       case 'ActionEvent': {

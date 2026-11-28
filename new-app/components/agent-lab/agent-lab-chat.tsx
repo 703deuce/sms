@@ -15,6 +15,7 @@ import {
   type AgentNotification,
 } from '@/components/agent-lab/agent-lab-extras'
 import { displayName, formatWhen } from '@/lib/agent-lab/ops'
+import { repeatsLastAgentMessage } from '@/lib/agent-lab/repeat'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
@@ -560,7 +561,12 @@ export function AgentLabChat() {
     setItems((prev) => {
       const base = reset ? prev.filter((i) => i.pending) : prev
       const seen = new Set(base.map((i) => i.id))
-      const fresh = data.items.filter((i) => !seen.has(i.id))
+      const fresh: Item[] = []
+      for (const i of data.items) {
+        // An id already shown, or an agent reply that only repeats the one just above it (a second pass after a mid-run message).
+        if (seen.has(i.id) || repeatsLastAgentMessage([...base, ...fresh], i)) continue
+        fresh.push(i)
+      }
       const merged = fresh.length || reset ? [...base, ...fresh] : base
       const saved = new Set(merged.filter((i) => i.role === 'user' && !i.pending).map((i) => i.text))
       return merged.filter((i) => !i.pending || !saved.has(i.text))
