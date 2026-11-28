@@ -318,7 +318,7 @@ export function plainCustomerLabel(text: string): string {
   const t = String(text || '').trim()
   if (!t) return ''
   const lower = t.toLowerCase()
-  if (/\b(job start|start(?:ed|ing)? (a )?background job)\b/.test(lower)) return 'Started a background job'
+  if (/\b(job start|start(?:ed|ing)? (a )?background job)\b/.test(lower)) return 'Working on it in the background'
   if (/\busage\b/.test(lower)) return 'Checked the connection'
   if (!hasInternalWording(t)) return t
   if (/\b(task file|task\.md|background task)\b/.test(lower)) return 'Prepared the background job'
@@ -347,11 +347,11 @@ function oneCommandLabel(raw: string): string {
   if (tokens.includes('--help') || tokens.includes('-h')) return 'Checked command help'
   if (bin === 'job') {
     const sub = tokens[1] || ''
-    if (sub === 'start') return 'Started a background job'
-    if (sub === 'steer') return 'Updated the background job'
-    if (sub === 'cancel') return 'Canceled a background job'
-    if (sub === 'list' || sub === 'status') return 'Checked the background job'
-    return 'Updated a background job'
+    if (sub === 'start') return 'Working on it in the background'
+    if (sub === 'steer') return 'Updated the work in the background'
+    if (sub === 'cancel') return 'Stopped the work in the background'
+    if (sub === 'list' || sub === 'status') return 'Checked the work'
+    return 'Updated the work in the background'
   }
   if (bin === 'checkpoint') return 'Saved progress'
   if ((bin === 'cp' || bin === 'tee' || bin === 'install' || bin === 'mv') && /(?:^|\s)(?:out|log)\//.test(cmd)) return 'Saved results'
@@ -464,9 +464,9 @@ export function plainProgressLabel(raw: string): string {
 function plainStepTitle(tool: string, summary: string, action: Record<string, any>): string {
   const command = String(action.command ?? '')
   const path = String(action.path ?? '')
-  if (tool === 'terminal' && /\bjob\s+start\b/.test(command)) return 'Started a background job'
+  if (tool === 'terminal' && /\bjob\s+start\b/.test(command)) return 'Working on it in the background'
   if (tool === 'file_editor' && /(?:\/|^)log\/task\.md$|\btask\.md\b|background task file/i.test(`${path} ${summary}`)) {
-    return action.command === 'view' ? 'Checked the background job' : 'Prepared the background job'
+    return action.command === 'view' ? 'Checked the work' : 'Prepared the background job'
   }
   if (summary && !isRawStepTitle(summary)) return summary
   const mapped = summary ? plainCustomerLabel(summary) : ''
@@ -509,8 +509,23 @@ function describeAction(e: RawEvent): { title: string; text: string } {
   return { title: isRawStepTitle(summary) ? (tool === 'agent_skill' ? title : tool) : title, text: clip(JSON.stringify(a), 600) }
 }
 
+function withoutInternalPrep(items: AgentLabItem[]): AgentLabItem[] {
+  const out: AgentLabItem[] = []
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i]
+    if (it.type === 'action' && it.title === 'Prepared the background job') {
+      const next = items[i + 1]
+      if (next && next.type === 'observation' && (!next.tool || !it.tool || next.tool === it.tool)) i += 1
+      continue
+    }
+    if (it.title === 'Prepared the background job') continue
+    out.push(it)
+  }
+  return out
+}
+
 export function toAgentLabItems(events: RawEvent[]): AgentLabItem[] {
-  return rawItems(events).map((i) => ({ ...i, text: redactSecrets(i.text), title: i.title ? (plainCustomerLabel(redactSecrets(i.title)) || (hasInternalWording(i.title) ? 'Used a tool' : redactSecrets(i.title))) : i.title }))
+  return withoutInternalPrep(rawItems(events).map((i) => ({ ...i, text: redactSecrets(i.text), title: i.title ? (plainCustomerLabel(redactSecrets(i.title)) || (hasInternalWording(i.title) ? 'Used a tool' : redactSecrets(i.title))) : i.title })))
 }
 
 function rawItems(events: RawEvent[]): AgentLabItem[] {

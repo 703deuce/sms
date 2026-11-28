@@ -32,7 +32,7 @@ function normalizeJobs(data: RunnerJobsPayload) {
   const raw = Array.isArray(data.items) ? data.items : []
   const jobs = raw.map((j, i) => ({
     n: typeof j.n === 'number' && Number.isFinite(j.n) ? j.n : i + 1,
-    name: typeof j.name === 'string' && j.name.trim() ? redactSecrets(j.name.trim()) : 'Background job',
+    name: typeof j.name === 'string' && j.name.trim() ? redactSecrets(j.name.trim()) : 'this work',
     status: String(j.status ?? 'unknown'),
     progress: typeof j.progress === 'string' && j.progress.trim() ? (plainProgressLabel(redactSecrets(j.progress.trim())) || 'Working on it') : '',
     elapsed: formatElapsed(j.elapsed),

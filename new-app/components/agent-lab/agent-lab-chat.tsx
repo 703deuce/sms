@@ -40,8 +40,10 @@ type Item = {
   text: string
   isError?: boolean
   systemNote?: boolean
-  /** Shown immediately on send; replaced once the server has the message. */
+  /** Local copy shown immediately on send; removed once the saved copy arrives. */
   pending?: boolean
+  /** The page has accepted it (queued for the agent). Shown as sent; delivery can still be in progress. */
+  accepted?: boolean
   /** How many messages with the same words were already on screen when this one was sent (see poll). */
   pendingBase?: number
 }
@@ -106,16 +108,38 @@ function SystemNote({ text }: { text: string }) {
   )
 }
 
+function jobTopic(name: string): string {
+  const n = name.trim()
+  if (!n || /^background job$/i.test(n) || /^this work$/i.test(n)) return ''
+  return n
+}
+
+/** Plain line for work running out of sight; never the raw queued/running status. */
+function jobStripLine(job: BackgroundJob): string {
+  const topic = jobTopic(job.name)
+  const status = job.status.toLowerCase()
+  if (status === 'queued' || status === 'pending' || status === 'starting') {
+    return topic ? `Starting ${topic} in the background` : 'Starting work in the background'
+  }
+  if (status === 'finished' || status === 'done' || status === 'completed') {
+    return topic ? `Finished ${topic}` : 'Finished the work in the background'
+  }
+  if (status === 'failed' || status === 'error') {
+    return topic ? `Could not finish ${topic}` : 'The work in the background could not finish'
+  }
+  if (status === 'cancelled' || status === 'canceled' || status === 'stopped') {
+    return topic ? `Stopped ${topic}` : 'Stopped the work in the background'
+  }
+  return topic ? `Working on ${topic} in the background` : 'Working on it in the background'
+}
+
 function JobsStrip({ jobs }: { jobs: BackgroundJob[] }) {
   if (!jobs.length) return null
   return (
     <div className="flex flex-col gap-1 border-b border-border bg-muted/30 px-4 py-2 text-xs">
       {jobs.map((j) => (
         <div key={j.n} className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-          <span className="font-medium text-foreground">{j.name}</span>
-          <Badge variant="secondary" className="h-5 px-1.5 text-[10px] font-normal">
-            {j.status}
-          </Badge>
+          <span className="font-medium text-foreground">{jobStripLine(j)}</span>
           <span className="text-muted-foreground">{j.elapsed}</span>
           {j.progress ? <span className="min-w-0 flex-1 truncate text-muted-foreground">{j.progress}</span> : null}
         </div>
@@ -181,7 +205,7 @@ const ChatMessage = memo(function ChatMessage({ item, waiting = false }: { item:
         </div>
         {mine && (item.pending || waiting) ? (
           <span className="mt-1 px-1 text-[10px] text-muted-foreground">
-            {item.pending ? 'Sending…' : `Delivered · ${agent?.name || 'your agent'} will read it before its next step`}
+            {item.pending && !item.accepted ? 'Sending…' : `Delivered · ${agent?.name || 'your agent'} will read it before its next step`}
           </span>
         ) : time ? (
           <span className="mt-1 px-1 text-[10px] text-muted-foreground">{mine ? 'You' : agent?.name || 'Agent'} · {time}</span>
@@ -340,6 +364,11 @@ function ChatThread({ items: allItems, live = false }: { items: Item[]; live?: b
       continue
     }
     if (item.type === 'action') {
+      if (item.title === 'Prepared the background job') {
+        const next = items[i + 1]
+        if (next && next.type === 'observation' && (!next.tool || !item.tool || next.tool === item.tool)) i += 1
+        continue
+      }
       const next = items[i + 1]
       const paired = next && next.type === 'observation' && (!next.tool || !item.tool || next.tool === item.tool)
       if (paired && next) {
@@ -441,6 +470,11 @@ export function AgentLabChat() {
   const [draft, setDraft] = useState('')
   const [inflight, setInflight] = useState(0)
   const sending = inflight > 0
+  const acceptTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>())
+  useEffect(() => () => {
+    for (const t of acceptTimers.current.values()) clearTimeout(t)
+    acceptTimers.current.clear()
+  }, [])
   const [error, setError] = useState<string | null>(null)
   const [attachments, setAttachments] = useState<File[]>([])
   const fileInput = useRef<HTMLInputElement>(null)
@@ -746,6 +780,26 @@ export function AgentLabChat() {
     endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
   }, [items.length])
 
+  function clearAcceptTimer(pendingId?: string) {
+    if (!pendingId) return
+    const t = acceptTimers.current.get(pendingId)
+    if (t) {
+      clearTimeout(t)
+      acceptTimers.current.delete(pendingId)
+    }
+  }
+
+  /** The bubble is sent: our server has it, or a second has passed. Delivery to the agent can still be in progress. */
+  function markAccepted(pendingId?: string) {
+    if (!pendingId) return
+    clearAcceptTimer(pendingId)
+    setItems((prev) =>
+      prev.some((i) => i.id === pendingId && i.pending && !i.accepted)
+        ? prev.map((i) => (i.id === pendingId ? { ...i, accepted: true } : i))
+        : prev,
+    )
+  }
+
   /** Queue one send behind the ones already going out, so several quick messages arrive in order and none is skipped. */
   function enqueueSend(task: () => Promise<void>) {
     setInflight((n) => n + 1)
@@ -770,11 +824,14 @@ export function AgentLabChat() {
       pendingBase: already,
     }
     setItems((prev) => [...prev, item])
+    // Never leave the bubble on “Sending…” while the server queues delivery (that can take a long step).
+    acceptTimers.current.set(item.id, setTimeout(() => markAccepted(item.id), 1000))
     return item.id
   }
 
   function dropPending(pendingId?: string) {
     if (!pendingId) return
+    clearAcceptTimer(pendingId)
     setItems((prev) => prev.filter((i) => i.id !== pendingId))
   }
 
@@ -815,8 +872,10 @@ export function AgentLabChat() {
         form.append('message', text)
         form.append('timezone', browserTimeZone())
         await postForm(`/api/agent-lab/conversations/${id}/messages`, form)
+        markAccepted(pendingId)
       } catch (e) {
         if (await recoverAfterSend(id, text)) {
+          markAccepted(pendingId)
           setError(null)
         } else {
           dropPending(pendingId)
@@ -855,17 +914,20 @@ export function AgentLabChat() {
           holder.id = started.id
           freshIdRef.current = started.id
           setActiveId(started.id)
+          markAccepted(pendingId)
           void loadConversations()
           void loadConvMap()
           teamChanged()
         } else if (target) {
           await postForm(`/api/agent-lab/conversations/${target}/messages`, form)
+          markAccepted(pendingId)
           if (activeIdRef.current === target) setStatus('running')
         } else {
           throw new Error('The new chat could not be started. Please send your message again.')
         }
       } catch (e) {
         if (target && (await recoverAfterSend(target, message))) {
+          markAccepted(pendingId)
           setError(null)
         } else {
           dropPending(pendingId)
@@ -1203,7 +1265,7 @@ export function AgentLabChat() {
                 </>
               ) : null}
               {stoppable ? (
-                <Button size="xs" variant="outline" title="Stop the agent and cancel background jobs" onClick={() => void stop()}>
+                <Button size="xs" variant="outline" title="Stop the agent and any work running in the background" onClick={() => void stop()}>
                   <Square /> Stop
                 </Button>
               ) : null}
