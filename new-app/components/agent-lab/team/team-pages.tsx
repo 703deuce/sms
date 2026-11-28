@@ -7,7 +7,7 @@
 import Link from 'next/link'
 import { useEffect, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
-import { ArrowRight, BookOpen, Check, Loader2, MessageSquare, Pencil, Plus, Target, Trash2, Users } from 'lucide-react'
+import { ArrowRight, Check, Loader2, MessageSquare, Plus, Target, Trash2, Users } from 'lucide-react'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
@@ -15,7 +15,7 @@ import { displayName, formatWhen } from '@/lib/agent-lab/ops'
 import { cn } from '@/lib/utils'
 import { AVATARS, HANDOFF_OPEN, agentHref, fmtNum, goalPct, handoffLabel, type BrainEntry, type Goal, type Handoff, type TeamAgent } from '@/lib/agent-lab/team'
 import { MODE_LABEL, fromUnix, gbPost, gbUrl, type Mode } from '@/components/agent-lab/ops/gb14'
-import { Drawer, Kpi, KpiGrid, Panel, PropList, SearchBox, Segmented, Toolbar } from '@/components/agent-lab/ops/ops-kit'
+import { Drawer, Kpi, KpiGrid, Panel, PropList, Segmented, Toolbar } from '@/components/agent-lab/ops/ops-kit'
 import { OpsCard, OpsEmpty, OpsError, OpsLoading, OpsPage, Pill } from '@/components/agent-lab/ops/ops-ui'
 import { usePolled } from '@/components/agent-lab/ops/use-ops-data'
 import { AgentAvatar } from './agent-avatar'
@@ -495,152 +495,6 @@ function AgentDrawer({ id, onClose, onChanged }: { id: string | null; onClose: (
         </div>
       )}
     </Drawer>
-  )
-}
-
-/* ------------------------------------------------------------------------------------------------ Brain */
-
-const CATEGORIES = ['Business', 'Customers', 'Offers & pricing', 'Brand & voice', 'Policies', 'People', 'Other']
-
-export function BrainPage() {
-  const brain = usePolled<{ items: BrainEntry[] }>(gbUrl('brain'), 30_000)
-  const agents = useAgents()
-  const nameOf = (id?: string | null) => agents.data?.items.find((a) => a.id === id)?.name
-  const items = brain.data?.items ?? []
-  const [q, setQ] = useState('')
-  const [cat, setCat] = useState('all')
-  const [draft, setDraft] = useState({ title: '', text: '', category: 'Business' })
-  const [editing, setEditing] = useState<string | null>(null)
-  const [edit, setEdit] = useState({ title: '', text: '', category: '' })
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const cats = [...new Set(items.map((b) => b.category || 'Other'))]
-  const needle = q.trim().toLowerCase()
-  const shown = items.filter((b) => (cat === 'all' || (b.category || 'Other') === cat) && (!needle || `${b.title ?? ''} ${b.text}`.toLowerCase().includes(needle)))
-
-  async function act(fn: () => Promise<unknown>) {
-    setBusy(true)
-    setError(null)
-    try {
-      await fn()
-      brain.reload()
-      return true
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'That did not work.')
-      return false
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  return (
-    <OpsPage
-      icon={BookOpen}
-      title="Business brain"
-      description="Facts about your business that every agent knows: what you sell, prices, hours, policies, brand voice. Add them here, or just tell any agent in chat and it saves them for the whole team."
-    >
-      <KpiGrid cols={3}>
-        <Kpi label="Facts" value={brain.data ? items.length : '—'} icon={BookOpen} />
-        <Kpi label="Topics" value={brain.data ? cats.length : '—'} />
-        <Kpi label="Last updated" value={items.length ? when(Math.max(...items.map((b) => b.updated_at))) : '—'} />
-      </KpiGrid>
-
-      <Panel title="Add a fact">
-        <div className="flex flex-col gap-3">
-          <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_200px]">
-            <Input placeholder="Short title (optional), e.g. Opening hours" value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })} />
-            <select className={fieldCls} value={draft.category} onChange={(e) => setDraft({ ...draft, category: e.target.value })}>
-              {CATEGORIES.map((c) => (
-                <option key={c}>{c}</option>
-              ))}
-            </select>
-          </div>
-          <Textarea rows={3} placeholder="e.g. We're open Mon–Sat 8am–6pm. Emergency calls 24/7 at the main number." value={draft.text} onChange={(e) => setDraft({ ...draft, text: e.target.value })} />
-          {error ? <p className="text-xs text-destructive">{error}</p> : null}
-          <Button
-            className="self-start"
-            disabled={busy || !draft.text.trim()}
-            onClick={() => void act(() => gbPost('brain', draft)).then((ok) => ok && setDraft({ title: '', text: '', category: draft.category }))}
-          >
-            <Plus className="size-4" /> Add to brain
-          </Button>
-        </div>
-      </Panel>
-
-      <Toolbar>
-        <Segmented value={cat} onChange={setCat} options={[{ value: 'all', label: 'All', count: items.length }, ...cats.map((c) => ({ value: c, label: c, count: items.filter((b) => (b.category || 'Other') === c).length }))]} />
-        <SearchBox value={q} onChange={setQ} placeholder="Search the brain" />
-      </Toolbar>
-
-      {brain.loading && !brain.data ? (
-        <OpsLoading />
-      ) : brain.error && !brain.data ? (
-        <OpsError message="The business brain isn't available right now." onRetry={brain.reload} />
-      ) : items.length === 0 ? (
-        <OpsEmpty icon={BookOpen} title="Nothing here yet" description="Add your first fact above, or tell any agent something like “remember that our service area is Fairfax County”." />
-      ) : (
-        <div className="grid gap-3 md:grid-cols-2">
-          {shown.map((b) => (
-            <OpsCard key={b.id} className="flex flex-col gap-2">
-              {editing === b.id ? (
-                <>
-                  <Input value={edit.title} placeholder="Title" onChange={(e) => setEdit({ ...edit, title: e.target.value })} />
-                  <Textarea rows={4} value={edit.text} onChange={(e) => setEdit({ ...edit, text: e.target.value })} />
-                  <select className={fieldCls} value={edit.category} onChange={(e) => setEdit({ ...edit, category: e.target.value })}>
-                    {[...new Set([...CATEGORIES, edit.category].filter(Boolean))].map((c) => (
-                      <option key={c}>{c}</option>
-                    ))}
-                  </select>
-                  <div className="flex gap-2">
-                    <Button size="sm" disabled={busy || !edit.text.trim()} onClick={() => void act(() => gbPost(`brain/${b.id}`, edit)).then((ok) => ok && setEditing(null))}>
-                      Save
-                    </Button>
-                    <Button size="sm" variant="ghost" onClick={() => setEditing(null)}>
-                      Cancel
-                    </Button>
-                  </div>
-                </>
-              ) : (
-                <>
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      {b.title ? <p className="font-semibold">{b.title}</p> : null}
-                      <p className="text-sm whitespace-pre-wrap">{b.text}</p>
-                    </div>
-                    <div className="flex shrink-0">
-                      <Button
-                        size="icon-sm"
-                        variant="ghost"
-                        aria-label="Edit"
-                        onClick={() => {
-                          setEditing(b.id)
-                          setEdit({ title: b.title ?? '', text: b.text, category: b.category ?? 'Other' })
-                        }}
-                      >
-                        <Pencil />
-                      </Button>
-                      <Button
-                        size="icon-sm"
-                        variant="ghost"
-                        aria-label="Delete"
-                        onClick={() => window.confirm('Remove this fact from the brain? No agent will know it anymore.') && void act(() => gbPost(`brain/${b.id}/delete`))}
-                      >
-                        <Trash2 />
-                      </Button>
-                    </div>
-                  </div>
-                  <div className="mt-auto flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                    <Pill tone="neutral">{b.category || 'Other'}</Pill>
-                    <span>{b.source_agent ? `Saved by ${nameOf(b.source_agent) ?? 'an agent'} from chat` : 'Added by you'}</span>
-                    <span>· {when(b.updated_at)}</span>
-                  </div>
-                </>
-              )}
-            </OpsCard>
-          ))}
-        </div>
-      )}
-    </OpsPage>
   )
 }
 

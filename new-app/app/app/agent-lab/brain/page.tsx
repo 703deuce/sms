@@ -1,4 +1,4 @@
-import { BrainPage } from '@/components/agent-lab/team/team-pages'
+import { BrainPage } from '@/components/agent-lab/team/brain-page'
 
 export const metadata = { title: 'Business brain' }
 export const dynamic = 'force-dynamic'

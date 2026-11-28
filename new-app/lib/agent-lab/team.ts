@@ -32,8 +32,22 @@ export type BrainEntry = {
   category?: string | null
   source_agent?: string | null
   via?: string | null
+  /** Business-brain section this entry belongs to (service, policy, faq, team, note, or a one-value field). */
+  section?: string | null
+  /** A service/product price, when the entry has one. */
+  price?: string | null
   created_at: number
   updated_at: number
+}
+
+/** One field or list section of the business brain, from the runner's schema. */
+export type BrainField = { key: string; label: string; hint?: string; basic?: boolean }
+
+export type BrainDoc = {
+  items: BrainEntry[]
+  schema?: { scalars: BrainField[]; lists: BrainField[] }
+  /** Basics the customer has not filled in (or skipped) yet. */
+  missing?: string[]
 }
 
 export type Goal = {
@@ -97,7 +111,9 @@ export type HandoffMessage = { kind: 'request' | 'result'; from: string; id: str
 export function parseHandoff(text: string): HandoffMessage | null {
   const m = HANDOFF_HEAD.exec(text)
   if (!m) return null
-  return { kind: m[1] ? 'result' : 'request', from: m[2], id: m[3], state: m[4] ?? null, body: text.slice(m[0].length).trim() }
+  // The runner ends a result with a bracketed note about the asker's other open hand-offs; it is for the agent, not the customer.
+  const body = text.slice(m[0].length).replace(/\n*\[(?:Still waiting on from this chat|No other hand-offs from this chat)[^\]]*\]\s*$/, '').trim()
+  return { kind: m[1] ? 'result' : 'request', from: m[2], id: m[3], state: m[4] ?? null, body }
 }
 
 export function agentHref(id: string): string {
