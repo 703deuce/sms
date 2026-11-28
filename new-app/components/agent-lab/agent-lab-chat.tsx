@@ -1,6 +1,6 @@
 'use client'
 
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import { createContext, memo, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import { Bell, Bot, ChevronRight, FileText, Flag, Folder, History, KeyRound, Loader2, MessageSquare, Mic, Monitor, Paperclip, RefreshCw, Send, SkipForward, Square, Terminal, User, X } from 'lucide-react'
@@ -129,7 +129,31 @@ function fmtTime(ts: string) {
   return Number.isNaN(d.getTime()) ? '' : d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
 }
 
-function ChatMessage({ item, waiting = false }: { item: Item; waiting?: boolean }) {
+/** Saved items and new ones in server order, with messages still going out always last: they were sent after everything shown. */
+function withPendingLast(list: Item[]): Item[] {
+  if (!list.some((i) => i.pending)) return list
+  return [...list.filter((i) => !i.pending), ...list.filter((i) => i.pending)]
+}
+
+/** The newest chat message in a list (a message still going out counts only when nothing saved follows it). */
+/** A just-sent message disappears once the saved copy arrives. Counted, so sending the same words twice keeps both on screen. */
+function pendingDone(list: Item[]): Item[] {
+  if (!list.some((i) => i.pending)) return list
+  const saved = new Map<string, number>()
+  for (const i of list) {
+    if (i.role !== 'user' || i.type !== 'message' || i.pending) continue
+    const k = messageKey(i.text)
+    saved.set(k, (saved.get(k) ?? 0) + 1)
+  }
+  return list.filter((i) => !i.pending || (saved.get(messageKey(i.text)) ?? 0) <= (i.pendingBase ?? 0))
+}
+
+function lastMessageOf(list: readonly Item[]): Item | undefined {
+  for (let i = list.length - 1; i >= 0; i--) if (list[i].type === 'message' && !list[i].pending) return list[i]
+  return undefined
+}
+
+const ChatMessage = memo(function ChatMessage({ item, waiting = false }: { item: Item; waiting?: boolean }) {
   const mine = item.role === 'user'
   const time = fmtTime(item.ts)
   const { agent, agents } = useContext(ChatAgentContext)
@@ -170,7 +194,7 @@ function ChatMessage({ item, waiting = false }: { item: Item; waiting?: boolean 
       ) : null}
     </div>
   )
-}
+})
 
 function VoiceButton({ onRecorded, disabled }: { onRecorded: (file: File) => void; disabled?: boolean }) {
   const [rec, setRec] = useState<MediaRecorder | null>(null)
@@ -215,7 +239,8 @@ function VoiceButton({ onRecorded, disabled }: { onRecorded: (file: File) => voi
   )
 }
 
-function ToolRow({ title, text, isError, defaultOpen }: { title: string; text?: string; isError?: boolean; defaultOpen?: boolean }) {
+const ToolRow = memo(function ToolRow({ title, text, isError, defaultOpen }: { title: string; text?: string; isError?: boolean; defaultOpen?: boolean }) {
+  const [open, setOpen] = useState(Boolean(defaultOpen))
   const body = text?.trim()
   if (!body) {
     return (
@@ -226,7 +251,7 @@ function ToolRow({ title, text, isError, defaultOpen }: { title: string; text?: 
     )
   }
   return (
-    <details className="group text-xs" open={defaultOpen}>
+    <details className="group text-xs" open={defaultOpen} onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary
         className={cn(
           'flex cursor-pointer list-none items-center gap-1.5 py-0.5 text-muted-foreground select-none [&::-webkit-details-marker]:hidden',
@@ -237,14 +262,19 @@ function ToolRow({ title, text, isError, defaultOpen }: { title: string; text?: 
         <Terminal className="size-3 shrink-0" />
         <span className="min-w-0 truncate">{title}</span>
       </summary>
-      <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-md bg-muted/60 p-2 font-mono text-[11px]">{body}</pre>
+      {open ? <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-md bg-muted/60 p-2 font-mono text-[11px]">{body}</pre> : null}
     </details>
   )
-}
+})
 
 function ActivityGroup({ steps, errors, last, live, children }: { steps: number; errors: number; last: string; live: boolean; children: ReactNode }) {
+  // Steps are only built in the page while the group is open: a long run has thousands of them.
+  const [open, setOpen] = useState(live)
+  useEffect(() => {
+    if (live) setOpen(true)
+  }, [live])
   return (
-    <details className="group/act ml-9 max-w-[80%] rounded-xl border border-dashed border-border bg-muted/30 px-3 py-1.5 text-xs" open={live}>
+    <details className="group/act ml-9 max-w-[80%] rounded-xl border border-dashed border-border bg-muted/30 px-3 py-1.5 text-xs" open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary className="flex cursor-pointer list-none items-center gap-1.5 text-muted-foreground select-none [&::-webkit-details-marker]:hidden">
         <ChevronRight className="size-3 shrink-0 transition-transform group-open/act:rotate-90" />
         <Terminal className="size-3 shrink-0" />
@@ -254,13 +284,26 @@ function ActivityGroup({ steps, errors, last, live, children }: { steps: number;
         {errors ? <span className="shrink-0 text-destructive">· {errors} error{errors === 1 ? '' : 's'}</span> : null}
         {last ? <span className="min-w-0 truncate opacity-80">· {last}</span> : null}
       </summary>
-      <div className="mt-1.5 flex flex-col gap-0.5 border-l border-border pl-2">{children}</div>
+      {open ? <div className="mt-1.5 flex flex-col gap-0.5 border-l border-border pl-2">{children}</div> : null}
     </details>
   )
 }
 
-function ChatThread({ items, live = false }: { items: Item[]; live?: boolean }) {
+const THREAD_WINDOW = 300
+
+function ChatThread({ items: allItems, live = false }: { items: Item[]; live?: boolean }) {
+  // Only the newest part of a very long run is built; the rest is one click away. Keeps the tab light on runs with thousands of steps.
+  const [shown, setShown] = useState(THREAD_WINDOW)
+  const hidden = Math.max(0, allItems.length - shown)
+  const items = hidden ? allItems.slice(hidden) : allItems
   const out: ReactNode[] = []
+  if (hidden) {
+    out.push(
+      <button key="earlier" type="button" className="self-center rounded-md border border-border px-3 py-1 text-xs text-muted-foreground hover:bg-muted" onClick={() => setShown((n) => n + THREAD_WINDOW)}>
+        Show earlier ({hidden})
+      </button>,
+    )
+  }
   let group: { key: string; rows: ReactNode[]; errors: number; last: string } | null = null
   const flush = (isLast: boolean) => {
     if (!group) return
@@ -417,7 +460,9 @@ export function AgentLabChat() {
   const keepPendingRef = useRef(false)
   // Messages go out one after another, in the order they were sent, without waiting for the agent's replies.
   const sendChain = useRef<Promise<void>>(Promise.resolve())
-  const creatingRef = useRef(false)
+  // The first message of a new chat: later messages typed while it is being created wait behind it and go to the same chat.
+  const creatingRef = useRef<{ id: string | null } | null>(null)
+  const freshIdRef = useRef<string | null>(null)
   const pendingSeq = useRef(0)
   const itemsRef = useRef<Item[]>([])
   const activeIdRef = useRef<string | null>(null)
@@ -579,20 +624,19 @@ export function AgentLabChat() {
       const base = reset ? prev.filter((i) => i.pending) : prev
       const seen = new Set(base.map((i) => i.id))
       const fresh: Item[] = []
+      let last = lastMessageOf(base)
       for (const i of data.items) {
         // An id already shown, or an agent reply that only repeats the one just above it (a second pass after a mid-run message).
-        if (seen.has(i.id) || repeatsLastAgentMessage([...base, ...fresh], i)) continue
+        if (seen.has(i.id) || (last && repeatsLastAgentMessage([last], i))) continue
         fresh.push(i)
+        if (i.type === 'message') last = i
       }
-      const merged = fresh.length || reset ? [...base, ...fresh] : base
-      // A just-sent message disappears once the saved copy arrives. Counted, so sending the same words twice keeps both on screen.
-      const saved = new Map<string, number>()
-      for (const i of merged) {
-        if (i.role !== 'user' || i.type !== 'message' || i.pending) continue
-        const k = messageKey(i.text)
-        saved.set(k, (saved.get(k) ?? 0) + 1)
+      if (!fresh.length && !reset) {
+        // Nothing new: keep the very same list (a new array every poll re-rendered the whole thread every 1.5 s).
+        const done = pendingDone(prev)
+        return done.length === prev.length ? prev : done
       }
-      return merged.filter((i) => !i.pending || (saved.get(messageKey(i.text)) ?? 0) <= (i.pendingBase ?? 0))
+      return pendingDone(withPendingLast([...base, ...fresh]))
     })
     return data.status
   }, [])
@@ -622,6 +666,9 @@ export function AgentLabChat() {
   const running = RUNNING.has(status)
   itemsRef.current = items
   activeIdRef.current = activeId
+  useEffect(() => {
+    freshIdRef.current = null
+  }, [activeId])
 
   useEffect(() => {
     jobsPollGenRef.current += 1
@@ -747,7 +794,7 @@ export function AgentLabChat() {
         setItems((prev) => {
           const seen = new Set(prev.map((i) => i.id))
           const fresh = data.items.filter((i) => !seen.has(i.id))
-          return fresh.length ? [...prev, ...fresh] : prev
+          return fresh.length ? withPendingLast([...prev, ...fresh]) : prev
         })
       }
       return onServer > known
@@ -782,37 +829,43 @@ export function AgentLabChat() {
   function send() {
     const message = draft.trim()
     if (!message && !attachments.length) return
-    const id = activeId
-    if (!id && creatingRef.current) return // the first message of a new chat is still being created
+    const id = activeId ?? freshIdRef.current
+    const creating = id ? null : creatingRef.current // a new chat is already being created: this message goes to it, after it
+    const holder: { id: string | null } | null = id || creating ? null : { id: null }
     const pendingFiles = attachments
     const pendingId = showPending(message, pendingFiles.map((f) => f.name))
     setDraft('')
     setAttachments([])
     if (fileInput.current) fileInput.current.value = ''
     setError(null)
-    if (!id) creatingRef.current = true
+    if (holder) creatingRef.current = holder
     enqueueSend(async () => {
+      const target = id ?? creating?.id ?? null
       try {
         const form = new FormData()
         form.append('message', message)
         form.append('timezone', browserTimeZone())
         for (const f of pendingFiles) form.append('files', f, f.name)
-        if (!id) {
+        if (holder) {
           keepPendingRef.current = true
           if (currentAgent) form.append('agentId', currentAgent.id)
           if (currentAgent && (freshChat.current || (currentAgent.conversation_id && currentAgent.conversation_id !== id))) form.append('agentMain', '0')
           freshChat.current = false
           const started = await postForm<{ id: string }>('/api/agent-lab/conversations', form)
+          holder.id = started.id
+          freshIdRef.current = started.id
           setActiveId(started.id)
           void loadConversations()
           void loadConvMap()
           teamChanged()
+        } else if (target) {
+          await postForm(`/api/agent-lab/conversations/${target}/messages`, form)
+          if (activeIdRef.current === target) setStatus('running')
         } else {
-          await postForm(`/api/agent-lab/conversations/${id}/messages`, form)
-          if (activeIdRef.current === id) setStatus('running')
+          throw new Error('The new chat could not be started. Please send your message again.')
         }
       } catch (e) {
-        if (id && (await recoverAfterSend(id, message))) {
+        if (target && (await recoverAfterSend(target, message))) {
           setError(null)
         } else {
           dropPending(pendingId)
@@ -822,7 +875,7 @@ export function AgentLabChat() {
           setError(e instanceof Error ? e.message : String(e))
         }
       } finally {
-        if (!id) creatingRef.current = false
+        if (holder && creatingRef.current === holder) creatingRef.current = null
       }
     })
   }
@@ -1265,7 +1318,7 @@ export function AgentLabChat() {
                 }
               }}
             />
-            <Button onClick={() => send()} disabled={(!activeId && sending) || (!draft.trim() && !attachments.length)}>
+            <Button onClick={() => send()} disabled={!draft.trim() && !attachments.length}>
               {sending ? <Loader2 className="animate-spin" /> : <Send />} Send
             </Button>
           </div>

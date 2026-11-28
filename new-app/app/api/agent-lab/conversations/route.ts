@@ -35,8 +35,9 @@ export async function GET() {
  * Start a conversation through the run daemon's normal start path (POST /runs on the runner), the same one server
  * jobs use: per-run settings and role trim, skill router + attached skills, vault refs, hooks, job folder marker,
  * run record (goal judge, skill gate, cost, learning, watchdog). The page picks the id first so attachments can be
- * uploaded into /workspace/jobs/<id>/inputs before the agent starts. `wait` returns once the run has started, so the
- * conversation exists when the page opens it.
+ * uploaded into /workspace/jobs/<id>/inputs before the agent starts. It answers as soon as the run is queued: starting the
+ * agent (skill router, model pick, hooks on a busy agent server) can take a minute, and the page must not wait for it. The
+ * chat opens at once; reading it before the agent exists is handled by the conversation route.
  */
 export async function POST(request: Request) {
   try {
@@ -52,13 +53,12 @@ export async function POST(request: Request) {
         source: 'user',
         conversation_id: id,
         created_by: 'transovo-page',
-        wait: 120,
         // The browser's time zone: the runner saves it for this chat (clock line, reminders, routines). Eastern if missing.
         ...(timezone ? { timezone } : {}),
         // GB-18: the chat belongs to this named agent (its persistent thread). Missing = the main agent, as before.
         ...(agentId ? { agent_id: agentId, main: agentMain !== false } : {}),
       }),
-      timeoutMs: 150_000,
+      timeoutMs: 30_000,
     })
     if (text) recordCustomerMessage(run.conversation_id, text)
     return Response.json({ id: run.conversation_id, runId: run.run_id })
