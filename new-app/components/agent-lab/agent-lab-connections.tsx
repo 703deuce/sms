@@ -50,6 +50,7 @@ type AuthField = {
   description?: string
   required?: boolean
   is_secret?: boolean
+  default?: string | null
 }
 
 type ConnectedMap = Record<string, { status?: string; connected_at?: string | null; missing?: string[] }>
@@ -586,6 +587,14 @@ export function AgentLabConnections() {
             return
           }
           setModalFields(data.fields || [])
+          // A field that ships with a default (a regional base URL, an API type) starts filled in; secrets never do.
+          setModalValues(
+            Object.fromEntries(
+              (data.fields || [])
+                .filter((f) => f.is_secret === false && f.default != null && String(f.default).trim() !== '')
+                .map((f) => [f.name, String(f.default)]),
+            ),
+          )
           setModalGuide(data.auth_guide_url || data.hint_url || null)
         } catch (err) {
           setModalError(err instanceof Error ? err.message : 'Could not load sign-in fields')

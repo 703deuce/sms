@@ -148,7 +148,7 @@ export async function POST(request: Request, ctx: { params: Promise<{ action: st
       }
       const fields: Record<string, string> = {}
       for (const [k, v] of Object.entries(rawFields as Record<string, unknown>)) {
-        if (!/^[A-Za-z0-9_]{1,80}$/.test(k)) return Response.json({ error: 'Invalid field name' }, { status: 400 })
+        if (!/^[A-Za-z0-9_.]{1,80}$/.test(k)) return Response.json({ error: 'Invalid field name' }, { status: 400 })
         if (v == null) continue
         const s = String(v)
         if (s.length > 8000) return Response.json({ error: 'Value too long' }, { status: 400 })
