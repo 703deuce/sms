@@ -669,6 +669,20 @@ export function AgentLabConnections() {
     else if (app.connect !== 'no_auth') setConnectHint(app)
   }, [apps, onConnect])
 
+  // After sign-in Composio sends the browser back here (?connected=<app>). In the small sign-in window: close it, and the page
+  // that opened it refreshes when it closes. In a normal tab (a link sent in chat): refresh the list and say it worked.
+  const signInReturned = useRef(false)
+  useEffect(() => {
+    if (signInReturned.current || typeof window === 'undefined') return
+    signInReturned.current = true
+    const done = (new URLSearchParams(window.location.search).get('connected') || '').trim().toLowerCase()
+    if (!done) return
+    if (window.name === 'agentlab-connect') window.close()
+    window.history.replaceState(null, '', window.location.pathname)
+    setOauthNote(`Finishing your ${done} connection…`)
+    void refreshStatus({ force: true }).finally(() => setTimeout(() => setOauthNote(null), 4000))
+  }, [refreshStatus])
+
   const onDisconnect = useCallback(
     async (app: CatalogApp) => {
       if (!window.confirm(`Disconnect ${app.name}? The agent will not be able to use it until you connect again.`)) return
