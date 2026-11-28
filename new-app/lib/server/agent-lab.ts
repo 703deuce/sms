@@ -1,5 +1,5 @@
 import 'server-only'
-import { repeatsLastAgentMessage } from '@/lib/agent-lab/repeat'
+import { repeatsLastAgentMessage, splitAttachmentNote, withAttachmentLine } from '@/lib/agent-lab/repeat'
 
 /**
  * Transovo Agent Lab: server-side bridge to Rick's own OpenHands agent server.
@@ -181,9 +181,9 @@ export function attachmentNote(paths: string[]): string {
   if (!paths.length) return ''
   const lines = paths.map(
     (p) =>
-      `- ${p}${IMAGE_EXT.test(p) ? ' (image: inspect it with `look`)' : /voice-memo-[^/]*\.(webm|m4a|ogg)$/i.test(p) ? ' (voice memo from Rick: run `transcribe` on it and treat the words as his message)' : ''}`,
+      `- ${p}${IMAGE_EXT.test(p) ? ' (image: inspect it with `look`)' : /voice-memo-[^/]*\.(webm|m4a|ogg)$/i.test(p) ? ' (voice memo from the user: run `transcribe` on it and treat the words as their message)' : ''}`,
   )
-  return `\n\n[Rick attached ${paths.length === 1 ? 'a file' : `${paths.length} files`}, saved in your job folder]\n${lines.join('\n')}`
+  return `\n\n[The user attached ${paths.length === 1 ? 'a file' : `${paths.length} files`}, saved in your job folder]\n${lines.join('\n')}`
 }
 
 /** The browser's IANA time zone ("America/Chicago") if it looks like one; the runner validates it again. */
@@ -273,6 +273,12 @@ function stripRunnerContext(text: string): string {
 // runner/rollover.py and SYSTEM_TAGS in tools/agent-context). The agent reads these; the customer never typed them.
 const RUNNER_USER_NOTE =
   /^\[(?:Sent by|Background job|Front desk|Helper|Vision helper|Message from|Context rollover|Context restored|Recovery|Step budget|Goal check|Completion check|Loop guard|Skill gate|Visual gate|Browser ready|Model routing|Retry|Delivery|No answer)\b/
+
+/** A customer message as the page shows it: their words and the names of the files they sent, never the agent-facing note with folder paths. */
+function plainUserText(text: string): string {
+  const { body, files } = splitAttachmentNote(text)
+  return files.length ? withAttachmentLine(body, files) : text
+}
 
 function isRunnerInjectedUserMessage(e: RawEvent, text: string): boolean {
   if (e.source !== 'user') return false
@@ -514,7 +520,7 @@ function rawItems(events: RawEvent[]): AgentLabItem[] {
     switch (e.kind) {
       case 'MessageEvent': {
         const rawText = textOf(e.llm_message?.content)
-        const text = e.source === 'user' ? stripRunnerContext(rawText) : rawText
+        const text = e.source === 'user' ? plainUserText(stripRunnerContext(rawText)) : rawText
         if (!text) break
         if (e.source === 'environment') {
           // Auto-loaded session context (job folder rule, memory, skills index): show collapsed.

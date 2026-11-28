@@ -15,7 +15,7 @@ import {
   type AgentNotification,
 } from '@/components/agent-lab/agent-lab-extras'
 import { displayName, formatWhen } from '@/lib/agent-lab/ops'
-import { repeatsLastAgentMessage } from '@/lib/agent-lab/repeat'
+import { FILES_ONLY_TEXT, messageKey, repeatsLastAgentMessage, withAttachmentLine } from '@/lib/agent-lab/repeat'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
@@ -42,6 +42,8 @@ type Item = {
   systemNote?: boolean
   /** Shown immediately on send; replaced once the server has the message. */
   pending?: boolean
+  /** How many messages with the same words were already on screen when this one was sent (see poll). */
+  pendingBase?: number
 }
 type Conversation = { id: string; title: string; status: string; createdAt: string | null; updatedAt?: string | null }
 type BackgroundJob = { n: number; name: string; status: string; progress: string; elapsed: string }
@@ -127,7 +129,7 @@ function fmtTime(ts: string) {
   return Number.isNaN(d.getTime()) ? '' : d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
 }
 
-function ChatMessage({ item }: { item: Item }) {
+function ChatMessage({ item, waiting = false }: { item: Item; waiting?: boolean }) {
   const mine = item.role === 'user'
   const time = fmtTime(item.ts)
   const { agent, agents } = useContext(ChatAgentContext)
@@ -153,7 +155,13 @@ function ChatMessage({ item }: { item: Item }) {
         >
           {mine ? item.text : <AgentMarkdown text={item.text} />}
         </div>
-        {time ? <span className="mt-1 px-1 text-[10px] text-muted-foreground">{mine ? 'You' : agent?.name || 'Agent'} · {time}</span> : null}
+        {mine && (item.pending || waiting) ? (
+          <span className="mt-1 px-1 text-[10px] text-muted-foreground">
+            {item.pending ? 'Sending…' : `Delivered · ${agent?.name || 'your agent'} will read it before its next step`}
+          </span>
+        ) : time ? (
+          <span className="mt-1 px-1 text-[10px] text-muted-foreground">{mine ? 'You' : agent?.name || 'Agent'} · {time}</span>
+        ) : null}
       </div>
       {mine ? (
         <div className="mb-5 flex size-7 shrink-0 items-center justify-center rounded-full bg-muted">
@@ -283,7 +291,9 @@ function ChatThread({ items, live = false }: { items: Item[]; live?: boolean }) 
         nodes.push(<SystemNote key={item.id} text={item.text} />)
         continue
       }
-      nodes.push(<ChatMessage key={item.id} item={item} />)
+      // The newest message is the customer's and the agent is still working: say it was delivered and will be read.
+      const waiting = live && i === items.length - 1 && item.role === 'user' && !item.pending && items.some((x, j) => j < i && (x.type !== 'message' || x.role === 'agent'))
+      nodes.push(<ChatMessage key={item.id} item={item} waiting={waiting} />)
       continue
     }
     if (item.type === 'action') {
@@ -386,7 +396,8 @@ export function AgentLabChat() {
   const [task, setTask] = useState<TaskRecord | null>(null)
   const [preview, setPreview] = useState<FileEntry | null>(null)
   const [draft, setDraft] = useState('')
-  const [sending, setSending] = useState(false)
+  const [inflight, setInflight] = useState(0)
+  const sending = inflight > 0
   const [error, setError] = useState<string | null>(null)
   const [attachments, setAttachments] = useState<File[]>([])
   const fileInput = useRef<HTMLInputElement>(null)
@@ -404,6 +415,12 @@ export function AgentLabChat() {
   const handoffWaiting = desk.status?.status === 'waiting'
   const lastTs = useRef<string | null>(null)
   const keepPendingRef = useRef(false)
+  // Messages go out one after another, in the order they were sent, without waiting for the agent's replies.
+  const sendChain = useRef<Promise<void>>(Promise.resolve())
+  const creatingRef = useRef(false)
+  const pendingSeq = useRef(0)
+  const itemsRef = useRef<Item[]>([])
+  const activeIdRef = useRef<string | null>(null)
   const endRef = useRef<HTMLDivElement>(null)
   const jobsPollGenRef = useRef(0)
   const jobsAbortRef = useRef<AbortController | null>(null)
@@ -568,8 +585,14 @@ export function AgentLabChat() {
         fresh.push(i)
       }
       const merged = fresh.length || reset ? [...base, ...fresh] : base
-      const saved = new Set(merged.filter((i) => i.role === 'user' && !i.pending).map((i) => i.text))
-      return merged.filter((i) => !i.pending || !saved.has(i.text))
+      // A just-sent message disappears once the saved copy arrives. Counted, so sending the same words twice keeps both on screen.
+      const saved = new Map<string, number>()
+      for (const i of merged) {
+        if (i.role !== 'user' || i.type !== 'message' || i.pending) continue
+        const k = messageKey(i.text)
+        saved.set(k, (saved.get(k) ?? 0) + 1)
+      }
+      return merged.filter((i) => !i.pending || (saved.get(messageKey(i.text)) ?? 0) <= (i.pendingBase ?? 0))
     })
     return data.status
   }, [])
@@ -597,6 +620,8 @@ export function AgentLabChat() {
   }, [])
 
   const running = RUNNING.has(status)
+  itemsRef.current = items
+  activeIdRef.current = activeId
 
   useEffect(() => {
     jobsPollGenRef.current += 1
@@ -674,15 +699,28 @@ export function AgentLabChat() {
     endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
   }, [items.length])
 
-  /** Quick steering while the agent works: sent as a normal message, read before its next step. */
-  function showPending(text: string) {
+  /** Queue one send behind the ones already going out, so several quick messages arrive in order and none is skipped. */
+  function enqueueSend(task: () => Promise<void>) {
+    setInflight((n) => n + 1)
+    sendChain.current = sendChain.current
+      .then(task)
+      .catch(() => {})
+      .finally(() => setInflight((n) => Math.max(0, n - 1)))
+  }
+
+  /** Shown at once while the message goes out; replaced by the saved copy. */
+  function showPending(text: string, fileNames: string[] = []) {
+    const words = text || FILES_ONLY_TEXT
+    const key = messageKey(words)
+    const already = itemsRef.current.filter((i) => i.type === 'message' && i.role === 'user' && messageKey(i.text) === key).length
     const item: Item = {
-      id: `local-${Date.now()}`,
+      id: `local-${Date.now()}-${++pendingSeq.current}`,
       ts: new Date().toISOString(),
       type: 'message',
       role: 'user',
-      text: text || 'Please look at the attached files.',
+      text: withAttachmentLine(words, fileNames),
       pending: true,
+      pendingBase: already,
     }
     setItems((prev) => [...prev, item])
     return item.id
@@ -693,92 +731,100 @@ export function AgentLabChat() {
     setItems((prev) => prev.filter((i) => i.id !== pendingId))
   }
 
+  /** After a failed send: did the server get the message anyway? Counted against the copies already on screen. */
   async function recoverAfterSend(id: string, message: string): Promise<boolean> {
     try {
       const data = await api<{ items: Item[]; status: string; lastTs: string | null }>(
         `/api/agent-lab/conversations/${id}`,
       )
-      lastTs.current = data.lastTs
-      setStatus(data.status)
-      setItems((prev) => {
-        const seen = new Set(prev.map((i) => i.id))
-        const fresh = data.items.filter((i) => !seen.has(i.id))
-        return fresh.length ? [...prev, ...fresh] : prev
-      })
-      const needle = message.trim()
-      return data.items.some(
-        (i) => i.type === 'message' && i.role === 'user' && (i.text === needle || (needle && i.text.startsWith(needle))),
-      )
+      const key = messageKey(message || FILES_ONLY_TEXT)
+      const isIt = (i: Item) => i.type === 'message' && i.role === 'user' && messageKey(i.text) === key
+      const onServer = data.items.filter(isIt).length
+      const known = itemsRef.current.filter((i) => !i.pending && isIt(i)).length
+      if (activeIdRef.current === id) {
+        lastTs.current = data.lastTs
+        setStatus(data.status)
+        setItems((prev) => {
+          const seen = new Set(prev.map((i) => i.id))
+          const fresh = data.items.filter((i) => !seen.has(i.id))
+          return fresh.length ? [...prev, ...fresh] : prev
+        })
+      }
+      return onServer > known
     } catch {
       return false
     }
   }
 
-  async function steer(text: string) {
-    if (!activeId || sending) return
+  /** Quick steering while the agent works: sent as a normal message, read before its next step. */
+  function steer(text: string) {
+    if (!activeId) return
     const id = activeId
     const pendingId = showPending(text)
-    setSending(true)
     setError(null)
-    try {
-      const form = new FormData()
-      form.append('message', text)
-      form.append('timezone', browserTimeZone())
-      await postForm(`/api/agent-lab/conversations/${id}/messages`, form)
-    } catch (e) {
-      if (await recoverAfterSend(id, text)) {
-        setError(null)
-      } else {
-        dropPending(pendingId)
-        setError(e instanceof Error ? e.message : String(e))
+    enqueueSend(async () => {
+      try {
+        const form = new FormData()
+        form.append('message', text)
+        form.append('timezone', browserTimeZone())
+        await postForm(`/api/agent-lab/conversations/${id}/messages`, form)
+      } catch (e) {
+        if (await recoverAfterSend(id, text)) {
+          setError(null)
+        } else {
+          dropPending(pendingId)
+          setError(e instanceof Error ? e.message : String(e))
+        }
       }
-    } finally {
-      setSending(false)
-    }
+    })
   }
 
-  async function send() {
+  function send() {
     const message = draft.trim()
-    if ((!message && !attachments.length) || sending) return
+    if (!message && !attachments.length) return
     const id = activeId
+    if (!id && creatingRef.current) return // the first message of a new chat is still being created
     const pendingFiles = attachments
-    const pendingId = showPending(message)
+    const pendingId = showPending(message, pendingFiles.map((f) => f.name))
     setDraft('')
     setAttachments([])
     if (fileInput.current) fileInput.current.value = ''
-    setSending(true)
     setError(null)
-    try {
-      const form = new FormData()
-      form.append('message', message)
-      form.append('timezone', browserTimeZone())
-      for (const f of pendingFiles) form.append('files', f, f.name)
-      if (!id) {
-        keepPendingRef.current = true
-        if (currentAgent) form.append('agentId', currentAgent.id)
-        if (currentAgent && (freshChat.current || (currentAgent.conversation_id && currentAgent.conversation_id !== id))) form.append('agentMain', '0')
-        freshChat.current = false
-        const started = await postForm<{ id: string }>('/api/agent-lab/conversations', form)
-        setActiveId(started.id)
-        void loadConversations()
-        void loadConvMap()
-        teamChanged()
-      } else {
-        await postForm(`/api/agent-lab/conversations/${id}/messages`, form)
-        setStatus('running')
+    if (!id) creatingRef.current = true
+    enqueueSend(async () => {
+      try {
+        const form = new FormData()
+        form.append('message', message)
+        form.append('timezone', browserTimeZone())
+        for (const f of pendingFiles) form.append('files', f, f.name)
+        if (!id) {
+          keepPendingRef.current = true
+          if (currentAgent) form.append('agentId', currentAgent.id)
+          if (currentAgent && (freshChat.current || (currentAgent.conversation_id && currentAgent.conversation_id !== id))) form.append('agentMain', '0')
+          freshChat.current = false
+          const started = await postForm<{ id: string }>('/api/agent-lab/conversations', form)
+          setActiveId(started.id)
+          void loadConversations()
+          void loadConvMap()
+          teamChanged()
+        } else {
+          await postForm(`/api/agent-lab/conversations/${id}/messages`, form)
+          if (activeIdRef.current === id) setStatus('running')
+        }
+      } catch (e) {
+        if (id && (await recoverAfterSend(id, message))) {
+          setError(null)
+        } else {
+          dropPending(pendingId)
+          // Put the words and files back without overwriting what they have typed since.
+          setDraft((d) => (d.trim() ? `${message}\n${d}` : message))
+          setAttachments((a) => [...pendingFiles, ...a].slice(0, 20))
+          setError(e instanceof Error ? e.message : String(e))
+        }
+      } finally {
+        if (!id) creatingRef.current = false
       }
-    } catch (e) {
-      if (id && (await recoverAfterSend(id, message))) {
-        setError(null)
-      } else {
-        dropPending(pendingId)
-        setDraft(message)
-        setAttachments(pendingFiles)
-        setError(e instanceof Error ? e.message : String(e))
-      }
-    } finally {
-      setSending(false)
-    }
+    })
   }
 
   async function stop() {
@@ -1088,7 +1134,7 @@ export function AgentLabChat() {
                     variant="outline"
                     disabled={sending}
                     title="Finish now: stop the current sub-task, deliver the best current result and list open issues"
-                    onClick={() => void steer(WRAP_UP)}
+                    onClick={() => steer(WRAP_UP)}
                   >
                     <Flag /> Wrap up
                   </Button>
@@ -1097,7 +1143,7 @@ export function AgentLabChat() {
                     variant="outline"
                     disabled={sending}
                     title="Drop the part it is working on and continue with the rest"
-                    onClick={() => void steer(SKIP)}
+                    onClick={() => steer(SKIP)}
                   >
                     <SkipForward /> Skip this
                   </Button>
@@ -1215,11 +1261,11 @@ export function AgentLabChat() {
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !e.shiftKey) {
                   e.preventDefault()
-                  void send()
+                  send()
                 }
               }}
             />
-            <Button onClick={() => void send()} disabled={sending || (!draft.trim() && !attachments.length)}>
+            <Button onClick={() => send()} disabled={(!activeId && sending) || (!draft.trim() && !attachments.length)}>
               {sending ? <Loader2 className="animate-spin" /> : <Send />} Send
             </Button>
           </div>
