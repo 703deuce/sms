@@ -3,41 +3,37 @@
 import { ArrowDownLeft, ArrowUpRight, CheckCircle2, CircleAlert, Loader2 } from 'lucide-react'
 import { AgentMarkdown } from '@/components/agent-lab/agent-lab-markdown'
 import { HANDOFF_OPEN, handoffLabel, type Handoff, type HandoffMessage, type TeamAgent } from '@/lib/agent-lab/team'
-import { cn } from '@/lib/utils'
 import { AgentAvatar } from './agent-avatar'
 
-/** A hand-off message in a chat: a teammate's request ("From Chief of Staff") or a result coming back ("Result from Marketing"). */
+/**
+ * A teammate's request ("Sales sent a request") or a result coming back ("Marketing replied") inside a chat. These are the agents
+ * talking to each other, and the front desk already tells the customer the outcome, so they show as one quiet line that opens on
+ * click (no big card repeating the answer). No "hand-off" wording for the customer.
+ */
 export function HandoffCard({ h, time, agents }: { h: HandoffMessage; time?: string; agents?: TeamAgent[] }) {
   const who = agents?.find((a) => a.name === h.from)
   const result = h.kind === 'result'
   const failed = result && h.state && h.state !== 'done'
+  const label = result ? (failed ? `${h.from} couldn't finish` : `${h.from} replied`) : `${h.from} sent a request`
   return (
     <div className="flex justify-center" data-role="handoff" data-handoff={h.id}>
-      <div
-        className={cn(
-          'w-full max-w-[min(46rem,92%)] overflow-hidden rounded-card border bg-card shadow-xs',
-          result ? (failed ? 'border-warning/40' : 'border-success/40') : 'border-primary/30',
-        )}
-      >
-        <div
-          className={cn(
-            'flex items-center gap-2 border-b px-3 py-2 text-xs',
-            result ? (failed ? 'border-warning/30 bg-warning/5' : 'border-success/30 bg-success/5') : 'border-primary/20 bg-primary/5',
-          )}
-        >
-          <AgentAvatar avatar={who?.avatar} name={h.from} size="sm" />
-          <span className="font-semibold text-foreground">{result ? `Result from ${h.from}` : `Hand-off from ${h.from}`}</span>
+      <details className="group w-full max-w-[min(46rem,92%)] rounded-card border border-border bg-card/60 text-sm">
+        <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-1.5 text-xs text-muted-foreground [&::-webkit-details-marker]:hidden">
+          <AgentAvatar avatar={who?.avatar} name={h.from} size="sm" className="size-4 text-[10px]" />
+          <span className="font-medium text-foreground">{label}</span>
           {result ? (
             failed ? <CircleAlert className="size-3.5 text-warning" /> : <CheckCircle2 className="size-3.5 text-success" />
           ) : (
             <ArrowDownLeft className="size-3.5 text-primary" />
           )}
-          <span className="ml-auto text-muted-foreground">{result ? (failed ? 'Not finished' : 'Done') : 'Assigned to this agent'}{time ? ` · ${time}` : ''}</span>
-        </div>
-        <div className="px-4 py-3 text-sm">
+          <span className="ml-auto">{time ?? ''}</span>
+          <span className="text-[10px] group-open:hidden">Show</span>
+          <span className="hidden text-[10px] group-open:inline">Hide</span>
+        </summary>
+        <div className="border-t border-border px-4 py-3">
           <AgentMarkdown text={h.body || '(empty)'} />
         </div>
-      </div>
+      </details>
     </div>
   )
 }
