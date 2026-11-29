@@ -173,6 +173,11 @@ function pendingDone(list: Item[]): Item[] {
   return list.filter((i) => !i.pending || (saved.get(messageKey(i.text)) ?? 0) <= (i.pendingBase ?? 0))
 }
 
+function sameMap(a: Record<string, string>, b: Record<string, string>): boolean {
+  const ka = Object.keys(a)
+  return ka.length === Object.keys(b).length && ka.every((k) => a[k] === b[k])
+}
+
 function lastMessageOf(list: readonly Item[]): Item | undefined {
   for (let i = list.length - 1; i >= 0; i--) if (list[i].type === 'message' && !list[i].pending) return list[i]
   return undefined
@@ -520,12 +525,17 @@ export function AgentLabChat() {
   const [agentId, setAgentId] = useState<string | null>(null)
   const openedFor = useRef<string | null>(null)
   const freshChat = useRef(false)
+  // The ?agent=/?c= pair the open-chat effect below last acted on. A refresh of the agent list or the conversation map (every 10 s)
+  // changes the effect's inputs without changing the address, and must never reset or switch the chat the customer has open.
+  const appliedParams = useRef<string | null>(null)
+  const paramsKey = `${agentParam ?? ''}|${cParam ?? ''}`
   const currentAgent = agents.find((a) => a.id === agentId) ?? agents.find((a) => a.is_default) ?? null
 
   const loadConvMap = useCallback(async () => {
     try {
       const d = await api<{ map: Record<string, string> }>(gbUrl('agents/conversation-map'))
-      setConvMap(d.map ?? {})
+      const next = d.map ?? {}
+      setConvMap((prev) => (sameMap(prev, next) ? prev : next))
     } catch {
       /* the map is optional: everything then belongs to the main agent */
     }
@@ -536,12 +546,17 @@ export function AgentLabChat() {
   }, [loadConvMap])
 
   useEffect(() => {
+    // Act only when the address (?agent=, ?c=) has changed since this effect last acted on it. The effect also re-runs whenever the
+    // agent list or the conversation map is refreshed; such a run must not reset or switch the customer's open chat (Nov 28 9:02 PM
+    // ET test: a new chat was replaced by the main chat 60 ms after it was created, and the ?c= written for it was removed again).
+    const changed = appliedParams.current !== paramsKey
     if (cParam && /^[\w-]{8,80}$/.test(cParam)) {
-      if (openedFor.current !== `c:${cParam}`) {
+      if (changed && openedFor.current !== `c:${cParam}`) {
         openedFor.current = `c:${cParam}`
         setActiveId(cParam)
       }
-      setAgentId(convMap[cParam] ?? (agentParam || defaultAgentId))
+      appliedParams.current = paramsKey
+      if (changed || convMap[cParam]) setAgentId(convMap[cParam] ?? (agentParam || defaultAgentId))
       return
     }
     if (!agentsQ.data) return
@@ -549,11 +564,15 @@ export function AgentLabChat() {
     const key = `a:${want}`
     const a = agents.find((x) => x.id === want)
     if (openedFor.current === key) {
-      // the agent's main chat was just started on the server: follow it without resetting the screen
-      if (a?.conversation_id && !activeId && !freshChat.current) setActiveId(a.conversation_id)
+      appliedParams.current = paramsKey
+      // the agent's main chat was just started on the server: follow it without resetting the screen (never while a new chat is being created)
+      if (a?.conversation_id && !activeId && !freshChat.current && !creatingRef.current && !freshIdRef.current) setActiveId(a.conversation_id)
       return
     }
+    // The address is the same as last time and the chat on screen was opened by the customer (or by the address bar sync): keep it.
+    if (!changed && appliedParams.current !== null) return
     openedFor.current = key
+    appliedParams.current = paramsKey
     setAgentId(want)
     setActiveId(a?.conversation_id ?? null)
     setItems([])
@@ -580,7 +599,10 @@ export function AgentLabChat() {
       openedFor.current = `a:${agentId}`
     }
     if (agentId !== defaultAgentId || url.searchParams.has('agent') || !want) url.searchParams.set('agent', agentId)
-    window.history.replaceState(window.history.state, '', url.toString())
+    // null, not window.history.state: Next's patched history.replaceState (next/dist/client/components/app-router.js) skips the router when the
+    // state it is given already carries Next's own __NA marker, so the address bar changed but useSearchParams (cParam) stayed stale.
+    // With null the router is told (docs 01-app/02-guides/single-page-applications.md "Shallow routing on the client").
+    window.history.replaceState(null, '', url.toString())
   }, [activeId, agentId, currentAgent?.conversation_id, defaultAgentId])
 
   // Hand-offs to and from the open chat (the strip above the messages); only polled while one is open.
@@ -622,7 +644,7 @@ export function AgentLabChat() {
   const loadConversations = useCallback(async () => {
     try {
       const data = await api<{ conversations: Conversation[] }>('/api/agent-lab/conversations')
-      setConversations(data.conversations)
+      setConversations((prev) => (JSON.stringify(prev) === JSON.stringify(data.conversations) ? prev : data.conversations))
     } catch {
       // chattest-batch: the chat list is refreshed again shortly; a single slow answer (the agent server pauses up to
       // ~45 s while it condenses a long chat) is not an outage, so it no longer raises the "unreachable" banner.
@@ -700,6 +722,16 @@ export function AgentLabChat() {
     void loadConversations()
     void loadFiles()
   }, [loadConversations, loadFiles])
+
+  // History stays current: a chat started a moment ago (still queued on the agent server), another tab's chat, a new title.
+  useEffect(() => {
+    const t = setInterval(() => {
+      if (document.visibilityState !== 'visible') return
+      void loadConversations()
+      void loadConvMap()
+    }, 15_000)
+    return () => clearInterval(t)
+  }, [loadConversations, loadConvMap])
 
   const pollJobs = useCallback(async (id: string, signal?: AbortSignal): Promise<JobsPollResult> => {
     const gen = jobsPollGenRef.current
@@ -943,8 +975,8 @@ export function AgentLabChat() {
           keepPendingRef.current = true
           if (currentAgent) form.append('agentId', currentAgent.id)
           if (currentAgent && (freshChat.current || (currentAgent.conversation_id && currentAgent.conversation_id !== id))) form.append('agentMain', '0')
-          freshChat.current = false
           const started = await postForm<{ id: string }>('/api/agent-lab/conversations', form)
+          freshChat.current = false // only once the chat exists: a failed start keeps the screen on the fresh chat instead of falling back to the main one
           holder.id = started.id
           freshIdRef.current = started.id
           setActiveId(started.id)

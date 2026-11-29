@@ -12,12 +12,32 @@ type ConvInfo = {
   tags?: Record<string, string> | null
 }
 
+type QueuedRun = { conversation_id?: string | null; source?: string | null; parent_conversation_id?: string | null; title?: string | null; status?: string; created_at?: string | null }
+
+/**
+ * A chat the customer just started is a queued run on the runner for up to a minute before the agent server has its
+ * conversation (POST below answers as soon as the run is queued). The agent server's list cannot show it yet, so History
+ * missed every new chat. The runner's own run list knows it from the first second: add those, newest first.
+ */
+async function startingChats(known: Set<string>) {
+  const runs = await runnerJson<{ items: QueuedRun[] }>('/runs', { timeoutMs: 4_000 }).catch(() => null)
+  return (runs?.items ?? [])
+    .filter((r) => r.source === 'user' && !r.parent_conversation_id && r.conversation_id && (r.status === 'queued' || r.status === 'starting'))
+    .filter((r) => !known.has(String(r.conversation_id).replace(/-/g, '').toLowerCase()))
+    .map((r) => ({
+      id: String(r.conversation_id),
+      title: redactSecrets(r.title || 'New conversation'),
+      status: 'running',
+      createdAt: r.created_at ?? null,
+      updatedAt: r.created_at ?? null,
+    }))
+}
+
 export async function GET() {
   try {
     const page = await agentLabJson<{ items: ConvInfo[] }>('/api/conversations/search?limit=100&sort_order=CREATED_AT_DESC')
-    const conversations = page.items
+    const listed = page.items
       .filter((c) => String(c.tags?.source ?? '') !== 'runner-helper')
-      .slice(0, 50)
       .map((c) => ({
         id: c.id,
         title: redactSecrets(c.title || 'New conversation'),
@@ -25,6 +45,8 @@ export async function GET() {
         createdAt: c.created_at ?? null,
         updatedAt: c.updated_at ?? null,
       }))
+    const starting = await startingChats(new Set(page.items.map((c) => c.id.replace(/-/g, '').toLowerCase())))
+    const conversations = [...starting, ...listed].slice(0, 50)
     return Response.json({ conversations })
   } catch (err) {
     return agentLabErrorResponse(err)
