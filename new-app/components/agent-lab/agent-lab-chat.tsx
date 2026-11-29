@@ -723,16 +723,6 @@ export function AgentLabChat() {
     void loadFiles()
   }, [loadConversations, loadFiles])
 
-  // History stays current: a chat started a moment ago (still queued on the agent server), another tab's chat, a new title.
-  useEffect(() => {
-    const t = setInterval(() => {
-      if (document.visibilityState !== 'visible') return
-      void loadConversations()
-      void loadConvMap()
-    }, 15_000)
-    return () => clearInterval(t)
-  }, [loadConversations, loadConvMap])
-
   const pollJobs = useCallback(async (id: string, signal?: AbortSignal): Promise<JobsPollResult> => {
     const gen = jobsPollGenRef.current
     try {
@@ -981,6 +971,7 @@ export function AgentLabChat() {
           freshIdRef.current = started.id
           setActiveId(started.id)
           markAccepted(pendingId)
+          // One list reload right after the chat is created: the server lists a queued chat from its first second (conversations route, startingChats).
           void loadConversations()
           void loadConvMap()
           teamChanged()
