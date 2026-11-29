@@ -87,7 +87,7 @@ export function Kpi({
       <div className={cn('mt-2 text-[1.75rem] font-semibold leading-none tracking-tight tabular-nums', tone !== 'neutral' && TONE_TEXT[tone])}>
         {loading ? <span className="inline-block h-7 w-12 animate-pulse rounded bg-secondary" /> : value}
       </div>
-      {sub ? <div className="mt-1.5 truncate text-xs text-muted-foreground">{sub}</div> : null}
+      {sub ? <div className="mt-1.5 text-xs text-muted-foreground max-sm:line-clamp-2 sm:truncate">{sub}</div> : null}
       {spark && spark.length > 1 ? (
         <div className="-mx-1 mt-2">
           <Sparkline values={spark} />

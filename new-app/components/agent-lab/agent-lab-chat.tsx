@@ -4,17 +4,14 @@ import { agentFileUrl } from '@/lib/agent-lab/file-url'
 import { createContext, memo, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
-import { Bell, Bot, ChevronRight, FileText, Flag, Folder, History, KeyRound, Loader2, MessageSquare, Mic, Monitor, Paperclip, RefreshCw, Send, SkipForward, Square, Terminal, User, X } from 'lucide-react'
+import { Bot, ChevronRight, FileText, Flag, Folder, History, Loader2, Menu, MessageSquare, Monitor, Mic, Paperclip, Plus, RefreshCw, Send, SkipForward, Square, Terminal, User, X } from 'lucide-react'
 import { AgentMarkdown } from '@/components/agent-lab/agent-lab-markdown'
 import { ReadAloudButton } from '@/components/agent-lab/agent-lab-voice'
 import {
   HandoffNotice,
   LiveScreen,
-  NotificationsPanel,
   VaultPanel,
   useDesktopStatus,
-  useNotifications,
-  type AgentNotification,
 } from '@/components/agent-lab/agent-lab-extras'
 import { displayName, formatWhen } from '@/lib/agent-lab/ops'
 import { FILES_ONLY_TEXT, messageKey, repeatsLastAgentMessage, withAttachmentLine } from '@/lib/agent-lab/repeat'
@@ -269,15 +266,15 @@ function VoiceButton({ onRecorded, disabled, busy }: { onRecorded: (file: File) 
     }
   }
   return rec ? (
-    <Button size="icon" variant="destructive" onClick={() => rec.stop()} aria-label="Stop recording" title="Stop and send what you said">
+    <Button size="icon" variant="destructive" className="size-11 shrink-0 rounded-full" onClick={() => rec.stop()} aria-label="Stop recording" title="Stop and send what you said">
       <span className="text-[10px] tabular-nums">{secs}s</span>
     </Button>
   ) : busy ? (
-    <Button size="icon" variant="ghost" disabled aria-label="Turning your recording into text" title="Turning your recording into text">
+    <Button size="icon" variant="ghost" className="size-11 shrink-0 rounded-full" disabled aria-label="Turning your recording into text" title="Turning your recording into text">
       <Loader2 className="animate-spin" />
     </Button>
   ) : (
-    <Button size="icon" variant="ghost" disabled={disabled} onClick={() => void start()} aria-label="Record your message" title="Record your message (it is sent as text)">
+    <Button size="icon" variant="ghost" className="size-11 shrink-0 rounded-full" disabled={disabled} onClick={() => void start()} aria-label="Record your message" title="Record your message (it is sent as text)">
       <Mic />
     </Button>
   )
@@ -504,11 +501,11 @@ export function AgentLabChat() {
   const [mobileFiles, setMobileFiles] = useState(false)
   const filesUserClosed = useRef(false)
 
-  const [showNotes, setShowNotes] = useState(false)
+  // Phone: the hamburger opens the bots (where a chat app keeps its thread list). Composer grows while focused.
+  const [mobileAgents, setMobileAgents] = useState(false)
+  const [composerFocused, setComposerFocused] = useState(false)
   const [showScreen, setShowScreen] = useState(false)
   const [showVault, setShowVault] = useState(false)
-  const [banner, setBanner] = useState<AgentNotification | null>(null)
-  const notes = useNotifications((n) => setBanner(n))
   const desk = useDesktopStatus()
   const reloadDesk = desk.reload
   const handoffWaiting = desk.status?.status === 'waiting'
@@ -533,6 +530,8 @@ export function AgentLabChat() {
   const cParam = searchParams?.get('c') ?? null
   // On a phone, /app/agent-lab with no agent picked is the agent list (home screen); desktop shows list + chat.
   const phoneHome = !agentParam && !cParam
+  // The main menu opens the Vault and Live screen panels here with ?panel=vault / ?panel=screen (they left the chat header).
+  const panelParam = searchParams?.get('panel') ?? null
   const agentsQ = useAgents()
   const agents = agentsQ.data?.items ?? []
   const defaultAgentId = agentsQ.data?.default_id ?? 'agent-lab'
@@ -598,6 +597,27 @@ export function AgentLabChat() {
     setMobileList(false)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [agentParam, cParam, agentsQ.data, convMap])
+
+  useEffect(() => {
+    setMobileAgents(false)
+  }, [paramsKey])
+
+  useEffect(() => {
+    if (!panelParam) return
+    if (panelParam === 'vault') setShowVault(true)
+    else if (panelParam === 'screen') setShowScreen(true)
+    else if (panelParam === 'files') {
+      if (window.matchMedia('(max-width: 767px)').matches) setMobileFiles(true)
+      else {
+        filesUserClosed.current = false
+        setFilesOpen(true)
+      }
+    }
+    // Drop ?panel= once applied, so picking the same menu item again reopens the panel (null state: see the ?c= effect below).
+    const url = new URL(window.location.href)
+    url.searchParams.delete('panel')
+    window.history.replaceState(null, '', url.toString())
+  }, [panelParam])
 
   // chattest-batch: keep the open chat in the address bar (?c=<id>), so a reload reopens it instead of the main chat.
   // The page read ?c= but never wrote it. openedFor is set first so the URL change does not reset the open chat.
@@ -1178,7 +1198,7 @@ export function AgentLabChat() {
         {!earlierConversations.length ? <p className="px-3 py-2 text-xs text-muted-foreground">No earlier conversations.</p> : null}
       </div>
       <div className="flex flex-col gap-1 border-t border-border pt-2">
-        <Link href={`/app/agent-lab/activity${currentAgent ? `?agent=${encodeURIComponent(currentAgent.id)}` : ''}`} className="rounded-lg px-3 py-1.5 text-xs text-primary hover:bg-muted">
+        <Link href={`/app/agent-lab/activity${currentAgent ? `?agent=${encodeURIComponent(currentAgent.id)}` : ''}`} className="rounded-lg px-3 py-1.5 text-xs text-primary hover:bg-muted max-md:py-3">
           All of {agentName}&apos;s activity
         </Link>
         {currentAgent?.conversation_id ? (
@@ -1279,42 +1299,6 @@ export function AgentLabChat() {
           />
         </div>
       ) : null}
-      {banner && !showNotes ? (
-        <div className="flex shrink-0 items-center gap-3 border-b border-border bg-muted/60 px-3 py-2 text-sm">
-          <Bell className="size-4 shrink-0" />
-          <span className="min-w-0 flex-1 truncate">{displayName(banner.title) || banner.title}</span>
-          {banner.conversationId ? (
-            <button
-              className="underline"
-              onClick={() => {
-                setActiveId(banner.conversationId)
-                void notes.markRead([banner.id])
-                setBanner(null)
-              }}
-            >
-              Open
-            </button>
-          ) : null}
-          <button className="underline" onClick={() => setBanner(null)}>
-            Dismiss
-          </button>
-        </div>
-      ) : null}
-      {showNotes ? (
-        <div className="shrink-0 overflow-y-auto border-b border-border">
-          <NotificationsPanel
-            items={notes.items}
-            fileUrl={(p) => fileUrl(p)}
-            onOpen={(n) => {
-              if (n.conversationId) setActiveId(n.conversationId)
-              void notes.markRead([n.id])
-            }}
-            onMarkAll={() => void notes.markRead()}
-            onClose={() => setShowNotes(false)}
-            onVault={() => setShowVault(true)}
-          />
-        </div>
-      ) : null}
       {showVault ? (
         <div className="shrink-0 overflow-y-auto border-b border-border">
           <VaultPanel onClose={() => setShowVault(false)} />
@@ -1326,6 +1310,26 @@ export function AgentLabChat() {
         </div>
       ) : null}
 
+      {mobileAgents ? (
+        <div className="absolute inset-0 z-20 md:hidden">
+          <button type="button" className="absolute inset-0 bg-black/40" aria-label="Close agents" onClick={() => setMobileAgents(false)} />
+          <aside className="absolute inset-y-0 left-0 flex w-[min(22rem,88vw)] flex-col bg-card shadow-xl">
+            <div className="min-h-0 flex-1" onClick={(e) => { if ((e.target as HTMLElement).closest('a[data-agent-row]')) setMobileAgents(false) }}>
+              <AgentList currentId={currentAgent?.id} className="w-full" />
+            </div>
+            <div className="border-t border-border p-3">
+              <div className="flex items-center gap-2">
+                <Button className="h-11 min-w-0 flex-1 gap-2 rounded-full" onClick={() => { openFreshChat(); setMobileAgents(false) }}>
+                  <Plus className="size-4" /> <span className="truncate">New chat with {agentName}</span>
+                </Button>
+                <Button size="icon" variant="ghost" className="size-11 shrink-0 rounded-full" aria-label="Close agents list" onClick={() => setMobileAgents(false)}>
+                  <X className="size-5" />
+                </Button>
+              </div>
+            </div>
+          </aside>
+        </div>
+      ) : null}
       {mobileList ? (
         <div className="absolute inset-0 z-20">
           <button type="button" className="absolute inset-0 bg-black/40" aria-label="Close history" onClick={() => setMobileList(false)} />
@@ -1354,11 +1358,11 @@ export function AgentLabChat() {
         </aside>
         <section className={cn('min-h-0 min-w-0 flex-1 flex-col', phoneHome ? 'hidden md:flex' : 'flex')}>
           <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border px-2 py-1.5 md:px-3">
-            <Link href="/app/agent-lab?home=1" className="shrink-0 rounded-md px-1 text-sm text-primary md:hidden" aria-label="All agents">
-              ‹ Agents
-            </Link>
+            <Button size="icon" variant="ghost" className="size-11 shrink-0 md:hidden" aria-label="Agents" onClick={() => setMobileAgents(true)}>
+              <Menu className="size-5" />
+            </Button>
             {currentAgent ? (
-              <Link href={`/app/agent-lab/team?agent=${encodeURIComponent(currentAgent.id)}`} title="Agent settings" className="shrink-0">
+              <Link href={`/app/agent-lab/team?agent=${encodeURIComponent(currentAgent.id)}`} title="Agent settings" className="grid shrink-0 place-items-center max-md:hidden">
                 <AgentAvatar avatar={currentAgent.avatar} name={currentAgent.name} size="sm" running={currentAgent.running} />
               </Link>
             ) : null}
@@ -1367,12 +1371,12 @@ export function AgentLabChat() {
               {currentAgent?.role && (!activeId || isMainChat) ? <span className="ml-2 hidden font-normal text-muted-foreground lg:inline">{currentAgent.role}</span> : null}
             </span>
             {activeId && !isMainChat && currentAgent?.conversation_id ? (
-              <Button size="xs" variant="outline" onClick={openMainChat}>Back to chat with {agentName}</Button>
+              <Button size="xs" variant="outline" className="max-md:h-11" onClick={openMainChat} title={`Back to chat with ${agentName}`}><span className="md:hidden">Main chat</span><span className="max-md:hidden">Back to chat with {agentName}</span></Button>
             ) : null}
-            <Button size="xs" variant="ghost" aria-label={`${agentName} history`} onClick={() => setMobileList(true)}>
+            <Button size="xs" variant="ghost" className="max-md:size-11 max-md:[&_svg]:size-5" aria-label={`${agentName} history`} onClick={() => setMobileList(true)}>
               <History /> <span className="hidden sm:inline">History</span>
             </Button>
-            <div className="flex min-w-0 basis-full flex-wrap items-center gap-1 md:basis-auto md:justify-end">
+            <div className="flex min-w-0 flex-wrap items-center gap-1 md:justify-end">
               {activeId ? (
                 <Badge variant={running || backgroundActive ? 'default' : 'secondary'}>{running || backgroundActive ? 'Working' : status}</Badge>
               ) : null}
@@ -1381,6 +1385,7 @@ export function AgentLabChat() {
                   <Button
                     size="xs"
                     variant="outline"
+                    className="max-md:h-11 max-md:min-w-11 max-md:px-2.5"
                     disabled={sending}
                     title="Finish now: stop the current sub-task, deliver the best current result and list open issues"
                     onClick={() => steer(WRAP_UP)}
@@ -1390,6 +1395,7 @@ export function AgentLabChat() {
                   <Button
                     size="xs"
                     variant="outline"
+                    className="max-md:h-11 max-md:min-w-11 max-md:px-2.5"
                     disabled={sending}
                     title="Drop the part it is working on and continue with the rest"
                     onClick={() => steer(SKIP)}
@@ -1399,37 +1405,20 @@ export function AgentLabChat() {
                 </>
               ) : null}
               {stoppable ? (
-                <Button size="xs" variant="outline" title="Stop the agent and any work running in the background" onClick={() => void stop()}>
+                <Button size="xs" variant="outline" className="max-md:h-11 max-md:min-w-11 max-md:px-2.5" title="Stop the agent and any work running in the background" onClick={() => void stop()}>
                   <Square /> Stop
                 </Button>
               ) : null}
-              <Button
-                size="sm"
-                variant={showNotes ? 'default' : 'outline'}
-                onClick={() => {
-                  setShowNotes((v) => !v)
-                  setBanner(null)
-                }}
-              >
-                <Bell /> Notifications
-                {notes.unread ? <Badge variant="destructive">{notes.unread}</Badge> : null}
+              {/* t896u-t901u: the header keeps only this chat's Files and Live screen. Vault, Connections and Pages are on the main menu;
+                  the one bell is the app header bell. */}
+              <Button size="sm" variant={showScreen ? 'default' : 'outline'} className="max-md:size-11 max-md:px-0" title="Live screen" onClick={() => setShowScreen((v) => !v)}>
+                <Monitor /> <span className="max-md:sr-only">Live screen</span>
               </Button>
-              <Button size="sm" variant={showScreen ? 'default' : 'outline'} onClick={() => setShowScreen((v) => !v)}>
-                <Monitor /> Live screen
-              </Button>
-              <Button size="sm" variant={showVault ? 'default' : 'outline'} onClick={() => setShowVault((v) => !v)}>
-                <KeyRound /> Vault
-              </Button>
-              <a className="px-1 text-sm text-muted-foreground underline" href="/app/agent-lab/connections">
-                Connections
-              </a>
-              <a className="px-1 text-sm text-muted-foreground underline" href="/app/agent-lab/pages" target="_blank" rel="noreferrer">
-                Pages
-              </a>
               <Button
                 size="sm"
                 variant={filesOpen || mobileFiles ? 'default' : 'outline'}
-                aria-label="Files"
+                className="max-md:h-11 max-md:min-w-11 max-md:px-2.5"
+                title="Files in this chat"
                 onClick={() => {
                   if (typeof window !== 'undefined' && window.matchMedia('(max-width: 767px)').matches) {
                     setMobileFiles((v) => !v)
@@ -1440,7 +1429,7 @@ export function AgentLabChat() {
                   setFilesOpen(next)
                 }}
               >
-                <Folder /> Files
+                <Folder /> <span className="max-md:sr-only">Files</span>
                 {files.length > 0 ? <Badge variant="secondary">{files.length}</Badge> : null}
               </Button>
             </div>
@@ -1487,7 +1476,8 @@ export function AgentLabChat() {
               ))}
             </div>
           ) : null}
-          <div className="flex shrink-0 items-end gap-1.5 border-t border-border p-2 sm:gap-2 sm:p-3">
+          <div className="shrink-0 border-t border-border p-2 sm:p-3">
+          <div className="mx-auto flex w-full max-w-3xl items-end gap-1 rounded-3xl border border-input bg-muted/40 p-1 shadow-xs transition-colors focus-within:border-ring dark:bg-input/30">
             <input
               ref={fileInput}
               type="file"
@@ -1499,10 +1489,9 @@ export function AgentLabChat() {
                 e.target.value = ''
               }}
             />
-            <Button size="icon" variant="ghost" onClick={() => fileInput.current?.click()} aria-label="Attach files" title="Attach files or images">
+            <Button size="icon" variant="ghost" className="size-11 shrink-0 rounded-full" onClick={() => fileInput.current?.click()} aria-label="Attach files" title="Attach files or images">
               <Paperclip />
             </Button>
-            <VoiceButton disabled={sending || transcribing} busy={transcribing} onRecorded={(f) => void sendRecording(f)} />
             <Textarea
               onPaste={(e) => {
                 const pasted = Array.from(e.clipboardData.files ?? [])
@@ -1511,7 +1500,13 @@ export function AgentLabChat() {
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
               placeholder={running ? "Steer it while it works (e.g. “skip the intro”, “wrap it up”). It reads your message before its next step." : `Message ${agentName}…`}
-              className="max-h-48 min-h-12 flex-1"
+              onFocus={() => setComposerFocused(true)}
+              onBlur={() => setComposerFocused(false)}
+              rows={1}
+              className={cn(
+                'flex-1 resize-none border-0 bg-transparent px-2 py-2.5 shadow-none focus-visible:ring-0 dark:bg-transparent',
+                composerFocused ? 'max-h-72 min-h-32' : draft ? 'max-h-48 min-h-11' : 'h-11 min-h-11 overflow-hidden',
+              )}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !e.shiftKey) {
                   e.preventDefault()
@@ -1519,9 +1514,11 @@ export function AgentLabChat() {
                 }
               }}
             />
-            <Button onClick={() => send()} disabled={!draft.trim() && !attachments.length} aria-label="Send">
-              {sending ? <Loader2 className="animate-spin" /> : <Send />} <span className="hidden sm:inline">Send</span>
+            <VoiceButton disabled={sending || transcribing} busy={transcribing} onRecorded={(f) => void sendRecording(f)} />
+            <Button size="icon" className="size-11 shrink-0 rounded-full" onClick={() => send()} disabled={!draft.trim() && !attachments.length} aria-label="Send" title="Send">
+              {sending ? <Loader2 className="animate-spin" /> : <Send />}
             </Button>
+          </div>
           </div>
         </section>
 

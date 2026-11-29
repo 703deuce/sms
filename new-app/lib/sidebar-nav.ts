@@ -12,7 +12,7 @@ export type SidebarNavIcon =
   | 'studio' | 'motionStudio' | 'media' | 'brand' | 'templates' | 'exports' | 'learn' | 'settings' | 'agentLab'
   | 'agentChat' | 'agentNeeds' | 'agentResponsibilities' | 'agentActivity' | 'agentCalendar' | 'agentCalls'
   | 'agentAssignments' | 'agentPermissions' | 'agentConnections' | 'agentComputer' | 'agentFiles' | 'agentHome' | 'agentMemory'
-  | 'agentGoals' | 'agentTeam' | 'agentBrain'
+  | 'agentGoals' | 'agentTeam' | 'agentBrain' | 'agentVault' | 'agentPages'
 export type SidebarNavItem = { id: string; label: string; href: string; icon: SidebarNavIcon; group: SidebarNavGroup }
 export type CreateMenuItem = { id: string; label: string; href: string; icon: SidebarNavIcon }
 
@@ -112,6 +112,9 @@ export const AGENT_NAV: SidebarNavItem[] = [
   { id: 'agent-computer', label: 'Computer', href: '/app/agent-lab/computer', icon: 'agentComputer', group: 'agentSetup' },
   { id: 'agent-files', label: 'Files', href: '/app/agent-lab/files', icon: 'agentFiles', group: 'agentSetup' },
   { id: 'agent-memory', label: 'Memory & skills', href: '/app/agent-lab/memory', icon: 'agentMemory', group: 'agentSetup' },
+  // t888u: Vault and Pages left the chat header for the main menu. Vault opens the chat's existing Vault panel.
+  { id: 'agent-vault', label: 'Vault', href: '/app/agent-lab?panel=vault', icon: 'agentVault', group: 'agentSetup' },
+  { id: 'agent-pages', label: 'Pages', href: '/app/agent-lab/pages', icon: 'agentPages', group: 'agentSetup' },
 ]
 
 /** The menu as shown: Agent Lab pages first, then whatever products are not hidden, then the footer. */

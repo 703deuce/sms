@@ -102,7 +102,6 @@ export function OpsPage({
           <div className="flex flex-wrap items-center gap-2">
             {agentScoped && <AgentScopeSwitcher />}
             {actions}
-            <NotificationsBell />
             <ChatButton />
           </div>
         }

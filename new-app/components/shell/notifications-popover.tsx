@@ -1,89 +1,84 @@
 'use client'
 
-import Link from 'next/link'
-import { useCallback, useEffect, useState } from 'react'
+import { useState } from 'react'
+import { useRouter } from 'next/navigation'
 import { Bell } from 'lucide-react'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Button } from '@/components/ui/button'
-import { clipsFetch } from '@/lib/clips-api'
+import { useNotifications, type AgentNotification } from '@/components/agent-lab/agent-lab-extras'
+import { agentFileUrl } from '@/lib/agent-lab/file-url'
+import { chatHref, displayName } from '@/lib/agent-lab/ops'
 import { formatWhen } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
-type Item = { id: string; title: string; body?: string | null; href?: string | null; read: boolean; at: string }
+const KIND_LABEL: Record<string, string> = { run_done: 'Finished', reminder: 'Reminder', alert: 'Alert', info: 'Note', ask: 'Needs you' }
 
+/**
+ * The one bell in the app header. It used to read /api/notifications (the old Clips video feed, always empty here) and
+ * linked to /app/streamer, so it never showed the agent's notifications. It now reads the Agent Lab feed
+ * (/api/agent-lab/notifications, the same one the chat used), marks read, and opens the chat a notification belongs to.
+ */
 export function NotificationsPopover() {
-  const [items, setItems] = useState<Item[]>([])
+  const router = useRouter()
+  const { items, unread, markRead } = useNotifications(() => {})
   const [open, setOpen] = useState(false)
-  const unread = items.filter((n) => !n.read).length
 
-  const load = useCallback(async () => {
-    try {
-      const data = await clipsFetch<{ items: Item[] }>('/api/notifications')
-      setItems(data.items)
-    } catch {
-      setItems([])
-    }
-  }, [])
-
-  useEffect(() => {
-    void load()
-    const t = setInterval(() => {
-      if (document.visibilityState === 'visible') void load()
-    }, 60_000)
-    return () => clearInterval(t)
-  }, [load])
-
-  const markAll = async () => {
-    await clipsFetch('/api/notifications/read', { method: 'POST', body: JSON.stringify({ all: true }) })
-    setItems((all) => all.map((n) => ({ ...n, read: true })))
+  const openItem = (n: AgentNotification) => {
+    if (!n.read) void markRead([n.id])
+    setOpen(false)
+    if (n.conversationId) router.push(chatHref(n.conversationId))
+    else if (n.kind === 'ask') router.push('/app/agent-lab?panel=vault')
   }
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
         render={
-          <Button variant="ghost" size="icon" className="relative text-muted-foreground" aria-label={`Notifications, ${unread} unread`}>
+          <Button variant="ghost" size="icon" className="relative text-muted-foreground max-md:size-11" aria-label={unread ? `Notifications, ${unread} unread` : 'Notifications'}>
             <Bell />
             {unread > 0 && (
-              <span aria-hidden className="absolute top-1 right-1 flex min-w-4 items-center justify-center rounded-full bg-warning px-1 text-[10px] font-semibold text-warning-foreground">
-                {unread}
+              <span aria-hidden className="absolute top-0.5 right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-semibold text-primary-foreground">
+                {unread > 99 ? '99+' : unread}
               </span>
             )}
           </Button>
         }
       />
-      <PopoverContent align="end" className="w-[min(92vw,22rem)] p-0">
-        <div className="flex items-center justify-between border-b px-4 py-3">
-          <p className="text-sm font-semibold">Notifications</p>
-          <Button variant="link" size="xs" onClick={() => void markAll()} disabled={!unread}>
+      <PopoverContent align="end" className="w-[min(94vw,24rem)] p-0">
+        <div className="flex items-center justify-between gap-2 border-b px-4 py-2">
+          <p className="text-sm font-semibold">
+            Notifications{unread ? <span className="ml-1.5 font-normal text-muted-foreground">{unread} unread</span> : null}
+          </p>
+          <Button variant="link" size="sm" className="max-md:h-11" onClick={() => void markRead()} disabled={!unread}>
             Mark all read
           </Button>
         </div>
-        <ul className="max-h-96 overflow-y-auto">
+        <ul className="max-h-[min(70vh,28rem)] overflow-y-auto">
           {items.length === 0 ? (
-            <li className="px-4 py-6 text-center text-sm text-muted-foreground">No notifications yet</li>
+            <li className="px-4 py-6 text-center text-sm text-muted-foreground">Nothing yet. Finished work, reminders and alerts show up here.</li>
           ) : (
-            items.map((n) => (
+            items.slice(0, 50).map((n) => (
               <li key={n.id} className="border-b last:border-0">
-                <Link
-                  href={n.href || '/app/streamer'}
-                  onClick={() => {
-                    void clipsFetch('/api/notifications/read', {
-                      method: 'POST',
-                      body: JSON.stringify({ ids: [n.id] }),
-                    })
-                    setItems((all) => all.map((x) => (x.id === n.id ? { ...x, read: true } : x)))
-                    setOpen(false)
-                  }}
-                  className="flex gap-3 px-4 py-3 hover:bg-muted"
-                >
+                <button type="button" onClick={() => openItem(n)} className="flex min-h-14 w-full gap-3 px-4 py-3 text-left hover:bg-muted">
                   <span aria-hidden className={cn('mt-1.5 size-2 shrink-0 rounded-full', n.read ? 'bg-border' : 'bg-primary')} />
-                  <span className="flex min-w-0 flex-col gap-0.5">
-                    <span className={cn('text-sm', !n.read && 'font-medium')}>{n.title}</span>
-                    {n.body ? <span className="text-xs leading-relaxed text-muted-foreground">{n.body}</span> : null}
-                    <span className="text-[11px] text-muted-foreground">{formatWhen(n.at)}</span>
+                  <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                    <span className="flex items-baseline gap-2">
+                      <span className={cn('min-w-0 flex-1 truncate text-sm', !n.read && 'font-medium')}>{displayName(n.title) || n.title}</span>
+                      <span className="shrink-0 text-[11px] text-muted-foreground">{KIND_LABEL[n.kind] ?? n.kind}</span>
+                    </span>
+                    {n.body && n.body !== n.title ? <span className="line-clamp-2 text-xs leading-relaxed text-muted-foreground">{n.body}</span> : null}
+                    <span className="text-[11px] text-muted-foreground">{formatWhen(n.createdAt)}</span>
                   </span>
-                </Link>
+                </button>
+                {n.files.length ? (
+                  <div className="flex flex-wrap gap-x-3 gap-y-1 px-9 pb-3 text-xs">
+                    {n.files.slice(0, 4).map((f, i) => (
+                      <a key={f} className="inline-flex min-h-8 items-center underline" href={agentFileUrl(f)} target="_blank" rel="noreferrer">
+                        {n.fileNames?.[i] || (f.startsWith('/') ? f.split('/').pop() : 'File')}
+                      </a>
+                    ))}
+                  </div>
+                ) : null}
               </li>
             ))
           )}

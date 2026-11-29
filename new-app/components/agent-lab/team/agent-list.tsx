@@ -48,7 +48,8 @@ export function isUnread(a: TeamAgent, seen: Record<string, number>): boolean {
   return Boolean(m && m.from !== 'you' && m.at > (seen[a.id] ?? 0))
 }
 
-export function AgentList({ currentId, className }: { currentId?: string | null; className?: string }) {
+/** `large`: the dashboard's bot list (t888u-t890u): bigger rows, two columns on wide screens, no inner scroll. */
+export function AgentList({ currentId, className, large = false }: { currentId?: string | null; className?: string; large?: boolean }) {
   const { data } = useAgents(10_000)
   const [q, setQ] = useState('')
   const [creating, setCreating] = useState(false)
@@ -68,26 +69,26 @@ export function AgentList({ currentId, className }: { currentId?: string | null;
     .filter((a) => !needle || `${a.name} ${a.role ?? ''} ${a.last_message?.text ?? ''}`.toLowerCase().includes(needle))
     .sort((a, b) => (b.last_message?.at ?? b.last_activity_at ?? 0) - (a.last_message?.at ?? a.last_activity_at ?? 0))
   return (
-    <div className={cn('flex h-full min-h-0 flex-col', className)} data-testid="agent-list">
-      <div className="flex items-center justify-between gap-2 px-4 pt-3 pb-2">
-        <h2 className="text-lg font-semibold">Agents</h2>
+    <div className={cn('flex min-h-0 flex-col', !large && 'h-full', className)} data-testid="agent-list">
+      <div className={cn('flex items-center justify-between gap-2 px-4 pt-3 pb-2', large && 'sm:px-6 sm:pt-5')}>
+        <h2 className={cn('font-semibold', large ? 'text-xl' : 'text-lg')}>Agents</h2>
         <button
           type="button"
           onClick={() => setCreating(true)}
-          className="grid size-8 place-items-center rounded-full bg-primary text-primary-foreground hover:opacity-90"
+          className={cn('grid size-11 place-items-center rounded-full bg-primary text-primary-foreground hover:opacity-90', large ? 'md:size-10' : 'md:size-8')}
           aria-label="New agent"
           title="New agent"
         >
           <Plus className="size-4" />
         </button>
       </div>
-      <div className="px-3 pb-2">
-        <label className="flex h-9 items-center gap-2 rounded-full bg-muted px-3 text-sm text-muted-foreground">
+      <div className={cn('px-3 pb-2', large && 'sm:px-5')}>
+        <label className="flex h-11 items-center md:h-9 gap-2 rounded-full bg-muted px-3 text-sm text-muted-foreground">
           <Search className="size-4 shrink-0" />
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search agents" className="min-w-0 flex-1 bg-transparent text-foreground outline-none placeholder:text-muted-foreground" />
         </label>
       </div>
-      <ul className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
+      <ul className={cn('px-2 pb-3', large ? 'grid grid-cols-1 gap-1 sm:px-4 sm:pb-5 lg:grid-cols-2' : 'min-h-0 flex-1 overflow-y-auto')}>
         {agents.map((a) => {
           const m = a.last_message
           const unread = isUnread(a, seen) && a.id !== currentId
@@ -98,16 +99,16 @@ export function AgentList({ currentId, className }: { currentId?: string | null;
                 href={agentHref(a.id)}
                 data-agent-row={a.id}
                 aria-current={a.id === currentId ? 'page' : undefined}
-                className={cn('flex items-center gap-3 rounded-xl px-2 py-2.5 hover:bg-muted', a.id === currentId && 'bg-muted')}
+                className={cn('flex min-h-16 items-center gap-3 rounded-xl px-2 py-2.5 hover:bg-muted', large && 'min-h-20 gap-4 px-3 py-3', a.id === currentId && 'bg-muted')}
               >
                 <AgentAvatar avatar={a.avatar} name={a.name} color={a.color} size="lg" running={a.running} />
                 <span className="min-w-0 flex-1">
                   <span className="flex items-baseline gap-2">
-                    <span className={cn('min-w-0 flex-1 truncate text-sm', unread ? 'font-semibold' : 'font-medium')}>{a.name}</span>
+                    <span className={cn('min-w-0 flex-1 truncate', large ? 'text-base' : 'text-sm', unread ? 'font-semibold' : 'font-medium')}>{a.name}</span>
                     <span className={cn('shrink-0 text-xs', unread ? 'font-medium text-primary' : 'text-muted-foreground')}>{relativeWhen(m?.at ?? a.last_activity_at)}</span>
                   </span>
                   <span className="flex items-center gap-2">
-                    <span className={cn('min-w-0 flex-1 truncate text-xs', unread ? 'text-foreground' : 'text-muted-foreground')}>
+                    <span className={cn('min-w-0 flex-1 truncate', large ? 'text-sm' : 'text-xs', unread ? 'text-foreground' : 'text-muted-foreground')}>
                       {a.running ? <span className="text-success">Working · </span> : null}
                       {preview}
                     </span>

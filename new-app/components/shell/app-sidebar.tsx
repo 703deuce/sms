@@ -18,6 +18,8 @@ import {
   FlaskConical,
   GraduationCap,
   Folder,
+  FileText,
+  KeyRound,
   House,
   Images,
   Inbox,
@@ -44,7 +46,6 @@ import { LogoMark } from '@/components/brand/logo-mark'
 import { DriveWorkspaceSwitcher } from '@/components/drive/drive-workspace-switcher'
 import { ClipsProjectsNav } from '@/components/shell/clips-projects-nav'
 import { SidebarCreateMenu } from '@/components/shell/sidebar-create-menu'
-import { AgentsNav } from '@/components/agent-lab/team/agents-nav'
 import { useClipsWorkspace } from '@/components/providers/clips-workspace-provider'
 import { isScriptEditorEnabled } from '@/lib/features/script-editor'
 import { isT2vFeatureEnabled } from '@/lib/features/t2v'
@@ -71,6 +72,7 @@ import {
   SidebarMenuItem,
   SidebarRail,
   SidebarSeparator,
+  useSidebar,
 } from '@/components/ui/sidebar'
 
 const HEAVY_NAV_HREF_NO_PREFETCH = new Set([
@@ -116,13 +118,20 @@ const ICONS: Record<SidebarNavIcon, LucideIcon> = {
   agentGoals: Target,
   agentTeam: Users,
   agentBrain: BookOpen,
+  agentVault: KeyRound,
+  agentPages: FileText,
 }
 
 const navButtonClass =
-  'relative h-9 gap-3 rounded-md px-2.5 text-sm font-medium text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-foreground data-[active=true]:bg-sidebar-accent data-[active=true]:text-sidebar-foreground data-[active=true]:before:absolute data-[active=true]:before:left-0 data-[active=true]:before:inset-y-2 data-[active=true]:before:w-0.5 data-[active=true]:before:rounded-full data-[active=true]:before:bg-primary [&>span:last-child]:whitespace-nowrap [&>span:last-child]:overflow-visible'
+  'relative h-9 max-md:h-11 gap-3 rounded-md px-2.5 text-sm font-medium text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-foreground data-[active=true]:bg-sidebar-accent data-[active=true]:text-sidebar-foreground data-[active=true]:before:absolute data-[active=true]:before:left-0 data-[active=true]:before:inset-y-2 data-[active=true]:before:w-0.5 data-[active=true]:before:rounded-full data-[active=true]:before:bg-primary [&>span:last-child]:whitespace-nowrap [&>span:last-child]:overflow-visible'
 
 function NavItemRow({ item, active }: { item: SidebarNavItem; active: boolean }) {
   const Icon = ICONS[item.icon]
+  const { isMobile, setOpenMobile } = useSidebar()
+  // On a phone the menu is a slide-over: close it on pick (a same-page link such as ?panel=files does not change the path).
+  const closeOnPhone = () => {
+    if (isMobile) setOpenMobile(false)
+  }
   return (
     <SidebarMenuItem>
       <SidebarMenuButton
@@ -136,7 +145,10 @@ function NavItemRow({ item, active }: { item: SidebarNavItem; active: boolean })
             href={item.href}
             title={item.label}
             prefetch={HEAVY_NAV_HREF_NO_PREFETCH.has(item.href) ? false : undefined}
-            onClick={item.id === 'ad-studio' ? () => console.info('[nav:ad-studio] navigate', { href: item.href }) : undefined}
+            onClick={() => {
+              if (item.id === 'ad-studio') console.info('[nav:ad-studio] navigate', { href: item.href })
+              closeOnPhone()
+            }}
           />
         }
       >
@@ -180,7 +192,18 @@ export function AppSidebar({
     scriptEditor: scriptEditorEnabled,
     t2v: t2vEnabled,
   }
-  const items = visibleSidebarNav(flags)
+  // Menu links that open a chat panel (?panel=vault) keep the open chat's agent and c, so the chat does not switch.
+  const onChat = (pathname ?? '').replace(/\/+$/, '') === '/app/agent-lab'
+  const keepChat = (href: string) => {
+    if (!onChat || !href.startsWith('/app/agent-lab?panel=')) return href
+    const sp = new URLSearchParams(href.split('?')[1])
+    for (const k of ['agent', 'c']) {
+      const v = searchParams?.get(k)
+      if (v) sp.set(k, v)
+    }
+    return `/app/agent-lab?${sp.toString()}`
+  }
+  const items = visibleSidebarNav(flags).map((i) => ({ ...i, href: keepChat(i.href) }))
   const activeId = activeSidebarId(pathname ?? '', searchParams)
   const activeAgentId = activeAgentNavId(pathname ?? '')
   const group = (g: SidebarNavGroup) => items.filter((i) => i.group === g)
@@ -197,8 +220,7 @@ export function AppSidebar({
         {!VIDEO_NAV_HIDDEN && <SidebarCreateMenu items={createMenuItems(flags)} />}
       </SidebarHeader>
       <SidebarContent>
-        <AgentsNav buttonClass={navButtonClass} />
-        <SidebarSeparator className="mx-3 w-auto" />
+        {/* t888u-t890u: the agents are on the dashboard and in the chat's left column, not on this menu. */}
         <SidebarGroup data-nav-group="agent">
           <SidebarGroupLabel>Agent</SidebarGroupLabel>
           <SidebarMenu>
