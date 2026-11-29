@@ -14,6 +14,8 @@ const ALLOWED_ROOTS = new Set([
   'knowledge', 'skills', 'notifications', 'templates', 'dashboard', 'run-flags',
   // GB-18: team of agents, business brain, goals, hand-offs
   'agents', 'brain', 'goals', 'delegations', 'team',
+  // Skills page: standard + private skills (writes need the front-end host on the runner side)
+  'skill-library',
 ])
 
 function target(path: string[] | undefined, search: string): string | null {

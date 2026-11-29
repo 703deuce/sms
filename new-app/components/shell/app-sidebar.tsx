@@ -121,6 +121,7 @@ const ICONS: Record<SidebarNavIcon, LucideIcon> = {
   agentTeam: Users,
   agentBrain: BookOpen,
   agentVault: KeyRound,
+  agentSkills: Sparkles,
 }
 
 const navButtonClass =

@@ -197,7 +197,7 @@ describe('display names and calls', () => {
     expect(ids).not.toContain('agent-files')
     expect(ids).not.toContain('agent-memory')
     expect(ids).not.toContain('agent-pages')
-    expect(ids.slice(-3)).toEqual(['agent-connections', 'agent-computer', 'agent-vault'])
+    expect(ids.slice(-4)).toEqual(['agent-connections', 'agent-skills', 'agent-computer', 'agent-vault'])
   })
 })
 

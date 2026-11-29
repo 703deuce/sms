@@ -12,7 +12,7 @@ export type SidebarNavIcon =
   | 'studio' | 'motionStudio' | 'media' | 'brand' | 'templates' | 'exports' | 'learn' | 'settings' | 'agentLab'
   | 'agentChat' | 'agentNeeds' | 'agentResponsibilities' | 'agentActivity' | 'agentCalendar' | 'agentCalls'
   | 'agentAssignments' | 'agentPermissions' | 'agentConnections' | 'agentComputer' | 'agentFiles' | 'agentHome' | 'agentMemory'
-  | 'agentGoals' | 'agentTeam' | 'agentBrain' | 'agentVault'
+  | 'agentGoals' | 'agentTeam' | 'agentBrain' | 'agentVault' | 'agentSkills'
 export type SidebarNavItem = { id: string; label: string; href: string; icon: SidebarNavIcon; group: SidebarNavGroup }
 export type CreateMenuItem = { id: string; label: string; href: string; icon: SidebarNavIcon }
 
@@ -109,6 +109,7 @@ export const AGENT_NAV: SidebarNavItem[] = [
   { id: 'agent-brain', label: 'Business brain', href: '/app/agent-lab/brain', icon: 'agentBrain', group: 'agentSetup' },
   { id: 'agent-permissions', label: 'Permissions', href: '/app/agent-lab/permissions', icon: 'agentPermissions', group: 'agentSetup' },
   { id: 'agent-connections', label: 'Connections', href: '/app/agent-lab/connections', icon: 'agentConnections', group: 'agentSetup' },
+  { id: 'agent-skills', label: 'Skills', href: '/app/agent-lab/skills', icon: 'agentSkills', group: 'agentSetup' },
   { id: 'agent-computer', label: 'Computer', href: '/app/agent-lab/computer', icon: 'agentComputer', group: 'agentSetup' },
   // t904u-t905u: Files, Memory & skills and Pages are off the menu (their pages stay, by URL; Files is in the chat header).
   // Vault left the chat header for the main menu (t905u). It opens the chat's existing Vault panel.
