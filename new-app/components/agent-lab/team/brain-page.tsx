@@ -85,7 +85,7 @@ function ListSection({ f, items, needed, post, busy, nameOf }: { f: BrainField; 
   const form = (d: typeof blank, set: (v: typeof blank) => void) => (
     <div className="flex flex-col gap-2">
       {shape.title ? (
-        <div className={shape.price ? 'grid gap-2 sm:grid-cols-[minmax(0,1fr)_180px]' : ''}>
+        <div className={shape.price ? 'grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_180px]' : ''}>
           <Input placeholder={shape.titlePlaceholder} value={d.title} onChange={(e) => set({ ...d, title: e.target.value })} />
           {shape.price ? <Input placeholder="Price, e.g. $150 or from $1,200" value={d.price} onChange={(e) => set({ ...d, price: e.target.value })} /> : null}
         </div>
@@ -106,7 +106,7 @@ function ListSection({ f, items, needed, post, busy, nameOf }: { f: BrainField; 
       <div className="flex flex-col gap-3">
         <p className="text-xs text-muted-foreground">{f.hint}</p>
         {items.length ? (
-          <div className="grid gap-2 md:grid-cols-2">
+          <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
             {items.map((b) => (
               <OpsCard key={b.id} className="flex flex-col gap-2">
                 {editing === b.id ? (
@@ -227,7 +227,7 @@ export function BrainPage() {
       ) : (
         <>
           <Panel title="About the business">
-            <div className="grid gap-5 md:grid-cols-2">
+            <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
               {scalars.map((f) => (
                 <FieldEditor key={f.key} f={f} value={valueOf(f.key)} needed={missing.has(f.key)} post={post} busy={busy} />
               ))}

@@ -116,7 +116,7 @@ export function TeamPage() {
       ) : agents.error && !agents.data ? (
         <OpsError message="Your team isn't available right now." onRetry={agents.reload} />
       ) : (
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
           {items.map((a) => (
             <OpsCard key={a.id} className="flex flex-col gap-3">
               <div className="flex items-start gap-3">
@@ -168,7 +168,7 @@ export function TeamPage() {
         </div>
       )}
 
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
         <Panel title="Hand-offs between agents">
           {hs.length === 0 ? (
             <p className="text-sm text-muted-foreground">When one agent asks another for help, it shows up here and in both chats.</p>
@@ -352,7 +352,7 @@ function AgentDrawer({ id, onClose, onChanged }: { id: string | null; onClose: (
                   ))}
                 </div>
               </Field>
-              <div className="grid gap-4 sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <Field label="Model">
                   <select className={fieldCls} value={form.model} onChange={(e) => setForm({ ...form, model: e.target.value })}>
                     {MODELS.map((m) => (
@@ -581,7 +581,7 @@ export function GoalsPage() {
           }
         />
       ) : (
-        <div className="grid gap-3 md:grid-cols-2">
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
           {shown.map((g) => {
             const left = daysLeft(g.deadline)
             const last = g.updates[0]

@@ -282,7 +282,7 @@ export function AgentDashboard() {
           )}
         </section>
 
-        <div className="grid gap-6 xl:grid-cols-3">
+        <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
           <Panel
             className="xl:col-span-2"
             title="Recent conversations"
@@ -304,7 +304,7 @@ export function AgentDashboard() {
                 <p className="text-sm text-muted-foreground">Start one above. Your chats will show up here.</p>
               </div>
             ) : (
-              <ul className="grid gap-x-4 md:grid-cols-2">
+              <ul className="grid grid-cols-1 gap-x-4 md:grid-cols-2">
                 {convs.data.conversations.filter((c) => !flags.hiddenConversations.has(c.id)).slice(0, 10).map((c) => (
                   <li key={c.id} className="border-b border-border/60 last:border-0 md:[&:nth-last-child(2):nth-child(odd)]:border-0">
                     <Link href={chatHref(c.id)} className="group flex items-center gap-3 rounded-lg px-2 py-2.5 transition-colors hover:bg-muted/60">

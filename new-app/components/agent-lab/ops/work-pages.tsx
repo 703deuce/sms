@@ -294,7 +294,7 @@ export function NeedsYouPage() {
           description={`Your agent is handling everything on its own${handled ? `: ${handled} things finished this week` : ''}. Questions and anything it couldn't finish will show up here.`}
         />
       ) : (
-        <div className="grid gap-6 xl:grid-cols-3">
+        <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
           <div className="flex min-w-0 flex-col gap-6 xl:col-span-2">
             {approvals.length > 0 && (
               <section className="flex flex-col gap-3">
@@ -1009,7 +1009,7 @@ export function CalendarPage() {
         </div>
       </Toolbar>
       {cal.error && !cal.data && <OpsError message={cal.error} onRetry={cal.reload} />}
-      <div className="grid gap-6 xl:grid-cols-[1fr_18rem]">
+      <div className="grid grid-cols-1 gap-6 xl:grid-cols-[1fr_18rem]">
         <div className="min-w-0">
           {cal.loading && !cal.data ? (
             <OpsLoading rows={2} />
@@ -1222,7 +1222,7 @@ export function AssignmentsPage() {
           }
         />
       ) : (
-        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
           {cols.map((c) => (
             <section key={c.key} className="flex min-w-0 flex-col rounded-card border border-border bg-muted/30">
               <header className="flex items-center justify-between gap-2 px-3 py-2.5">

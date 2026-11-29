@@ -377,7 +377,7 @@ export function VaultPanel({ onClose }: { onClose: () => void }) {
         Keys stored encrypted on the agent server. The agent uses them by name (for example in MCP servers); values are never shown again.
       </p>
       <form
-        className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_minmax(0,1fr)_auto]"
+        className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_minmax(0,1fr)_auto]"
         onSubmit={(e) => {
           e.preventDefault()
           if (name && value && !busy) void save()

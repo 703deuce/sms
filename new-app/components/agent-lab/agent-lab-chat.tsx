@@ -1487,7 +1487,7 @@ export function AgentLabChat() {
               ))}
             </div>
           ) : null}
-          <div className="flex shrink-0 items-end gap-2 border-t border-border p-3">
+          <div className="flex shrink-0 items-end gap-1.5 border-t border-border p-2 sm:gap-2 sm:p-3">
             <input
               ref={fileInput}
               type="file"
@@ -1519,8 +1519,8 @@ export function AgentLabChat() {
                 }
               }}
             />
-            <Button onClick={() => send()} disabled={!draft.trim() && !attachments.length}>
-              {sending ? <Loader2 className="animate-spin" /> : <Send />} Send
+            <Button onClick={() => send()} disabled={!draft.trim() && !attachments.length} aria-label="Send">
+              {sending ? <Loader2 className="animate-spin" /> : <Send />} <span className="hidden sm:inline">Send</span>
             </Button>
           </div>
         </section>

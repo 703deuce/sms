@@ -136,9 +136,9 @@ export function ReadAloudButton({ id, text, className }: { id: string; text: str
         aria-label={label}
         title={phase === 'error' ? s.error : label}
         onClick={() => (busy ? stop() : void play(id, text))}
-        className="inline-flex size-5 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
+        className="inline-flex size-8 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground md:size-5"
       >
-        {phase === 'loading' ? <Loader2 className="size-3 animate-spin" /> : phase === 'playing' ? <Square className="size-3" /> : <Volume2 className="size-3" />}
+        {phase === 'loading' ? <Loader2 className="size-4 animate-spin md:size-3" /> : phase === 'playing' ? <Square className="size-4 md:size-3" /> : <Volume2 className="size-4 md:size-3" />}
       </button>
       {phase === 'error' ? <span className="text-[10px] text-destructive">{s.error}</span> : null}
     </span>

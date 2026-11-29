@@ -250,7 +250,7 @@ export function CallsPage() {
             <Kpi label="Messages taken" value={messages} icon={MessageSquareText} sub="Passed on to you" />
             <Kpi label="Average length" value={avg ? formatDuration(avg) : '—'} icon={Clock} sub="Incoming calls" />
           </KpiGrid>
-          <div className="grid gap-6 xl:grid-cols-3">
+          <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
             <Panel title="Calls per day" className="xl:col-span-2" action={<span className="text-xs text-muted-foreground">Last 7 days</span>}>
               <StackedColumns
                 labels={days.map((d) => d.label)}
@@ -285,7 +285,7 @@ export function CallsPage() {
           {visible.length === 0 ? (
             <p className="py-8 text-center text-sm text-muted-foreground">{needle ? 'No calls match.' : `No ${filter} calls yet.`}</p>
           ) : (
-            <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
+            <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
               <OpsCard className="p-0">
                 <ul className="max-h-[70vh] divide-y divide-border overflow-y-auto">
                   {visible.map((c) => (
@@ -460,14 +460,14 @@ export function PermissionsPage() {
           }
         />
       ) : (
-        <div className="grid gap-6 xl:grid-cols-3">
+        <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
           <div className="flex min-w-0 flex-col gap-6 xl:col-span-2">
           <section className="flex flex-col gap-3">
             <SectionHeading title="Autonomy" />
             <div className="rounded-card border border-border bg-card p-4 shadow-xs">
               <p className="text-sm font-semibold">Whole agent</p>
               <p className="mt-0.5 text-xs text-muted-foreground">How much it does on its own across your connected apps. Your rules and spending limits always apply.</p>
-              <div className="mt-4 grid gap-3 md:grid-cols-3" role="radiogroup" aria-label="Autonomy">
+              <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-3" role="radiogroup" aria-label="Autonomy">
                 {MODES.map((m) => {
                   const current = (d.agent?.mode ?? d.default_mode) === m
                   const info = (d.modes ?? []).find((x) => x.id === m)
@@ -676,7 +676,7 @@ export function ComputerPage() {
   const working = jobs.data?.items ?? []
   return (
     <OpsPage icon={Monitor} title="Computer" description="Watch your agent's own computer while it works. To take control, ask in chat and you'll get a live session.">
-      <div className="grid gap-6 xl:grid-cols-[1fr_20rem]">
+      <div className="grid grid-cols-1 gap-6 xl:grid-cols-[1fr_20rem]">
         <div className="min-w-0 overflow-hidden rounded-card border border-border bg-card shadow-xs">
           <div className="flex items-center gap-2 border-b border-border px-4 py-2.5 text-xs">
             <span className={cn('size-2 rounded-full', live ? 'bg-success shadow-[0_0_0_3px] shadow-success/20' : 'bg-muted-foreground/50')} />
@@ -1066,7 +1066,7 @@ export function MemoryPage() {
               description="Skills your agent can apply — research, drafting, reviews and the rest — will be listed here with a short description."
             />
           ) : (
-            <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
               {skShown.map((skill) => (
                 <OpsCard key={skill.id} className="flex flex-col gap-1.5">
                   <div className="flex items-start justify-between gap-3">
