@@ -1,52 +1,9 @@
 import { AgentLabError, agentLabErrorResponse, agentLabJson, listConversationEvents, redactSecrets, runnerJson, toAgentLabItems } from '@/lib/server/agent-lab'
 import { conversationModel } from '@/lib/server/agent-lab-models'
 import { linkifyAgentFiles } from '@/lib/server/agent-lab-files'
+import { earlier, reminderItems } from '@/lib/server/agent-lab-reminders'
 
 export const dynamic = 'force-dynamic'
-
-/**
- * The agent server stamps an event when it is CREATED but stores it when it is DONE, so a slow reply can be saved after
- * events that carry later stamps (an injected job result, hook events). Asking only for `timestamp >= newest seen`
- * then skipped it until a page reload. Ask for a trailing window instead; the client already drops items it has.
- */
-const OVERLAP_MS = 180_000
-function earlier(ts: string | null): string | null {
-  if (!ts) return null
-  const zoned = /[zZ]|[+-]\d\d:?\d\d$/.test(ts)
-  const ms = Date.parse(zoned ? ts : `${ts}Z`)
-  if (!Number.isFinite(ms)) return ts
-  const iso = new Date(ms - OVERLAP_MS).toISOString()
-  return zoned ? iso : iso.replace('Z', '')
-}
-
-type ReminderNote = { id: number; kind: string; title: string; created_at: string }
-
-/** The agent server stamps events in its own zone (America/New_York, no offset); reminders are stored in UTC. */
-function serverLocal(isoUtc: string): string {
-  const d = new Date(isoUtc)
-  if (Number.isNaN(d.getTime())) return isoUtc
-  const s = new Intl.DateTimeFormat('sv-SE', {
-    timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
-  }).format(d)
-  return `${s.replace(' ', 'T')}.000000`
-}
-
-/**
- * chattest-batch 2026-11-28: a reminder fired (routine_fires + notification 560 at 7:13 PM ET) but only reached the
- * notifications bell; the chat it was set from never showed it. The chat now shows its own reminders as agent messages.
- */
-async function reminderItems(id: string, sinceLocal: string | null) {
-  const data = await runnerJson<{ items: ReminderNote[] }>(`/notifications?conversation_id=${encodeURIComponent(id)}&kinds=reminder`, { timeoutMs: 5_000 }).catch(() => null)
-  return (data?.items ?? [])
-    .map((n) => ({
-      id: `note-${n.id}`,
-      ts: serverLocal(n.created_at),
-      type: 'message' as const,
-      role: 'agent' as const,
-      text: redactSecrets(/^late reminder/i.test(n.title) ? `\u23F0 ${n.title}` : `\u23F0 Reminder: ${n.title}`),
-    }))
-    .filter((n) => !sinceLocal || n.ts >= sinceLocal)
-}
 
 type RunnerRunRow = { conversation_id?: string | null; status?: string; error?: string | null }
 

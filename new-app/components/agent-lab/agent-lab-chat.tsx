@@ -26,6 +26,7 @@ import { AgentList, markAgentSeen } from '@/components/agent-lab/team/agent-list
 import { HandoffCard, HandoffStrip } from '@/components/agent-lab/team/handoff-card'
 import { teamChanged, useAgents } from '@/components/agent-lab/team/use-team'
 import { gbUrl } from '@/components/agent-lab/ops/gb14'
+import { LIVE_ACTIVITY } from '@/components/agent-lab/ops/use-ops-data'
 import { parseHandoff, type Handoff, type TeamAgent } from '@/lib/agent-lab/team'
 
 /** GB-18: which named agent this chat belongs to (avatar + name on its messages), and the team (hand-off cards). */
@@ -468,6 +469,8 @@ export function AgentLabChat() {
   const [items, setItems] = useState<Item[]>([])
   const [status, setStatus] = useState<string>('idle')
   const [jobs, setJobs] = useState<BackgroundJob[]>([])
+  /** Reply text arriving token by token (OpenHands StreamingDeltaEvent); replaced by the saved message when it lands. */
+  const [streamText, setStreamText] = useState('')
   const [jobsActiveCount, setJobsActiveCount] = useState(0)
   const [files, setFiles] = useState<FileEntry[]>([])
   const [task, setTask] = useState<TaskRecord | null>(null)
@@ -494,6 +497,7 @@ export function AgentLabChat() {
   const [banner, setBanner] = useState<AgentNotification | null>(null)
   const notes = useNotifications((n) => setBanner(n))
   const desk = useDesktopStatus()
+  const reloadDesk = desk.reload
   const handoffWaiting = desk.status?.status === 'waiting'
   const lastTs = useRef<string | null>(null)
   const keepPendingRef = useRef(false)
@@ -604,28 +608,20 @@ export function AgentLabChat() {
     window.history.replaceState(null, '', url.toString())
   }, [activeId, agentId, currentAgent?.conversation_id, defaultAgentId])
 
-  // Hand-offs to and from the open chat (the strip above the messages); only polled while one is open.
+  // Hand-offs to and from the open chat (the strip above the messages). Loaded when the chat opens and again when the
+  // chat's live stream shows activity (loadLiveExtras below); no timer.
+  const loadHandoffs = useCallback(async (id: string) => {
+    try {
+      const d = await api<{ items: Handoff[] }>(gbUrl(`delegations?conversation=${encodeURIComponent(id)}&limit=20`))
+      if (activeIdRef.current === id) setHandoffs(d.items ?? [])
+    } catch {
+      /* optional */
+    }
+  }, [])
   useEffect(() => {
-    if (!activeId) {
-      setHandoffs([])
-      return
-    }
-    let stop = false
-    const load = async () => {
-      try {
-        const d = await api<{ items: Handoff[] }>(gbUrl(`delegations?conversation=${encodeURIComponent(activeId)}&limit=20`))
-        if (!stop) setHandoffs(d.items ?? [])
-      } catch {
-        /* optional */
-      }
-    }
-    void load()
-    const t = setInterval(load, 5000)
-    return () => {
-      stop = true
-      clearInterval(t)
-    }
-  }, [activeId])
+    setHandoffs([])
+    if (activeId) void loadHandoffs(activeId)
+  }, [activeId, loadHandoffs])
 
   useEffect(() => {
     filesUserClosed.current = false
@@ -682,40 +678,48 @@ export function AgentLabChat() {
     setPreview(null)
   }, [activeId])
 
-  const poll = useCallback(async (id: string, reset = false) => {
-    const since = reset ? null : lastTs.current
-    const data = await api<{ items: Item[]; status: string; lastTs: string | null }>(
-      `/api/agent-lab/conversations/${id}${since ? `?since=${encodeURIComponent(since)}` : ''}`,
-    )
-    lastTs.current = data.lastTs
-    setStatus(data.status)
+  /** Status from the history load or the live stream; also kept on the conversation's row in the list. */
+  const applyStatus = useCallback((id: string, status: string) => {
+    setStatus(status)
     setConversations((prev) => {
       const i = prev.findIndex((c) => c.id === id)
-      if (i < 0 || prev[i].status === data.status) return prev
+      if (i < 0 || prev[i].status === status) return prev
       const next = prev.slice()
-      next[i] = { ...next[i], status: data.status }
+      next[i] = { ...next[i], status }
       return next
     })
+  }, [])
+
+  /** Add items from the history load (reset) or the live stream; ids already shown and repeated replies are skipped. */
+  const mergeItems = useCallback((incoming: Item[], reset = false) => {
     setItems((prev) => {
       const base = reset ? prev.filter((i) => i.pending) : prev
       const seen = new Set(base.map((i) => i.id))
       const fresh: Item[] = []
       let last = lastMessageOf(base)
-      for (const i of data.items) {
+      for (const i of incoming) {
         // An id already shown, or an agent reply that only repeats the one just above it (a second pass after a mid-run message).
         if (seen.has(i.id) || (last && repeatsLastAgentMessage([last], i))) continue
         fresh.push(i)
         if (i.type === 'message') last = i
       }
       if (!fresh.length && !reset) {
-        // Nothing new: keep the very same list (a new array every poll re-rendered the whole thread every 1.5 s).
+        // Nothing new: keep the very same list (a new array re-renders the whole thread).
         const done = pendingDone(prev)
         return done.length === prev.length ? prev : done
       }
       return pendingDone(withPendingLast([...base, ...fresh]))
     })
-    return data.status
   }, [])
+
+  /** One history load (everything that happened while the page was closed); the live stream takes over after it. */
+  const loadHistory = useCallback(async (id: string) => {
+    const data = await api<{ items: Item[]; status: string; lastTs: string | null }>(`/api/agent-lab/conversations/${id}`)
+    lastTs.current = data.lastTs
+    applyStatus(id, data.status)
+    mergeItems(data.items, true)
+    return data.status
+  }, [applyStatus, mergeItems])
 
   useEffect(() => {
     void loadConversations()
@@ -756,80 +760,128 @@ export function AgentLabChat() {
     return () => ac.abort()
   }, [activeId])
 
-  // Poll /jobs every 2s while the chat or runner-reported active jobs; backoff on errors (max 30s).
+  // Background jobs: loaded when the chat opens, then again when the live stream shows activity or the turn changes
+  // state (loadLiveExtras). A job's progress reaches the chat as conversation events, so no timer is needed.
   useEffect(() => {
     if (!activeId) return
-    const signal = jobsAbortRef.current?.signal
-    let stopped = false
-    let timer: ReturnType<typeof setTimeout> | undefined
-    let backoffMs = 2000
+    void pollJobs(activeId, jobsAbortRef.current?.signal)
+  }, [activeId, pollJobs])
 
-    const tick = async () => {
-      const result = await pollJobs(activeId, signal)
-      if (stopped) return
-      if (!result.ok) {
-        if (result.stale) return
-        backoffMs = Math.min(backoffMs * 2, 30000)
-        timer = setTimeout(() => void tick(), backoffMs)
-        return
-      }
-      backoffMs = 2000
-      if (running || result.active > 0) timer = setTimeout(() => void tick(), 2000)
+  /**
+   * Side panels that change while the agent works (jobs strip, hand-offs, checklist). Called by live-stream activity,
+   * at most once every 3 s, plus once at the end of a burst. Nothing runs while the chat is quiet.
+   */
+  const extrasAt = useRef(0)
+  const extrasTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const loadLiveExtras = useCallback((id: string) => {
+    const run = () => {
+      extrasAt.current = Date.now()
+      extrasTimer.current = undefined
+      if (activeIdRef.current !== id) return
+      void pollJobs(id, jobsAbortRef.current?.signal)
+      void loadHandoffs(id)
+      void loadTask()
+      // A sign-in hand-off (the agent waiting on its screen) starts mid-turn: check it with the other panels.
+      void reloadDesk()
     }
+    const wait = 3000 - (Date.now() - extrasAt.current)
+    if (wait <= 0) run()
+    else if (!extrasTimer.current) extrasTimer.current = setTimeout(run, wait)
+  }, [pollJobs, loadHandoffs, loadTask, reloadDesk])
+  useEffect(() => () => {
+    if (extrasTimer.current) clearTimeout(extrasTimer.current)
+    extrasTimer.current = undefined
+  }, [activeId])
 
-    void tick()
-    return () => {
-      stopped = true
-      if (timer) clearTimeout(timer)
-    }
-  }, [activeId, running, pollJobs])
-
-  // Load a conversation, then keep polling while the agent is working.
+  // Open a conversation: load its history once, then follow it live over Server-Sent Events
+  // (/api/agent-lab/conversations/[id]/live, fed by the OpenHands agent server's event WebSocket). No timers: the
+  // browser's EventSource reconnects by itself after a dropped connection and sends Last-Event-ID, so nothing is missed.
   useEffect(() => {
     if (!activeId) return
     let stopped = false
-    let timer: ReturnType<typeof setTimeout> | undefined
+    let es: EventSource | null = null
     let wasRunning = false
-    let ticks = 0
-    // chattest-batch: show the banner only for a real, sustained outage (3+ failed polls in a row over 45 s or more).
-    let failCount = 0
+    // chattest-batch: show the banner only for a real, sustained outage (45 s or more without a connection).
     let failSince = 0
-    let shown = false
-    const tick = async (reset: boolean) => {
-      try {
-        const s = await poll(activeId, reset)
-        if (shown) setError(null)
-        failCount = 0
-        failSince = 0
-        shown = false
-        const running = RUNNING.has(s)
-        if (wasRunning && !running) {
-          void loadFiles()
-          void loadConversations()
-        }
-        if (running && ++ticks % 4 === 0) void loadTask()
-        wasRunning = running
-        if (!stopped) timer = setTimeout(() => void tick(false), running ? 1500 : 5000)
-      } catch (e) {
-        failCount += 1
-        if (!failSince) failSince = Date.now()
-        if (failCount >= 3 && Date.now() - failSince >= 45_000) {
-          shown = true
-          setError(e instanceof Error ? e.message : String(e))
-        }
-        if (!stopped) timer = setTimeout(() => void tick(false), 5000)
+    const onTurnState = (s: string) => {
+      const isRunning = RUNNING.has(s)
+      if (wasRunning && !isRunning) {
+        setStreamText('')
+        void loadFiles()
+        void loadConversations()
       }
+      if (wasRunning !== isRunning) {
+        // Other parts of the page (notifications, agent list, desktop notice) refresh once on a turn change.
+        window.dispatchEvent(new Event(LIVE_ACTIVITY))
+        loadLiveExtras(activeId)
+      }
+      wasRunning = isRunning
+    }
+    const openLive = () => {
+      if (stopped) return
+      const after = lastTs.current
+      es = new EventSource(`/api/agent-lab/conversations/${encodeURIComponent(activeId)}/live${after ? `?after=${encodeURIComponent(after)}` : ''}`)
+      es.addEventListener('open', () => {
+        failSince = 0
+        setError(null)
+      })
+      es.addEventListener('status', (m) => {
+        const d = JSON.parse((m as MessageEvent<string>).data) as { status: string; startFailed?: boolean }
+        applyStatus(activeId, d.status)
+        if (d.startFailed) {
+          mergeItems([{ id: `start-failed-${activeId}`, ts: new Date().toISOString(), type: 'error', text: 'This chat could not start. Please send your message again.', isError: true }])
+        }
+        onTurnState(d.status)
+      })
+      es.addEventListener('items', (m) => {
+        const d = JSON.parse((m as MessageEvent<string>).data) as { items: Item[]; lastTs: string | null }
+        if (d.lastTs && (!lastTs.current || d.lastTs > lastTs.current)) lastTs.current = d.lastTs
+        // A saved agent message or a new step ends the streamed draft (the saved copy replaces it).
+        if (d.items.some((i) => i.role === 'agent' || i.type === 'action')) setStreamText('')
+        mergeItems(d.items)
+        loadLiveExtras(activeId)
+      })
+      es.addEventListener('gone', () => {
+        es?.close()
+        es = null
+        stopped = true
+      })
+      es.addEventListener('draft', (m) => {
+        setStreamText((JSON.parse((m as MessageEvent<string>).data) as { text: string }).text)
+      })
+      es.addEventListener('error', () => {
+        if (!failSince) failSince = Date.now()
+        if (Date.now() - failSince >= 45_000) setError('Live updates are reconnecting…')
+        // readyState CLOSED = the browser gave up (an HTTP error, not a dropped stream). Retry when the tab is next used.
+        if (es?.readyState === EventSource.CLOSED) {
+          es = null
+          setError('Live updates paused. They resume when you come back to this tab.')
+        }
+      })
+    }
+    const onVisible = () => {
+      if (document.visibilityState === 'visible' && !es && !stopped) openLive()
     }
     lastTs.current = null
+    setStreamText('')
     const keep = keepPendingRef.current
     keepPendingRef.current = false
     setItems((prev) => (keep ? prev.filter((i) => i.pending) : []))
-    void tick(true)
+    void loadHistory(activeId)
+      .then((s) => {
+        wasRunning = RUNNING.has(s)
+      })
+      .catch((e) => setError(e instanceof Error ? e.message : String(e)))
+      .finally(openLive)
+    document.addEventListener('visibilitychange', onVisible)
+    window.addEventListener('focus', onVisible)
     return () => {
       stopped = true
-      if (timer) clearTimeout(timer)
+      es?.close()
+      document.removeEventListener('visibilitychange', onVisible)
+      window.removeEventListener('focus', onVisible)
     }
-  }, [activeId, poll, loadFiles, loadTask, loadConversations])
+  }, [activeId, loadHistory, applyStatus, mergeItems, loadFiles, loadConversations, loadLiveExtras])
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
@@ -1382,6 +1434,11 @@ export function AgentLabChat() {
                   <ChatThread items={items} live={running} />
                 </ChatAgentContext.Provider>
               )}
+              {running && streamText.trim() ? (
+                <div className="ml-9 max-w-[92%] text-sm" aria-live="polite">
+                  <AgentMarkdown text={streamText} />
+                </div>
+              ) : null}
               {running ? (
                 <div className="ml-9 flex items-center gap-2 text-xs text-muted-foreground">
                   <Loader2 className="size-3.5 animate-spin" /> {backgroundActive ? 'Working in the background…' : 'Thinking…'}

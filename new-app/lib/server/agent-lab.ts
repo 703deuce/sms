@@ -237,7 +237,7 @@ export type AgentLabItem = {
   systemNote?: boolean
 }
 
-type RawEvent = Record<string, any>
+export type RawEvent = Record<string, any>
 
 function textOf(content: unknown): string {
   if (!Array.isArray(content)) return typeof content === 'string' ? content : ''

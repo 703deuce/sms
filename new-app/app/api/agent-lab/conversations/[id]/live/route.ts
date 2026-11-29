@@ -1,0 +1,222 @@
+import { isConversationId, redactSecrets, runnerJson, toAgentLabItems, type RawEvent } from '@/lib/server/agent-lab'
+import { linkifyAgentFiles } from '@/lib/server/agent-lab-files'
+import { openConversationEvents, statusFromEvent } from '@/lib/server/agent-lab-live'
+import { earlier, reminderItems } from '@/lib/server/agent-lab-reminders'
+
+export const dynamic = 'force-dynamic'
+
+/**
+ * Live updates for one open chat, as Server-Sent Events. Replaces the browser's 1.5 s / 5 s polls of the chat, its
+ * status and its jobs. Source: the OpenHands agent server's documented event WebSocket (lib/server/agent-lab-live.ts),
+ * held here so the session key stays on the server. Streamed with the Web Streams API as the Next.js docs describe
+ * ("Route Handlers can stream raw responses using the Web Streams API. This is useful for Server-Sent Events" —
+ * node_modules/next/dist/docs/01-app/02-guides/streaming.md, "Streaming in Route Handlers").
+ *
+ * The page first loads history with GET /api/agent-lab/conversations/[id] (that is what makes close-and-return show
+ * everything), then opens this stream with ?after=<newest timestamp it has>. The socket replays events since then
+ * (resend_mode=since, minus the same safety window the history route uses), then stays live.
+ *
+ * SSE frames:
+ *   event: status  {status}            execution_status from ConversationStateUpdateEvent (per-field or full_state)
+ *   event: items   {items, lastTs}     chat items, mapped by the same code as the history route (toAgentLabItems)
+ *   event: draft   {text}              the reply so far, from StreamingDeltaEvent content (only when the conversation's
+ *                                      LLM has stream=true), redacted and linkified like saved messages; '' = cleared
+ *   event: gone    {}                  the conversation does not exist (or failed to start): the page closes the stream
+ *   id: <lastTs>                       so the browser's automatic reconnect sends Last-Event-ID and misses nothing
+ */
+
+const ENC = new TextEncoder()
+/** A comment line now and then so a proxy does not close a quiet stream (no request, nothing for the page to do). */
+const KEEPALIVE_MS = 25_000
+/** Batch a burst of socket events into one mapping pass. */
+const FLUSH_MS = 120
+/** A chat the page just created is a queued run until the agent server has its conversation (can take a minute). */
+const START_WAIT_MS = 180_000
+
+type RunRow = { conversation_id?: string | null; status?: string }
+
+async function runStatus(id: string): Promise<string | null> {
+  const runs = await runnerJson<{ items: RunRow[] }>('/runs', { timeoutMs: 8_000 }).catch(() => null)
+  const key = id.replace(/-/g, '').toLowerCase()
+  const run = runs?.items.find((r) => String(r.conversation_id ?? '').replace(/-/g, '').toLowerCase() === key)
+  return run?.status ?? null
+}
+
+export async function GET(request: Request, ctx: { params: Promise<{ id: string }> }) {
+  const { id } = await ctx.params
+  if (!isConversationId(id)) return Response.json({ error: 'Unknown conversation' }, { status: 404 })
+  const url = new URL(request.url)
+  // Browser auto-reconnect carries the last id we sent; a fresh open carries ?after= from the history load.
+  const resumeFrom = request.headers.get('last-event-id') || url.searchParams.get('after') || null
+
+  let stopSocket: () => void = () => {}
+  let keepalive: ReturnType<typeof setInterval> | undefined
+  let flushTimer: ReturnType<typeof setTimeout> | undefined
+  let startTimer: ReturnType<typeof setTimeout> | undefined
+  let done = false
+
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      const send = (event: string | null, data: unknown, eventId?: string | null) => {
+        if (done) return
+        let frame = ''
+        if (eventId) frame += `id: ${eventId}\n`
+        if (event) frame += `event: ${event}\n`
+        frame += `data: ${JSON.stringify(data)}\n\n`
+        try {
+          controller.enqueue(ENC.encode(frame))
+        } catch {
+          finish()
+        }
+      }
+      const finish = (retryMs?: number) => {
+        if (done) return
+        if (retryMs) {
+          try {
+            controller.enqueue(ENC.encode(`retry: ${retryMs}\n\n`))
+          } catch {
+            /* closed */
+          }
+        }
+        done = true
+        stopSocket()
+        if (keepalive) clearInterval(keepalive)
+        if (flushTimer) clearTimeout(flushTimer)
+        if (startTimer) clearTimeout(startTimer)
+        try {
+          controller.close()
+        } catch {
+          /* already closed */
+        }
+      }
+      request.signal.addEventListener('abort', () => finish())
+
+      // The browser reconnects by itself after `retry` ms if the stream ends (SSE spec); only on an agent-server outage.
+      controller.enqueue(ENC.encode('retry: 5000\n\n'))
+      keepalive = setInterval(() => {
+        try {
+          controller.enqueue(ENC.encode(': keepalive\n\n'))
+        } catch {
+          finish()
+        }
+      }, KEEPALIVE_MS)
+
+      const raw: RawEvent[] = []
+      const sent = new Set<string>()
+      let lastTs: string | null = resumeFrom
+      let lastStatus: string | null = null
+      const flush = async (withReminders: boolean) => {
+        flushTimer = undefined
+        const items: Array<Record<string, any>> = toAgentLabItems(raw)
+          .filter((i) => !sent.has(i.id))
+          .map((i) => (i.type === 'message' && i.role === 'agent' ? { ...i, text: linkifyAgentFiles(i.text, id) } : i))
+        if (withReminders) {
+          for (const n of await reminderItems(id, earlier(resumeFrom))) if (!sent.has(n.id)) items.push(n)
+          items.sort((a, b) => String(a.ts ?? '').localeCompare(String(b.ts ?? '')))
+        }
+        for (const i of items) sent.add(i.id)
+        if (items.length) send('items', { items, lastTs }, lastTs)
+      }
+      // Streamed reply text. Sent whole (not per token) so redaction and file links see complete words.
+      let draft = ''
+      let draftTimer: ReturnType<typeof setTimeout> | undefined
+      const sendDraft = () => {
+        draftTimer = undefined
+        // A path the link pass could not turn into a download link is shown as its file name only (a draft is never
+        // where an internal path should leak; the saved message replaces it a moment later).
+        const text = draft ? linkifyAgentFiles(redactSecrets(draft), id).replace(/(?<![(\w])\/(?:workspace|opt|home|tmp)\/[^\s)\]]*\/([^\s/)\]]+)/g, '$1') : ''
+        send('draft', { text })
+      }
+      const schedule = () => {
+        if (!flushTimer) flushTimer = setTimeout(() => void flush(false), FLUSH_MS)
+      }
+
+      const onEvent = (e: RawEvent) => {
+        const status = statusFromEvent(e)
+        // A replayed per-field status older than what the page already loaded is stale (the replay starts a safety
+        // window early); the full_state snapshot sent on subscribe is always current.
+        const stale = status && e.key !== 'full_state' && resumeFrom && String(e.timestamp ?? '') <= resumeFrom
+        if (status && !stale) {
+          if (status !== 'running' && draft) {
+            draft = ''
+            if (draftTimer) clearTimeout(draftTimer)
+            sendDraft()
+          }
+          if (status !== lastStatus) {
+            const first = lastStatus === null
+            lastStatus = status
+            send('status', { status })
+            // Reminders live in the runner, not the event log: picked up when the chat opens and when a turn changes state.
+            if (first || status !== 'running') void flush(true)
+          }
+          return
+        }
+        if (status) return
+        if (e.kind === 'StreamingDeltaEvent') {
+          // Transient, never persisted ("deltas are a UX affordance, not part of the durable conversation record").
+          if (typeof e.content === 'string' && e.content) {
+            draft += e.content
+            if (!draftTimer) draftTimer = setTimeout(sendDraft, 150)
+          }
+          return
+        }
+        const ts = String(e.timestamp ?? '')
+        if (ts && (!lastTs || ts > lastTs)) lastTs = ts
+        if (draft && (e.kind === 'MessageEvent' || e.kind === 'ActionEvent') && e.source === 'agent') {
+          draft = ''
+          if (draftTimer) clearTimeout(draftTimer)
+          sendDraft()
+        }
+        raw.push(e)
+        // Keep memory bounded on very long live sessions; ids already sent are remembered separately.
+        if (raw.length > 4000) raw.splice(0, raw.length - 3000)
+        schedule()
+      }
+
+      const startedAt = Date.now()
+      let waitMs = 1000
+      const connect = () => {
+        stopSocket = openConversationEvents(id, earlier(resumeFrom), onEvent, (c) => {
+          if (done) return
+          if (c.code === 4004) {
+            // Not on the agent server yet: a new chat whose run is still starting. Lifecycle wait, server side only.
+            void runStatus(id).then((s) => {
+              if (done) return
+              if ((s === 'queued' || s === 'starting' || s === 'running') && Date.now() - startedAt < START_WAIT_MS) {
+                if (lastStatus !== 'queued') send('status', { status: (lastStatus = 'queued') })
+                startTimer = setTimeout(connect, waitMs)
+                waitMs = Math.min(waitMs * 2, 10_000)
+                return
+              }
+              if (s === 'failed') send('status', { status: 'failed', startFailed: true })
+              // Nothing to follow: tell the page to stop (it would otherwise reconnect by itself).
+              send('gone', {})
+              finish(60_000)
+            })
+            return
+          }
+          // Server restart, network, auth: end the stream; the browser reconnects with Last-Event-ID and catches up.
+          finish(c.code === 1008 || c.code === 4001 ? 300_000 : 5000)
+        })
+      }
+      connect()
+    },
+    cancel() {
+      done = true
+      stopSocket()
+      if (keepalive) clearInterval(keepalive)
+      if (flushTimer) clearTimeout(flushTimer)
+      if (startTimer) clearTimeout(startTimer)
+    },
+  })
+
+  return new Response(stream, {
+    headers: {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      // no-transform: keep Next's gzip from buffering the stream; X-Accel-Buffering per the Next streaming guide.
+      'Cache-Control': 'no-cache, no-transform',
+      Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no',
+    },
+  })
+}

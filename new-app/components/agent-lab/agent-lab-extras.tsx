@@ -6,6 +6,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
+import { LIVE_ACTIVITY } from '@/components/agent-lab/ops/use-ops-data'
 
 export type AgentNotification = {
   id: number
@@ -27,9 +28,36 @@ async function call<T>(url: string, init?: RequestInit): Promise<T> {
   return data as T
 }
 
+/**
+ * Load now, then again when a chat on this page reports agent activity (LIVE_ACTIVITY, from its live stream) or the
+ * customer comes back to the tab. Replaces the old 10 s / 5 s timers.
+ */
+function useLiveReload(load: () => Promise<void> | void) {
+  useEffect(() => {
+    void load()
+    let lastAt = Date.now()
+    const maybe = () => {
+      if (document.visibilityState !== 'visible' || Date.now() - lastAt < 2000) return
+      lastAt = Date.now()
+      void load()
+    }
+    const onVis = () => {
+      if (document.visibilityState === 'visible') maybe()
+    }
+    window.addEventListener(LIVE_ACTIVITY, maybe)
+    window.addEventListener('focus', maybe)
+    document.addEventListener('visibilitychange', onVis)
+    return () => {
+      window.removeEventListener(LIVE_ACTIVITY, maybe)
+      window.removeEventListener('focus', maybe)
+      document.removeEventListener('visibilitychange', onVis)
+    }
+  }, [load])
+}
+
 const KIND_LABEL: Record<string, string> = { run_done: 'Finished', reminder: 'Reminder', alert: 'Alert', info: 'Note', ask: 'Needs you' }
 
-/** Polls the notifications feed; calls onNew for items that arrive while the page is open. */
+/** The notifications feed; calls onNew for items that arrive while the page is open. Reloads on activity, not a timer. */
 export function useNotifications(onNew: (n: AgentNotification) => void) {
   const [items, setItems] = useState<AgentNotification[]>([])
   const [unread, setUnread] = useState(0)
@@ -51,11 +79,7 @@ export function useNotifications(onNew: (n: AgentNotification) => void) {
     }
   }, [])
 
-  useEffect(() => {
-    void load()
-    const t = setInterval(() => void load(), 10_000)
-    return () => clearInterval(t)
-  }, [load])
+  useLiveReload(load)
 
   const markRead = useCallback(
     async (ids?: number[]) => {
@@ -133,7 +157,7 @@ export function NotificationsPanel({
 
 type DesktopStatus = { status?: string; message?: string; expires_at?: string | null; x_up?: boolean }
 
-/** Polls the desktop status so sign-in handoffs show up as a notice. */
+/** The desktop status, so sign-in handoffs show up as a notice. Reloads on activity, not a timer. */
 export function useDesktopStatus() {
   const [status, setStatus] = useState<DesktopStatus | null>(null)
   const load = useCallback(async () => {
@@ -143,11 +167,7 @@ export function useDesktopStatus() {
       setStatus(null)
     }
   }, [])
-  useEffect(() => {
-    void load()
-    const t = setInterval(() => void load(), 5000)
-    return () => clearInterval(t)
-  }, [load])
+  useLiveReload(load)
   return { status, reload: load }
 }
 
