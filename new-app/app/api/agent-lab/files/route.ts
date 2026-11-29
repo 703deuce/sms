@@ -3,11 +3,6 @@ import { fileToken } from '@/lib/server/agent-lab-files'
 
 export const dynamic = 'force-dynamic'
 
-const EXT = [
-  'mp4', 'mov', 'webm', 'm4v', 'mkv', 'png', 'jpg', 'jpeg', 'webp', 'gif', 'mp3', 'wav', 'm4a', 'srt', 'vtt', 'md', 'json', 'txt',
-  'xlsx', 'xls', 'csv', 'pdf', 'docx', 'doc', 'pptx', 'ppt', 'zip',
-]
-
 /**
  * True for runner-internal paths that must not appear in the customer Files panel: log/ and work/ anywhere, and helpers/
  * except a background job's finished deliverables (helpers/<id>/out/...), which are listed so a job that has not
@@ -36,11 +31,11 @@ export async function GET(request: Request) {
     if (!conversation) return Response.json({ files: [] })
     const dir = jobDir(conversation)
     if (!dir) return Response.json({ error: 'Invalid conversation id' }, { status: 400 })
-    const names = EXT.map((e) => `-iname '*.${e}'`).join(' -o ')
-    // Media/document types anywhere, plus every file (any type) in the deliverables folder out/ and in background jobs'
-    // helpers/<id>/out/. log/ and work/ stay hidden; helpers/ is otherwise hidden; dotfiles never show.
+    // Only the deliverable folders: out/, background jobs' helpers/<id>/out/, and files an app sent back (connector-files/).
+    // Working files elsewhere in the job folder (research/, evidence/, src/...) are not customer files.
+    // log/ and work/ stay hidden; helpers/ is otherwise hidden; dotfiles never show.
     const command =
-      `find ${dir} -type f \\( ${names} -o -path '${dir}/out/*' -o -path '${dir}/helpers/*/out/*' -o -path '${dir}/connector-files/*' -o -path '${dir}/helpers/*/connector-files/*' \\) ` +
+      `find ${dir} -type f \\( -path '${dir}/out/*' -o -path '${dir}/helpers/*/out/*' -o -path '${dir}/connector-files/*' -o -path '${dir}/helpers/*/connector-files/*' \\) ` +
       `-not -path '*/node_modules/*' -not -path '*/.git/*' -not -path '*/frames/*' -not -path '*/log/*' -not -path '*/work/*' ` +
       `-not \\( -path '${dir}/helpers/*' -not -path '${dir}/helpers/*/out/*' -not -path '${dir}/helpers/*/connector-files/*' \\) -not -path '*/.*/*' -not -name '.*' -not -name 'AGENTS.md' ` +
       `-printf '%T@\\t%s\\t%p\\n' 2>/dev/null | sort -rn | head -300`

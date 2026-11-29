@@ -297,7 +297,7 @@ const ToolRow = memo(function ToolRow({ title, text, isError, defaultOpen }: { t
   )
 })
 
-function ActivityGroup({ steps, errors, last, live, children }: { steps: number; errors: number; last: string; live: boolean; children: ReactNode }) {
+function ActivityGroup({ steps, last, live, children }: { steps: number; errors: number; last: string; live: boolean; children: ReactNode }) {
   // Steps are only built in the page while the group is open: a long run has thousands of them.
   const [open, setOpen] = useState(live)
   useEffect(() => {
@@ -311,7 +311,6 @@ function ActivityGroup({ steps, errors, last, live, children }: { steps: number;
         <span className="shrink-0 font-medium">
           {live ? 'Working' : 'Worked'} · {steps} step{steps === 1 ? '' : 's'}
         </span>
-        {errors ? <span className="shrink-0 text-destructive">· {errors} error{errors === 1 ? '' : 's'}</span> : null}
         {last ? <span className="min-w-0 truncate opacity-80">· {last}</span> : null}
       </summary>
       {open ? <div className="mt-1.5 flex flex-col gap-0.5 border-l border-border pl-2">{children}</div> : null}
@@ -1166,11 +1165,11 @@ export function AgentLabChat() {
             key={f.path}
             type="button"
             onClick={() => setPreview(f)}
-            title={f.path}
+            title={f.name}
             className={cn('flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-muted', preview?.path === f.path && 'bg-muted')}
           >
             <FileText className="size-3.5 shrink-0 text-muted-foreground" />
-            <span className="min-w-0 flex-1 truncate">{/\/helpers\/[^/]+\/out\//.test(f.path) ? f.name : f.path.replace(/^\/workspace\/(jobs\/[^/]+|project)\//, '').replace(/^out\//, '')}</span>
+            <span className="min-w-0 flex-1 truncate">{f.name}</span>
             <span className="shrink-0 text-muted-foreground">{fmtSize(f.size)}</span>
           </button>
         ))}
