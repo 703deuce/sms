@@ -608,8 +608,8 @@ export function AgentLabChat() {
     window.history.replaceState(null, '', url.toString())
   }, [activeId, agentId, currentAgent?.conversation_id, defaultAgentId])
 
-  // Hand-offs to and from the open chat (the strip above the messages). Loaded when the chat opens and again when the
-  // chat's live stream shows activity (loadLiveExtras below); no timer.
+  // Hand-offs to and from the open chat (the strip above the messages). Loaded when the chat opens and again when a
+  // turn starts or finishes (loadTurnExtras below); no timer.
   const loadHandoffs = useCallback(async (id: string) => {
     try {
       const d = await api<{ items: Handoff[] }>(gbUrl(`delegations?conversation=${encodeURIComponent(id)}&limit=20`))
@@ -760,38 +760,25 @@ export function AgentLabChat() {
     return () => ac.abort()
   }, [activeId])
 
-  // Background jobs: loaded when the chat opens, then again when the live stream shows activity or the turn changes
-  // state (loadLiveExtras). A job's progress reaches the chat as conversation events, so no timer is needed.
+  // Background jobs: loaded when the chat opens, then again when a turn starts or finishes (loadTurnExtras).
+  // A job's progress reaches the chat as conversation events, so no timer is needed.
   useEffect(() => {
     if (!activeId) return
     void pollJobs(activeId, jobsAbortRef.current?.signal)
   }, [activeId, pollJobs])
 
   /**
-   * Side panels that change while the agent works (jobs strip, hand-offs, checklist). Called by live-stream activity,
-   * at most once every 3 s, plus once at the end of a burst. Nothing runs while the chat is quiet.
+   * Side panels (jobs strip, hand-offs, checklist, desktop notice): loaded when the chat opens and once when a turn
+   * starts or finishes. Not on every live-stream event: that re-read the job folder (bash on the agent server) about
+   * every 3 s while the agent worked.
    */
-  const extrasAt = useRef(0)
-  const extrasTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
-  const loadLiveExtras = useCallback((id: string) => {
-    const run = () => {
-      extrasAt.current = Date.now()
-      extrasTimer.current = undefined
-      if (activeIdRef.current !== id) return
-      void pollJobs(id, jobsAbortRef.current?.signal)
-      void loadHandoffs(id)
-      void loadTask()
-      // A sign-in hand-off (the agent waiting on its screen) starts mid-turn: check it with the other panels.
-      void reloadDesk()
-    }
-    const wait = 3000 - (Date.now() - extrasAt.current)
-    if (wait <= 0) run()
-    else if (!extrasTimer.current) extrasTimer.current = setTimeout(run, wait)
+  const loadTurnExtras = useCallback((id: string) => {
+    if (activeIdRef.current !== id) return
+    void pollJobs(id, jobsAbortRef.current?.signal)
+    void loadHandoffs(id)
+    void loadTask()
+    void reloadDesk()
   }, [pollJobs, loadHandoffs, loadTask, reloadDesk])
-  useEffect(() => () => {
-    if (extrasTimer.current) clearTimeout(extrasTimer.current)
-    extrasTimer.current = undefined
-  }, [activeId])
 
   // Open a conversation: load its history once, then follow it live over Server-Sent Events
   // (/api/agent-lab/conversations/[id]/live, fed by the OpenHands agent server's event WebSocket). No timers: the
@@ -813,7 +800,7 @@ export function AgentLabChat() {
       if (wasRunning !== isRunning) {
         // Other parts of the page (notifications, agent list, desktop notice) refresh once on a turn change.
         window.dispatchEvent(new Event(LIVE_ACTIVITY))
-        loadLiveExtras(activeId)
+        loadTurnExtras(activeId)
       }
       wasRunning = isRunning
     }
@@ -839,7 +826,9 @@ export function AgentLabChat() {
         // A saved agent message or a new step ends the streamed draft (the saved copy replaces it).
         if (d.items.some((i) => i.role === 'agent' || i.type === 'action')) setStreamText('')
         mergeItems(d.items)
-        loadLiveExtras(activeId)
+        // A sign-in hand-off (the agent waiting on its screen) starts mid-turn: check the desktop notice when the
+        // agent runs `handoff`, not on every event.
+        if (d.items.some((i) => i.type === 'action' && /(?:^|[\s;&|/])handoff(?:\s|$)/.test(i.text))) void reloadDesk()
       })
       es.addEventListener('gone', () => {
         es?.close()
@@ -881,7 +870,7 @@ export function AgentLabChat() {
       document.removeEventListener('visibilitychange', onVisible)
       window.removeEventListener('focus', onVisible)
     }
-  }, [activeId, loadHistory, applyStatus, mergeItems, loadFiles, loadConversations, loadLiveExtras])
+  }, [activeId, loadHistory, applyStatus, mergeItems, loadFiles, loadConversations, loadTurnExtras, reloadDesk])
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
