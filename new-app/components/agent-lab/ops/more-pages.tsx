@@ -12,7 +12,7 @@ import { MODE_LABEL, fromUnix, gbPost, gbUrl, money, type Call, type CallsDoc, t
 import { AgentTag, inAgentScope, useAgentScope } from './agent-scope'
 import { Donut, Drawer, Kpi, KpiGrid, Panel, PropList, SearchBox, Segmented, StackedColumns, Toolbar, dayKey, isOpaqueId, lastDays } from './ops-kit'
 import { OpsCard, OpsEmpty, OpsError, OpsLoading, OpsPage, Pill, SectionHeading } from './ops-ui'
-import { usePolled } from './use-ops-data'
+import { LIVE_ACTIVITY, usePolled } from './use-ops-data'
 
 // ---------------- Calls ----------------
 
@@ -656,11 +656,21 @@ export function ComputerPage() {
   const jobs = usePolled<{ items: { run_id?: string; title?: string | null; status?: string; started_at?: number | null }[] }>(gbUrl('assignments'), 15_000)
   const [tick, setTick] = useState(0)
   const [imgFailed, setImgFailed] = useState(false)
+  // No timer. The picture loads when the page opens, then again when a chat reports agent activity
+  // or the tab comes back (same rules as usePolled). usePolled already listens for those.
   useEffect(() => {
-    const t = setInterval(() => {
-      if (document.visibilityState === 'visible') setTick((n) => n + 1)
-    }, 3000)
-    return () => clearInterval(t)
+    const bump = () => setTick((n) => n + 1)
+    const onVis = () => {
+      if (document.visibilityState === 'visible') bump()
+    }
+    window.addEventListener(LIVE_ACTIVITY, bump)
+    window.addEventListener('focus', bump)
+    document.addEventListener('visibilitychange', onVis)
+    return () => {
+      window.removeEventListener(LIVE_ACTIVITY, bump)
+      window.removeEventListener('focus', bump)
+      document.removeEventListener('visibilitychange', onVis)
+    }
   }, [])
   const live = !imgFailed
   const working = jobs.data?.items ?? []
@@ -671,7 +681,7 @@ export function ComputerPage() {
           <div className="flex items-center gap-2 border-b border-border px-4 py-2.5 text-xs">
             <span className={cn('size-2 rounded-full', live ? 'bg-success shadow-[0_0_0_3px] shadow-success/20' : 'bg-muted-foreground/50')} />
             <span className="font-medium">{live ? 'Live' : 'Not live'}</span>
-            <span className="text-muted-foreground">· refreshes every few seconds</span>
+            <span className="text-muted-foreground">· updates when the agent is working, or when you come back to this page</span>
           </div>
           {imgFailed ? (
             <div className="grid aspect-video w-full place-items-center bg-muted/40 p-6 text-center">

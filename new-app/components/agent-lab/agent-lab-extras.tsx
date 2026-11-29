@@ -201,16 +201,28 @@ export function HandoffNotice({ message, onOpenScreen, onDone }: { message: stri
   )
 }
 
-/** Live view of the agent's desktop (1920x1080), refreshed every second, with click / type / key control. */
+/** Live view of the agent's desktop (1920x1080), with click / type / key control. Not on a refresh timer. */
 export function LiveScreen({ onClose }: { onClose: () => void }) {
   const [tick, setTick] = useState(0)
   const [text, setText] = useState('')
   const [err, setErr] = useState<string | null>(null)
   const imgRef = useRef<HTMLImageElement>(null)
 
+  // No timer. The picture loads when this view opens, then again when a chat on this page reports
+  // agent activity, when the tab comes back, and right after the customer's own click or type.
   useEffect(() => {
-    const t = setInterval(() => setTick((n) => n + 1), 1000)
-    return () => clearInterval(t)
+    const bump = () => setTick((n) => n + 1)
+    const onVis = () => {
+      if (document.visibilityState === 'visible') bump()
+    }
+    window.addEventListener(LIVE_ACTIVITY, bump)
+    window.addEventListener('focus', bump)
+    document.addEventListener('visibilitychange', onVis)
+    return () => {
+      window.removeEventListener(LIVE_ACTIVITY, bump)
+      window.removeEventListener('focus', bump)
+      document.removeEventListener('visibilitychange', onVis)
+    }
   }, [])
 
   async function post(action: string, body: Record<string, unknown>) {
