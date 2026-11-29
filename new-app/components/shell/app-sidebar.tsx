@@ -18,7 +18,6 @@ import {
   FlaskConical,
   GraduationCap,
   Folder,
-  FileText,
   KeyRound,
   House,
   Images,
@@ -47,6 +46,9 @@ import { DriveWorkspaceSwitcher } from '@/components/drive/drive-workspace-switc
 import { ClipsProjectsNav } from '@/components/shell/clips-projects-nav'
 import { SidebarCreateMenu } from '@/components/shell/sidebar-create-menu'
 import { useClipsWorkspace } from '@/components/providers/clips-workspace-provider'
+import { AgentAvatar } from '@/components/agent-lab/team/agent-avatar'
+import { useAgents } from '@/components/agent-lab/team/use-team'
+import { agentHref } from '@/lib/agent-lab/team'
 import { isScriptEditorEnabled } from '@/lib/features/script-editor'
 import { isT2vFeatureEnabled } from '@/lib/features/t2v'
 import { useRecordingEnabled, useSoloRecordingEnabled } from '@/lib/recording/use-recording-enabled'
@@ -119,7 +121,6 @@ const ICONS: Record<SidebarNavIcon, LucideIcon> = {
   agentTeam: Users,
   agentBrain: BookOpen,
   agentVault: KeyRound,
-  agentPages: FileText,
 }
 
 const navButtonClass =
@@ -159,6 +160,38 @@ function NavItemRow({ item, active }: { item: SidebarNavItem; active: boolean })
   )
 }
 
+/** Phone menu only (t906u): the agents at the top. Desktop keeps them on the dashboard and in the chat's left column (t907u). */
+function PhoneAgentsNav() {
+  const { data } = useAgents()
+  const { setOpenMobile } = useSidebar()
+  const pathname = usePathname()
+  const search = useSearchParams()
+  const onChat = (pathname ?? '').replace(/\/+$/, '') === '/app/agent-lab'
+  const current = onChat ? search?.get('agent') || null : null
+  const agents = data?.items ?? []
+  if (!agents.length) return null
+  return (
+    <SidebarGroup data-nav-group="agents">
+      <SidebarGroupLabel>Agents</SidebarGroupLabel>
+      <SidebarMenu>
+        {agents.map((a) => (
+          <SidebarMenuItem key={a.id}>
+            <SidebarMenuButton
+              isActive={current === a.id}
+              data-nav-id={`agent-${a.id}`}
+              className={navButtonClass}
+              render={<Link href={agentHref(a.id)} title={a.role || a.name} onClick={() => setOpenMobile(false)} />}
+            >
+              <AgentAvatar avatar={a.avatar} name={a.name} color={a.color} size="sm" running={a.running} className="-ml-0.5" />
+              <span>{a.name}</span>
+            </SidebarMenuButton>
+          </SidebarMenuItem>
+        ))}
+      </SidebarMenu>
+    </SidebarGroup>
+  )
+}
+
 export function AppSidebar({
   recordingNavEnabled = false,
   t2vNavEnabled = false,
@@ -172,6 +205,7 @@ export function AppSidebar({
   const pathname = usePathname()
   const searchParams = useSearchParams()
   const { testMode } = useClipsWorkspace()
+  const { isMobile } = useSidebar()
   const recordingEnabledClient = useRecordingEnabled()
   const soloRecordingEnabled = useSoloRecordingEnabled()
   const recordingEnabled = recordingNavEnabled || recordingEnabledClient
@@ -208,10 +242,29 @@ export function AppSidebar({
   const activeAgentId = activeAgentNavId(pathname ?? '')
   const group = (g: SidebarNavGroup) => items.filter((i) => i.group === g)
 
+  const footerBody = (
+    <>
+      <SidebarMenu data-nav-group="footer">
+        {group('footer').map((i) => (
+          <NavItemRow key={i.id} item={i} active={activeId === i.id} />
+        ))}
+      </SidebarMenu>
+      {testMode && (
+        <div className="rounded-lg border border-warning/30 bg-warning/10 p-3 text-xs group-data-[collapsible=icon]:hidden">
+          <p className="flex items-center gap-1.5 font-medium text-warning">
+            <FlaskConical className="size-3.5" />
+            Test mode
+          </p>
+          <p className="mt-0.5 text-muted-foreground">All features unlocked. No billing.</p>
+        </div>
+      )}
+    </>
+  )
+
   return (
     <Sidebar collapsible={collapsible} className="border-r border-sidebar-border" data-testid="app-sidebar" data-collapsible-mode={collapsible}>
       <SidebarHeader className="gap-2 p-2">
-        <div data-nav-id="workspace-switcher" className="flex items-center gap-2">
+        <div data-nav-id="workspace-switcher" className="flex items-center gap-2 max-md:[&_button]:min-h-11">
           <LogoMark className="size-7 shrink-0" />
           <div className="min-w-0 flex-1 group-data-[collapsible=icon]:hidden">
             <DriveWorkspaceSwitcher />
@@ -220,7 +273,13 @@ export function AppSidebar({
         {!VIDEO_NAV_HIDDEN && <SidebarCreateMenu items={createMenuItems(flags)} />}
       </SidebarHeader>
       <SidebarContent>
-        {/* t888u-t890u: the agents are on the dashboard and in the chat's left column, not on this menu. */}
+        {/* Agents: top of the phone menu only (t906u); on desktop they are on the dashboard and in the chat's left column (t907u). */}
+        {isMobile ? (
+          <>
+            <PhoneAgentsNav />
+            <SidebarSeparator className="mx-3 w-auto" />
+          </>
+        ) : null}
         <SidebarGroup data-nav-group="agent">
           <SidebarGroupLabel>Agent</SidebarGroupLabel>
           <SidebarMenu>
@@ -263,23 +322,15 @@ export function AppSidebar({
             </SidebarMenu>
           </SidebarGroup>
         )}
-      </SidebarContent>
-      <SidebarFooter>
-        <SidebarMenu data-nav-group="footer">
-          {group('footer').map((i) => (
-            <NavItemRow key={i.id} item={i} active={activeId === i.id} />
-          ))}
-        </SidebarMenu>
-        {testMode && (
-          <div className="rounded-lg border border-warning/30 bg-warning/10 p-3 text-xs group-data-[collapsible=icon]:hidden">
-            <p className="flex items-center gap-1.5 font-medium text-warning">
-              <FlaskConical className="size-3.5" />
-              Test mode
-            </p>
-            <p className="mt-0.5 text-muted-foreground">All features unlocked. No billing.</p>
+        {isMobile ? (
+          <div data-sidebar="footer" className="mt-auto flex flex-col gap-2 p-2">
+            {footerBody}
           </div>
-        )}
-      </SidebarFooter>
+        ) : null}
+      </SidebarContent>
+      {/* Phone: Learn, Settings and Test mode scroll with the rest (a pinned footer hid everything after Computer, t904u).
+          Desktop keeps the pinned footer. */}
+      {isMobile ? null : <SidebarFooter>{footerBody}</SidebarFooter>}
       <SidebarRail />
     </Sidebar>
   )

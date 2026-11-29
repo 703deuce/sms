@@ -105,7 +105,7 @@ describe('agent lab work pages', () => {
     const ids = visibleSidebarNav(f).map((i) => i.id)
     for (const i of AGENT_NAV) expect(ids).toContain(i.id)
     expect(AGENT_NAV.map((i) => i.label)).toEqual([
-      'Dashboard', 'Needs you', 'Responsibilities', 'Activity', 'Calendar', 'Calls', 'Assignments', 'Goals', 'Team', 'Business brain', 'Permissions', 'Connections', 'Computer', 'Files', 'Memory & skills',
+      'Dashboard', 'Needs you', 'Responsibilities', 'Activity', 'Calendar', 'Calls', 'Assignments', 'Goals', 'Team', 'Business brain', 'Permissions', 'Connections', 'Computer', 'Vault',
     ])
     if (VIDEO_NAV_HIDDEN) {
       for (const v of ['clips', 'editor', 'motion-studio', 'streamer', 'templates']) expect(ids).not.toContain(v)
@@ -150,7 +150,7 @@ describe('dashboard', () => {
   it('marks Dashboard active on /app only', async () => {
     const { activeAgentNavId } = await import('@/lib/sidebar-nav')
     expect(activeAgentNavId('/app')).toBe('agent-home')
-    expect(activeAgentNavId('/app/agent-lab/files')).toBe('agent-files')
+    expect(activeAgentNavId('/app/agent-lab/calls')).toBe('agent-calls')
     expect(activeAgentNavId('/app/clips')).toBe(null)
   })
 })
@@ -191,10 +191,13 @@ describe('display names and calls', () => {
     expect(formatDuration(null)).toBe('')
   })
 
-  it('marks Memory & skills active', async () => {
-    const { activeAgentNavId, AGENT_NAV } = await import('@/lib/sidebar-nav')
-    expect(AGENT_NAV.some((i) => i.id === 'agent-memory' && i.href === '/app/agent-lab/memory')).toBe(true)
-    expect(activeAgentNavId('/app/agent-lab/memory')).toBe('agent-memory')
+  it('keeps Files, Memory & skills and Pages off the menu and Vault on it (t904u-t905u)', async () => {
+    const { AGENT_NAV } = await import('@/lib/sidebar-nav')
+    const ids = AGENT_NAV.map((i) => i.id)
+    expect(ids).not.toContain('agent-files')
+    expect(ids).not.toContain('agent-memory')
+    expect(ids).not.toContain('agent-pages')
+    expect(ids.slice(-3)).toEqual(['agent-connections', 'agent-computer', 'agent-vault'])
   })
 })
 
