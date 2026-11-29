@@ -1,4 +1,5 @@
 import { agentLabErrorResponse, agentLabJson, jobDir } from '@/lib/server/agent-lab'
+import { fileToken } from '@/lib/server/agent-lab-files'
 
 export const dynamic = 'force-dynamic'
 
@@ -16,7 +17,8 @@ function isInternalJobPath(dir: string, path: string): boolean {
   const rel = path.slice(dir.length).replace(/^\/+/, '')
   const parts = rel.split('/')
   if (parts.slice(0, -1).some((d) => d === 'log' || d === 'work')) return true
-  if (parts[0] === 'helpers') return !(parts.length >= 4 && parts[2] === 'out' && !parts.slice(3).some((d) => d.startsWith('.')) && parts[parts.length - 1] !== 'result.md')
+  // chattest-batch: files an app sent back (connector-files/) are the customer's too, also when a background job fetched them
+  if (parts[0] === 'helpers') return !(parts.length >= 4 && (parts[2] === 'out' || parts[2] === 'connector-files') && !parts.slice(3).some((d) => d.startsWith('.')) && parts[parts.length - 1] !== 'result.md')
   return false
 }
 
@@ -38,9 +40,9 @@ export async function GET(request: Request) {
     // Media/document types anywhere, plus every file (any type) in the deliverables folder out/ and in background jobs'
     // helpers/<id>/out/. log/ and work/ stay hidden; helpers/ is otherwise hidden; dotfiles never show.
     const command =
-      `find ${dir} -type f \\( ${names} -o -path '${dir}/out/*' -o -path '${dir}/helpers/*/out/*' \\) ` +
+      `find ${dir} -type f \\( ${names} -o -path '${dir}/out/*' -o -path '${dir}/helpers/*/out/*' -o -path '${dir}/connector-files/*' -o -path '${dir}/helpers/*/connector-files/*' \\) ` +
       `-not -path '*/node_modules/*' -not -path '*/.git/*' -not -path '*/frames/*' -not -path '*/log/*' -not -path '*/work/*' ` +
-      `-not \\( -path '${dir}/helpers/*' -not -path '${dir}/helpers/*/out/*' \\) -not -path '*/.*/*' -not -name '.*' -not -name 'AGENTS.md' ` +
+      `-not \\( -path '${dir}/helpers/*' -not -path '${dir}/helpers/*/out/*' -not -path '${dir}/helpers/*/connector-files/*' \\) -not -path '*/.*/*' -not -name '.*' -not -name 'AGENTS.md' ` +
       `-printf '%T@\\t%s\\t%p\\n' 2>/dev/null | sort -rn | head -300`
     const out = await agentLabJson<{ stdout?: string | null }>('/api/bash/execute_bash_command', {
       method: 'POST',
@@ -65,7 +67,12 @@ export async function GET(request: Request) {
       if (!kept || (copy(kept.path) && !copy(f.path))) byKey.set(key, kept ? { ...f, modifiedAt: kept.modifiedAt } : f)
     }
     const unique = [...byKey.values()]
-    return Response.json({ files: unique.slice(0, 200) })
+    // chattest-batch: the page gets an opaque link per file (`url`, `id`), never the server folder or the job id.
+    const listed = unique.slice(0, 200).flatMap((f) => {
+      const t = fileToken(f.path)
+      return t ? [{ path: t, id: t, url: `/api/agent-lab/file?f=${t}`, name: f.name, size: f.size, modifiedAt: f.modifiedAt }] : []
+    })
+    return Response.json({ files: listed })
   } catch (err) {
     return agentLabErrorResponse(err)
   }

@@ -1,4 +1,5 @@
 'use client'
+import { agentFileUrl } from '@/lib/agent-lab/file-url'
 
 import Link from 'next/link'
 import { useEffect, useMemo, useState } from 'react'
@@ -747,7 +748,7 @@ function size(n: number): string {
   return `${(n / 1024 / 1024).toFixed(1)} MB`
 }
 
-const fileUrl = (path: string, download = false) => `/api/agent-lab/file?path=${encodeURIComponent(path)}${download ? '&download=1' : ''}`
+const fileUrl = (path: string, download = false) => agentFileUrl(path, download)
 
 function FilePreview({ f }: { f: GbFile }) {
   const kind = fileKind(f.name)

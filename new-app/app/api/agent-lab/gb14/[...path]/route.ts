@@ -1,4 +1,5 @@
 import { agentLabErrorResponse, redactSecrets, runnerFetch } from '@/lib/server/agent-lab'
+import { fileToken } from '@/lib/server/agent-lab-files'
 
 export const dynamic = 'force-dynamic'
 
@@ -22,8 +23,34 @@ function target(path: string[] | undefined, search: string): string | null {
   return `/gb14/${path.map(encodeURIComponent).join('/')}${search}`
 }
 
-async function relay(res: Response): Promise<Response> {
-  const text = await res.text()
+/** chattest-batch: a workspace file path in a JSON reply becomes an opaque file id (+ `url`); links never show the server folder. */
+function opaquePaths(v: unknown, depth = 0): unknown {
+  if (depth > 8 || v === null || typeof v !== 'object') return v
+  if (Array.isArray(v)) return v.map((x) => opaquePaths(x, depth + 1))
+  const o: Record<string, unknown> = {}
+  for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
+    if (k === 'path' && typeof x === 'string' && x.startsWith('/workspace/jobs/')) {
+      const t = fileToken(x)
+      if (t) {
+        o.path = t
+        o.url = `/api/agent-lab/file?f=${t}`
+        continue
+      }
+    }
+    o[k] = opaquePaths(x, depth + 1)
+  }
+  return o
+}
+
+async function relay(res: Response, opaque = false): Promise<Response> {
+  let text = await res.text()
+  if (opaque && (res.headers.get('Content-Type') || '').includes('json')) {
+    try {
+      text = JSON.stringify(opaquePaths(JSON.parse(text)))
+    } catch {
+      /* not JSON: relay as is */
+    }
+  }
   return new Response(redactSecrets(text), {
     status: res.status,
     headers: { 'Content-Type': res.headers.get('Content-Type') || 'application/json', 'Cache-Control': 'no-store' },
@@ -35,7 +62,7 @@ export async function GET(request: Request, ctx: { params: Promise<{ path?: stri
     const { path } = await ctx.params
     const url = target(path, new URL(request.url).search)
     if (!url) return Response.json({ error: 'Not found' }, { status: 404 })
-    return relay(await runnerFetch(url, { timeoutMs: 30_000 }))
+    return relay(await runnerFetch(url, { timeoutMs: 30_000 }), true)
   } catch (err) {
     return agentLabErrorResponse(err)
   }

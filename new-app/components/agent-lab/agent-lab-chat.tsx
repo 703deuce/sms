@@ -1,4 +1,5 @@
 'use client'
+import { agentFileUrl } from '@/lib/agent-lab/file-url'
 
 import { createContext, memo, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import Link from 'next/link'
@@ -63,7 +64,7 @@ const AUDIO = /\.(mp3|wav|m4a)$/i
 const TEXT_PREVIEW = /\.(md|txt|json|srt|vtt|pdf)$/i
 
 function fileUrl(path: string, download = false) {
-  return `/api/agent-lab/file?path=${encodeURIComponent(path)}${download ? '&download=1' : ''}`
+  return agentFileUrl(path, download)
 }
 
 /** The browser's IANA time zone, sent with every message so the agent's clock, reminders and routines use it. */
@@ -563,6 +564,25 @@ export function AgentLabChat() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [agentParam, cParam, agentsQ.data, convMap])
 
+  // chattest-batch: keep the open chat in the address bar (?c=<id>), so a reload reopens it instead of the main chat.
+  // The page read ?c= but never wrote it. openedFor is set first so the URL change does not reset the open chat.
+  useEffect(() => {
+    if (typeof window === 'undefined' || !activeId || !agentId) return
+    const url = new URL(window.location.href)
+    const main = currentAgent?.conversation_id === activeId
+    const want = main ? null : activeId
+    if ((url.searchParams.get('c') ?? null) === want) return
+    if (want) {
+      url.searchParams.set('c', want)
+      openedFor.current = `c:${want}`
+    } else {
+      url.searchParams.delete('c')
+      openedFor.current = `a:${agentId}`
+    }
+    if (agentId !== defaultAgentId || url.searchParams.has('agent') || !want) url.searchParams.set('agent', agentId)
+    window.history.replaceState(window.history.state, '', url.toString())
+  }, [activeId, agentId, currentAgent?.conversation_id, defaultAgentId])
+
   // Hand-offs to and from the open chat (the strip above the messages); only polled while one is open.
   useEffect(() => {
     if (!activeId) {
@@ -603,8 +623,9 @@ export function AgentLabChat() {
     try {
       const data = await api<{ conversations: Conversation[] }>('/api/agent-lab/conversations')
       setConversations(data.conversations)
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+    } catch {
+      // chattest-batch: the chat list is refreshed again shortly; a single slow answer (the agent server pauses up to
+      // ~45 s while it condenses a long chat) is not an outage, so it no longer raises the "unreachable" banner.
     }
   }, [])
 
@@ -749,9 +770,17 @@ export function AgentLabChat() {
     let timer: ReturnType<typeof setTimeout> | undefined
     let wasRunning = false
     let ticks = 0
+    // chattest-batch: show the banner only for a real, sustained outage (3+ failed polls in a row over 45 s or more).
+    let failCount = 0
+    let failSince = 0
+    let shown = false
     const tick = async (reset: boolean) => {
       try {
         const s = await poll(activeId, reset)
+        if (shown) setError(null)
+        failCount = 0
+        failSince = 0
+        shown = false
         const running = RUNNING.has(s)
         if (wasRunning && !running) {
           void loadFiles()
@@ -761,7 +790,12 @@ export function AgentLabChat() {
         wasRunning = running
         if (!stopped) timer = setTimeout(() => void tick(false), running ? 1500 : 5000)
       } catch (e) {
-        setError(e instanceof Error ? e.message : String(e))
+        failCount += 1
+        if (!failSince) failSince = Date.now()
+        if (failCount >= 3 && Date.now() - failSince >= 45_000) {
+          shown = true
+          setError(e instanceof Error ? e.message : String(e))
+        }
         if (!stopped) timer = setTimeout(() => void tick(false), 5000)
       }
     }

@@ -1,4 +1,5 @@
 'use client'
+import { agentFileUrl } from '@/lib/agent-lab/file-url'
 
 import Link from 'next/link'
 import { useMemo, useState } from 'react'
@@ -745,7 +746,7 @@ function ActivityDrawer({ item, onClose }: { item: GbActivity | null; onClose: (
               <ul className="flex flex-col gap-1.5">
                 {files.map((f) => (
                   <li key={f.path}>
-                    <a href={`/api/agent-lab/file?path=${encodeURIComponent(f.path)}&download=1`} className="flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm hover:bg-muted/50">
+                    <a href={agentFileUrl(f.path, true)} className="flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm hover:bg-muted/50">
                       <FileText className="size-4 text-muted-foreground" />
                       <span className="min-w-0 flex-1 truncate">{f.name}</span>
                       <Download className="size-4 text-muted-foreground" />

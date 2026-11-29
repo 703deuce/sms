@@ -1,4 +1,5 @@
 import { agentLabErrorResponse, agentLabFetch, redactSecrets, safeWorkspacePath } from '@/lib/server/agent-lab'
+import { pathFromToken } from '@/lib/server/agent-lab-files'
 
 export const dynamic = 'force-dynamic'
 
@@ -18,7 +19,8 @@ const TYPES: Record<string, string> = {
 export async function GET(request: Request) {
   try {
     const url = new URL(request.url)
-    const path = safeWorkspacePath(url.searchParams.get('path'))
+    // f=<opaque token> (chattest-batch: links never show the server folder); path= still works for older links.
+    const path = url.searchParams.get('f') ? pathFromToken(url.searchParams.get('f')) : safeWorkspacePath(url.searchParams.get('path'))
     if (!path) return Response.json({ error: 'Invalid path' }, { status: 400 })
     const headers: Record<string, string> = {}
     const range = request.headers.get('range')

@@ -1,4 +1,5 @@
 import { agentLabErrorResponse, redactSecrets, runnerJson } from '@/lib/server/agent-lab'
+import { fileToken, friendlyFileTitle } from '@/lib/server/agent-lab-files'
 
 export const dynamic = 'force-dynamic'
 
@@ -15,7 +16,15 @@ export async function GET() {
       body: redactSecrets(n.body ?? ''),
       conversationId: n.conversation_id,
       runId: n.run_id,
-      files: Array.isArray(n.files) ? n.files.filter((f) => typeof f === 'string' && f.startsWith('/workspace/jobs/')) : [],
+      // chattest-batch: opaque file ids (never the server folder) plus a plain name for each
+      ...(() => {
+        const paths = Array.isArray(n.files) ? n.files.filter((f) => typeof f === 'string' && f.startsWith('/workspace/jobs/')) : []
+        const pairs = paths.flatMap((p) => {
+          const t = fileToken(p)
+          return t ? [{ id: t, name: friendlyFileTitle(p) }] : []
+        })
+        return { files: pairs.map((x) => x.id), fileNames: pairs.map((x) => x.name) }
+      })(),
       createdAt: n.created_at,
       read: Boolean(n.read_at),
     }))

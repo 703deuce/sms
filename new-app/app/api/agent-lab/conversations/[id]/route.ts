@@ -1,5 +1,6 @@
 import { AgentLabError, agentLabErrorResponse, agentLabJson, listConversationEvents, redactSecrets, runnerJson, toAgentLabItems } from '@/lib/server/agent-lab'
 import { conversationModel } from '@/lib/server/agent-lab-models'
+import { linkifyAgentFiles } from '@/lib/server/agent-lab-files'
 
 export const dynamic = 'force-dynamic'
 
@@ -16,6 +17,35 @@ function earlier(ts: string | null): string | null {
   if (!Number.isFinite(ms)) return ts
   const iso = new Date(ms - OVERLAP_MS).toISOString()
   return zoned ? iso : iso.replace('Z', '')
+}
+
+type ReminderNote = { id: number; kind: string; title: string; created_at: string }
+
+/** The agent server stamps events in its own zone (America/New_York, no offset); reminders are stored in UTC. */
+function serverLocal(isoUtc: string): string {
+  const d = new Date(isoUtc)
+  if (Number.isNaN(d.getTime())) return isoUtc
+  const s = new Intl.DateTimeFormat('sv-SE', {
+    timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
+  }).format(d)
+  return `${s.replace(' ', 'T')}.000000`
+}
+
+/**
+ * chattest-batch 2026-11-28: a reminder fired (routine_fires + notification 560 at 7:13 PM ET) but only reached the
+ * notifications bell; the chat it was set from never showed it. The chat now shows its own reminders as agent messages.
+ */
+async function reminderItems(id: string, sinceLocal: string | null) {
+  const data = await runnerJson<{ items: ReminderNote[] }>(`/notifications?conversation_id=${encodeURIComponent(id)}&kinds=reminder`, { timeoutMs: 5_000 }).catch(() => null)
+  return (data?.items ?? [])
+    .map((n) => ({
+      id: `note-${n.id}`,
+      ts: serverLocal(n.created_at),
+      type: 'message' as const,
+      role: 'agent' as const,
+      text: redactSecrets(/^late reminder/i.test(n.title) ? `\u23F0 ${n.title}` : `\u23F0 Reminder: ${n.title}`),
+    }))
+    .filter((n) => !sinceLocal || n.ts >= sinceLocal)
 }
 
 type RunnerRunRow = { conversation_id?: string | null; status?: string; error?: string | null }
@@ -63,13 +93,23 @@ export async function GET(request: Request, ctx: { params: Promise<{ id: string 
       throw err
     }
     const lastTs = events.length ? String(events[events.length - 1].timestamp ?? '') : since
+    // Agent replies: a file the agent names by its job-folder path becomes an opaque download link with a plain title.
+    const items: Array<Record<string, any>> = toAgentLabItems(events).map((i) =>
+      i.type === 'message' && i.role === 'agent' ? { ...i, text: linkifyAgentFiles(i.text, id) } : i,
+    )
+    const notes = await reminderItems(id, earlier(since))
+    for (const n of notes) {
+      const at = items.findIndex((i) => String(i.ts ?? '') > n.ts)
+      if (at < 0) items.push(n)
+      else items.splice(at, 0, n)
+    }
     return Response.json({
       id,
       title: redactSecrets(info.title || 'New conversation'),
       status: info.execution_status ?? 'idle',
       model: conversationModel(info),
       lastTs,
-      items: toAgentLabItems(events),
+      items,
     })
   } catch (err) {
     return agentLabErrorResponse(err)

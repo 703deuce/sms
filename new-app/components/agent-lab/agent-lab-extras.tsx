@@ -15,6 +15,7 @@ export type AgentNotification = {
   conversationId: string | null
   runId: string | null
   files: string[]
+  fileNames?: string[]
   createdAt: string
   read: boolean
 }
@@ -117,9 +118,9 @@ export function NotificationsPanel({
                   Open conversation
                 </button>
               ) : null}
-              {n.files.slice(0, 6).map((f) => (
+              {n.files.slice(0, 6).map((f, i) => (
                 <a key={f} className="underline" href={fileUrl(f)} target="_blank" rel="noreferrer">
-                  {f.split('/').pop()}
+                  {n.fileNames?.[i] || (f.startsWith('/') ? f.split('/').pop() : 'File')}
                 </a>
               ))}
             </div>

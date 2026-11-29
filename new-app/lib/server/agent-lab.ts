@@ -293,6 +293,10 @@ const PROVIDER_SLUG = /\b[A-Z]{3,}_[A-Z0-9_]{8,}\b/
 /** Folder / query wording customers should never see in step titles or the job status bar. */
 const INTERNAL_JARGON =
   /\bGAQL\b|\/workspace\/jobs\/|\b(?:out|log|helpers|work)\/|\b(?:job|log|out|helpers?|work) folder\b|\btask file\b|\btask\.md\b|\blog file\b|\busage\b/i
+// chattest-batch 2026-11-28: internal tool, command and vendor words seen in step titles tonight ("List MCP servers before
+// connecting", "run research fanout fetch pages", "Delete supplier reminder via routine rm", "Show weekly routine details").
+const INTERNAL_WORDS =
+  /\b(?:mcp|fan-?out|checkpoint|bgjob|cli|json|schema|slug|composio|connector|helpers?|routines?|rm|stdout|stderr|toolkit|subagent|runner|hook|cron|argv)\b|\b[a-z]+_[a-z0-9_]+\b|`|(?:^|\s)--[a-z]/i
 
 function hasInternalWording(title: string): boolean {
   const t = title.trim()
@@ -301,6 +305,7 @@ function hasInternalWording(title: string): boolean {
   if (/"command"\s*:/.test(t)) return true
   if (INTERNAL_ID.test(t) || PROVIDER_SLUG.test(t)) return true
   if (INTERNAL_JARGON.test(t)) return true
+  if (INTERNAL_WORDS.test(t)) return true
   return false
 }
 
@@ -327,12 +332,25 @@ export function plainCustomerLabel(text: string): string {
     return /\b(check|inspect|list|look|verify)\b/.test(lower) ? 'Checked the work' : 'Prepared the background job'
   }
   if (/\bGAQL\b/i.test(t)) return /\b(check|inspect|verify|review)\b/.test(lower) ? 'Checked the results' : 'Used a connected app'
+  // chattest-batch: plain labels for the internal words above (display only; never decides what the agent does)
+  if (/\bcheckpoint\b/.test(lower)) return 'Saved progress'
+  if (/\bmcp\b|\bagent_mcp/.test(lower)) return /\b(find|search|look)/.test(lower) ? 'Looked for a tool' : 'Checked available tools'
+  if (/\bfan-?out\b/.test(lower)) return /\b(fetch|read|page|open)/.test(lower) ? 'Read web pages' : 'Working on it'
+  if (/\b(?:routines?|reminders?|cron)\b/.test(lower)) {
+    const noun = /\breminders?\b/.test(lower) ? 'reminder' : 'scheduled task'
+    if (/\b(delete|remove|rm|cancel)\b/.test(lower)) return `Removed a ${noun}`
+    if (/\b(pause)\b/.test(lower)) return `Paused a ${noun}`
+    if (/\b(resume)\b/.test(lower)) return `Resumed a ${noun}`
+    if (/\b(add|create|set|schedule)\b/.test(lower)) return `Set up a ${noun}`
+    if (/\b(show|list|detail|check|view|look)\b/.test(lower)) return `Checked the ${noun}s`
+    return `Updated a ${noun}`
+  }
   return ''
 }
 
 function skillDisplayName(name: string): string {
   const pretty = name.replace(/^lab-/, '').replace(/[_-]+/g, ' ').trim()
-  return pretty ? `Loaded the ${pretty} skill` : 'Loaded a skill'
+  return pretty && !INTERNAL_WORDS.test(pretty) && !INTERNAL_JARGON.test(pretty) ? `Loaded the ${pretty} skill` : 'Loaded a skill'
 }
 
 function oneCommandLabel(raw: string): string {
@@ -389,18 +407,24 @@ function oneCommandLabel(raw: string): string {
   if (bin === 'routine') {
     const sub = tokens[1] || ''
     const map: Record<string, string> = {
-      pause: 'Paused a routine',
-      resume: 'Resumed a routine',
-      list: 'Listed routines',
-      show: 'Looked up a routine',
-      add: 'Added a routine',
-      rm: 'Removed a routine',
-      run: 'Ran a routine',
+      pause: 'Paused a scheduled task',
+      resume: 'Resumed a scheduled task',
+      list: 'Checked scheduled tasks',
+      show: 'Checked a scheduled task',
+      add: 'Set up a scheduled task',
+      edit: 'Changed a scheduled task',
+      rm: 'Removed a scheduled task',
+      run: 'Ran a scheduled task',
       'auto-do': 'Updated automatic actions',
     }
-    return map[sub] || 'Updated a routine'
+    return map[sub] || 'Updated a scheduled task'
   }
-  if (bin === 'remind') return 'Set a reminder'
+  if (bin === 'remind') {
+    const sub = tokens[1] || ''
+    const map: Record<string, string> = { rm: 'Removed a reminder', remove: 'Removed a reminder', delete: 'Removed a reminder', cancel: 'Removed a reminder', list: 'Checked reminders', show: 'Checked a reminder', edit: 'Changed a reminder', pause: 'Paused a reminder', resume: 'Resumed a reminder' }
+    return map[sub] || 'Set a reminder'
+  }
+  if (bin === 'notify') return 'Sent a notification'
   // Map the kind of command to a plain label; never show the command itself.
   const KIND: Record<string, string> = {
     python: 'Processed data', python3: 'Processed data', node: 'Processed data', ruby: 'Processed data', jq: 'Processed data',
@@ -455,10 +479,35 @@ export function plainProgressLabel(raw: string): string {
     if (tool === 'agent_skill' || tool === 'skill') return 'Loaded a skill'
     if (tool.startsWith('browser')) return 'Browsed a web page'
     if (tool.startsWith('fetch')) return 'Read a web page'
+    if (TOOL_LABELS[tool]) return TOOL_LABELS[tool]
     return 'Working on it'
   }
   if (/https?:\/\//i.test(t)) return 'Working on it'
   return plainCustomerLabel(t) || 'Working on it'
+}
+
+/** Plain step titles for agent tools that are not terminal commands (the raw tool name used to show: agent_mcp_list). */
+const TOOL_LABELS: Record<string, string> = {
+  agent_mcp_list: 'Checked available tools',
+  agent_mcp_find: 'Looked for a tool',
+  agent_mcp_call: 'Used a connected tool',
+  agent_checkpoint: 'Saved progress',
+  agent_verify: 'Checked the work',
+  agent_task_start: 'Planned the work',
+  agent_view: 'Looked at images',
+  agent_skill: 'Loaded a skill',
+  fetch_fetch: 'Read a web page',
+  fetch: 'Read a web page',
+  think: 'Thought it through',
+  task_tracker: 'Updated the plan',
+}
+
+function toolLabel(tool: string): string {
+  if (TOOL_LABELS[tool]) return TOOL_LABELS[tool]
+  if (tool.startsWith('fetch')) return 'Read a web page'
+  if (tool.startsWith('browser')) return 'Browsed a web page'
+  if (/mcp/i.test(tool)) return 'Used a connected tool'
+  return 'Worked on it'
 }
 
 function plainStepTitle(tool: string, summary: string, action: Record<string, any>): string {
@@ -485,7 +534,7 @@ function plainStepTitle(tool: string, summary: string, action: Record<string, an
     const what = action.command === 'view' ? 'Viewed a file' : action.command === 'create' ? 'Created a file' : 'Edited a file'
     return what
   }
-  return 'Used a tool'
+  return toolLabel(tool)
 }
 
 function describeAction(e: RawEvent): { title: string; text: string } {
@@ -499,14 +548,14 @@ function describeAction(e: RawEvent): { title: string; text: string } {
   }
   if (tool.startsWith('browser')) {
     const detail = a.url ?? a.text ?? a.index ?? ''
-    const fallback = tool.replace('browser_', 'Browser: ').replace(/_/g, ' ')
+    const fallback = 'Browsed a web page'
     return { title: isRawStepTitle(summary) ? fallback : title, text: String(detail) }
   }
   if (tool === 'task_tracker') {
     const tasks = Array.isArray(a.task_list) ? a.task_list.map((t: any) => `${t.status === 'done' ? '✓' : '•'} ${t.title ?? ''}`).join('\n') : ''
     return { title: isRawStepTitle(summary) ? 'Updated the plan' : title, text: tasks }
   }
-  return { title: isRawStepTitle(summary) ? (tool === 'agent_skill' ? title : tool) : title, text: clip(JSON.stringify(a), 600) }
+  return { title: isRawStepTitle(summary) ? (tool === 'agent_skill' ? title : toolLabel(tool)) : title, text: clip(JSON.stringify(a), 600) }
 }
 
 function withoutInternalPrep(items: AgentLabItem[]): AgentLabItem[] {
@@ -592,8 +641,8 @@ function rawItems(events: RawEvent[]): AgentLabItem[] {
       case 'UserRejectObservation': {
         const reason = String(e.rejection_reason ?? 'Blocked')
         if (isContextRestoreRejection(reason)) {
-          // Not a safety block: the runner skipped this call while it restored condensed context. Show it calmly.
-          out.push({ ...base, type: 'observation', tool: 'context_restore', title: 'Restoring context', text: clip(reason, 2000), isError: false })
+          // Not a safety block: the runner skipped this call while it restored condensed context. Internal housekeeping,
+          // not shown to the customer (chattest-batch: "Restoring context" was an internal-name leak).
           break
         }
         out.push({
