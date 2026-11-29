@@ -6,6 +6,7 @@ import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import { Bell, Bot, ChevronRight, FileText, Flag, Folder, History, KeyRound, Loader2, MessageSquare, Mic, Monitor, Paperclip, RefreshCw, Send, SkipForward, Square, Terminal, User, X } from 'lucide-react'
 import { AgentMarkdown } from '@/components/agent-lab/agent-lab-markdown'
+import { ReadAloudButton } from '@/components/agent-lab/agent-lab-voice'
 import {
   HandoffNotice,
   LiveScreen,
@@ -210,13 +211,16 @@ const ChatMessage = memo(function ChatMessage({ item, waiting = false }: { item:
         >
           {mine ? item.text : <AgentMarkdown text={item.text} />}
         </div>
-        {mine && (item.pending || waiting) ? (
-          <span className="mt-1 px-1 text-[10px] text-muted-foreground">
-            {item.pending && !item.accepted ? 'Sending…' : `Delivered · ${agent?.name || 'your agent'} will read it before its next step`}
-          </span>
-        ) : time ? (
-          <span className="mt-1 px-1 text-[10px] text-muted-foreground">{mine ? 'You' : agent?.name || 'Agent'} · {time}</span>
-        ) : null}
+        <div className={cn('mt-1 flex items-center gap-1', mine ? 'flex-row-reverse' : 'flex-row')}>
+          {mine && (item.pending || waiting) ? (
+            <span className="px-1 text-[10px] text-muted-foreground">
+              {item.pending && !item.accepted ? 'Sending…' : `Delivered · ${agent?.name || 'your agent'} will read it before its next step`}
+            </span>
+          ) : time ? (
+            <span className="px-1 text-[10px] text-muted-foreground">{mine ? 'You' : agent?.name || 'Agent'} · {time}</span>
+          ) : null}
+          <ReadAloudButton id={item.id} text={mine ? messageKey(item.text) : item.text} />
+        </div>
       </div>
       {mine ? (
         <div className="mb-5 flex size-7 shrink-0 items-center justify-center rounded-full bg-muted">
@@ -227,7 +231,9 @@ const ChatMessage = memo(function ChatMessage({ item, waiting = false }: { item:
   )
 })
 
-function VoiceButton({ onRecorded, disabled }: { onRecorded: (file: File) => void; disabled?: boolean }) {
+const MAX_RECORDING_SECS = 300
+
+function VoiceButton({ onRecorded, disabled, busy }: { onRecorded: (file: File) => void; disabled?: boolean; busy?: boolean }) {
   const [rec, setRec] = useState<MediaRecorder | null>(null)
   const [secs, setSecs] = useState(0)
   useEffect(() => {
@@ -235,6 +241,9 @@ function VoiceButton({ onRecorded, disabled }: { onRecorded: (file: File) => voi
     const t = setInterval(() => setSecs((n) => n + 1), 1000)
     return () => clearInterval(t)
   }, [rec])
+  useEffect(() => {
+    if (rec && secs >= MAX_RECORDING_SECS && rec.state === 'recording') rec.stop()
+  }, [rec, secs])
   const start = async () => {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
@@ -256,15 +265,19 @@ function VoiceButton({ onRecorded, disabled }: { onRecorded: (file: File) => voi
       setSecs(0)
       setRec(mr)
     } catch {
-      alert('Microphone permission is needed to record a voice memo.')
+      alert('Microphone permission is needed to record your message.')
     }
   }
   return rec ? (
-    <Button size="icon" variant="destructive" onClick={() => rec.stop()} aria-label="Stop recording" title="Stop and attach the voice memo">
+    <Button size="icon" variant="destructive" onClick={() => rec.stop()} aria-label="Stop recording" title="Stop and send what you said">
       <span className="text-[10px] tabular-nums">{secs}s</span>
     </Button>
+  ) : busy ? (
+    <Button size="icon" variant="ghost" disabled aria-label="Turning your recording into text" title="Turning your recording into text">
+      <Loader2 className="animate-spin" />
+    </Button>
   ) : (
-    <Button size="icon" variant="ghost" disabled={disabled} onClick={() => void start()} aria-label="Record a voice memo" title="Record a voice memo">
+    <Button size="icon" variant="ghost" disabled={disabled} onClick={() => void start()} aria-label="Record your message" title="Record your message (it is sent as text)">
       <Mic />
     </Button>
   )
@@ -981,8 +994,8 @@ export function AgentLabChat() {
     })
   }
 
-  function send() {
-    const message = draft.trim()
+  function send(spoken?: string) {
+    const message = spoken ? [draft.trim(), spoken.trim()].filter(Boolean).join('\n\n') : draft.trim()
     if (!message && !attachments.length) return
     const id = activeId ?? freshIdRef.current
     const creating = id ? null : creatingRef.current // a new chat is already being created: this message goes to it, after it
@@ -1037,6 +1050,30 @@ export function AgentLabChat() {
         if (holder && creatingRef.current === holder) creatingRef.current = null
       }
     })
+  }
+
+  // A recording becomes text (Whisper on the agent server) and is then sent exactly like typed words, through send().
+  const sendRef = useRef(send)
+  sendRef.current = send
+  const [transcribing, setTranscribing] = useState(false)
+  async function sendRecording(file: File) {
+    const chatAtStart = activeIdRef.current
+    setTranscribing(true)
+    setError(null)
+    try {
+      const res = await fetch('/api/agent-lab/voice/transcribe', { method: 'POST', headers: { 'Content-Type': file.type || 'audio/webm' }, body: file })
+      const data = (await res.json().catch(() => ({}))) as { text?: string; error?: string }
+      if (!res.ok) throw new Error(data.error ?? `Could not turn the recording into text (${res.status})`)
+      const words = String(data.text ?? '').trim()
+      if (!words) throw new Error('No words were heard in that recording. Please try again or type your message.')
+      // They moved to another chat while it was being transcribed: leave the words in the box instead of sending them there.
+      if (activeIdRef.current !== chatAtStart) setDraft((d) => (d.trim() ? `${d}\n\n${words}` : words))
+      else sendRef.current(words)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setTranscribing(false)
+    }
   }
 
   async function stop() {
@@ -1465,7 +1502,7 @@ export function AgentLabChat() {
             <Button size="icon" variant="ghost" onClick={() => fileInput.current?.click()} aria-label="Attach files" title="Attach files or images">
               <Paperclip />
             </Button>
-            <VoiceButton disabled={sending} onRecorded={(f) => setAttachments((a) => [...a, f].slice(0, 20))} />
+            <VoiceButton disabled={sending || transcribing} busy={transcribing} onRecorded={(f) => void sendRecording(f)} />
             <Textarea
               onPaste={(e) => {
                 const pasted = Array.from(e.clipboardData.files ?? [])

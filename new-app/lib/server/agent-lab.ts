@@ -92,6 +92,30 @@ export async function runnerJson<T = unknown>(path: string, init: RequestInit & 
   return data
 }
 
+// ---- Chat voice (record -> Whisper text, play a bubble -> Kokoro audio) on the agent server, port 6090 ----
+
+function voiceBase(): string {
+  const explicit = process.env.AGENT_LAB_VOICE_URL?.trim().replace(/\/+$/, '')
+  if (explicit) return explicit
+  const { url } = config()
+  const u = new URL(url)
+  u.port = '6090'
+  return u.toString().replace(/\/+$/, '')
+}
+
+/** The host-only voice service; same X-Session-API-Key as the agent server and runner. */
+export async function voiceFetch(path: string, init: RequestInit & { timeoutMs?: number } = {}): Promise<Response> {
+  const { token } = config()
+  const headers = new Headers(init.headers)
+  headers.set('X-Session-API-Key', token)
+  const { timeoutMs = 60_000, ...rest } = init
+  try {
+    return await fetch(`${voiceBase()}${path}`, { ...rest, headers, cache: 'no-store', signal: AbortSignal.timeout(timeoutMs) })
+  } catch {
+    throw new AgentLabError('Voice service unreachable')
+  }
+}
+
 // ---- Output filter: redact anything that looks like a secret before it reaches the page ----
 
 const SECRET_PATTERNS: RegExp[] = [
