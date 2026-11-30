@@ -163,7 +163,7 @@ def collect_container(label, cname, src, jobmap):
         if last is not None and (text[:1] in (' ', '\t', '}', ']', ')') or text.startswith('at ')) and last['at'] == at \
                 and len(last['detail']) < P.DETAIL_MAX:
             last['detail'] = (last['detail'] + ' / ' + P.scrub(text.strip()))[:P.DETAIL_MAX]
-            if last['status'] == 'info':
+            if last['status'] == 'info' and not INFO_TAGS.match('[' + last['name'].split('[', 1)[-1]):
                 last['status'] = level(text)
             continue
         tag = re.match(r'^\s*\[([A-Za-z0-9:_./\- ]{2,40})\]', text)
@@ -336,6 +336,53 @@ def outcome_sweep(jobmap):
     return rows
 
 
+PREVIEW_UUID = 'ojjteyel2ntiq3ofbjk2lnm1'
+WEB_UUID = 'ds8s3hjin60qs6g7s0iqkixs'
+
+
+def disk_pct():
+    st = os.statvfs('/')
+    used = (st.f_blocks - st.f_bfree) * st.f_frsize
+    avail = st.f_bavail * st.f_frsize
+    return int(used * 100 / max(1, used + avail))
+
+
+def preview_guard():
+    """Previews must never fill the production disk. >= 88%: remove preview images no container uses and web images
+    beyond the newest 2 that are not running. Still >= 90%: pause automatic PR previews (app 5 setting) until < 80%."""
+    rows = []
+    pct = disk_pct()
+    paused = state('previews_paused') == '1'
+    if pct >= 88:
+        used = set(sh(['docker', 'ps', '-a', '--format', '{{.Image}}']).stdout.split())
+        imgs = [l.split() for l in sh(['docker', 'images', '--format', '{{.Repository}}:{{.Tag}} {{.CreatedAt}}']).stdout.splitlines()]
+        removed = []
+        web = sorted([i for i in imgs if i and i[0].startswith(WEB_UUID + ':')], key=lambda i: ' '.join(i[1:]), reverse=True)
+        cands = [i[0] for i in imgs if i and i[0].startswith(PREVIEW_UUID + ':') and i[0] not in used]
+        cands += [i[0] for i in web[2:] if i[0] not in used]
+        for tag in cands:
+            if sh(['docker', 'rmi', tag], timeout=120).returncode == 0:
+                removed.append(tag)
+        after = disk_pct()
+        rows.append(P.row('deploy', 'container', 'disk guard: pruned images', 'warn',
+                          f'disk {pct}% -> {after}%, removed {len(removed)} unused images', data={'removed': removed}))
+        pct = after
+    if pct >= 90 and not paused:
+        sh(['docker', 'exec', 'coolify-db', 'psql', '-U', 'coolify', '-d', 'coolify', '-c',
+            "update application_settings set is_preview_deployments_enabled=false where application_id="
+            f"(select id from applications where uuid='{PREVIEW_UUID}')"])
+        set_state('previews_paused', '1')
+        rows.append(P.row('deploy', 'container', 'disk guard: PR previews paused', 'error',
+                          f'disk {pct}%: automatic PR previews paused until disk < 80%'))
+    elif paused and pct < 80:
+        sh(['docker', 'exec', 'coolify-db', 'psql', '-U', 'coolify', '-d', 'coolify', '-c',
+            "update application_settings set is_preview_deployments_enabled=true where application_id="
+            f"(select id from applications where uuid='{PREVIEW_UUID}')"])
+        set_state('previews_paused', '0')
+        rows.append(P.row('deploy', 'container', 'disk guard: PR previews resumed', 'info', f'disk {pct}%'))
+    return rows
+
+
 def retention():
     cut = time.strftime('%Y-%m-%d', time.gmtime(time.time() - KEEP_DAYS * 86400))
     fs = P.files()
@@ -377,6 +424,10 @@ def main():
             rows += fn()
         except Exception as e:
             P.fail(fn.__name__, e)
+    try:
+        rows += preview_guard()
+    except Exception as e:
+        P.fail('preview_guard', e)
     try:
         rows += outcome_sweep(jobmap)
     except Exception as e:

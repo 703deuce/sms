@@ -50,13 +50,14 @@ def requests_from_trace():
             if r.get('status') in ('error', 'fail') and r.get('request_id') and str(r.get('at')) >= cut \
                     and not str(r['request_id']).startswith(('replay-', 'deploy-')) and r['request_id'] not in rids:
                 rids.append(r['request_id'])
-    reqs, want = [], set(rids)
+    reqs, want, found = [], set(rids), set()
     for r in P.read(8):
         if r.get('kind') == 'request' and r.get('request_id') in want and isinstance(r.get('data'), dict):
             d = r['data']
             reqs.append({'request_id': r['request_id'], 'method': d.get('method') or 'GET',
                          'path': d.get('path'), 'query': d.get('query') or '', 'at': r.get('at')})
-            want.discard(r['request_id'])
+            found.add(r['request_id'])
+    want -= found
     if opt('--file'):
         reqs += json.load(open(opt('--file')))
     missing = sorted(want)
