@@ -230,7 +230,7 @@ const ChatMessage = memo(function ChatMessage({ item, waiting = false }: { item:
 
 const MAX_RECORDING_SECS = 300
 
-function VoiceButton({ onRecorded, disabled, busy }: { onRecorded: (file: File) => void; disabled?: boolean; busy?: boolean }) {
+function VoiceButton({ onRecorded, onRecordingChange, stopRef, disabled, busy }: { onRecorded: (file: File) => void; onRecordingChange: (recording: boolean) => void; stopRef: { current: (() => void) | null }; disabled?: boolean; busy?: boolean }) {
   const [rec, setRec] = useState<MediaRecorder | null>(null)
   const [secs, setSecs] = useState(0)
   useEffect(() => {
@@ -257,10 +257,14 @@ function VoiceButton({ onRecorded, disabled, busy }: { onRecorded: (file: File) 
         const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')
         if (chunks.length) onRecorded(new File(chunks, `voice-memo-${stamp}.${ext}`, { type: mime }))
         setRec(null)
+        stopRef.current = null
+        onRecordingChange(false)
       }
       mr.start()
       setSecs(0)
       setRec(mr)
+      stopRef.current = () => mr.stop()
+      onRecordingChange(true)
     } catch {
       alert('Microphone permission is needed to record your message.')
     }
@@ -1081,6 +1085,8 @@ export function AgentLabChat() {
   const sendRef = useRef(send)
   sendRef.current = send
   const [transcribing, setTranscribing] = useState(false)
+  const [recording, setRecording] = useState(false)
+  const stopRecordingRef = useRef<(() => void) | null>(null)
   async function sendRecording(file: File) {
     const chatAtStart = activeIdRef.current
     setTranscribing(true)
@@ -1519,8 +1525,8 @@ export function AgentLabChat() {
                 }
               }}
             />
-            <VoiceButton disabled={sending || transcribing} busy={transcribing} onRecorded={(f) => void sendRecording(f)} />
-            <Button size="icon" className="size-11 shrink-0 rounded-full" onClick={() => send()} disabled={!draft.trim() && !attachments.length} aria-label="Send" title="Send">
+            <VoiceButton disabled={sending || transcribing} busy={transcribing} onRecorded={(f) => void sendRecording(f)} onRecordingChange={setRecording} stopRef={stopRecordingRef} />
+            <Button size="icon" className="size-11 shrink-0 rounded-full" onClick={() => (recording ? stopRecordingRef.current?.() : send())} disabled={!recording && !draft.trim() && !attachments.length} aria-label={recording ? "Stop and send" : "Send"} title={recording ? "Stop and send what you said" : "Send"}>
               {sending ? <Loader2 className="animate-spin" /> : <Send />}
             </Button>
           </div>
