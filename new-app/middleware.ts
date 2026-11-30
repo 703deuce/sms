@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import type { NextRequest } from 'next/server'
 import { isScreenwritingEnabled } from '@/lib/features/screenwriting'
+import { emitTrace, newRequestId, TRACE_HEADER, traceOff, validRequestId } from '@/lib/trace/core'
 
 const NO_STORE = 'private, no-store, must-revalidate'
 
@@ -27,7 +28,21 @@ export function middleware(request: NextRequest) {
     return NextResponse.redirect(url)
   }
 
-  const response = NextResponse.next()
+  // Platform trace: one request id per request, kept from the browser when it sent one, forwarded to the route
+  // (request header) and returned to the browser (response header). Kill switch: TRACE_OFF=1.
+  const tracing = !traceOff()
+  const isApi = pathname.startsWith('/api/')
+  let requestId: string | null = null
+  let response: NextResponse
+  if (tracing) {
+    requestId = validRequestId(request.headers.get(TRACE_HEADER)) || newRequestId('r')
+    const forwarded = new Headers(request.headers)
+    forwarded.set(TRACE_HEADER, requestId)
+    response = NextResponse.next({ request: { headers: forwarded } })
+    response.headers.set(TRACE_HEADER, requestId)
+  } else {
+    response = NextResponse.next()
+  }
 
   const isDocument =
     !pathname.startsWith('/_next/static') &&
@@ -43,6 +58,30 @@ export function middleware(request: NextRequest) {
 
   if (pathname.startsWith('/_next/static/')) {
     response.headers.set('Cache-Control', 'public, max-age=31536000, immutable')
+  }
+
+  if (tracing && requestId && (isApi || isDocument) && pathname !== '/api/health') {
+    emitTrace({
+      src: isApi ? 'api' : 'web',
+      kind: 'request',
+      name: `${request.method} ${pathname}`,
+      status: 'info',
+      requestId,
+      data: {
+        method: request.method,
+        path: pathname,
+        query: request.nextUrl.search ? request.nextUrl.search.slice(0, 300) : undefined,
+        from_browser: request.headers.get(TRACE_HEADER) === requestId,
+        referer_path: (() => {
+          try {
+            const r = request.headers.get('referer')
+            return r ? new URL(r).pathname : undefined
+          } catch {
+            return undefined
+          }
+        })(),
+      },
+    })
   }
 
   return response

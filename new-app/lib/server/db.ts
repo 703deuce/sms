@@ -1,5 +1,6 @@
 // Canonical schema: `new-app/prisma/schema.prisma` (generate via `pnpm prisma generate --schema=prisma/schema.prisma`).
 import { PrismaClient } from "@prisma/client";
+import { traceServer } from "../trace/server";
 
 export type DbRow = Record<string, unknown>;
 
@@ -115,6 +116,36 @@ export function prismaConnectionLimit(): number {
   }
 }
 
+/**
+ * Platform trace: every clip_jobs insert (Clipper, Motion Studio, T2V, recording...) prints one `[trace]` row with
+ * the request id of the API call that queued it, so the worker's `job=<id>` log lines join back to the browser
+ * request. Read-only side channel: the write itself is untouched and tracing errors are swallowed.
+ */
+const TRACED_JOB_WRITES = new Set(["create", "createMany", "upsert"]);
+
+function traceJobEnqueue(operation: string, args: unknown, result: unknown): void {
+  try {
+    const a = (args ?? {}) as { data?: unknown; create?: unknown };
+    const raw = operation === "upsert" ? a.create : a.data;
+    const rows = (Array.isArray(raw) ? raw : [raw]) as Array<Record<string, unknown> | undefined>;
+    const res = (result ?? {}) as { id?: unknown };
+    const jobs = rows.slice(0, 20).map((d, i) => ({
+      job_id: String((d?.id as string | undefined) ?? (i === 0 && rows.length === 1 ? res.id ?? "" : "")),
+      type: d?.type ? String(d.type) : undefined,
+      project_id: d?.projectId ? String(d.projectId) : undefined,
+    }));
+    traceServer({
+      kind: "enqueue",
+      name: `clip_job.${operation}`,
+      status: "ok",
+      detail: jobs.map((j) => `${j.type || "job"} ${j.job_id}`).join(", "),
+      data: { jobs, count: rows.length },
+    });
+  } catch {
+    /* never affect the write */
+  }
+}
+
 export function getPrisma(): PrismaClient {
   const raw = process.env.DATABASE_URL?.trim();
   if (!raw) {
@@ -129,6 +160,11 @@ export function getPrisma(): PrismaClient {
       query: {
         $allModels: {
           async $allOperations({ model, operation, args, query }) {
+            if (model === "ClipJob" && TRACED_JOB_WRITES.has(operation)) {
+              const result = await query(args);
+              traceJobEnqueue(operation, args, result);
+              return result;
+            }
             if (!RETRYABLE_POOL_READS.has(operation)) return query(args);
             return withPrismaPoolRetry(`${model}.${operation}`, () => query(args));
           },

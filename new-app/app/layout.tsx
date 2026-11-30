@@ -5,6 +5,7 @@ import { ThemeProvider } from 'next-themes'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { Toaster } from '@/components/ui/sonner'
 import { ChunkLoadRecovery } from '@/components/chunk-load-recovery'
+import { TraceBridge } from '@/components/trace-bridge'
 import './globals.css'
 
 const geistSans = Geist({ subsets: ['latin'], variable: '--font-geist-sans', display: 'swap' })
@@ -34,6 +35,7 @@ export default function RootLayout({
         <ThemeProvider attribute="class" defaultTheme="dark" enableSystem={false} disableTransitionOnChange>
           <TooltipProvider>
             <ChunkLoadRecovery />
+            {process.env.TRACE_OFF !== '1' && <TraceBridge />}
             {children}
           </TooltipProvider>
           <Toaster position="bottom-right" richColors closeButton />
