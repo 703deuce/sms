@@ -251,6 +251,7 @@ function VoiceButton({ onRecorded, onRecordingChange, stopRef, disabled, busy }:
         if (e.data.size) chunks.push(e.data)
       }
       mr.onstop = () => {
+        console.info('[voice] record stop', { chunks: chunks.length, bytes: chunks.reduce((n, c) => n + c.size, 0) })
         stream.getTracks().forEach((tr) => tr.stop())
         const mime = mr.mimeType || type || 'audio/webm'
         const ext = mime.includes('mp4') ? 'm4a' : mime.includes('ogg') ? 'ogg' : 'webm'
@@ -261,11 +262,13 @@ function VoiceButton({ onRecorded, onRecordingChange, stopRef, disabled, busy }:
         onRecordingChange(false)
       }
       mr.start()
+      console.info('[voice] record start', { mimeType: mr.mimeType })
       setSecs(0)
       setRec(mr)
       stopRef.current = () => mr.stop()
       onRecordingChange(true)
-    } catch {
+    } catch (e) {
+      console.error('[voice] record start failed', e)
       alert('Microphone permission is needed to record your message.')
     }
   }
@@ -1089,18 +1092,23 @@ export function AgentLabChat() {
   const stopRecordingRef = useRef<(() => void) | null>(null)
   async function sendRecording(file: File) {
     const chatAtStart = activeIdRef.current
+    console.info('[voice] upload start', { bytes: file.size, type: file.type })
     setTranscribing(true)
     setError(null)
     try {
       const res = await fetch('/api/agent-lab/voice/transcribe', { method: 'POST', headers: { 'Content-Type': file.type || 'audio/webm' }, body: file })
       const data = (await res.json().catch(() => ({}))) as { text?: string; error?: string }
+      console.info('[voice] transcription response', { status: res.status })
       if (!res.ok) throw new Error(data.error ?? `Could not turn the recording into text (${res.status})`)
       const words = String(data.text ?? '').trim()
+      console.info('[voice] transcription result', { chars: words.length })
       if (!words) throw new Error('No words were heard in that recording. Please try again or type your message.')
+      console.info('[voice] send', { chars: words.length, sameChat: activeIdRef.current === chatAtStart })
       // They moved to another chat while it was being transcribed: leave the words in the box instead of sending them there.
       if (activeIdRef.current !== chatAtStart) setDraft((d) => (d.trim() ? `${d}\n\n${words}` : words))
       else sendRef.current(words)
     } catch (e) {
+      console.error('[voice] failed', e)
       setError(e instanceof Error ? e.message : String(e))
     } finally {
       setTranscribing(false)
