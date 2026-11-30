@@ -518,6 +518,13 @@ const TOOL_LABELS: Record<string, string> = {
   agent_checkpoint: 'Saved progress',
   agent_verify: 'Checked the work',
   agent_task_start: 'Planned the work',
+  agent_task_update: 'Updated the plan',
+  agent_task_status: 'Checked the plan',
+  agent_load_browser: 'Opened the browser',
+  // Connected-app (Composio) meta tools: the raw names showed as "Worked on it" (ecom audit 2026-11-30)
+  COMPOSIO_SEARCH_TOOLS: 'Looked up the connected app tools',
+  COMPOSIO_GET_TOOL_SCHEMAS: 'Checked how to use a connected app',
+  COMPOSIO_MULTI_EXECUTE_TOOL: 'Used a connected app',
   agent_view: 'Looked at images',
   agent_skill: 'Loaded a skill',
   fetch_fetch: 'Read a web page',
@@ -530,7 +537,7 @@ function toolLabel(tool: string): string {
   if (TOOL_LABELS[tool]) return TOOL_LABELS[tool]
   if (tool.startsWith('fetch')) return 'Read a web page'
   if (tool.startsWith('browser')) return 'Browsed a web page'
-  if (/mcp/i.test(tool)) return 'Used a connected tool'
+  if (/mcp/i.test(tool) || tool.startsWith('COMPOSIO_')) return 'Used a connected tool'
   return 'Worked on it'
 }
 
@@ -549,7 +556,7 @@ function plainStepTitle(tool: string, summary: string, action: Record<string, an
     if (fromCmd === 'Ran a command' && /(?:^|\s)(?:out|log)\//.test(command)) return 'Saved results'
     return fromCmd
   }
-  if (tool === 'agent_skill' || tool === 'skill') {
+  if (tool === 'agent_skill' || tool === 'skill' || tool === 'invoke_skill') {
     const name = String(action.data?.name ?? action.name ?? '')
     const fromSummary = summary.match(/"name"\s*:\s*"([^"]+)"/)
     return skillDisplayName(name || fromSummary?.[1] || '')
@@ -579,7 +586,7 @@ function describeAction(e: RawEvent): { title: string; text: string } {
     const tasks = Array.isArray(a.task_list) ? a.task_list.map((t: any) => `${t.status === 'done' ? '✓' : '•'} ${t.title ?? ''}`).join('\n') : ''
     return { title: isRawStepTitle(summary) ? 'Updated the plan' : title, text: tasks }
   }
-  return { title: isRawStepTitle(summary) ? (tool === 'agent_skill' ? title : toolLabel(tool)) : title, text: clip(JSON.stringify(a), 600) }
+  return { title: isRawStepTitle(summary) ? (tool === 'agent_skill' || tool === 'invoke_skill' ? title : toolLabel(tool)) : title, text: clip(JSON.stringify(a), 600) }
 }
 
 function withoutInternalPrep(items: AgentLabItem[]): AgentLabItem[] {
@@ -610,6 +617,11 @@ function rawItems(events: RawEvent[]): AgentLabItem[] {
         const rawText = textOf(e.llm_message?.content)
         const text = e.source === 'user' ? plainUserText(stripRunnerContext(rawText)) : rawText
         if (!text) break
+        if (e.source === 'environment' && /^\[Stop hook feedback\]/.test(text.trimStart())) {
+          // Runner send-backs at a stop ([Turn check], [Connector check], [Deliver check], ...): internal to the agent. They
+          // showed as a "Loaded memory and skills" step with runner wording in it (ecom audit 2026-11-30).
+          break
+        }
         if (e.source === 'environment') {
           // Auto-loaded session context (job folder rule, memory, skills index): show collapsed.
           out.push({ ...base, type: 'observation', tool: 'context', title: 'Loaded memory and skills', text: clip(text, 6000) })
