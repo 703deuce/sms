@@ -1,0 +1,162 @@
+#!/usr/bin/env python3
+"""preview: PR preview deploys of the Transovo web app on Coolify (Platform Supervisor prerequisite B, 2026-11-30).
+
+Coolify app 5 "sms-web-preview" (uuid ojjteyel2ntiq3ofbjk2lnm1) builds PR branches of 703deuce/sms, separate from
+production app 1. Coolify also deploys every opened/updated PR automatically (GitHub App webhook) and removes the
+preview when the PR closes; these commands are the manual / scripted path.
+
+  preview list                       previews with PR, URL, last deploy status   (paginated: --limit/--cursor)
+  preview up PR [--force]            create (if needed) and deploy the preview for PR; prints deployment uuid + URL
+  preview up base                    deploy the master baseline (the "before" side of a replay)
+  preview status PR|base             last deployment status for that preview
+  preview wait PR|base [--timeout 1200]   block until the deploy finishes; exit 0 = finished, 1 = failed/timeout
+  preview url PR|base                print the URL
+  preview down PR                    stop and delete the preview containers (Coolify DeleteResourceJob)
+  preview creds                      path of the basic-auth file (user transovo); never prints the password
+Isolation: read-only DB role (preview_ro: SELECT only, default_transaction_read_only), no migrations at start,
+no API keys (OpenAI/Stripe/Twilio/Telnyx/ElevenLabs/...), no storage write keys, no Redis, no workers, no Agent Lab
+token, HTTP basic auth, 2 GB / 1.5 CPU per container. Refuses to deploy when / is >= 85% full.
+"""
+import json, os, shutil, subprocess, sys, time
+
+APP_UUID = 'ojjteyel2ntiq3ofbjk2lnm1'
+BASE_URL = 'https://preview.128.140.102.51.sslip.io'
+CREDS = os.path.expanduser('~cursor-agent/.preview-secrets/basic.pw')
+
+
+def tinker(php):
+    path = '/tmp/preview-cmd.php'
+    with open('/tmp/preview-cmd.local.php', 'w') as f:
+        f.write('<?php\nuse App\\Models\\Application; use App\\Models\\ApplicationPreview; use App\\Jobs\\DeleteResourceJob;\n'
+                f"$app = Application::where('uuid', '{APP_UUID}')->firstOrFail();\n" + php)
+    subprocess.run(['docker', 'cp', '/tmp/preview-cmd.local.php', f'coolify:{path}'], check=True)
+    subprocess.run(['docker', 'exec', '-u', 'root', 'coolify', 'chmod', '644', path], check=True)
+    r = subprocess.run(['docker', 'exec', 'coolify', 'php', 'artisan', 'tinker', f'--execute=require "{path}";'],
+                       capture_output=True, text=True, timeout=120)
+    subprocess.run(['docker', 'exec', '-u', 'root', 'coolify', 'rm', '-f', path])
+    os.remove('/tmp/preview-cmd.local.php')
+    for ln in (r.stdout or '').splitlines()[::-1]:
+        ln = ln.strip()
+        if ln.startswith('{'):
+            return json.loads(ln)
+    raise SystemExit('coolify error: ' + ((r.stdout or '') + (r.stderr or ''))[-600:])
+
+
+def psql(sql):
+    r = subprocess.run(['docker', 'exec', 'coolify-db', 'psql', '-U', 'coolify', '-d', 'coolify', '-At', '-c', sql],
+                       capture_output=True, text=True, timeout=60)
+    return [json.loads(l) for l in r.stdout.splitlines() if l.startswith('{')]
+
+
+def pr_arg(a):
+    if a == 'base':
+        return 0
+    if not a or not a.isdigit():
+        raise SystemExit('PR number or "base" required')
+    return int(a)
+
+
+def url(pr):
+    if pr == 0:
+        return BASE_URL
+    rows = psql("select row_to_json(t) from (select p.fqdn from application_previews p join applications a on a.id=p.application_id "
+                f"where a.uuid='{APP_UUID}' and p.pull_request_id={pr} and p.deleted_at is null) t")
+    return (rows[0]['fqdn'] if rows else None) or BASE_URL.replace('https://', f'https://pr{pr}.')
+
+
+def last_deploy(pr):
+    rows = psql("select row_to_json(t) from (select d.deployment_uuid, d.status, d.commit, d.created_at, d.finished_at "
+                f"from application_deployment_queues d join applications a on a.id::text=d.application_id "
+                f"where a.uuid='{APP_UUID}' and d.pull_request_id={pr} order by d.id desc limit 1) t")
+    return rows[0] if rows else None
+
+
+def cmd_up(pr):
+    du = shutil.disk_usage('/')
+    if du.used / du.total >= 0.85:
+        raise SystemExit(f'refusing: disk {du.used * 100 // du.total}% used (>= 85%). Prune images first.')
+    force = 'true' if '--force' in sys.argv else 'false'
+    if pr == 0:
+        php = ("$u = (string) new \\Visus\\Cuid2\\Cuid2();\n"
+               f"$r = queue_application_deployment(application: $app, deployment_uuid: $u, force_rebuild: {force});\n"
+               "echo json_encode(['deployment_uuid' => $u, 'status' => $r['status'] ?? null, 'message' => $r['message'] ?? null]).\"\\n\";\n")
+    else:
+        php = (f"$f = ApplicationPreview::where('application_id', $app->id)->where('pull_request_id', {pr})->first();\n"
+               f"if (! $f) {{ $f = ApplicationPreview::create(['application_id' => $app->id, 'pull_request_id' => {pr}, "
+               f"'pull_request_html_url' => 'https://github.com/703deuce/sms/pull/{pr}']); "
+               "$f->generate_preview_fqdn(generateWithoutApplicationDomain: true, keepExistingDomains: true); $f->refresh(); }\n"
+               "$u = (string) new \\Visus\\Cuid2\\Cuid2();\n"
+               f"$r = queue_application_deployment(application: $app, deployment_uuid: $u, force_rebuild: {force}, pull_request_id: {pr}, git_type: $f->git_type ?? null);\n"
+               "echo json_encode(['deployment_uuid' => $u, 'status' => $r['status'] ?? null, 'message' => $r['message'] ?? null, 'fqdn' => $f->fqdn]).\"\\n\";\n")
+    out = tinker(php)
+    out['url'] = out.get('fqdn') or url(pr)
+    print(json.dumps(out))
+
+
+def cmd_down(pr):
+    if pr == 0:
+        raise SystemExit('the baseline is not removed with down; stop it from Coolify if needed')
+    out = tinker(f"$p = ApplicationPreview::where('application_id', $app->id)->where('pull_request_id', {pr})->first();\n"
+                 "if (! $p) { echo json_encode(['status' => 'not_found']).\"\\n\"; return; }\n"
+                 "$p->delete(); DeleteResourceJob::dispatch($p);\n"
+                 f"echo json_encode(['status' => 'deleting', 'pr' => {pr}]).\"\\n\";\n")
+    print(json.dumps(out))
+
+
+def cmd_wait(pr):
+    t = int(sys.argv[sys.argv.index('--timeout') + 1]) if '--timeout' in sys.argv else 1200
+    end = time.time() + t
+    while time.time() < end:
+        d = last_deploy(pr)
+        if d and d['status'] in ('finished', 'failed', 'cancelled-by-user', 'cancelled'):
+            print(json.dumps({**d, 'url': url(pr)}))
+            return 0 if d['status'] == 'finished' else 1
+        time.sleep(15)
+    print(json.dumps({'status': 'timeout', 'last': last_deploy(pr)}))
+    return 1
+
+
+def cmd_list():
+    rows = psql("select row_to_json(t) from (select p.pull_request_id as pr, p.fqdn, p.status, p.created_at, p.deleted_at "
+                f"from application_previews p join applications a on a.id=p.application_id where a.uuid='{APP_UUID}' "
+                "order by p.pull_request_id) t")
+    rows = [{'pr': 0, 'fqdn': BASE_URL, 'status': 'base'}] + rows
+    lim = sys.argv[sys.argv.index('--limit') + 1] if '--limit' in sys.argv else '50'
+    off = int(sys.argv[sys.argv.index('--cursor') + 1]) if '--cursor' in sys.argv else 0
+    n = len(rows) if lim == 'all' else int(lim)
+    part = rows[off:off + n]
+    print(f'previews {off + 1 if part else 0}-{off + len(part)} of {len(rows)}')
+    for r in part:
+        d = last_deploy(r['pr']) or {}
+        print(f"PR {r['pr'] or 'base':>5}  {r.get('fqdn')}  deploy={d.get('status', '-')} {str(d.get('commit') or '')[:9]}"
+              + ('  (deleted)' if r.get('deleted_at') else ''))
+    print(f'NEXT: --cursor {off + len(part)}' if off + len(part) < len(rows) else f'END: {len(rows)} of {len(rows)} covered')
+
+
+def main():
+    a = sys.argv[1:] or ['help']
+    c = a[0]
+    if c == 'list':
+        return cmd_list()
+    if c == 'creds':
+        print(CREDS + '  (user: transovo)')
+        return 0
+    if c in ('up', 'down', 'status', 'wait', 'url'):
+        pr = pr_arg(a[1] if len(a) > 1 else None)
+        if c == 'up':
+            return cmd_up(pr)
+        if c == 'down':
+            return cmd_down(pr)
+        if c == 'status':
+            print(json.dumps({**(last_deploy(pr) or {'status': 'none'}), 'url': url(pr)}))
+            return 0
+        if c == 'wait':
+            return cmd_wait(pr)
+        print(url(pr))
+        return 0
+    print(__doc__)
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main() or 0)

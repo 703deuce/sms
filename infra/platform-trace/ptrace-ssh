@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Forced command for the platform key used by the Agent Lab host (reviewer / Platform Supervisor).
+# Allowed: ptrace <cmd> [args] | preview <list|up|status|wait|url|down> [args] | preview-replay [args]
+set -euo pipefail
+cmd="${SSH_ORIGINAL_COMMAND:-}"
+if [[ ${#cmd} -gt 600 ]] || [[ ! "$cmd" =~ ^(ptrace|preview|preview-replay)(\ [A-Za-z0-9_.:@=/,+%?\-]+)*$ ]]; then
+  echo "platform-ssh: only ptrace / preview / preview-replay commands are allowed" >&2
+  exit 2
+fi
+read -r -a parts <<< "$cmd"
+case "${parts[0]}" in
+  preview)
+    case "${parts[1]:-}" in list|up|status|wait|url|down|help|"") ;; *) echo "preview: subcommand not allowed" >&2; exit 2;; esac ;;
+esac
+exec "/home/cursor-agent/bin/${parts[0]}" "${parts[@]:1}"

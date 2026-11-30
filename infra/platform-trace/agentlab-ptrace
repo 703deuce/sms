@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Agent Lab host -> Coolify platform tools (Platform Supervisor, 2026-11-30). Host-only: the key lives in runner/state.
+#   ptrace <req|job|errors|last-fail|find|deploys|stats> [args]    platform trace (paginated: --limit/--cursor)
+#   ptrace preview <list|up|status|wait|url|down> [args]          PR preview deploys
+#   ptrace replay [args]                                           preview-replay (before/after)
+# The Coolify side runs a forced command that allows only these. See /opt/agent/improve/PLATFORM_API.md.
+set -euo pipefail
+KEY=/opt/agent/runner/state/platform-coolify.key
+if [[ ! -r "$KEY" ]]; then echo "ptrace: host-only (needs $KEY)" >&2; exit 2; fi
+case "${1:-}" in
+  preview) shift; remote="preview $*" ;;
+  replay) shift; remote="preview-replay $*" ;;
+  ""|-h|--help|help) remote="ptrace" ;;
+  *) remote="ptrace $*" ;;
+esac
+exec timeout "${PTRACE_TIMEOUT:-1500}" ssh -i "$KEY" -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new \
+  cursor-agent@128.140.102.51 "$remote"

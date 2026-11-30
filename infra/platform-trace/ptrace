@@ -1,0 +1,310 @@
+#!/usr/bin/env python3
+"""ptrace: query the platform trace (Transovo web, API, workers, Motion Studio, Coolify deploys). Read-only.
+
+  ptrace req ID [--json]                      one request across browser -> web/API -> worker jobs it queued
+  ptrace job JOB_ID [--json]                  every row for one worker job, plus the request that queued it
+  ptrace errors [--since 1d] [--src S] [--limit N] [--cursor C] [--json]   failures grouped by signature (count, first/last, sample id)
+  ptrace last-fail [--src S]                  the newest error row and the 5 rows before it in the same request
+  ptrace find [--text X] [--kind K] [--status S] [--src S] [--name X] [--since 1d] [--limit N] [--cursor C] [--json]
+  ptrace deploys [--limit N] [--cursor C] [--json]             Coolify builds/deploys (ok/fail, duration, failing lines)
+  ptrace stats                                rows per source/day, collector last run
+Every list is paginated and counted so a reader can prove full coverage (Rick, t2623u):
+  --limit N (default 50, or 'all')  --cursor C (from the previous page's "next" line)
+  The header says "rows A-B of TOTAL"; the footer gives the next cursor, or "END: TOTAL of TOTAL covered".
+  The cursor pins a snapshot time, so rows that arrive while you page do not shift pages (re-run without
+  --cursor to see them). --json prints one {"_page": {...}} line first, then one row per line.
+Times are Eastern (ET). Secrets and personal details are masked at write time and again on output.
+src = browser | web | api | worker | deploy | preview
+"""
+import json, os, re, sys, time
+from collections import OrderedDict
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import ptracelib as P
+
+ET = ZoneInfo('America/New_York')
+
+
+def opt(name, default=None):
+    a = sys.argv
+    return a[a.index(name) + 1] if name in a and a.index(name) + 1 < len(a) else default
+
+
+def flag(name):
+    return name in sys.argv
+
+
+def pos(i):
+    out, skip = [], False
+    for a in sys.argv[2:]:
+        if skip:
+            skip = False
+            continue
+        if a.startswith('-'):
+            skip = a not in ('--json', '--all')
+            continue
+        out.append(a)
+    return out[i] if len(out) > i else None
+
+
+def since_days(default='1d'):
+    s = opt('--since', default)
+    m = re.match(r'^(\d+)([mhd])$', s or '')
+    if not m:
+        return 1.0
+    n, u = int(m.group(1)), m.group(2)
+    return n / 1440 if u == 'm' else n / 24 if u == 'h' else float(n)
+
+
+def cutoff_iso(days):
+    return time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(time.time() - days * 86400))
+
+
+def et(iso):
+    try:
+        return datetime.fromisoformat(str(iso).replace('Z', '+00:00')).astimezone(ET).strftime('%m-%d %H:%M:%S')
+    except Exception:
+        return str(iso)[:19]
+
+
+def one(s, n=170):
+    s = re.sub(r'\s+', ' ', P.scrub(s)).strip()
+    return s if len(s) <= n else s[:n - 3] + '...'
+
+
+def show(rows):
+    if flag('--json'):
+        for r in rows:
+            print(json.dumps(r, ensure_ascii=False))
+        return
+    for r in rows:
+        d = r.get('data') if isinstance(r.get('data'), dict) else {}
+        extra = ''
+        if d.get('job_id'):
+            extra = f" job={d['job_id']}"
+        elif d.get('jobs'):
+            extra = ' jobs=' + ','.join(str(j.get('job_id')) for j in d['jobs'][:3])
+        mark = {'error': 'XX', 'fail': 'XX', 'warn': '!!', 'ok': 'ok'}.get(r.get('status'), '  ')
+        print(f"{et(r.get('at'))} ET {mark} {r.get('src', '?'):7} {r.get('kind', ''):8} {one(r.get('name'), 60):60} "
+              f"{one(r.get('detail'), 110)}{extra}" + (f"  [{r.get('request_id')}]" if r.get('request_id') and not flag('--no-id') else ''))
+
+
+def snapshot():
+    c = opt('--cursor')
+    if c and '@' in c:
+        off, until = c.split('@', 1)
+        return int(off or 0), until
+    return 0, time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
+
+
+def page(items, label='rows'):
+    """Slice a fully counted, deterministically ordered list. Returns (slice, meta) and prints the header."""
+    off, until = snapshot()
+    lim = opt('--limit', '50')
+    n = len(items) if str(lim) == 'all' else max(1, int(lim))
+    part = items[off:off + n]
+    end = off + len(part)
+    meta = {'total': len(items), 'offset': off, 'count': len(part), 'until': until,
+            'next_cursor': f'{end}@{until}' if end < len(items) else None, 'complete': end >= len(items)}
+    if flag('--json'):
+        print(json.dumps({'_page': meta}))
+    else:
+        print(f'{label} {off + 1 if part else 0}-{end} of {len(items)} (snapshot {et(until)} ET)')
+    return part, meta
+
+
+def footer(meta, label='rows'):
+    if flag('--json'):
+        return
+    if meta['next_cursor']:
+        print(f"NEXT: {meta['total'] - meta['offset'] - meta['count']} more {label}; re-run with --cursor {meta['next_cursor']}")
+    else:
+        print(f"END: {meta['total']} of {meta['total']} {label} covered")
+
+
+def until_ok(r):
+    return str(r.get('at') or '') <= snapshot()[1]
+
+
+def show_paged(rows, label='rows'):
+    rows = [r for r in rows if until_ok(r)]
+    part, meta = page(rows, label)
+    show(part)
+    footer(meta, label)
+    return meta
+
+
+def by_time(rows):
+    return sorted(rows, key=lambda r: (str(r.get('at')), r.get('src') != 'browser'))
+
+
+def cmd_req():
+    rid = pos(0)
+    if not rid:
+        sys.exit('usage: ptrace req REQUEST_ID')
+    days = since_days('7d')
+    rows = [r for r in P.read(days) if r.get('request_id') == rid or r.get('trace_id') == rid
+            or (isinstance(r.get('data'), dict) and r['data'].get('last_request_id') == rid)]
+    if not rows:
+        print(f'no rows for {rid} in the last {opt("--since", "7d")}')
+        return 1
+    rows = by_time([r for r in rows if until_ok(r)])
+    if not flag('--json'):
+        srcs = OrderedDict()
+        for r in rows:
+            srcs[r.get('src')] = srcs.get(r.get('src'), 0) + 1
+        jobs = sorted({str((r.get('data') or {}).get('job_id')) for r in rows if isinstance(r.get('data'), dict) and r['data'].get('job_id')})
+        errs = sum(1 for r in rows if r.get('status') in ('error', 'fail'))
+        print(f'request {rid}: {len(rows)} rows  ' + '  '.join(f'{k}={v}' for k, v in srcs.items())
+              + (f'  jobs={",".join(jobs)}' if jobs else '') + f'  errors={errs}')
+    show_paged(rows)
+    return 0
+
+
+def cmd_job():
+    jid = pos(0)
+    if not jid:
+        sys.exit('usage: ptrace job JOB_ID')
+    rows, rid = [], None
+    for r in P.read(since_days('7d')):
+        d = r.get('data') if isinstance(r.get('data'), dict) else {}
+        if d.get('job_id') == jid or any((j or {}).get('job_id') == jid for j in (d.get('jobs') or [])):
+            rows.append(r)
+            rid = rid or r.get('request_id')
+    if rid:
+        seen = {id(r) for r in rows}
+        rows += [r for r in P.read(since_days('7d')) if r.get('request_id') == rid and r.get('kind') != 'log'
+                 and not (isinstance(r.get('data'), dict) and r['data'].get('job_id'))]
+    if not rows:
+        print(f'no rows for job {jid}')
+        return 1
+    if not flag('--json'):
+        print(f'job {jid}: {len(rows)} rows' + (f'  queued by request {rid}' if rid else '  (request unknown)'))
+    show_paged(by_time(rows))
+    return 0
+
+
+def sig(r):
+    t = re.sub(r'\b[0-9a-f]{8,}\b|\b(?:job|clip|proj|b|r)[-_][A-Za-z0-9\-]{6,}|\d+', '#', str(r.get('detail') or ''))
+    return f"{r.get('src')}|{r.get('name')}|{t[:140]}"
+
+
+def cmd_errors():
+    days, src = since_days('1d'), opt('--src')
+    cut = cutoff_iso(days)
+    groups = OrderedDict()
+    for r in P.read(days):
+        if r.get('status') not in ('error', 'fail') or str(r.get('at')) < cut or (src and r.get('src') != src) or not until_ok(r):
+            continue
+        g = groups.setdefault(sig(r), {'count': 0, 'first': r.get('at'), 'last': r.get('at'), 'sample': r, 'ids': []})
+        g['count'] += 1
+        g['last'] = max(g['last'], r.get('at'))
+        g['sample'] = r
+        if r.get('request_id') and len(g['ids']) < 5 and r['request_id'] not in g['ids']:
+            g['ids'].append(r['request_id'])
+    allg = sorted(groups.values(), key=lambda g: (-g['count'], str(g['first'])))
+    rows_total = sum(g['count'] for g in allg)
+    if not flag('--json'):
+        print(f'{len(allg)} distinct failures ({rows_total} failing rows) since {et(cut)} ET' + (f' (src={src})' if src else ''))
+    out, meta = page(allg, 'groups')
+    if flag('--json'):
+        for g in out:
+            print(json.dumps({'count': g['count'], 'first': g['first'], 'last': g['last'], 'request_ids': g['ids'],
+                              'src': g['sample'].get('src'), 'name': g['sample'].get('name'),
+                              'detail': g['sample'].get('detail')}, ensure_ascii=False))
+        return 0
+    for g in out:
+        s = g['sample']
+        print(f"{g['count']:5}x  {et(g['first'])} .. {et(g['last'])} ET  {s.get('src'):7} {one(s.get('name'), 50)}  "
+              f"{one(s.get('detail'), 120)}" + (f"  ids={','.join(g['ids'][:3])}" if g['ids'] else ''))
+    footer(meta, 'groups')
+    return 0
+
+
+def cmd_last_fail():
+    src = opt('--src')
+    rows = [r for r in P.read(since_days('3d')) if not src or r.get('src') == src]
+    bad = [r for r in rows if r.get('status') in ('error', 'fail')]
+    if not bad:
+        print('no failures in the last 3 days')
+        return 0
+    last = max(bad, key=lambda r: str(r.get('at')))
+    rid = last.get('request_id')
+    ctx = [r for r in rows if rid and r.get('request_id') == rid and str(r.get('at')) <= str(last.get('at'))]
+    ctx = by_time(ctx)[-6:] if ctx else [last]
+    print(f"last failure {et(last.get('at'))} ET  src={last.get('src')}  request={rid or '-'}")
+    show(ctx)
+    return 0
+
+
+def cmd_find():
+    days = since_days('1d')
+    cut = cutoff_iso(days)
+    text, kind, status, src, name = opt('--text'), opt('--kind'), opt('--status'), opt('--src'), opt('--name')
+    rx = re.compile(re.escape(text), re.I) if text else None
+    out = []
+    for r in P.read(days):
+        if str(r.get('at')) < cut:
+            continue
+        if kind and r.get('kind') != kind or status and r.get('status') != status or src and r.get('src') != src:
+            continue
+        if name and name.lower() not in str(r.get('name')).lower():
+            continue
+        if rx and not rx.search(json.dumps(r, ensure_ascii=False)):
+            continue
+        out.append(r)
+    show_paged(by_time(out))
+    return 0
+
+
+def cmd_deploys():
+    rows = [r for r in P.read(since_days('14d')) if r.get('kind') == 'deploy']
+    rows = by_time([r for r in rows if until_ok(r)])[::-1]  # newest first
+    rows, meta = page(rows, 'deploys')
+    if flag('--json'):
+        return show(rows) or 0
+    for r in rows:
+        d = r.get('data') or {}
+        print(f"{et(r.get('at'))} ET {'ok ' if r.get('status') == 'ok' else 'FAIL'} {one(r.get('name'), 70):70} "
+              f"{d.get('duration_s')}s  {one(d.get('commit_message'), 60)}")
+        if r.get('status') != 'ok':
+            for ln in (d.get('error_lines') or d.get('tail') or [])[-8:]:
+                print('       | ' + one(ln, 160))
+    footer(meta, 'deploys')
+    return 0
+
+
+def cmd_stats():
+    counts = {}
+    for r in P.read(since_days('3d')):
+        k = (str(r.get('at'))[:10], r.get('src'))
+        counts[k] = counts.get(k, 0) + 1
+    for (d, s), n in sorted(counts.items()):
+        print(f'{d} {s:8} {n}')
+    try:
+        print('collector last run:', open(os.path.join(P.STATE, 'last_run')).read().strip())
+    except OSError:
+        print('collector has not run yet')
+    total = sum(os.path.getsize(f) for f in P.files())
+    print(f'store: {P.ROWS}  {total / 1e6:.1f} MB  {len(P.files())} day files')
+    return 0
+
+
+CMDS = {'req': cmd_req, 'job': cmd_job, 'errors': cmd_errors, 'last-fail': cmd_last_fail, 'find': cmd_find,
+        'deploys': cmd_deploys, 'stats': cmd_stats}
+
+
+def main():
+    if len(sys.argv) < 2 or sys.argv[1] not in CMDS:
+        print(__doc__)
+        return 0
+    return CMDS[sys.argv[1]]() or 0
+
+
+if __name__ == '__main__':
+    try:
+        sys.exit(main())
+    except BrokenPipeError:
+        pass
