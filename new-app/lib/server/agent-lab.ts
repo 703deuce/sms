@@ -1,5 +1,5 @@
 import 'server-only'
-import { repeatsLastAgentMessage, splitAttachmentNote, withAttachmentLine } from '@/lib/agent-lab/repeat'
+import { duplicateAgentReplyReason, splitAttachmentNote, withAttachmentLine } from '@/lib/agent-lab/repeat'
 
 /**
  * Transovo Agent Lab: server-side bridge to Rick's own OpenHands agent server.
@@ -639,8 +639,12 @@ function rawItems(events: RawEvent[]): AgentLabItem[] {
           break
         }
         const item: AgentLabItem = { ...base, type: 'message', role: e.source === 'user' ? 'user' : 'agent', text }
-        // A reply that only repeats the one just above it (a second pass after a mid-run message) is not shown twice.
-        if (repeatsLastAgentMessage(out, item)) break
+        // Same-turn only (event id or timestamp window). A later turn with the same words still shows.
+        const reason = item.role === 'agent' ? duplicateAgentReplyReason(out, item) : null
+        if (reason) {
+          console.info('[agent-lab chat] dropped duplicate agent message', { id: item.id, ts: item.ts, reason })
+          break
+        }
         out.push(item)
         break
       }
@@ -649,10 +653,15 @@ function rawItems(events: RawEvent[]): AgentLabItem[] {
         if (e.tool_name === 'finish') {
           const msg = String(e.action?.message ?? thought ?? '').trim()
           const stub = /^task completed as previously delivered\.?$/i.test(msg)
-          const last = [...out].reverse().find((i) => i.type === 'message' && i.role === 'agent')
-          const dup = Boolean(last && last.text.trim() === msg)
-          // Finish stubs (and duplicates of the answer already on screen) must not appear as a second customer message.
-          if (msg && !stub && !dup) out.push({ ...base, type: 'message', role: 'agent', text: msg })
+          const item: AgentLabItem = { ...base, type: 'message', role: 'agent', text: msg }
+          // Collapse a finish that only repeats the message just delivered in this turn. A later turn's identical
+          // finish still shows (dedupe uses event ids or timestamps, never text alone).
+          const reason = msg && !stub ? duplicateAgentReplyReason(out, item) : null
+          if (reason) {
+            console.info('[agent-lab chat] dropped duplicate agent finish', { id: item.id, ts: item.ts, reason })
+          } else if (msg && !stub) {
+            out.push(item)
+          }
           break
         }
         // Action-event thoughts are the model's scratch notes, not customer messages.

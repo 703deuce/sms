@@ -14,7 +14,7 @@ import {
   useDesktopStatus,
 } from '@/components/agent-lab/agent-lab-extras'
 import { displayName, formatWhen } from '@/lib/agent-lab/ops'
-import { FILES_ONLY_TEXT, messageKey, repeatsLastAgentMessage, withAttachmentLine } from '@/lib/agent-lab/repeat'
+import { FILES_ONLY_TEXT, duplicateAgentReplyReason, messageKey, withAttachmentLine } from '@/lib/agent-lab/repeat'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
@@ -723,7 +723,7 @@ export function AgentLabChat() {
     })
   }, [])
 
-  /** Add items from the history load (reset) or the live stream; ids already shown and repeated replies are skipped. */
+  /** Add items from the history load (reset) or the live stream; ids already shown and same-turn repeated replies are skipped. */
   const mergeItems = useCallback((incoming: Item[], reset = false) => {
     setItems((prev) => {
       const base = reset ? prev.filter((i) => i.pending) : prev
@@ -731,8 +731,13 @@ export function AgentLabChat() {
       const fresh: Item[] = []
       let last = lastMessageOf(base)
       for (const i of incoming) {
-        // An id already shown, or an agent reply that only repeats the one just above it (a second pass after a mid-run message).
-        if (seen.has(i.id) || (last && repeatsLastAgentMessage([last], i))) continue
+        // An id already shown, or an agent reply that only repeats the one just above it in the same turn (message + finish).
+        if (seen.has(i.id)) continue
+        const reason = last ? duplicateAgentReplyReason([last], i) : null
+        if (reason) {
+          console.info('[agent-lab chat] dropped duplicate agent message', { id: i.id, ts: i.ts, reason })
+          continue
+        }
         fresh.push(i)
         if (i.type === 'message') last = i
       }

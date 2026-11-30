@@ -1,9 +1,14 @@
 /**
- * A second agent reply that only says the previous one again: the same text, or the earlier reply with a short tail added
- * ("…Standing by for your answer"). It can happen when a message sent mid-run makes the agent take another pass.
- * Pure text comparison between two consecutive agent messages; never used to decide what the agent does.
+ * A second agent reply that only says the previous one again in the *same turn*: the same text, or the earlier reply
+ * with a short tail added ("…Standing by for your answer"). Typical cases are a `finish` that repeats the message
+ * just delivered, or a second pass mid-turn. Deduping never uses text alone: two events collapse only when they share
+ * an event id, or their timestamps fall in the same short turn window, and no user message sits between them. A later
+ * turn's identical reply (new user message, or a later timestamp) still shows.
  */
 export const REPEAT_TAIL_MAX = 300
+
+/** Message + finish, or a mid-turn second pass, happen within this window. 28 minutes later is a new turn. */
+export const SAME_TURN_MS = 5 * 60 * 1000
 
 export function isRepeatOfPreviousReply(previous: string | null | undefined, next: string | null | undefined): boolean {
   const a = (previous ?? '').trim()
@@ -13,17 +18,47 @@ export function isRepeatOfPreviousReply(previous: string | null | undefined, nex
   return b.startsWith(a) && b.length - a.length <= REPEAT_TAIL_MAX
 }
 
-type MessageLike = { type: string; role?: string; text: string }
+type MessageLike = { type: string; role?: string; text: string; id?: string; ts?: string }
 
-/** True when `next` (an agent message) repeats the newest message in `shown`, with no user message in between. */
-export function repeatsLastAgentMessage(shown: readonly MessageLike[], next: MessageLike): boolean {
-  if (next.type !== 'message' || next.role !== 'agent') return false
+export function eventTimeMs(ts: string | null | undefined): number | null {
+  if (!ts) return null
+  const n = Date.parse(ts)
+  return Number.isFinite(n) ? n : null
+}
+
+/** True when two events are the same one (same id) or landed in the same short turn window (timestamps). Never text. */
+export function isSameTurn(prev: { id?: string; ts?: string }, next: { id?: string; ts?: string }): boolean {
+  if (prev.id && next.id && prev.id === next.id) return true
+  const a = eventTimeMs(prev.ts)
+  const b = eventTimeMs(next.ts)
+  if (a == null || b == null) return false
+  return Math.abs(b - a) <= SAME_TURN_MS
+}
+
+/**
+ * Why `next` (an agent message) should be hidden as a duplicate of the newest message in `shown`, or null to keep it.
+ * A user message in between, or a later turn by timestamp, means it is not a duplicate.
+ */
+export function duplicateAgentReplyReason(shown: readonly MessageLike[], next: MessageLike): string | null {
+  if (next.type !== 'message' || next.role !== 'agent') return null
   for (let i = shown.length - 1; i >= 0; i--) {
     const it = shown[i]
     if (it.type !== 'message') continue
-    return it.role === 'agent' && isRepeatOfPreviousReply(it.text, next.text)
+    if (it.role !== 'agent') return null
+    if (!isRepeatOfPreviousReply(it.text, next.text)) return null
+    if (it.id && next.id && it.id === next.id) return 'same event id'
+    if (!isSameTurn(it, next)) return null
+    const exact = (it.text ?? '').trim() === (next.text ?? '').trim()
+    return exact
+      ? 'same text as the previous agent message or finish in the same turn'
+      : 'previous agent message with a short tail, same turn'
   }
-  return false
+  return null
+}
+
+/** True when `next` (an agent message) repeats the newest message in `shown` in the same turn. */
+export function repeatsLastAgentMessage(shown: readonly MessageLike[], next: MessageLike): boolean {
+  return duplicateAgentReplyReason(shown, next) != null
 }
 
 // ---- Messages that carry files, and matching a just-sent message with the saved one ----
