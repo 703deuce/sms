@@ -4,7 +4,8 @@ faster-whisper>=1.0.0
 numpy==1.26.4
 opencv-contrib-python-headless>=4.8.0
 mediapipe>=0.10.9
-torch==2.2.2+cpu
+# torch 2.6.0 fixes CVE-2025-32434 (critical: torch.load RCE even with weights_only=True); 2.2.2 also had 1 high.
+torch==2.6.0+cpu
 --extra-index-url https://download.pytorch.org/whl/cpu
 webrtcvad-wheels>=2.0.14
 Resemblyzer>=0.1.4

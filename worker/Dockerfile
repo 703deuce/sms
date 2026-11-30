@@ -1,6 +1,8 @@
 FROM python:3.11-slim-bookworm
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
+# Security (secagent 2026-11-30): apt-get upgrade pulls the bookworm security fixes the base image lags on
+# (zlib1g CVE-2023-45853 critical, linux-libc-dev), instead of shipping whatever the base tag froze.
+RUN apt-get update && apt-get upgrade -y --no-install-recommends && apt-get install -y --no-install-recommends \
     ffmpeg libsm6 libxext6 libglib2.0-0 libegl1 libgl1 libgles2 libegl-mesa0 libgl1-mesa-dri curl build-essential \
     fontconfig ca-certificates \
     fonts-noto-core fonts-noto-cjk \
@@ -10,6 +12,12 @@ WORKDIR /app
 COPY worker/requirements-m4.txt /app/requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt \
     && pip install --no-cache-dir 'numpy==1.26.4'
+# Security (secagent 2026-11-30): build-essential is only needed to compile wheels above. Removing it after
+# pip drops gcc/libc6-dev/linux-libc-dev (1 critical + 108 high kernel-header CVEs in the image scan) from the
+# runtime image. curl and the ffmpeg/GL runtime libs are installed explicitly, so --auto-remove keeps them.
+RUN apt-get purge -y --auto-remove build-essential \
+    && rm -rf /var/lib/apt/lists/* \
+    && python -c "import torch, faster_whisper, cv2, mediapipe, skia, moderngl, resemblyzer; print('runtime imports ok', torch.__version__)"
 
 ENV HF_HOME=/models/hf
 RUN python -c "from faster_whisper import WhisperModel; WhisperModel('small.en', device='cpu', compute_type='int8', download_root='/models/whisper')"
