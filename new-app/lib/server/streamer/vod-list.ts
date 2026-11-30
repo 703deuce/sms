@@ -9,8 +9,10 @@ import {
 
 const TERMINAL: ClipProjectStatus[] = ['READY', 'FAILED', 'CANCELED']
 
+const loggedStreamerErrors = new Set<string>()
+
 /** Never send raw worker errors, command lines, storage keys, or signed URLs to the browser. */
-function friendlyStreamerError(raw: string | null): string | null {
+function friendlyStreamerError(raw: string | null, ctx: { projectId: string; vodId: string }): string | null {
   if (!raw) return null
   const normalized = raw.toLowerCase()
   let code = 'other'
@@ -31,7 +33,18 @@ function friendlyStreamerError(raw: string | null): string | null {
     code = 'timeout'
     message = 'Stream processing timed out. Please retry the import.'
   }
-  console.info('[streamer:error]', { code, mapped: true })
+  // Log once per project+code per process (list is rebuilt on every page load). Never log the raw error text.
+  const logKey = `${ctx.projectId}:${code}`
+  if (!loggedStreamerErrors.has(logKey)) {
+    if (loggedStreamerErrors.size > 2000) loggedStreamerErrors.clear()
+    loggedStreamerErrors.add(logKey)
+    const detail = { code, mapped: code !== 'other', projectId: ctx.projectId, vodId: ctx.vodId, rawLength: raw.length }
+    if (code === 'other') {
+      console.warn('[streamer:error]', detail)
+    } else {
+      console.info('[streamer:error]', detail)
+    }
+  }
   return message
 }
 
@@ -163,7 +176,7 @@ function mapStreamerVodRow(
     triggeredBy: v.triggeredBy,
     pipelinePhase: phase,
     pipelineLabel: streamPipelineLabel(phase, { platform: v.platform }),
-    error: friendlyStreamerError(err),
+    error: friendlyStreamerError(err, { projectId: v.projectId, vodId: v.id }),
     canRetry: canRetryClipProject({
       status: v.project.status,
       error: err,
