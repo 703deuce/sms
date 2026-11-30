@@ -182,8 +182,16 @@ export async function GET(request: Request, ctx: { params: Promise<{ id: string 
             // Not on the agent server yet: a new chat whose run is still starting. Lifecycle wait, server side only.
             void runStatus(id).then((s) => {
               if (done) return
-              if ((s === 'queued' || s === 'starting' || s === 'running') && Date.now() - startedAt < START_WAIT_MS) {
+              if (s === 'queued' || s === 'starting' || s === 'running') {
                 if (lastStatus !== 'queued') send('status', { status: (lastStatus = 'queued') })
+                if (Date.now() - startedAt >= START_WAIT_MS) {
+                  // ecom-audit3: still waiting for a run slot after 3 min. This used to send `gone` and the page stopped
+                  // following for good, so the reply never appeared. End this stream instead; the browser reconnects
+                  // by itself (SSE retry) and the new stream keeps waiting.
+                  console.info(`[agent-lab live] ${id} still ${s} after ${Math.round(START_WAIT_MS / 1000)} s; reconnecting`)
+                  finish(15_000)
+                  return
+                }
                 startTimer = setTimeout(connect, waitMs)
                 waitMs = Math.min(waitMs * 2, 10_000)
                 return

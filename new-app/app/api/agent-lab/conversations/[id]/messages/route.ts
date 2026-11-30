@@ -14,14 +14,24 @@ export async function POST(request: Request, ctx: { params: Promise<{ id: string
     const message = (text || 'Please look at the attached files.') + attachmentNote(saved)
     // Hand the message to the run daemon: it saves it to a spool, delivers it in order through the chat's own queue (so a
     // long agent step cannot make this request time out and look like a dropped message) and starts or continues the run.
-    const queued = await runnerJson<{ queued?: boolean }>('/runs/message', {
-      method: 'POST',
-      body: JSON.stringify({ conversation_id: id, text: message }),
-      timeoutMs: 8_000,
-    })
-      .then((r) => r.queued === true)
-      .catch(() => false)
+    // ecom-audit3: one client id per message. A first try that timed out may still have been queued by the runner, so the
+    // retry carries the same id and the runner does not queue it twice; only when both fail does the page post directly.
+    const clientId = crypto.randomUUID()
+    const toRunner = (timeoutMs: number) =>
+      runnerJson<{ queued?: boolean }>('/runs/message', {
+        method: 'POST',
+        body: JSON.stringify({ conversation_id: id, text: message, client_id: clientId }),
+        timeoutMs,
+      })
+        .then((r) => r.queued === true)
+        .catch(() => false)
+    let queued = await toRunner(8_000)
     if (!queued) {
+      console.warn(`[agent-lab] runner did not take message ${clientId} for ${id} in 8 s; retrying once with the same id`)
+      queued = await toRunner(15_000)
+    }
+    if (!queued) {
+      console.warn(`[agent-lab] runner unreachable for message ${clientId} (${id}); saving it directly on the agent server`)
       // Fallback (daemon unreachable): persist first (run: false) so a dropped response never loses the text, then start
       // the turn after this response is sent; if that call fails the message is already in the transcript.
       await agentLabJson(`/api/conversations/${encodeURIComponent(id)}/events`, {

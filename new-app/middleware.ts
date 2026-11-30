@@ -49,5 +49,8 @@ export function middleware(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ['/((?!_next/image|favicon.ico).*)'],
+  // ecom-audit3: /api/agent-lab is excluded. With proxy/middleware on a route, Next buffers the request body and cuts it at
+  // experimental.proxyClientMaxBodySize (12 MB here) with only a console warning, so chat attachments over 12 MB
+  // arrived truncated although the chat allows 200 MB. This middleware does nothing for /api/agent-lab anyway.
+  matcher: ['/((?!_next/image|favicon.ico|api/agent-lab/).*)'],
 }

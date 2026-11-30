@@ -15,7 +15,7 @@ export function earlier(ts: string | null): string | null {
   return zoned ? iso : iso.replace('Z', '')
 }
 
-type ReminderNote = { id: number; kind: string; title: string; created_at: string }
+type ReminderNote = { id: number; kind: string; title: string; body?: string | null; created_at: string }
 
 /** The agent server stamps events in its own zone (America/New_York, no offset); reminders are stored in UTC. */
 function serverLocal(isoUtc: string): string {
@@ -32,15 +32,27 @@ function serverLocal(isoUtc: string): string {
  * notifications bell; the chat it was set from never showed it. The chat now shows its own reminders as agent messages.
  */
 export async function reminderItems(id: string, sinceLocal: string | null) {
-  const data = await runnerJson<{ items: ReminderNote[] }>(`/notifications?conversation_id=${encodeURIComponent(id)}&kinds=reminder`, { timeoutMs: 5_000 }).catch(() => null)
+  // ecom-audit3: `message_failed` = the runner could not deliver one of Rick's messages to this chat (it used to fail
+  // silently into a .failed spool file). Shown in the chat as an error line asking him to send it again.
+  const data = await runnerJson<{ items: ReminderNote[] }>(`/notifications?conversation_id=${encodeURIComponent(id)}&kinds=reminder,message_failed`, { timeoutMs: 5_000 }).catch(() => null)
   return (data?.items ?? [])
-    .map((n) => ({
-      id: `note-${n.id}`,
-      ts: serverLocal(n.created_at),
-      type: 'message' as const,
-      role: 'agent' as const,
-      text: redactSecrets(/^late reminder/i.test(n.title) ? `\u23F0 ${n.title}` : `\u23F0 Reminder: ${n.title}`),
-    }))
+    .map((n) =>
+      n.kind === 'message_failed'
+        ? {
+            id: `note-${n.id}`,
+            ts: serverLocal(n.created_at),
+            type: 'error' as const,
+            isError: true,
+            text: redactSecrets(`${n.title}${n.body ? ` ${n.body}` : ''}`),
+          }
+        : {
+            id: `note-${n.id}`,
+            ts: serverLocal(n.created_at),
+            type: 'message' as const,
+            role: 'agent' as const,
+            text: redactSecrets(/^late reminder/i.test(n.title) ? `\u23F0 ${n.title}` : `\u23F0 Reminder: ${n.title}`),
+          },
+    )
     .filter((n) => !sinceLocal || n.ts >= sinceLocal)
 }
 
