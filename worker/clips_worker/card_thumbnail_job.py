@@ -93,9 +93,7 @@ def run_card_thumbnail_job(conn, job: dict) -> None:
         if not src.exists():
             source_key, source_offset_ms, source_reason = resolve_clip_export_source({**ctx, "clipId": clip_id})
             if not source_key:
-                # Poster is cosmetic: skip (like poster_not_created) instead of failing the job/project.
-                print(f"[clips:cards] thumbnail generate end clipId={clip_id} projectId={ctx.get('projectId')} status=skipped reason=source_missing", flush=True)
-                return
+                raise RuntimeError("card_thumbnail_source_missing")
             print(
                 f"[clips:cards] thumbnail generate step=download_source clipId={clip_id} source={source_reason}",
                 flush=True,
