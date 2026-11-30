@@ -67,7 +67,8 @@ export function AgentList({ currentId, className, large = false }: { currentId?:
   const needle = q.trim().toLowerCase()
   const agents = (data?.items ?? [])
     .filter((a) => !needle || `${a.name} ${a.role ?? ''} ${a.last_message?.text ?? ''}`.toLowerCase().includes(needle))
-    .sort((a, b) => (b.last_message?.at ?? b.last_activity_at ?? 0) - (a.last_message?.at ?? a.last_activity_at ?? 0))
+    .sort((a, b) => Number(b.id === 'admin') - Number(a.id === 'admin')
+      || (b.last_message?.at ?? b.last_activity_at ?? 0) - (a.last_message?.at ?? a.last_activity_at ?? 0))
   return (
     <div className={cn('flex min-h-0 flex-col', !large && 'h-full', className)} data-testid="agent-list">
       <div className={cn('flex items-center justify-between gap-2 px-4 pt-3 pb-2', large && 'sm:px-6 sm:pt-5')}>
