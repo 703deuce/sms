@@ -62,11 +62,11 @@ function FieldEditor({ f, value, needed, post, busy }: { f: BrainField; value: s
       </div>
       <Textarea rows={f.key === 'business_name' ? 1 : 3} value={text} placeholder={f.hint} onChange={(e) => setText(e.target.value)} />
       <div className="flex items-center gap-2">
-        <Button size="sm" disabled={busy || !dirty} onClick={() => void post(`brain/field/${f.key}`, { value: text })}>
+        <Button size="sm" disabled={busy || !dirty} onClick={() => void post(`field/${f.key}`, { value: text })}>
           <Check className="size-4" /> Save
         </Button>
         {needed && !dirty ? (
-          <Button size="sm" variant="ghost" disabled={busy} onClick={() => void post(`brain/skip/${f.key}`, {})}>
+          <Button size="sm" variant="ghost" disabled={busy} onClick={() => void post(`skip/${f.key}`, {})}>
             Doesn&apos;t apply
           </Button>
         ) : null}
@@ -197,10 +197,12 @@ export function BrainPage() {
     setBusy(true)
     setError(null)
     try {
+      // ecom-audit3: paths are relative to brain/ ('field/<key>', not 'brain/field/<key>', which the runner 404s)
       await gbPost(path ? `brain/${path}` : 'brain', body)
       brain.reload()
       return true
     } catch (e) {
+      console.warn('[brain] save failed', path, e)
       setError(e instanceof Error ? e.message : 'That did not work.')
       return false
     } finally {
