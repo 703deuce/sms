@@ -17,6 +17,7 @@ import {
   Film,
   FlaskConical,
   GraduationCap,
+  History,
   Folder,
   KeyRound,
   House,
@@ -124,6 +125,7 @@ const ICONS: Record<SidebarNavIcon, LucideIcon> = {
   agentVault: KeyRound,
   agentSkills: Sparkles,
   agentRules: ScrollText,
+  agentImprovements: History,
 }
 
 const navButtonClass =

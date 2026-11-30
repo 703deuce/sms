@@ -5,7 +5,7 @@ export const dynamic = 'force-dynamic'
 
 /**
  * GB-14 proxy: /api/agent-lab/gb14/<path> -> runner /gb14/<path> (permissions, responsibilities, activity, needs you,
- * assignments, files, calendar, calls, knowledge, skills, templates, rules). Contract: agentlab-takeover-kit/docs/GB14_API.md.
+ * assignments, files, calendar, calls, knowledge, skills, templates, rules, improvements). Contract: agentlab-takeover-kit/docs/GB14_API.md.
  * The runner token stays on this server. Permission writes are accepted by the runner only from this host.
  */
 const SEGMENT = /^[A-Za-z0-9_.-]{1,120}$/
@@ -17,6 +17,8 @@ const ALLOWED_ROOTS = new Set([
   // GB-37: standing rules (every agent + phone). The Rules page was shipping without this root, so
   // GET /api/agent-lab/gb14/rules 404'd in the proxy before the runner was called.
   'rules',
+  // Supervisor safeguard 6: customer Improvements changelog + undo.
+  'improvements',
   // Skills page: standard + private skills (writes need the front-end host on the runner side)
   'skill-library',
 ])
@@ -46,10 +48,11 @@ function logBlocked(method: string, path: string[] | undefined) {
 }
 
 function logRunner(method: string, url: string, status: number) {
-  const line = `[agent-lab gb14] runner ${method} ${url} -> ${status}`
+  const improvements = url.startsWith('/gb14/improvements')
+  const line = `${improvements ? '[agent-lab improvements]' : '[agent-lab gb14]'} runner ${method} ${url} -> ${status}`
   if (status >= 400) console.warn(line)
-  // Successful GETs of other roots are frequent page loads; always log rules and writes.
-  else if (method !== 'GET' || url.startsWith('/gb14/rules')) console.info(line)
+  // Successful GETs of other roots are frequent page loads; always log rules, improvements and writes.
+  else if (method !== 'GET' || url.startsWith('/gb14/rules') || improvements) console.info(line)
 }
 
 /** chattest-batch: a workspace file path in a JSON reply becomes an opaque file id (+ `url`); links never show the server folder. */
