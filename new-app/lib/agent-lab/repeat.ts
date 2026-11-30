@@ -52,7 +52,11 @@ export function withAttachmentLine(text: string, files: readonly string[]): stri
   return files.length ? `${text}\n\n${ATTACH_MARK}${files.join(', ')}` : text
 }
 
-/** The customer's own words, without the files line: the key a just-sent message is matched with its saved copy by. */
+/**
+ * The customer's own words, without the files line: the key a just-sent message is matched with its saved copy by.
+ * Line breaks are normalized: a multipart form post turns each \n into \r\n, so the saved copy of a multi-line message
+ * otherwise never matches its just-sent bubble and both stay on screen.
+ */
 export function messageKey(text: string | null | undefined): string {
-  return (text ?? '').split(`\n\n${ATTACH_MARK}`)[0].trim()
+  return (text ?? '').replace(/\r\n?/g, '\n').split(`\n\n${ATTACH_MARK}`)[0].trim()
 }
