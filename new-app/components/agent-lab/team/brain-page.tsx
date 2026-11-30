@@ -2,7 +2,7 @@
 
 /**
  * Business brain page: one place for everything every agent knows about the business. Fields (name, what we do, hours, area,
- * contact, brand voice, goals) are one value each; services, policies, FAQs, team and "anything else" are lists.
+ * contact, founded/history, brand voice, goals) are one value each; the phone agent reads it at the start of every call; services, policies, FAQs, team and "anything else" are lists.
  * Runner contract: GET brain -> { items (with section), schema, missing }; POST brain/field/<key> {value}; POST brain {title,text,category,price};
  * POST brain/<id>; POST brain/<id>/delete; POST brain/skip/<key>.
  */
@@ -28,6 +28,7 @@ const FALLBACK_SCALARS: BrainField[] = [
   { key: 'hours', label: 'Hours', hint: 'Opening hours, holidays, after-hours and emergency availability.', basic: true },
   { key: 'service_area', label: 'Service area & locations', hint: 'Where you work, serve or have locations.', basic: true },
   { key: 'contact', label: 'Contact info', hint: 'Phone, email, address, website, social links, who to ask for.', basic: true },
+  { key: 'history', label: 'Founded / history', hint: 'When the business started and how long it has been around.', basic: false },
   { key: 'brand_voice', label: 'Brand voice', hint: 'How the business sounds: tone, words to use and avoid.', basic: false },
   { key: 'goals', label: 'Business goals', hint: 'What the business is trying to achieve right now.', basic: false },
 ]
@@ -210,7 +211,7 @@ export function BrainPage() {
     <OpsPage
       icon={BookOpen}
       title="Business brain"
-      description="Everything your agents know about your business: who you are, hours, services and prices, policies, FAQs, your team, and anything else. Fill it in here, or just tell any agent in chat and it saves it for the whole team."
+      description="Everything your agents know about your business: who you are, hours, services and prices, policies, FAQs, your team, and anything else. Your phone agent answers callers from it too, instantly, with no lookup. Fill it in here, or just tell any agent in chat and it saves it for the whole team."
     >
       <KpiGrid cols={3}>
         <Kpi label="Basics filled in" value={done == null ? '—' : `${done} of ${basics.length}`} icon={BookOpen} />
