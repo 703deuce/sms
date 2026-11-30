@@ -33,6 +33,7 @@ import {
   Radio,
   Scissors,
   Settings,
+  ScrollText,
   ShieldCheck,
   Sparkles,
   Target,
@@ -122,6 +123,7 @@ const ICONS: Record<SidebarNavIcon, LucideIcon> = {
   agentBrain: BookOpen,
   agentVault: KeyRound,
   agentSkills: Sparkles,
+  agentRules: ScrollText,
 }
 
 const navButtonClass =

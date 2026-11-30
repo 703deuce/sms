@@ -7,6 +7,7 @@
  * POST brain/<id>; POST brain/<id>/delete; POST brain/skip/<key>.
  */
 import { useEffect, useState } from 'react'
+import Link from 'next/link'
 import { BookOpen, Check, Pencil, Plus, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -213,6 +214,13 @@ export function BrainPage() {
       title="Business brain"
       description="Everything your agents know about your business: who you are, hours, services and prices, policies, FAQs, your team, and anything else. Your phone agent answers callers from it too, instantly, with no lookup. Fill it in here, or just tell any agent in chat and it saves it for the whole team."
     >
+      <p className="text-xs text-muted-foreground">
+        Standing instructions such as &quot;always reply in Spanish&quot; or &quot;never ask me to ..., just do it&quot; live on the{' '}
+        <Link href="/app/agent-lab/rules" className="text-primary hover:underline">
+          Rules
+        </Link>{' '}
+        page.
+      </p>
       <KpiGrid cols={3}>
         <Kpi label="Basics filled in" value={done == null ? '—' : `${done} of ${basics.length}`} icon={BookOpen} />
         <Kpi label="Things saved" value={brain.data ? items.length : '—'} />
