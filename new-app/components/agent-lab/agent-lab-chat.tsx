@@ -4,7 +4,7 @@ import { agentFileUrl } from '@/lib/agent-lab/file-url'
 import { createContext, memo, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
-import { Bot, ChevronRight, FileText, Flag, Folder, History, Loader2, Menu, MessageSquare, Monitor, Mic, Paperclip, Plus, RefreshCw, Send, SkipForward, Square, Terminal, User, X } from 'lucide-react'
+import { Bot, ChevronRight, FileText, Flag, Folder, History, Loader2, Menu, MessageSquare, Monitor, Mic, Paperclip, Plus, RefreshCw, Send, SkipForward, Terminal, User, X } from 'lucide-react'
 import { AgentMarkdown } from '@/components/agent-lab/agent-lab-markdown'
 import { ReadAloudButton } from '@/components/agent-lab/agent-lab-voice'
 import {
@@ -1115,27 +1115,6 @@ export function AgentLabChat() {
     }
   }
 
-  async function stop() {
-    if (!activeId) return
-    const id = activeId
-    const [stopRes, cancelRes] = await Promise.allSettled([
-      api(`/api/agent-lab/conversations/${id}/stop`, { method: 'POST' }),
-      api(`/api/agent-lab/conversations/${id}/jobs/cancel`, { method: 'POST' }),
-    ])
-    await pollJobs(id, jobsAbortRef.current?.signal)
-    const cancelFailed = cancelRes.status === 'rejected'
-    const bothFailed = stopRes.status === 'rejected' && cancelRes.status === 'rejected'
-    if (bothFailed || cancelFailed) {
-      const err =
-        cancelRes.status === 'rejected'
-          ? cancelRes.reason
-          : stopRes.status === 'rejected'
-            ? stopRes.reason
-            : null
-      setError(err instanceof Error ? err.message : String(err ?? 'Stop failed'))
-    }
-  }
-
   const seenAt = currentAgent?.last_message?.at ?? 0
   useEffect(() => {
     if (!currentAgent || !seenAt) return
@@ -1144,7 +1123,6 @@ export function AgentLabChat() {
   }, [currentAgent?.id, seenAt, phoneHome]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const backgroundActive = jobsActiveCount > 0
-  const stoppable = Boolean(activeId && (running || backgroundActive))
   const agentName = currentAgent?.name ?? 'your agent'
   const isMainChat = Boolean(activeId && currentAgent?.conversation_id === activeId)
   const activeTitle = !activeId || isMainChat
@@ -1422,11 +1400,6 @@ export function AgentLabChat() {
                     <SkipForward /> Skip this
                   </Button>
                 </>
-              ) : null}
-              {stoppable ? (
-                <Button size="xs" variant="outline" className="max-md:h-11 max-md:min-w-11 max-md:px-2.5" title="Stop the agent and any work running in the background" onClick={() => void stop()}>
-                  <Square /> Stop
-                </Button>
               ) : null}
               {/* t896u-t901u: the header keeps only this chat's Files and Live screen. Vault, Connections and Pages are on the main menu;
                   the one bell is the app header bell. */}
