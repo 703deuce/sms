@@ -1,0 +1,48 @@
+# Build context for Dockerfile.sms-worker. BuildKit uses this file instead of the
+# root .dockerignore, which is written for the web app (new-app/pnpm-lock.yaml)
+# and excludes package-lock.json and src/. The SMS worker runs `npm ci` and
+# imports from src/ (see scripts/worker-sms.ts).
+
+.git
+.github
+.cursor
+.ui-agent
+.pytest_cache
+
+# Dependencies and build outputs (reinstalled in the image)
+**/node_modules
+**/.next
+**/dist
+**/out
+**/tsconfig.tsbuildinfo
+
+# Alternate UIs (not used by the SMS worker).
+# Do not exclude src/ — the worker entrypoint imports ../src/lib/...
+newui/
+newui2/
+transovo-ui-blueprint/
+ui-rebuild/
+voice-runtime/
+
+# Clips CPU worker (host build: worker/Dockerfile + /opt/clips-worker)
+worker/
+
+# Docs and local artifacts
+docs/
+exports/
+reports/
+fixtures/
+tests/
+infra/
+supabase/
+
+# Keep package-lock.json — required by `RUN npm ci` in Dockerfile.sms-worker.
+node_modules/
+
+# Env samples and dev-only
+.env.example
+*.example
+playwright.config.ts
+playwright.mass-texting-qa.config.ts
+docker-compose*.yml
+nixpacks.legacy-monolith.toml
