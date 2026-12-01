@@ -608,9 +608,31 @@ export function toAgentLabItems(events: RawEvent[]): AgentLabItem[] {
   return withoutInternalPrep(rawItems(events).map((i) => ({ ...i, text: redactSecrets(i.text), title: i.title ? (plainCustomerLabel(redactSecrets(i.title)) || (hasInternalWording(i.title) ? 'Used a tool' : redactSecrets(i.title))) : i.title })))
 }
 
+/** Customer-facing line when a provider error ends the run (no raw provider text). */
+export const PROVIDER_ERROR_LINE = 'Something went wrong on our side; please try again'
+
+/** Model-provider / transport errors the runner treats as transient (agentd.py TRANSIENT_LLM + billing/rate-limit). */
+const PROVIDER_ERROR_TEXT =
+  /InternalServerError|ServiceUnavailable|RateLimit|APIConnectionError|APIError|Timeout|BadGateway|Connection (?:refused|reset|error)|Cannot connect|overloaded|LLMNoResponse|\b(?:500|502|503|504|529)\b|litellm|OpenAIException|\bbilling\b|\brate[ -]?limit/i
+
+export function isProviderErrorText(text: string): boolean {
+  return PROVIDER_ERROR_TEXT.test(String(text ?? ''))
+}
+
+function hasLaterAgentProgress(events: RawEvent[], fromIndex: number): boolean {
+  for (let j = fromIndex + 1; j < events.length; j++) {
+    const later = events[j]
+    if (!later) continue
+    if (later.kind === 'ActionEvent') return true
+    if (later.kind === 'MessageEvent' && later.source === 'agent') return true
+  }
+  return false
+}
+
 function rawItems(events: RawEvent[]): AgentLabItem[] {
   const out: AgentLabItem[] = []
-  for (const e of events) {
+  for (let evIndex = 0; evIndex < events.length; evIndex++) {
+    const e = events[evIndex]
     const base = { id: String(e.id), ts: String(e.timestamp ?? '') }
     switch (e.kind) {
       case 'MessageEvent': {
@@ -701,9 +723,18 @@ function rawItems(events: RawEvent[]): AgentLabItem[] {
       }
       case 'AgentErrorEvent':
       case 'ConversationErrorEvent':
-      case 'ServerErrorEvent':
-        out.push({ ...base, type: 'error', text: clip(String(e.error ?? e.detail ?? e.message ?? 'Error'), 2000), isError: true })
+      case 'ServerErrorEvent': {
+        const raw = String(e.error ?? e.detail ?? e.message ?? 'Error')
+        if (isProviderErrorText(raw)) {
+          if (hasLaterAgentProgress(events, evIndex)) break
+          const lastOut = out[out.length - 1]
+          if (lastOut && lastOut.type === 'error' && lastOut.text === PROVIDER_ERROR_LINE) break
+          out.push({ ...base, type: 'error', text: PROVIDER_ERROR_LINE, isError: true })
+          break
+        }
+        out.push({ ...base, type: 'error', text: clip(raw, 2000), isError: true })
         break
+      }
       default:
         break
     }
