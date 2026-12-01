@@ -642,6 +642,20 @@ function rawItems(events: RawEvent[]): AgentLabItem[] {
         if (e.source === 'environment' && /^\[Stop hook feedback\]/.test(text.trimStart())) {
           // Runner send-backs at a stop ([Turn check], [Connector check], [Deliver check], ...): internal to the agent. They
           // showed as a "Loaded memory and skills" step with runner wording in it (ecom audit 2026-11-30).
+          if (/^\[Stop hook feedback\] \[Reply check\]/.test(text.trimStart()) && /replaces your previous reply/i.test(text)) {
+            // The runner denied the reply just sent and asked for a clean rewrite ("This replaces your previous
+            // reply"): drop the denied agent reply of this same turn (the newest agent message after the last user
+            // message). Otherwise the page shows both the denied reply (with the internal path/id/vendor wording
+            // the check caught) and the rewrite. Other stop-hook feedback changes nothing.
+            for (let i = out.length - 1; i >= 0; i--) {
+              if (out[i].type === 'message' && out[i].role === 'user') break
+              if (out[i].type === 'message' && out[i].role === 'agent') {
+                console.info('[agent-lab chat] dropped reply replaced by a [Reply check] rewrite', { id: out[i].id, ts: out[i].ts, feedbackId: String(e.id) })
+                out.splice(i, 1)
+                break
+              }
+            }
+          }
           break
         }
         if (e.source === 'environment') {
