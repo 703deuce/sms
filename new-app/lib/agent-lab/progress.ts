@@ -1,0 +1,319 @@
+/**
+ * Customer progress (ui-lessons, Dec 2 2026): turns the engine's tool events into ONE plain-language status line and a short plan,
+ * like the thinking indicator in ChatGPT/Grok. Customers never see tool calls or a growing list of steps.
+ *
+ * Pure and client-safe (no server imports). Two halves:
+ *  - stepFromAcp / stepFromLegacy: server side, called by toAgentLabItems for each engine tool event. They read the raw input
+ *    (command, URL, file path, to-do list) once and keep only a short plain label, so raw input never has to reach the browser.
+ *  - deriveProgress / summarizeTurn: client side, read the labelled items of the current turn and say what to show.
+ */
+
+export type PlanStatus = 'pending' | 'active' | 'done'
+export type PlanStep = { text: string; status: PlanStatus }
+/** One tool call, already in plain words. `quiet` steps (loading know-how, saving a to-do list) never change the status line. */
+export type StepInfo = {
+  callId: string
+  kind: 'search' | 'fetch' | 'read' | 'write' | 'edit' | 'run' | 'look' | 'plan' | 'queue' | 'quiet' | 'other'
+  state: 'running' | 'done' | 'failed'
+  label: string
+  quiet?: boolean
+  plan?: PlanStep[]
+  queue?: number
+  /** Raw one-liner for the Admin detail view only (redacted by the caller). Customers never render this. */
+  detail?: string
+}
+
+export type ProgressItem = {
+  id: string
+  ts: string
+  type: string
+  role?: string
+  text?: string
+  step?: StepInfo
+  pending?: boolean
+  systemNote?: boolean
+}
+
+type Plain = (text: string, fallback: string) => string
+
+const clean = (s: unknown) => String(s ?? '').replace(/\s+/g, ' ').trim()
+
+function short(s: string, n: number): string {
+  const t = clean(s)
+  if (t.length <= n) return t
+  const cut = t.slice(0, n)
+  const at = cut.lastIndexOf(' ')
+  return `${(at > n * 0.5 ? cut.slice(0, at) : cut).replace(/[\s,;:.-]+$/, '')}…`
+}
+
+function base(path: unknown): string {
+  const p = clean(path).replace(/\\/g, '/')
+  const name = p.split('/').filter(Boolean).pop() ?? ''
+  return name
+}
+
+function host(url: unknown): string {
+  const u = clean(url)
+  try {
+    return new URL(u).hostname.replace(/^www\./, '')
+  } catch {
+    return u.replace(/^https?:\/\//, '').split('/')[0].replace(/^www\./, '')
+  }
+}
+
+/** The agent writes its own to-do items; take out folder paths and engine jargon so a customer reads plain words. */
+function tidy(text: string): string {
+  return clean(
+    text
+      .replace(/(?:[\w.~-]*\/)+/g, '')
+      .replace(/\b(?:fan-?out|subagents?|helpers?|runner|checkpoint)\b/gi, '')
+      .replace(/\s+([,.;)])/g, '$1')
+      .replace(/\b(?:in|to|into|from|under)\s*$/i, ''),
+  )
+}
+
+function planOf(todos: unknown, plain: Plain): PlanStep[] | undefined {
+  if (!Array.isArray(todos) || !todos.length) return undefined
+  const rows = todos
+    .map((t) => ({ text: clean((t as { content?: unknown; title?: unknown })?.content ?? (t as { title?: unknown })?.title), status: clean((t as { status?: unknown })?.status).toLowerCase() }))
+    .filter((t) => t.text)
+  if (!rows.length) return undefined
+  let activeSeen = false
+  return rows.map((r) => {
+    const done = /^(completed|done|complete|finished)$/.test(r.status)
+    const active = !done && /^(in_progress|active|doing|running)$/.test(r.status) && !activeSeen
+    if (active) activeSeen = true
+    return { text: plain(short(tidy(r.text), 80), 'Working on this step'), status: done ? 'done' : active ? 'active' : 'pending' } as PlanStep
+  })
+}
+
+/** An engine tool event (ACPToolCallEvent) into a plain step. */
+export function stepFromAcp(e: Record<string, any>, plain: Plain): StepInfo | null {
+  const callId = String(e.tool_call_id ?? e.id ?? '')
+  const rawTitle = clean(e.title)
+  const toolKind = String(e.tool_kind ?? 'other')
+  const input = (e.raw_input && typeof e.raw_input === 'object' ? e.raw_input : {}) as Record<string, any>
+  const state: StepInfo['state'] = e.status === 'failed' || e.is_error ? 'failed' : e.status === 'completed' ? 'done' : 'running'
+  const tool = rawTitle.includes(':') && /^[a-z_]{2,24}:/i.test(rawTitle) ? rawTitle.split(':')[0].toLowerCase() : rawTitle.toLowerCase()
+  const mk = (kind: StepInfo['kind'], label: string, extra: Partial<StepInfo> = {}): StepInfo => ({ callId, kind, state, label, detail: short(rawTitle, 160), ...extra })
+
+  const queued = /^queued, position (\d+)/i.exec(rawTitle)
+  if (queued) return mk('queue', 'Waiting in line', { queue: Number(queued[1]), quiet: false })
+  if (/^started$/i.test(rawTitle)) return mk('quiet', 'Started', { quiet: true })
+
+  if (tool === 'todo_write' || tool === 'task_tracker') return mk('plan', 'Updating the plan', { quiet: true, plan: planOf(input.todos ?? input.task_list, plain) })
+  if (tool === 'skill' || tool === 'read_ref' || tool === 'think') return mk('quiet', 'Getting ready', { quiet: true })
+
+  if (toolKind === 'search' && tool === 'search') {
+    const q = Array.isArray(input.queries) && input.queries.length ? clean(input.queries[0]) : clean(rawTitle.replace(/^search:\s*/i, '').split(';')[0])
+    return mk('search', q ? `Searching the web for ${plain(short(q, 70), 'what you asked about')}` : 'Searching the web')
+  }
+  if (toolKind === 'search' || tool === 'grep' || tool === 'glob') return mk('look', 'Looking through the files')
+  if (toolKind === 'fetch' || tool === 'web_fetch') {
+    const h = host(input.url ?? rawTitle.replace(/^web_fetch:\s*/i, ''))
+    return mk('fetch', h ? `Reading ${h}` : 'Reading a web page')
+  }
+  if (toolKind === 'read') {
+    const f = base(input.file_path ?? input.path ?? rawTitle.replace(/^read:\s*/i, ''))
+    return mk('read', f ? `Reading ${short(f, 50)}` : 'Reading a file')
+  }
+  if (toolKind === 'edit') {
+    const f = base(input.file_path ?? input.path ?? rawTitle.replace(/^(write|edit|multi_edit):\s*/i, ''))
+    const verb = tool === 'write' ? 'Writing' : 'Updating'
+    return mk(tool === 'write' ? 'write' : 'edit', f ? `${verb} ${short(f, 50)}` : `${verb} a file`)
+  }
+  if (toolKind === 'execute') {
+    const d = clean(input.description ?? rawTitle)
+    return mk('run', d && !/^(bash|sh|execute|terminal)\b/i.test(d) ? plain(short(d, 80), 'Working on it') : 'Working on it')
+  }
+  if (/^browser|^agent_load_browser|screenshot/.test(tool)) return mk('other', 'Browsing the web')
+  if (/mail|gmail|outlook/.test(tool)) return mk('other', 'Working on an email')
+  if (/composio|connector|mcp/.test(tool)) return mk('other', 'Using a connected app')
+  if (/memory|remember/.test(tool)) return mk('other', 'Checking what it knows about you')
+  return mk('other', 'Working on it')
+}
+
+/** An OpenHands-era action (older chats): the title is already plain; the task tracker carries a plan. */
+export function stepFromLegacy(e: Record<string, any>, title: string, plain: Plain): StepInfo {
+  const a = (e.action ?? {}) as Record<string, any>
+  const tool = String(e.tool_name ?? '')
+  const callId = String(e.tool_call_id ?? e.id ?? '')
+  if (tool === 'task_tracker') {
+    const todos = Array.isArray(a.task_list) ? a.task_list.map((t: any) => ({ content: t.title, status: t.status === 'done' ? 'completed' : t.status === 'in_progress' ? 'in_progress' : 'pending' })) : []
+    return { callId, kind: 'plan', state: 'done', label: 'Updating the plan', quiet: true, plan: planOf(todos, plain) }
+  }
+  if (/skill/.test(tool) || tool === 'think') return { callId, kind: 'quiet', state: 'done', label: 'Getting ready', quiet: true }
+  return { callId, kind: 'other', state: 'done', label: title || 'Working on it', detail: short(title, 160) }
+}
+
+// ---------------------------------------------------------------- client side
+
+export type Progress = {
+  /** The one line to show, or '' when nothing is running. */
+  line: string
+  plan: PlanStep[]
+  /** 1-based number of the current plan step, 0 when there is no plan. */
+  planStep: number
+  startedAt: number | null
+  steps: number
+  failed: number
+  /** Admin only: count of calls by kind. */
+  byKind: Record<string, number>
+  waiting: boolean
+}
+
+function turnItems(items: ProgressItem[]): ProgressItem[] {
+  let start = -1
+  for (let i = items.length - 1; i >= 0; i--) {
+    const it = items[i]
+    if (it.type === 'message' && it.role === 'user' && !it.systemNote) {
+      start = i
+      break
+    }
+  }
+  return start < 0 ? items : items.slice(start)
+}
+
+/** A first sentence of the agent's own narration, kept only when it is short and free of paths and code. */
+export function narrationLine(text: string): string {
+  const t = clean(text.replace(/[*_`#>]/g, ''))
+  if (!t || /[\\/]\w|https?:|\bexec\b|\.(py|js|sh)\b/.test(t)) return ''
+  const first = t.split(/(?<=[a-z0-9)][.!?…])\s+(?=[A-Z])|\s[—–-]\s/)[0] ?? ''
+  if (first.length < 8) return ''
+  return short(first.replace(/[.\s]+$/, ''), 90)
+}
+
+export function coalesceSteps(turn: ProgressItem[]): StepInfo[] {
+  const order: string[] = []
+  const byId = new Map<string, StepInfo>()
+  for (const it of turn) {
+    const s = it.step
+    if (!s) continue
+    const key = s.callId || it.id
+    if (!byId.has(key)) order.push(key)
+    const prev = byId.get(key)
+    byId.set(key, prev ? { ...prev, ...s, plan: s.plan ?? prev.plan } : s)
+  }
+  return order.map((k) => byId.get(k)!)
+}
+
+export function deriveProgress(items: ProgressItem[], live: boolean, opts: { needsYou?: boolean } = {}): Progress {
+  const turn = turnItems(items)
+  const steps = coalesceSteps(turn)
+  const startTs = turn.find((i) => i.type === 'message' && i.role === 'user')?.ts ?? turn[0]?.ts
+  const startedAt = startTs && !Number.isNaN(Date.parse(startTs)) ? Date.parse(startTs) : null
+  const loud = steps.filter((s) => !s.quiet)
+  const failed = loud.filter((s) => s.state === 'failed').length
+  const byKind: Record<string, number> = {}
+  for (const s of loud) byKind[s.kind] = (byKind[s.kind] ?? 0) + 1
+
+  let plan: PlanStep[] = []
+  for (const s of steps) if (s.plan?.length) plan = s.plan
+  if (live && plan.length && !plan.some((p) => p.status === 'active')) {
+    const firstPending = plan.findIndex((p) => p.status === 'pending')
+    if (firstPending >= 0) plan = plan.map((p, i) => (i === firstPending ? { ...p, status: 'active' as const } : p))
+  }
+  const activeAt = plan.findIndex((p) => p.status === 'active')
+  const planStep = plan.length ? (activeAt >= 0 ? activeAt + 1 : plan.every((p) => p.status === 'done') ? plan.length : 0) : 0
+
+  let line = ''
+  let waiting = false
+  if (live) {
+    const last = loud[loud.length - 1]
+    const running = [...loud].reverse().find((s) => s.state === 'running')
+    if (opts.needsYou) {
+      line = 'Waiting for your answer'
+      waiting = true
+    } else if (running?.kind === 'queue') {
+      const n = running.queue ?? 0
+      line = n <= 1 ? "You're next in line. It starts as soon as a slot opens" : `Waiting in line, you're number ${n}. It starts as soon as a slot opens`
+      waiting = true
+    } else if (running) {
+      line = running.label
+    } else if (last && last.state === 'failed') {
+      let streak = 0
+      for (let i = loud.length - 1; i >= 0 && loud[i].state === 'failed'; i--) streak++
+      line = streak >= 3 ? 'Still working through a problem' : 'Hit a snag, trying another way'
+    } else {
+      const lastAgentMsg = [...turn].reverse().find((i) => i.type === 'message' && i.role === 'agent')
+      const nar = lastAgentMsg ? narrationLine(lastAgentMsg.text ?? '') : ''
+      let lastStepAt = -1
+      for (let i = turn.length - 1; i >= 0; i--) if (turn[i].step && !turn[i].step!.quiet) { lastStepAt = i; break }
+      const narAt = lastAgentMsg ? turn.indexOf(lastAgentMsg) : -1
+      line = nar && narAt > lastStepAt ? nar : last ? last.label : steps.length ? 'Getting ready' : 'Thinking about your request'
+    }
+  }
+  return { line, plan, planStep, startedAt, steps: loud.length, failed, byKind, waiting }
+}
+
+export type Turn = { items: ProgressItem[]; start: number }
+
+/** Split a thread into turns (a person's message and everything until their next one). */
+export function splitTurns<T extends ProgressItem>(items: T[]): T[][] {
+  const turns: T[][] = []
+  let cur: T[] = []
+  for (const it of items) {
+    if (it.type === 'message' && it.role === 'user' && !it.systemNote && cur.some((c) => !(c.type === 'message' && c.role === 'user'))) {
+      turns.push(cur)
+      cur = []
+    }
+    cur.push(it)
+  }
+  if (cur.length) turns.push(cur)
+  return turns
+}
+
+/** Which agent messages of a turn the customer sees as chat bubbles. Everything else is narration, shown only in the status line. */
+export function visibleAgentMessageIds(turn: ProgressItem[], live: boolean): Set<string> {
+  const msgs = turn.filter((i) => i.type === 'message' && i.role === 'agent' && !i.systemNote)
+  const keep = new Set<string>()
+  const firstStepAt = turn.findIndex((i) => i.step && !i.step.quiet)
+  if (firstStepAt < 0) {
+    for (const m of msgs) keep.add(m.id)
+    return keep
+  }
+  // An acknowledgement sent before any work ("On it, I'll update you here") stays; narration between steps does not.
+  const ack = msgs.find((m) => turn.indexOf(m) < firstStepAt)
+  if (ack) keep.add(ack.id)
+  if (!live) {
+    const after = msgs.filter((m) => turn.indexOf(m) > firstStepAt)
+    const final = after[after.length - 1] ?? msgs[msgs.length - 1]
+    if (final) keep.add(final.id)
+  }
+  return keep
+}
+
+/** A few plain lines on what was done in a finished turn (never tool names or commands). */
+export function summarizeTurn(turn: ProgressItem[]): string[] {
+  const steps = coalesceSteps(turn).filter((s) => !s.quiet)
+  if (!steps.length) return []
+  const n = (k: StepInfo['kind']) => steps.filter((s) => s.kind === k).length
+  const files = [...new Set(steps.filter((s) => s.kind === 'write').map((s) => s.label.replace(/^Writing /, '')))]
+  const edits = [...new Set(steps.filter((s) => s.kind === 'edit').map((s) => s.label.replace(/^Updating /, '')))].filter((f) => !files.includes(f))
+  const out: string[] = []
+  const plan = (() => {
+    let p: PlanStep[] = []
+    for (const s of coalesceSteps(turn)) if (s.plan?.length) p = s.plan
+    return p
+  })()
+  if (plan.length) out.push(...plan.slice(0, 6).map((p) => (p.status === 'done' ? '✓ ' : '• ') + p.text))
+  const bits: string[] = []
+  if (n('search')) bits.push(`${n('search')} web search${n('search') === 1 ? '' : 'es'}`)
+  if (n('fetch')) bits.push(`${n('fetch')} web page${n('fetch') === 1 ? '' : 's'} read`)
+  if (n('read')) bits.push(`${n('read')} file${n('read') === 1 ? '' : 's'} read`)
+  if (files.length) bits.push(`wrote ${files.slice(0, 3).join(', ')}${files.length > 3 ? ` and ${files.length - 3} more` : ''}`)
+  if (edits.length) bits.push(`updated ${edits.slice(0, 3).join(', ')}${edits.length > 3 ? ` and ${edits.length - 3} more` : ''}`)
+  if (n('run')) bits.push(`${n('run')} check${n('run') === 1 ? '' : 's'}`)
+  if (bits.length) out.push(`Along the way: ${bits.join(', ')}.`)
+  const first = Date.parse(turn[0]?.ts ?? '')
+  const lastTs = Date.parse(turn[turn.length - 1]?.ts ?? '')
+  if (!Number.isNaN(first) && !Number.isNaN(lastTs) && lastTs - first > 5000) out.push(`Took ${fmtElapsed(lastTs - first)}.`)
+  return out
+}
+
+export function fmtElapsed(ms: number): string {
+  const s = Math.max(0, Math.round(ms / 1000))
+  if (s < 60) return `${s}s`
+  const m = Math.floor(s / 60)
+  return m < 60 ? `${m}m ${String(s % 60).padStart(2, '0')}s` : `${Math.floor(m / 60)}h ${m % 60}m`
+}

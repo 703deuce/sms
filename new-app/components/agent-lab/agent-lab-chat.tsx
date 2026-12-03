@@ -1,7 +1,7 @@
 'use client'
 import { agentFileUrl } from '@/lib/agent-lab/file-url'
 
-import { createContext, memo, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import { Bot, ChevronRight, FileText, Flag, Folder, History, Loader2, Menu, MessageSquare, Monitor, Mic, Paperclip, Plus, RefreshCw, Send, SkipForward, Terminal, User, X } from 'lucide-react'
@@ -26,6 +26,8 @@ import { teamChanged, useAgents } from '@/components/agent-lab/team/use-team'
 import { gbUrl } from '@/components/agent-lab/ops/gb14'
 import { LIVE_ACTIVITY } from '@/components/agent-lab/ops/use-ops-data'
 import { parseHandoff, type Handoff, type TeamAgent } from '@/lib/agent-lab/team'
+import { DetailToggle, ProgressDock, TurnSummary, useAdminDetail } from '@/components/agent-lab/agent-lab-progress'
+import { splitTurns, summarizeTurn, visibleAgentMessageIds, type StepInfo } from '@/lib/agent-lab/progress'
 
 /** GB-18: which named agent this chat belongs to (avatar + name on its messages), and the team (hand-off cards). */
 const ChatAgentContext = createContext<{ agent: TeamAgent | null; agents: TeamAgent[] }>({ agent: null, agents: [] })
@@ -46,6 +48,8 @@ type Item = {
   accepted?: boolean
   /** How many messages with the same words were already on screen when this one was sent (see poll). */
   pendingBase?: number
+  /** One tool call in plain words. Customers see these only as the single status line (agent-lab-progress.tsx). */
+  step?: StepInfo
 }
 type Conversation = { id: string; title: string; status: string; createdAt: string | null; updatedAt?: string | null }
 type BackgroundJob = { n: number; name: string; status: string; progress: string; elapsed: string }
@@ -437,6 +441,54 @@ function ChatThread({ items: allItems, live = false }: { items: Item[]; live?: b
   return <>{out}</>
 }
 
+/** Shown in place of a raw error: customers get one plain sentence, never provider or tool text. */
+const PLAIN_ERROR = 'Something went wrong on our side; please try again'
+
+/**
+ * The customer's thread: their messages, the agent's answers, and nothing in between. Tool calls and the agent's step-by-step
+ * narration are not rows here; they feed the one status line (ProgressDock). A finished turn gets a small "What I did" summary.
+ */
+export function CustomerThread({ items, live = false }: { items: Item[]; live?: boolean }) {
+  const [shown, setShown] = useState(THREAD_WINDOW)
+  const turns = splitTurns(items)
+  const out: ReactNode[] = []
+  turns.forEach((turn, t) => {
+    const turnLive = live && t === turns.length - 1
+    const keep = visibleAgentMessageIds(turn, turnLive)
+    turn.forEach((item, idx) => {
+      if (item.type === 'message') {
+        if (item.systemNote) {
+          out.push(<SystemNote key={item.id} text={item.text} />)
+          return
+        }
+        if (item.role === 'agent' && !keep.has(item.id)) return
+        const waiting = turnLive && item === items[items.length - 1] && item.role === 'user' && !item.pending && items.some((x, j) => j < items.length - 1 && (x.type !== 'message' || x.role === 'agent'))
+        out.push(<ChatMessage key={item.id} item={item} waiting={waiting} />)
+        return
+      }
+      // Tool calls, their outputs and runner notes are never rows for customers. A failed run ends with one plain sentence.
+      if (item.type === 'error' && !turnLive && idx === turn.length - 1) {
+        out.push(<SystemNote key={item.id} text={/could not start/i.test(item.text) ? item.text : PLAIN_ERROR} />)
+      }
+    })
+    if (!turnLive) {
+      const lines = summarizeTurn(turn)
+      if (lines.length) out.push(<TurnSummary key={`sum-${turn[0].id}`} lines={lines} />)
+    }
+  })
+  const hidden = Math.max(0, out.length - shown)
+  return (
+    <>
+      {hidden ? (
+        <button type="button" className="self-center rounded-md border border-border px-3 py-1 text-xs text-muted-foreground hover:bg-muted" onClick={() => setShown((n) => n + THREAD_WINDOW)}>
+          Show earlier ({hidden})
+        </button>
+      ) : null}
+      {hidden ? out.slice(hidden) : out}
+    </>
+  )
+}
+
 type TaskCriterion = { id: string; text: string; status: string }
 type TaskMilestone = { id: string; text: string; status: string; criteria: string[] }
 type TaskRecord = { goal: string; phase: string; milestones: TaskMilestone[]; criteria: TaskCriterion[] }
@@ -516,6 +568,8 @@ export function AgentLabChat() {
   const desk = useDesktopStatus()
   const reloadDesk = desk.reload
   const handoffWaiting = desk.status?.status === 'waiting'
+  const adminView = useAdminDetail()
+  const showDetail = adminView.isAdmin && adminView.detail
   const lastTs = useRef<string | null>(null)
   const keepPendingRef = useRef(false)
   // Messages go out one after another, in the order they were sent, without waiting for the agent's replies.
@@ -790,6 +844,13 @@ export function AgentLabChat() {
 
   const running = RUNNING.has(status)
   itemsRef.current = items
+  // Admin detail view: one row per tool call (the engine sends a start and a finish event for each).
+  const detailItems = useMemo(() => {
+    if (!showDetail) return items
+    const last = new Map<string, number>()
+    items.forEach((i, n) => { if (i.step?.callId) last.set(i.step.callId, n) })
+    return items.filter((i, n) => !i.step?.callId || last.get(i.step.callId) === n)
+  }, [items, showDetail])
   activeIdRef.current = activeId
   useEffect(() => {
     freshIdRef.current = null
@@ -1374,6 +1435,7 @@ export function AgentLabChat() {
               <History /> <span className="hidden sm:inline">History</span>
             </Button>
             <div className="flex min-w-0 flex-wrap items-center gap-1 md:justify-end">
+              {adminView.isAdmin ? <DetailToggle detail={adminView.detail} onChange={adminView.setDetail} /> : null}
               {activeId ? (
                 <Badge variant={running || backgroundActive ? 'default' : 'secondary'}>{running || backgroundActive ? 'Working' : status}</Badge>
               ) : null}
@@ -1438,7 +1500,7 @@ export function AgentLabChat() {
                 </p>
               ) : (
                 <ChatAgentContext.Provider value={{ agent: currentAgent, agents }}>
-                  <ChatThread items={items} live={running} />
+                  {showDetail ? <ChatThread items={detailItems} live={running} /> : <CustomerThread items={items} live={running} />}
                 </ChatAgentContext.Provider>
               )}
               {running && streamText.trim() ? (
@@ -1446,14 +1508,10 @@ export function AgentLabChat() {
                   <AgentMarkdown text={streamText} />
                 </div>
               ) : null}
-              {running ? (
-                <div className="ml-9 flex items-center gap-2 text-xs text-muted-foreground">
-                  <Loader2 className="size-3.5 animate-spin" /> {backgroundActive ? 'Working in the background…' : 'Thinking…'}
-                </div>
-              ) : null}
               <div ref={endRef} />
             </div>
           </div>
+          <ProgressDock items={items} live={running} backgroundActive={backgroundActive} needsYou={handoffWaiting} stats={showDetail} />
           {attachments.length ? (
             <div className="flex shrink-0 flex-wrap gap-1.5 border-t border-border px-3 pt-2">
               {attachments.map((f, i) => (

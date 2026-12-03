@@ -1,4 +1,5 @@
 import 'server-only'
+import { stepFromAcp, stepFromLegacy, type StepInfo } from '@/lib/agent-lab/progress'
 import { duplicateAgentReplyReason, splitAttachmentNote, withAttachmentLine } from '@/lib/agent-lab/repeat'
 
 /**
@@ -259,6 +260,8 @@ export type AgentLabItem = {
   isError?: boolean
   /** Runner-injected user lines (helpers, front desk, job status) — not Rick's chat bubbles. */
   systemNote?: boolean
+  /** One tool call in plain words (lib/agent-lab/progress.ts). The page turns these into one status line and a short plan. */
+  step?: StepInfo
 }
 
 export type RawEvent = Record<string, any>
@@ -604,8 +607,16 @@ function withoutInternalPrep(items: AgentLabItem[]): AgentLabItem[] {
   return out
 }
 
+/** A short label that is safe to show a customer: redacted, and the fallback when it still has internal wording. */
+export function plainLabelOr(text: string, fallback: string): string {
+  const t = redactSecrets(String(text ?? '').replace(/`/g, '').replace(/(?:\/[\w.@-]+){2,}/g, (m) => m.split('/').pop() ?? m)).trim()
+  if (!t) return fallback
+  const mapped = plainCustomerLabel(t)
+  return mapped && !hasInternalWording(mapped) ? mapped : hasInternalWording(t) ? fallback : t
+}
+
 export function toAgentLabItems(events: RawEvent[]): AgentLabItem[] {
-  return withoutInternalPrep(rawItems(events).map((i) => ({ ...i, text: redactSecrets(i.text), title: i.title ? (plainCustomerLabel(redactSecrets(i.title)) || (hasInternalWording(i.title) ? 'Used a tool' : redactSecrets(i.title))) : i.title })))
+  return withoutInternalPrep(rawItems(events).map((i) => ({ ...i, step: i.step ? { ...i.step, label: redactSecrets(i.step.label), detail: i.step.detail ? redactSecrets(i.step.detail) : i.step.detail } : undefined, text: redactSecrets(i.text), title: i.title ? (plainCustomerLabel(redactSecrets(i.title)) || (hasInternalWording(i.title) ? 'Used a tool' : redactSecrets(i.title))) : i.title })))
 }
 
 /** Customer-facing line when a provider error ends the run (no raw provider text). */
@@ -703,7 +714,15 @@ function rawItems(events: RawEvent[]): AgentLabItem[] {
         // Action-event thoughts are the model's scratch notes, not customer messages.
         // Showing them produced extra mid-turn progress lines ("I'll list…", "leaving this to a background job…").
         const { title, text } = describeAction(e)
-        out.push({ ...base, type: 'action', tool: String(e.tool_name ?? ''), title, text })
+        out.push({ ...base, type: 'action', tool: String(e.tool_name ?? ''), title, text, step: stepFromLegacy(e, title, plainLabelOr) })
+        break
+      }
+      case 'ACPToolCallEvent': {
+        // Engine (DSH) tool calls: one start event and one finish event per call. Kept as plain steps; the raw input is
+        // read here once and never sent to the page.
+        const step = stepFromAcp(e, plainLabelOr)
+        if (!step) break
+        out.push({ ...base, type: 'action', tool: String(e.tool_kind ?? 'other'), title: step.label, text: step.detail ?? '', isError: step.state === 'failed', step })
         break
       }
       case 'ObservationEvent': {
