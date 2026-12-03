@@ -378,6 +378,14 @@ export function visibleAgentMessageIds(turn: ProgressItem[], live: boolean): Set
     const after = msgs.filter((m) => turn.indexOf(m) > firstStepAt)
     const final = after[after.length - 1] ?? msgs[msgs.length - 1]
     if (final) keep.add(final.id)
+    // The runner appends the deliverables as a separate "Files:" message. When the worker's answer itself was not relayed again
+    // as the final text (the bridge skips a final text it already streamed), that file list would be all the customer sees:
+    // keep the last real answer before it too (it carries the live preview link).
+    if (final && /^\s*Files:\s*\n/.test(final.text ?? '')) {
+      const pool = after.length ? after : msgs
+      const answer = [...pool].reverse().find((m) => m !== final && !/^\s*Files:\s*\n/.test(m.text ?? '') && (m.text ?? '').trim().length > 40)
+      if (answer) keep.add(answer.id)
+    }
   }
   return keep
 }

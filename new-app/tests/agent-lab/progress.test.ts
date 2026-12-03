@@ -144,3 +144,20 @@ describe('browser steps (fe-chat harness, Dec 3)', () => {
     expect(stepFromAcp(ev('mcp__composio__SHOPIFY_LIST_PRODUCTS'), plain)!.label).toBe('Using a connected app')
   })
 })
+
+describe('final answer next to the runner file list', () => {
+  const t = (n: number) => `2026-12-03T16:00:${String(n).padStart(2, '0')}Z`
+  const user = { id: 'u', ts: t(0), type: 'message', role: 'user', text: 'build it' } as ProgressItem
+  const step = { id: 's1', ts: t(1), type: 'action', step: { callId: 's1', kind: 'other', state: 'done', label: 'Writing app' } } as ProgressItem
+  const narr = { id: 'a1', ts: t(2), type: 'message', role: 'agent', text: 'Building your app now.' } as ProgressItem
+  const answer = { id: 'a2', ts: t(3), type: 'message', role: 'agent', text: 'Your app is ready. **Try it here:** https://transovo.ai/api/agent-lab/preview/pbrj6xqxulzqmx5tk2x53/' } as ProgressItem
+  const files = { id: 'a3', ts: t(4), type: 'message', role: 'agent', text: 'Files:\n- [README (MD)](/api/agent-lab/file?f=x)' } as ProgressItem
+  it('keeps the last real answer when the final message is only the file list', () => {
+    const keep = visibleAgentMessageIds([user, step, narr, answer, files], false)
+    expect([...keep].sort()).toEqual(['a2', 'a3'])
+  })
+  it('still hides narration when the final message is a real answer', () => {
+    const keep = visibleAgentMessageIds([user, step, narr, answer], false)
+    expect([...keep]).toEqual(['a2'])
+  })
+})
