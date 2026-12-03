@@ -111,7 +111,7 @@ export function ProgressDock({
   const secs = p.startedAt ? Math.max(0, now - p.startedAt) : 0
   const win = planWindow(p.plan)
   return (
-    <div className="shrink-0 border-t border-border bg-card/70 px-3 py-2 sm:px-4" data-testid="progress-dock" aria-live="polite">
+    <div className="shrink-0 border-t border-border bg-background px-3 py-2 sm:px-4" data-testid="progress-dock" aria-live="polite">
       <div className="mx-auto flex w-full max-w-3xl flex-col gap-1.5">
         {p.plan.length ? (
           <div className="flex flex-col gap-0.5">
@@ -127,7 +127,7 @@ export function ProgressDock({
           </div>
         ) : null}
         <div className="flex items-center gap-2 px-2 text-sm text-foreground" data-testid="status-line">
-          {p.waiting ? <Circle className="size-3.5 shrink-0 text-amber-500" /> : <Loader2 className="size-3.5 shrink-0 animate-spin text-primary" />}
+          {p.waiting ? <Circle className="size-3.5 shrink-0 text-warning" /> : <Loader2 className="size-3.5 shrink-0 animate-spin text-primary" />}
           {/* key = the words, so each new line fades in over the old one: one line that overwrites itself */}
           <span key={line} className="min-w-0 flex-1 truncate animate-in fade-in duration-300">{line}…</span>
           {secs >= 10_000 ? <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{fmtElapsed(secs)}</span> : null}

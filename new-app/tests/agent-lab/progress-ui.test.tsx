@@ -29,7 +29,7 @@ const research: ProgressItem[] = [
   step('t5', 5, { kind: 'search', state: 'running', label: 'Searching the web for Acme Co pricing 2026' }),
 ]
 
-const html = (body: string) => `<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="app.css"><style>body{background:var(--background);font-family:ui-sans-serif,system-ui,sans-serif}</style></head><body><div style="max-width:760px;margin:24px auto;border:1px solid #e5e5e5;border-radius:12px;overflow:hidden;background:#fff;display:flex;flex-direction:column"><div class="px-4 py-5 sm:px-6 flex flex-col gap-4" style="min-height:220px">${body.split('<!--dock-->')[0]}</div>${body.split('<!--dock-->')[1] ?? ''}</div></body></html>`
+const html = (body: string) => `<!doctype html><html class="dark"><head><meta charset="utf-8"><link rel="stylesheet" href="app.css"><style>html,body{background:var(--background);color:var(--foreground);font-family:ui-sans-serif,system-ui,sans-serif}</style></head><body><div style="max-width:760px;margin:24px auto;border:1px solid var(--border);border-radius:12px;overflow:hidden;background:var(--background);display:flex;flex-direction:column"><div class="px-4 py-5 sm:px-6 flex flex-col gap-4" style="min-height:160px">${body.split('<!--dock-->')[0]}</div>${body.split('<!--dock-->')[1] ?? ''}</div></body></html>`
 const save = (name: string, body: string) => {
   if (OUT) fs.writeFileSync(`${OUT}/${name}.html`, html(body))
 }

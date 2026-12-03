@@ -22,6 +22,6 @@ it('real test-chat turn (airports report), at three moments', () => {
     const t = renderToStaticMarkup(<CustomerThread items={part as never} live={live} />)
     const d = renderToStaticMarkup(<ProgressDock items={part} live={live} />)
     expect(t).not.toMatch(/bash|todo_write|read_ref|web_fetch|\/workspace/)
-    if (OUT) fs.writeFileSync(`${OUT}/real-${n + 1}.html`, fs.readFileSync(`${OUT}/1-working.html`, 'utf8').replace(/<body>[\s\S]*<\/body>/, `<body><div style="max-width:760px;margin:24px auto;border:1px solid #e5e5e5;border-radius:12px;overflow:hidden;background:#fff;display:flex;flex-direction:column"><div class="px-4 py-5 sm:px-6 flex flex-col gap-4" style="min-height:120px">${t}</div>${d}</div></body>`))
+    if (OUT) fs.writeFileSync(`${OUT}/real-${n + 1}.html`, fs.readFileSync(`${OUT}/1-working.html`, 'utf8').replace(/<body>[\s\S]*<\/body>/, `<body><div style="max-width:760px;margin:24px auto;border:1px solid var(--border);border-radius:12px;overflow:hidden;background:var(--background);display:flex;flex-direction:column"><div class="px-4 py-5 sm:px-6 flex flex-col gap-4" style="min-height:160px">${t}</div>${d}</div></body>`))
   })
 })
