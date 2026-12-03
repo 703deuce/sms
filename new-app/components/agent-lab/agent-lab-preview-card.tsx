@@ -1,0 +1,82 @@
+'use client'
+
+import { useEffect, useMemo, useState } from 'react'
+import { ExternalLink, Play, Smartphone, X } from 'lucide-react'
+import { cn } from '@/lib/utils'
+
+/** Live previews (Tony t2064u/t2065u): links to /api/agent-lab/preview/<id> in an agent reply become an Open / Try-it-here card. */
+const LINK = /(?:https?:\/\/[^\s)"'<>]*?)?\/api\/agent-lab\/preview\/(p[a-z2-7]{20})(?:\/[^\s)"'<>]*)?/g
+
+type Status = { title?: string; kind?: string; status?: string; phone?: string; expo_go?: string }
+
+const KIND: Record<string, string> = { server: 'Live app', expo: 'Phone app', static: 'Live site', viewer: 'Viewer' }
+
+export function previewIds(text: string): string[] {
+  const out: string[] = []
+  for (const m of text.matchAll(LINK)) if (!out.includes(m[1])) out.push(m[1])
+  return out.slice(0, 4)
+}
+
+export function PreviewCards({ text }: { text: string }) {
+  const ids = useMemo(() => previewIds(text), [text])
+  if (!ids.length) return null
+  return (
+    <div className="mt-2 flex w-full max-w-full flex-col gap-2">
+      {ids.map((id) => (
+        <PreviewCard key={id} id={id} />
+      ))}
+    </div>
+  )
+}
+
+function PreviewCard({ id }: { id: string }) {
+  const base = `/api/agent-lab/preview/${id}`
+  const [st, setSt] = useState<Status | null>(null)
+  const [open, setOpen] = useState(false)
+  useEffect(() => {
+    let live = true
+    fetch(`${base}/__preview/status`, { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => { if (live) setSt(j ?? { status: 'missing' }) })
+      .catch(() => { if (live) setSt({ status: 'missing' }) })
+    return () => { live = false }
+  }, [base])
+  const phone = st?.kind === 'expo'
+  const frameSrc = phone ? `${base}/__preview/phone` : `${base}/`
+  const asleep = st?.status === 'sleeping' || st?.status === 'crashed'
+  const gone = st?.status === 'missing' || st?.status === 'expired'
+  return (
+    <div className="w-full overflow-hidden rounded-xl border border-border bg-card text-card-foreground" data-preview-id={id}>
+      <div className="flex items-center gap-3 px-3 py-2.5">
+        <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/15 text-primary">
+          {phone ? <Smartphone className="size-4" /> : <Play className="size-4" />}
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-sm font-medium">{st?.title || 'Live preview'}</div>
+          <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            <span className={cn('inline-block size-1.5 rounded-full', gone ? 'bg-muted-foreground' : asleep ? 'bg-amber-400' : 'bg-emerald-400')} />
+            {gone ? 'No longer live' : `${KIND[st?.kind ?? ''] ?? 'Live preview'}${asleep ? ' · wakes up when you open it' : ''}`}
+          </div>
+        </div>
+        {!gone ? (
+          <>
+            <button type="button" onClick={() => setOpen((o) => !o)} className="rounded-lg border border-border px-2.5 py-1.5 text-xs hover:bg-muted/60">
+              {open ? <X className="size-3.5" /> : 'Try it here'}
+            </button>
+            <a href={phone ? `${base}/__preview/phone` : `${base}/`} target="_blank" rel="noopener" className="flex items-center gap-1 rounded-lg bg-primary px-2.5 py-1.5 text-xs font-medium text-primary-foreground hover:opacity-90">
+              Open <ExternalLink className="size-3" />
+            </a>
+          </>
+        ) : null}
+      </div>
+      {open && !gone ? (
+        <iframe
+          src={frameSrc}
+          title={st?.title || 'Live preview'}
+          className={cn('block w-full border-0 border-t border-border bg-black', phone ? 'h-[900px]' : 'h-[560px]')}
+          allow="fullscreen; autoplay; clipboard-write; gamepad; xr-spatial-tracking"
+        />
+      ) : null}
+    </div>
+  )
+}

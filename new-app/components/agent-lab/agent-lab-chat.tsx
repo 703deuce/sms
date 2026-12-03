@@ -6,6 +6,7 @@ import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import { Bot, ChevronRight, FileText, Flag, Folder, History, Loader2, Menu, MessageSquare, Monitor, Mic, Paperclip, Plus, RefreshCw, Send, SkipForward, Terminal, User, X } from 'lucide-react'
 import { AgentMarkdown } from '@/components/agent-lab/agent-lab-markdown'
+import { PreviewCards } from '@/components/agent-lab/agent-lab-preview-card'
 import { ReadAloudButton } from '@/components/agent-lab/agent-lab-voice'
 import {
   HandoffNotice,
@@ -212,6 +213,7 @@ const ChatMessage = memo(function ChatMessage({ item, waiting = false }: { item:
         >
           {mine ? item.text : <AgentMarkdown text={item.text} />}
         </div>
+        {mine ? null : <PreviewCards text={item.text} />}
         <div className={cn('mt-1 flex items-center gap-1', mine ? 'flex-row-reverse' : 'flex-row')}>
           {mine && (item.pending || waiting) ? (
             <span className="px-1 text-[10px] text-muted-foreground">
