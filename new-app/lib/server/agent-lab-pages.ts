@@ -19,11 +19,23 @@ const TYPES: Record<string, string> = {
  */
 const SANDBOX_CSP = 'sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox allow-forms allow-downloads'
 
+/** Dec 3 2026: hosted pages live on their own origin, https://<slug>.sites.transovo.ai/ (the agent server's preview gateway
+ *  serves them behind Caddy, with the same secret filter). Old links here redirect there. Names that cannot be a DNS label
+ *  (over 63 chars) or are reserved keep being served from this path. */
+const SITE_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/
+const RESERVED = new Set(['www', 'api', 'app', 'admin', 'mail', 'sites', 'site', 'preview', 'previews', 'status', 'static', 'cdn', 'assets', 'docs', 'help', 'support', 'login', 'auth', 'ns1', 'ns2', 'smtp', 'ftp'])
+export function sitesUrl(slug: string, rel: string[] = []): string | null {
+  if (!SITE_LABEL.test(slug) || RESERVED.has(slug)) return null
+  return `https://${slug}.sites.transovo.ai/${rel.map(encodeURIComponent).join('/')}`
+}
+
 export async function servePageFile(slug: string, rel: string[]): Promise<Response> {
   if (!SLUG.test(slug)) return new Response('Not found', { status: 404 })
   if (rel.some((seg) => !seg || seg === '.' || seg === '..' || seg.includes('\0') || seg.includes('/') || seg.includes('\\'))) {
     return new Response('Not found', { status: 404 })
   }
+  const moved = sitesUrl(slug, rel)
+  if (moved) return new Response(null, { status: 302, headers: { Location: moved, 'Cache-Control': 'no-store' } })
   const file = rel.length ? rel.join('/') : 'index.html'
   const path = `${PAGES_ROOT}/${slug}/${file}`
   const res = await agentLabFetch(`/api/file/download?path=${encodeURIComponent(path)}`, { timeoutMs: 120_000 })

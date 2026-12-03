@@ -4,8 +4,14 @@ import { useEffect, useMemo, useState } from 'react'
 import { ExternalLink, Play, Smartphone, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
-/** Live previews (Tony t2064u/t2065u): links to /api/agent-lab/preview/<id> in an agent reply become an Open / Try-it-here card. */
+/** Live previews (Tony t2064u/t2065u): links to /api/agent-lab/preview/<id> in an agent reply become an Open / Try-it-here card.
+ *  Since Dec 3 2026 every preview and hosted site also lives at its own https://<slug>.sites.transovo.ai (the gateway serves
+ *  /__preview/status there with CORS for transovo.ai). */
 const LINK = /(?:https?:\/\/[^\s)"'<>]*?)?\/api\/agent-lab\/preview\/(p[a-z2-7]{20})(?:\/[^\s)"'<>]*)?/g
+const SITES_LINK = /https:\/\/([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)\.sites\.transovo\.ai(?![a-z0-9-]|\.[a-z0-9])/g
+export const SITES_DOMAIN = 'sites.transovo.ai'
+/** Where a card's links point: a preview id (old path) or a slug on the sites domain. */
+export const previewBase = (key: string) => (/^p[a-z2-7]{20}$/.test(key) ? `/api/agent-lab/preview/${key}` : `https://${key}.${SITES_DOMAIN}`)
 
 type Status = { title?: string; kind?: string; status?: string; phone?: string; expo_go?: string }
 
@@ -13,7 +19,10 @@ const KIND: Record<string, string> = { server: 'Live app', expo: 'Phone app', st
 
 export function previewIds(text: string): string[] {
   const out: string[] = []
-  for (const m of text.matchAll(LINK)) if (!out.includes(m[1])) out.push(m[1])
+  const hits: { i: number; k: string }[] = []
+  for (const m of text.matchAll(LINK)) hits.push({ i: m.index ?? 0, k: m[1] })
+  for (const m of text.matchAll(SITES_LINK)) hits.push({ i: m.index ?? 0, k: m[1] })
+  for (const h of hits.sort((a, b) => a.i - b.i)) if (!out.includes(h.k)) out.push(h.k)
   return out.slice(0, 4)
 }
 
@@ -30,7 +39,7 @@ export function PreviewCards({ text }: { text: string }) {
 }
 
 function PreviewCard({ id }: { id: string }) {
-  const base = `/api/agent-lab/preview/${id}`
+  const base = previewBase(id)
   const [st, setSt] = useState<Status | null>(null)
   const [open, setOpen] = useState(false)
   useEffect(() => {

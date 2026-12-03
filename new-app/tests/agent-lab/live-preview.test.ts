@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { previewIds } from '@/components/agent-lab/agent-lab-preview-card'
+import { previewBase, previewIds } from '@/components/agent-lab/agent-lab-preview-card'
 import { proxyPreview } from '@/lib/server/agent-lab-preview'
 
 const ID = 'p3jzeocuavxmi5q62jcz5'
@@ -9,6 +9,12 @@ describe('live preview links in chat', () => {
     const t = `Open it: [Course](https://transovo.ai/api/agent-lab/preview/${ID}/) or /api/agent-lab/preview/${ID}/lesson/2 and https://transovo.ai/api/agent-lab/pages/x/`
     expect(previewIds(t)).toEqual([ID])
     expect(previewIds('no links')).toEqual([])
+  })
+  it('finds sites-domain links (previews and hosted sites), not the apex or look-alikes', () => {
+    const t = `Live: https://team-lunch-poll-ab12.sites.transovo.ai/ and https://lisbon-trip.sites.transovo.ai/day/2 then https://transovo.ai/api/agent-lab/preview/${ID}/ https://sites.transovo.ai/ https://x.sites.transovo.ai.evil.com/ end https://bt-9-book.sites.transovo.ai.`
+    expect(previewIds(t)).toEqual(['team-lunch-poll-ab12', 'lisbon-trip', ID, 'bt-9-book'])
+    expect(previewBase('lisbon-trip')).toBe('https://lisbon-trip.sites.transovo.ai')
+    expect(previewBase(ID)).toBe(`/api/agent-lab/preview/${ID}`)
   })
 })
 
