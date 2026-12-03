@@ -47,7 +47,7 @@ describe('customer progress UI', () => {
     expect(d.match(/data-testid="status-line"/g)).toHaveLength(1)
     expect(d).toContain('Searching the web for Acme Co pricing 2026')
     expect(d).toContain('Step 2 of 4')
-    expect(d).toMatch(/data-plan-status="active"[^>]*>(?:(?!<li).)*Compare them with yours/s)
+    expect(d).toMatch(/data-plan-status="active"[^>]*>(?:(?!<li)[\s\S])*Compare them with yours/)
     expect(d).toContain('type <span class="font-medium">stop</span>')
     expect(d).not.toMatch(/token|cache|bash|tool/i)
   })
