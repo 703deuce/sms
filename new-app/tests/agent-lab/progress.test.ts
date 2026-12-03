@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import events from './fixtures/engine-chat-events.json'
 import { toAgentLabItems } from '@/lib/server/agent-lab'
-import { deriveProgress, fmtElapsed, narrationLine, normalizeEventTimestamp, parseEventTime, splitTurns, summarizeTurn, visibleAgentMessageIds, type ProgressItem } from '@/lib/agent-lab/progress'
+import { deriveProgress, fmtElapsed, stepFromAcp, narrationLine, normalizeEventTimestamp, parseEventTime, splitTurns, summarizeTurn, visibleAgentMessageIds, type ProgressItem } from '@/lib/agent-lab/progress'
 
 const items = toAgentLabItems(events as never) as unknown as ProgressItem[]
 const INTERNAL = /[\\/]\w+\/|_[a-z]+_|\bbash\b|\bread_ref\b|\btodo_write\b|\bweb_fetch\b|call_[0-9a-f]{6}|\{|"/i
@@ -122,5 +122,25 @@ describe('event timestamps (elapsed timer)', () => {
     const p = deriveProgress([user], true)
     expect(p.startedAt).toBe(instant)
     expect(fmtElapsed(Math.max(0, instant + 12_000 - p.startedAt!))).toBe('12s')
+  })
+})
+
+describe('browser steps (fe-chat harness, Dec 3)', () => {
+  const plain = (t: string) => t
+  const ev = (title: string, raw_input: Record<string, unknown> = {}, tool_kind = 'other') => ({ tool_call_id: 'c1', title, raw_input, tool_kind, status: 'in_progress' })
+  it('names the site for a Playwright MCP browser call instead of "Using a connected app"', () => {
+    const s = stepFromAcp(ev('mcp__playwright-mcp__browser_navigate: https://httpbin.org/cookies', { url: 'https://httpbin.org/cookies' }), plain)!
+    expect(s.label).toBe('Browsing httpbin.org')
+    expect(stepFromAcp(ev('mcp__playwright-mcp__browser_navigate: https://www.example.com/a'), plain)!.label).toBe('Browsing example.com')
+  })
+  it('a browser call without a URL still reads as browsing, never as a connected app', () => {
+    expect(stepFromAcp(ev('mcp__playwright-mcp__browser_snapshot'), plain)!.label).toBe('Browsing the web')
+    expect(stepFromAcp(ev('mcp__playwright-mcp__browser_click'), plain)!.label).toBe('Browsing the web')
+  })
+  it('reading the saved page snapshot is "Reading the web page", not a file name', () => {
+    expect(stepFromAcp(ev('read: .playwright-mcp/page-2026-12-03T13-38-10-514Z.yml', { file_path: '.playwright-mcp/page-2026-12-03T13-38-10-514Z.yml' }, 'read'), plain)!.label).toBe('Reading the web page')
+  })
+  it('real connector tools keep the connected-app line', () => {
+    expect(stepFromAcp(ev('mcp__composio__SHOPIFY_LIST_PRODUCTS'), plain)!.label).toBe('Using a connected app')
   })
 })

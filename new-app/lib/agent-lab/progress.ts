@@ -113,6 +113,7 @@ export function stepFromAcp(e: Record<string, any>, plain: Plain): StepInfo | nu
     const h = host(input.url ?? rawTitle.replace(/^web_fetch:\s*/i, ''))
     return mk('fetch', h ? `Reading ${h}` : 'Reading a web page')
   }
+  if (toolKind === 'read' && /\.playwright-mcp\//.test(String(input.file_path ?? input.path ?? rawTitle))) return mk('read', 'Reading the web page')
   if (toolKind === 'read') {
     const f = base(input.file_path ?? input.path ?? rawTitle.replace(/^read:\s*/i, ''))
     return mk('read', f ? `Reading ${short(f, 50)}` : 'Reading a file')
@@ -126,7 +127,13 @@ export function stepFromAcp(e: Record<string, any>, plain: Plain): StepInfo | nu
     const d = clean(input.description ?? rawTitle)
     return mk('run', d && !/^(bash|sh|execute|terminal)\b/i.test(d) ? plain(short(d, 80), 'Working on it') : 'Working on it')
   }
-  if (/^browser|^agent_load_browser|screenshot/.test(tool)) return mk('other', 'Browsing the web')
+  // Browser tools, also when they arrive as an MCP tool (e.g. "mcp__playwright-mcp__browser_navigate: https://site"): name the
+  // site instead of the generic connected-app line (fe-chat harness, Dec 3).
+  const bare = tool.replace(/^mcp__.+?__/, '').split(':')[0].trim()
+  if (/^browser|^agent_load_browser|screenshot|playwright/.test(bare)) {
+    const h = host(input.url ?? /https?:\/\/[^\s"')]+/.exec(rawTitle)?.[0] ?? '')
+    return mk('other', h ? `Browsing ${h}` : 'Browsing the web')
+  }
   if (/mail|gmail|outlook/.test(tool)) return mk('other', 'Working on an email')
   if (/composio|connector|mcp/.test(tool)) return mk('other', 'Using a connected app')
   if (/memory|remember/.test(tool)) return mk('other', 'Checking what it knows about you')
