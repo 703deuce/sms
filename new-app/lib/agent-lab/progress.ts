@@ -197,11 +197,103 @@ export function coalesceSteps(turn: ProgressItem[]): StepInfo[] {
   return order.map((k) => byId.get(k)!)
 }
 
+/**
+ * Engine event times are naive ISO (Python isoformat, often 6-digit microseconds) in America/New_York
+ * wall time, with no zone. The agent server host is UTC, but stored times match Eastern (e.g. a message
+ * sent at 8:39 PM EST is "2026-12-02T20:39:20.878863"). Date.parse treats a zone-less date-time as the
+ * *browser's* local time, so a just-started job showed "13h 1m" in a UTC+8 browser (and would show "5h"
+ * in UTC). Unix seconds are also accepted (mixed with milliseconds).
+ */
+const EVENT_TZ = 'America/New_York'
+
+function tzWallParts(ms: number, timeZone: string): { y: number; m: number; d: number; h: number; min: number; s: number } | null {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(new Date(ms))
+  const get = (type: string) => Number(parts.find((p) => p.type === type)?.value)
+  const y = get('year')
+  const m = get('month')
+  const d = get('day')
+  const h = get('hour')
+  const min = get('minute')
+  const s = get('second')
+  if (![y, m, d, h, min, s].every(Number.isFinite)) return null
+  return { y, m, d, h, min, s }
+}
+
+/** Instant whose wall clock in `timeZone` equals the zone-less ISO date-time. */
+function parseNaiveInTimeZone(naiveIso: string, timeZone: string): number | null {
+  const m = naiveIso.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?$/)
+  if (!m) return null
+  const y = Number(m[1])
+  const mo = Number(m[2])
+  const d = Number(m[3])
+  const h = Number(m[4])
+  const min = Number(m[5])
+  const s = Number(m[6] ?? 0)
+  const ms = m[7] ? Number((m[7] + '000').slice(0, 3)) : 0
+  const target = Date.UTC(y, mo - 1, d, h, min, s, ms)
+  // Start as if the wall time were UTC, then shift by the zone's offset at that instant (repeat for DST edges).
+  let guess = target
+  for (let i = 0; i < 3; i++) {
+    const wall = tzWallParts(guess, timeZone)
+    if (!wall) return null
+    const asUtc = Date.UTC(wall.y, wall.m - 1, wall.d, wall.h, wall.min, wall.s, ms)
+    const delta = target - asUtc
+    if (delta === 0) return guess
+    guess += delta
+  }
+  return guess
+}
+
+function isEpochSeconds(n: number): boolean {
+  // Seconds for 2001–2286 are 1e9..1e10; ms for those years are ~1e12..1e13.
+  return Number.isFinite(n) && n > 0 && n < 1e11
+}
+
+export function parseEventTime(ts: string | number | null | undefined): number | null {
+  if (ts == null || ts === '') return null
+  if (typeof ts === 'number') {
+    if (!Number.isFinite(ts)) return null
+    return isEpochSeconds(ts) ? Math.round(ts * 1000) : ts
+  }
+  const raw = String(ts).trim()
+  if (!raw) return null
+  if (/^\d+(\.\d+)?$/.test(raw)) {
+    const n = Number(raw)
+    if (!Number.isFinite(n)) return null
+    return isEpochSeconds(n) ? Math.round(n * 1000) : n
+  }
+  const s = raw.replace(' ', 'T').replace(/(\.\d{3})\d+/, '$1')
+  if (/[zZ]|[+\-]\d{2}:?\d{2}$/.test(s)) {
+    const n = Date.parse(s)
+    return Number.isNaN(n) ? null : n
+  }
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(s)) {
+    return parseNaiveInTimeZone(s, EVENT_TZ)
+  }
+  const n = Date.parse(s)
+  return Number.isNaN(n) ? null : n
+}
+
+/** Give the page a zoned UTC ISO time so Date and fmtTime are the same in every browser timezone. */
+export function normalizeEventTimestamp(ts: unknown): string {
+  const n = parseEventTime(ts as string | number | null)
+  return n == null ? String(ts ?? '') : new Date(n).toISOString()
+}
+
 export function deriveProgress(items: ProgressItem[], live: boolean, opts: { needsYou?: boolean } = {}): Progress {
   const turn = turnItems(items)
   const steps = coalesceSteps(turn)
   const startTs = turn.find((i) => i.type === 'message' && i.role === 'user')?.ts ?? turn[0]?.ts
-  const startedAt = startTs && !Number.isNaN(Date.parse(startTs)) ? Date.parse(startTs) : null
+  const startedAt = parseEventTime(startTs)
   const loud = steps.filter((s) => !s.quiet)
   const failed = loud.filter((s) => s.state === 'failed').length
   const byKind: Record<string, number> = {}
@@ -305,9 +397,9 @@ export function summarizeTurn(turn: ProgressItem[]): string[] {
   if (edits.length) bits.push(`updated ${edits.slice(0, 3).join(', ')}${edits.length > 3 ? ` and ${edits.length - 3} more` : ''}`)
   if (n('run')) bits.push(`${n('run')} check${n('run') === 1 ? '' : 's'}`)
   if (bits.length) out.push(`Along the way: ${bits.join(', ')}.`)
-  const first = Date.parse(turn[0]?.ts ?? '')
-  const lastTs = Date.parse(turn[turn.length - 1]?.ts ?? '')
-  if (!Number.isNaN(first) && !Number.isNaN(lastTs) && lastTs - first > 5000) out.push(`Took ${fmtElapsed(lastTs - first)}.`)
+  const first = parseEventTime(turn[0]?.ts)
+  const lastTs = parseEventTime(turn[turn.length - 1]?.ts)
+  if (first != null && lastTs != null && lastTs - first > 5000) out.push(`Took ${fmtElapsed(lastTs - first)}.`)
   return out
 }
 

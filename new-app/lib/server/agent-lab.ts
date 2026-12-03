@@ -1,5 +1,5 @@
 import 'server-only'
-import { stepFromAcp, stepFromLegacy, type StepInfo } from '@/lib/agent-lab/progress'
+import { normalizeEventTimestamp, stepFromAcp, stepFromLegacy, type StepInfo } from '@/lib/agent-lab/progress'
 import { duplicateAgentReplyReason, splitAttachmentNote, withAttachmentLine } from '@/lib/agent-lab/repeat'
 
 /**
@@ -644,7 +644,7 @@ function rawItems(events: RawEvent[]): AgentLabItem[] {
   const out: AgentLabItem[] = []
   for (let evIndex = 0; evIndex < events.length; evIndex++) {
     const e = events[evIndex]
-    const base = { id: String(e.id), ts: String(e.timestamp ?? '') }
+    const base = { id: String(e.id), ts: normalizeEventTimestamp(e.timestamp) }
     switch (e.kind) {
       case 'MessageEvent': {
         const rawText = textOf(e.llm_message?.content)

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import events from './fixtures/engine-chat-events.json'
 import { toAgentLabItems } from '@/lib/server/agent-lab'
-import { deriveProgress, narrationLine, splitTurns, summarizeTurn, visibleAgentMessageIds, type ProgressItem } from '@/lib/agent-lab/progress'
+import { deriveProgress, fmtElapsed, narrationLine, normalizeEventTimestamp, parseEventTime, splitTurns, summarizeTurn, visibleAgentMessageIds, type ProgressItem } from '@/lib/agent-lab/progress'
 
 const items = toAgentLabItems(events as never) as unknown as ProgressItem[]
 const INTERNAL = /[\\/]\w+\/|_[a-z]+_|\bbash\b|\bread_ref\b|\btodo_write\b|\bweb_fetch\b|call_[0-9a-f]{6}|\{|"/i
@@ -84,5 +84,43 @@ describe('status line rules', () => {
   it('narration lines are short and free of paths', () => {
     expect(narrationLine('\n\nFound strong initial sources — now gathering the coffee milestones.')).toBe('Found strong initial sources')
     expect(narrationLine('Saved to /workspace/out/x.md now')).toBe('')
+  })
+})
+
+describe('event timestamps (elapsed timer)', () => {
+  // The live bug: a job that had just started at 8:39 PM EST showed "13h 1m".
+  // Engine ts is zone-less Eastern wall time. Date.parse in UTC+8 is 13 hours off.
+  const naive = '2026-12-02T20:39:20.878863'
+  const instant = Date.parse('2026-12-03T01:39:20.878Z') // 8:39:20.878 PM EST
+
+  it('treats zone-less engine times as America/New_York, not the machine local zone', () => {
+    expect(parseEventTime(naive)).toBe(instant)
+    expect(parseEventTime('2026-12-02T20:39:20.878863Z')).toBe(Date.parse('2026-12-02T20:39:20.878Z'))
+    expect(parseEventTime('2026-12-03T01:39:20.878Z')).toBe(instant)
+    expect(normalizeEventTimestamp(naive)).toBe('2026-12-03T01:39:20.878Z')
+  })
+
+  it('does not show hours on a job that started a minute ago', () => {
+    const now = instant + 65_000
+    const startedAt = parseEventTime(naive)!
+    expect(fmtElapsed(Math.max(0, now - startedAt))).toBe('1m 05s')
+    // The broken Date.parse path in UTC+8 would have been ~13h
+    expect(fmtElapsed(Math.max(0, now - startedAt)).startsWith('13h')).toBe(false)
+  })
+
+  it('accepts unix seconds or milliseconds', () => {
+    const ms = instant
+    const sec = ms / 1000
+    expect(parseEventTime(ms)).toBe(ms)
+    expect(parseEventTime(sec)).toBe(ms)
+    expect(parseEventTime(String(ms))).toBe(ms)
+    expect(parseEventTime(sec.toFixed(3))).toBe(ms)
+  })
+
+  it('sets startedAt from a naive user-message ts so a fresh turn is only seconds old', () => {
+    const user = { id: 'u', ts: naive, type: 'message', role: 'user', text: 'research this' } as ProgressItem
+    const p = deriveProgress([user], true)
+    expect(p.startedAt).toBe(instant)
+    expect(fmtElapsed(Math.max(0, instant + 12_000 - p.startedAt!))).toBe('12s')
   })
 })
