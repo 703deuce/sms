@@ -178,8 +178,8 @@ function safeFileName(name: string): string {
   return clean || 'file'
 }
 
-/** Uploads files into /workspace/jobs/<id>/inputs/ and returns the saved paths. */
-export async function saveAttachments(conversationId: string, files: File[]): Promise<string[]> {
+/** Uploads files into /workspace/jobs/<id>/inputs/ and returns the saved paths. `write` replaces the old agent server's upload (chats on the stock harness use the launcher's). */
+export async function saveAttachments(conversationId: string, files: File[], write?: (conversationId: string, storedName: string, file: File) => Promise<void>): Promise<string[]> {
   const dir = jobDir(conversationId)
   if (!dir) throw new AgentLabError('Invalid conversation id', 400)
   const total = files.reduce((n, f) => n + f.size, 0)
@@ -191,7 +191,13 @@ export async function saveAttachments(conversationId: string, files: File[]): Pr
     const dot = name.lastIndexOf('.')
     for (let i = 2; used.has(name.toLowerCase()); i++) name = dot > 0 ? `${name.slice(0, dot)}-${i}${name.slice(dot)}` : `${name}-${i}`
     used.add(name.toLowerCase())
-    const path = `${dir}/inputs/${Date.now().toString(36)}-${name}`
+    const stored = `${Date.now().toString(36)}-${name}`
+    const path = `${dir}/inputs/${stored}`
+    if (write) {
+      await write(conversationId, stored, f)
+      paths.push(path)
+      continue
+    }
     const form = new FormData()
     form.append('file', f, name)
     const res = await agentLabFetch(`/api/file/upload?path=${encodeURIComponent(path)}`, { method: 'POST', body: form, timeoutMs: 300_000 })

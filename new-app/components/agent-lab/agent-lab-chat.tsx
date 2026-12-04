@@ -7,6 +7,7 @@ import { useSearchParams } from 'next/navigation'
 import { Bot, ChevronRight, FileText, Flag, Folder, History, Loader2, Menu, MessageSquare, Monitor, Mic, Paperclip, Plus, RefreshCw, Send, SkipForward, Terminal, User, X } from 'lucide-react'
 import { AgentMarkdown } from '@/components/agent-lab/agent-lab-markdown'
 import { PreviewCards } from '@/components/agent-lab/agent-lab-preview-card'
+import { FileCards, VideoPlayer, type DeliveredFile } from '@/components/agent-lab/agent-lab-file-cards'
 import { ReadAloudButton } from '@/components/agent-lab/agent-lab-voice'
 import {
   HandoffNotice,
@@ -37,8 +38,10 @@ const ChatAgentContext = createContext<{ agent: TeamAgent | null; agents: TeamAg
 type Item = {
   id: string
   ts: string
-  type: 'message' | 'action' | 'observation' | 'error'
+  type: 'message' | 'action' | 'observation' | 'error' | 'files'
   role?: 'user' | 'agent'
+  /** type 'files': what the agent presented (stock `present` tool), as picture / player / download cards. */
+  files?: DeliveredFile[]
   tool?: string
   title?: string
   text: string
@@ -218,7 +221,7 @@ const ChatMessage = memo(function ChatMessage({ item, waiting = false }: { item:
         <div className={cn('mt-1 flex items-center gap-1', mine ? 'flex-row-reverse' : 'flex-row')}>
           {mine && (item.pending || waiting) ? (
             <span className="px-1 text-[10px] text-muted-foreground">
-              {item.pending && !item.accepted ? 'Sending…' : `Delivered · ${agent?.name || 'your agent'} will read it before its next step`}
+              {item.pending && !item.accepted ? 'Sending…' : `Delivered · ${agent?.name || 'your agent'} will see it at its next step`}
             </span>
           ) : time ? (
             <span className="px-1 text-[10px] text-muted-foreground">{mine ? 'You' : agent?.name || 'Agent'} · {time}</span>
@@ -467,6 +470,10 @@ export function CustomerThread({ items, live = false }: { items: Item[]; live?: 
         if (item.role === 'agent' && !keep.has(item.id)) return
         const waiting = turnLive && item === items[items.length - 1] && item.role === 'user' && !item.pending && items.some((x, j) => j < items.length - 1 && (x.type !== 'message' || x.role === 'agent'))
         out.push(<ChatMessage key={item.id} item={item} waiting={waiting} />)
+        return
+      }
+      if (item.type === 'files') {
+        out.push(<FileCards key={item.id} files={item.files ?? []} />)
         return
       }
       // Tool calls, their outputs and runner notes are never rows for customers. A failed run ends with one plain sentence.
@@ -1041,6 +1048,8 @@ export function AgentLabChat() {
         // A saved agent message or a new step ends the streamed draft (the saved copy replaces it).
         if (d.items.some((i) => i.role === 'agent' || i.type === 'action')) setStreamText('')
         mergeItems(d.items)
+        // The agent just presented files (stock `present`): refresh the Files panel now, not only when the turn ends.
+        if (d.items.some((i) => i.type === 'files')) void loadFiles()
         // A sign-in hand-off (the agent waiting on its screen) starts mid-turn: check the desktop notice when the
         // agent runs `handoff`, not on every event.
         if (d.items.some((i) => i.type === 'action' && /(?:^|[\s;&|/])handoff(?:\s|$)/.test(i.text))) void reloadDesk()
@@ -1420,7 +1429,7 @@ export function AgentLabChat() {
         <div className="px-3 pb-2">
           <div className="rounded-lg border border-border p-2">
             {VIDEO.test(preview.name) ? (
-              <video key={preview.path} src={fileUrl(preview.path)} controls playsInline className="max-h-64 w-full rounded bg-black" />
+              <VideoPlayer key={preview.path} url={fileUrl(preview.path)} downloadUrl={fileUrl(preview.path, true)} title={preview.name} className="max-h-64 w-full rounded bg-black" />
             ) : IMAGE.test(preview.name) ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img src={fileUrl(preview.path)} alt={preview.name} className="w-full rounded" />

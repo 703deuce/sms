@@ -87,6 +87,7 @@
     "@deepseek-ai/cordis": "4.2.0-alpha.2",
     "@deepseek-ai/dsh-api-gateway": "0.2.3-alpha.3",
     "@deepseek-ai/dsh-api-session-controller": "0.2.3-alpha.3",
+    "@deepseek-ai/dsh-api-workspace-files": "0.2.3-alpha.3",
     "@deepseek-ai/dsh-client-connection": "0.2.3-alpha.3",
     "@deepseek-ai/dsh-typert-registry": "0.2.3-alpha.3",
     "@hocuspocus/extension-database": "^4.7.1",

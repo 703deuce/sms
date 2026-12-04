@@ -1,5 +1,5 @@
 import { after } from 'next/server'
-import { harnessPrompt, isHarnessChat, promptImages } from '@/lib/server/agent-lab-harness'
+import { harnessPrompt, harnessUploadFile, isHarnessChat, promptImages } from '@/lib/server/agent-lab-harness'
 import { agentLabErrorResponse, agentLabJson, attachmentNote, isConversationId, readMessageRequest, recordCustomerMessage, runnerJson, saveAttachments, userMessage } from '@/lib/server/agent-lab'
 
 export const dynamic = 'force-dynamic'
@@ -11,9 +11,11 @@ export async function POST(request: Request, ctx: { params: Promise<{ id: string
     if (!isConversationId(id)) return Response.json({ error: 'Invalid conversation id' }, { status: 400 })
     const { message: text, files } = await readMessageRequest(request)
     if (!text && !files.length) return Response.json({ error: 'Message is required' }, { status: 400 })
-    const saved = files.length ? await saveAttachments(id, files) : []
+    const onHarness = await isHarnessChat(id).catch(() => false)
+    // A harness chat's folder is private to its customer's user: its attachments are written by the launcher, not the old agent server.
+    const saved = files.length ? await saveAttachments(id, files, onHarness ? harnessUploadFile : undefined) : []
     const message = (text || 'Please look at the attached files.') + attachmentNote(saved)
-    if (await isHarnessChat(id).catch(() => false)) {
+    if (onHarness) {
       // Stock harness chat: straight into its Session's inbox (durable; the request id makes a retried send land once).
       // Attached pictures also go in as native image parts; every file stays in the job folder for the agent's tools.
       const images = await promptImages(files)

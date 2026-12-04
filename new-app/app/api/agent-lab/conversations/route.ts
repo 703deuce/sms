@@ -1,4 +1,4 @@
-import { harnessChats, harnessPrompt, promptImages, reasonStatus } from '@/lib/server/agent-lab-harness'
+import { harnessChats, harnessPrompt, harnessUploadFile, promptImages, reasonStatus } from '@/lib/server/agent-lab-harness'
 import { agentLabErrorResponse, agentLabJson, attachmentNote, readMessageRequest, redactSecrets, runnerJson, saveAttachments } from '@/lib/server/agent-lab'
 export const dynamic = 'force-dynamic'
 
@@ -70,7 +70,7 @@ export async function POST(request: Request) {
     const { message: text, files, timezone, agentId, agentMain } = await readMessageRequest(request)
     if (!text && !files.length) return Response.json({ error: 'Message is required' }, { status: 400 })
     const id = crypto.randomUUID()
-    const saved = files.length ? await saveAttachments(id, files) : []
+    const saved = files.length ? await saveAttachments(id, files, harnessUploadFile) : []
     const images = await promptImages(files)
     const message = (text || 'Please look at the attached files.') + attachmentNote(saved, { inlineImages: images.length > 0 })
     // The chat runs on the stock harness: its own host (started by the launcher), its own Session; no runner in between.

@@ -38,8 +38,8 @@ export async function GET(request: Request, ctx: { params: Promise<{ id: string 
     const since = new URL(request.url).searchParams.get('since')
     if (await isHarnessChat(id).catch(() => false)) {
       const h = await harnessHistory(id)
-      const items = h.items.map((i) => (i.type === 'message' && i.role === 'agent' ? { ...i, text: linkifyAgentFiles(i.text, id) } : i))
-      return Response.json({ id, title: redactSecrets(h.title || 'New conversation'), status: h.status, model: 'muse-ember-1.0', lastTs: h.lastTs, items })
+      // Files the agent made arrive as `files` items from its own `present` calls (see harnessItems); reply text is not rewritten.
+      return Response.json({ id, title: redactSecrets(h.title || 'New conversation'), status: h.status, model: 'muse-ember-1.0', lastTs: h.lastTs, items: h.items })
     }
     let info: { title?: string | null; execution_status?: string; stats?: any; current_model_id?: string | null; agent?: { llm?: { model?: string | null } | null } | null }
     let events: Awaited<ReturnType<typeof listConversationEvents>>

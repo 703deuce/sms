@@ -10,9 +10,12 @@ import { installConnection } from '@deepseek-ai/dsh-client-connection/client'
 import TypertRegistry from '@deepseek-ai/dsh-typert-registry'
 import * as Gateway from '@deepseek-ai/dsh-api-gateway/client'
 import SessionRemote from '@deepseek-ai/dsh-api-session-controller/remote'
+import FilesRemote from '@deepseek-ai/dsh-api-workspace-files/remote'
 import { Agent, fetch as tlsFetch } from 'undici'
 import WebSocket from 'ws'
 import { AgentLabError } from '@/lib/server/agent-lab'
+import { fileLink, friendlyFileTitle } from '@/lib/server/agent-lab-files'
+import { HostFileError, listChatFiles, readChatFileBytes, streamChatFile } from '@/lib/server/agent-lab-host-files'
 
 const CA = `-----BEGIN CERTIFICATE-----
 MIIBpzCCAU6gAwIBAgIUFo9VW2RzYrA8m3aKr8q7QbvMbywwCgYIKoZIzj0EAwIw
@@ -56,8 +59,8 @@ type Ensure = { url: string; token: string; sessionId: string; fresh: boolean }
 type Chat = { id: string; agentId?: string | null; createdAt?: string | null; running: boolean; title?: string | null; turn?: string | null; limit?: string | null; updatedAt?: string | null }
 
 let chatsCache: { at: number; ids: Set<string>; chats: Chat[] } | null = null
-export async function harnessChats(): Promise<Chat[]> {
-  if (!chatsCache || Date.now() - chatsCache.at > 5_000) {
+export async function harnessChats(fresh = false): Promise<Chat[]> {
+  if (fresh || !chatsCache || Date.now() - chatsCache.at > 5_000) {
     const { chats } = await launcher<{ chats: Chat[] }>('/chats', undefined, 8_000)
     chatsCache = { at: Date.now(), ids: new Set(chats.map((c) => c.id)), chats }
   }
@@ -94,6 +97,8 @@ async function connect(e: Ensure): Promise<Client> {
   await ctx.plugin(TypertRegistry)
   await ctx.plugin(Gateway as any)
   await (ctx as any).remote.$mount(SessionRemote)
+  // The host's own file API (list / stat / readBytes): every file read of a chat runs inside its host, as the customer's user.
+  await (ctx as any).remote.$mount(FilesRemote)
   return { ctx, remote: (ctx as any).remote, sessionId: e.sessionId, token: e.token }
 }
 
@@ -134,14 +139,20 @@ export async function promptImages(files: File[]): Promise<PromptImage[]> {
   return out
 }
 
-/** Queue one customer message (requestId makes a retried send land once). Creates the Session on the chat's first message. */
+/**
+ * Send one customer message (requestId makes a retried send land once). Creates the Session on the chat's first message.
+ * While the launcher's structured state says the turn is working, the message is sent as a stock `steer`: it joins the running
+ * turn at its next step and ends a `job_output` wait, so "stop" or a change of plan reaches the agent mid-work. A message to an
+ * idle chat is a normal `queue` prompt that starts the next turn. No message text is looked at.
+ */
 export async function harnessPrompt(id: string, text: string, opts: { agentId?: string; main?: boolean; timezone?: string; requestId?: string; images?: PromptImage[] } = {}) {
   const c = await harness(id, opts)
   if (c.fresh) ok(await c.remote.session.create({ cwd: HOST_JOBS + id, sessionId: c.sessionId }), 'Starting the chat')
+  const working = c.fresh ? false : (await harnessChats(true).catch(() => [] as Chat[])).find((x) => x.id === id)?.turn === 'working'
   ok(await c.remote.session.prompt({
     requestId: opts.requestId ?? crypto.randomUUID(),
     sessionId: c.sessionId,
-    mode: 'queue',
+    mode: working ? 'steer' : 'queue',
     content: [{ type: 'text', text: text.replaceAll('/workspace/jobs/', HOST_JOBS) }, ...(opts.images ?? [])],
     ...(opts.timezone ? { clientTimeZone: opts.timezone } : {}),
   }), 'Sending the message')
@@ -190,6 +201,16 @@ export function turnEndNote(reason: any, limit?: OurLimit): string | null {
   return 'The work paused before it was finished. Send a message here and it will pick up where it left off.'
 }
 
+const MEDIA_KINDS: Record<string, string> = {
+  mp4: 'video', m4v: 'video', mov: 'video', webm: 'video', png: 'image', jpg: 'image', jpeg: 'image', webp: 'image', gif: 'image',
+  mp3: 'audio', wav: 'audio', m4a: 'audio',
+}
+/** Picture / video / audio / other, from the file name's extension (a plain lookup, never the reply text). */
+export function mediaKind(name: string): 'video' | 'image' | 'audio' | 'other' {
+  const ext = name.includes('.') ? name.split('.').pop()!.toLowerCase() : ''
+  return (MEDIA_KINDS[ext] as any) ?? 'other'
+}
+
 /** Durable Session events -> the page's chat items (customer messages, agent replies, tool steps, failed turns). */
 export function harnessItems(events: WireEvent[], limit?: OurLimit): Array<Record<string, any>> {
   const out: Array<Record<string, any>> = []
@@ -208,6 +229,16 @@ export function harnessItems(events: WireEvent[], limit?: OurLimit): Array<Recor
         try { args = JSON.parse(b.arguments || '{}') } catch { /* raw */ }
         out.push({ id: `${id}-t${i}`, ts, type: 'action', tool: b.name, title: args.description ?? b.name, text: toPagePaths(String(args.command ?? b.arguments ?? '')) })
       })
+    } else if (e.type === 'deliverables/presented') {
+      // The agent's own `present` call: the files it declared as final, shown as cards (with a picture or player) in the thread.
+      const files = (Array.isArray(e.data?.files) ? e.data.files : []).flatMap((f: any) => {
+        const page = toPagePaths(String(f?.path ?? ''))
+        const url = fileLink(page)
+        if (!url) return []
+        const name = page.split('/').pop() ?? 'file'
+        return [{ name, title: friendlyFileTitle(page), description: typeof f.description === 'string' ? f.description : '', url, downloadUrl: fileLink(page, true) ?? url, kind: mediaKind(name) }]
+      })
+      if (files.length) out.push({ id, ts, type: 'files', text: '', files })
     } else if (e.type === 'turn/end') {
       const note = turnEndNote(e.data?.reason, limit)
       if (note) out.push({ id, ts, type: 'message', role: 'agent', systemNote: true, text: note })
@@ -217,8 +248,7 @@ export function harnessItems(events: WireEvent[], limit?: OurLimit): Array<Recor
 }
 
 /** Whole history plus status, for the conversation route. */
-export async function harnessHistory(id: string) {
-  const c = await harness(id)
+async function loadEvents(c: Client): Promise<WireEvent[]> {
   const events: WireEvent[] = []
   let beforeSeq: number | undefined
   for (let i = 0; i < 20; i++) {
@@ -228,6 +258,106 @@ export async function harnessHistory(id: string) {
     if (!page.hasMore || !evs.length) break
     beforeSeq = evs[0].seq
   }
+  return events
+}
+
+/** The Session's events, read at most once every 3 s per chat (the Files list and the checklist poll alongside the thread). */
+const eventsCache = new Map<string, { at: number; events: Promise<WireEvent[]> }>()
+async function recentEvents(id: string, c: Client): Promise<WireEvent[]> {
+  const hit = eventsCache.get(id)
+  if (hit && Date.now() - hit.at < 3_000) return hit.events
+  const events = loadEvents(c)
+  eventsCache.set(id, { at: Date.now(), events })
+  events.catch(() => eventsCache.delete(id))
+  return events
+}
+
+/** One customer attachment into the chat's inputs/ folder, written by the launcher as the customer's own user (the chat folder is private to it). */
+export async function harnessUploadFile(id: string, storedName: string, file: File): Promise<void> {
+  const token = process.env.AGENT_LAB_TOKEN?.trim()
+  if (!token) throw new AgentLabError('AgentLab is not configured', 503)
+  const res = await tlsFetch(`${launcherBase()}/chats/${id}/upload?name=${encodeURIComponent(storedName)}`, {
+    method: 'POST',
+    headers: { 'X-Session-API-Key': token, 'Content-Type': 'application/octet-stream', 'Content-Length': String(file.size) },
+    body: file.stream() as any,
+    duplex: 'half',
+    dispatcher,
+    signal: AbortSignal.timeout(300_000),
+  } as any)
+  if (!res.ok) throw new AgentLabError(`Upload failed for ${storedName.replace(/^[^-]*-/, '')} (${res.status})`, res.status === 413 ? 413 : 502)
+}
+
+/** The agent's checklist: the stock `todo_write` list (latest `todo/write` event), shaped for the page's checklist. */
+export async function harnessTodos(id: string) {
+  const c = await harness(id)
+  const last = [...(await recentEvents(id, c))].reverse().find((e) => e.type === 'todo/write')
+  const todos: Array<{ content?: string; status?: string }> = Array.isArray(last?.data?.todos) ? last!.data.todos : []
+  return {
+    goal: '', phase: '', criteria: [],
+    milestones: todos.map((t, i) => ({ id: `todo-${i + 1}`, text: String(t.content ?? ''), status: t.status === 'completed' ? 'done' : t.status === 'in_progress' ? 'active' : 'todo', criteria: [] as string[] })),
+  }
+}
+
+/** The page form of a job-folder path ('/workspace/jobs/<id>/…') -> this chat's host form, only when it is inside the chat's own folder. */
+function hostPathOf(id: string, pagePath: string): { abs: string; within: string } | null {
+  const prefix = `/workspace/jobs/${id}/`
+  if (!pagePath.startsWith(prefix) || pagePath.split('/').some((s) => s === '..' || s === '.')) return null
+  return { abs: HOST_JOBS + pagePath.slice('/workspace/jobs/'.length), within: HOST_JOBS + id + '/' }
+}
+
+/**
+ * The customer's files for one chat, from the harness itself: what the agent presented (`deliverables/presented`) first,
+ * then every file in the deliverable folders (host `workspaceFiles.list`). Paths are the page form, ready for a file link.
+ */
+export async function harnessFiles(id: string): Promise<Array<{ path: string; name: string; size: number; modifiedAt: string; description?: string }>> {
+  const c = await harness(id)
+  const [listed, events] = await Promise.all([listChatFiles(c.remote, c.sessionId), recentEvents(id, c)])
+  const dir = HOST_JOBS + id + '/'
+  const bySize = new Map(listed.map((f) => [dir + f.path, f.size]))
+  const out = new Map<string, { path: string; name: string; size: number; modifiedAt: string; description?: string }>()
+  for (const e of [...events].reverse()) {
+    if (e.type !== 'deliverables/presented') continue
+    for (const f of Array.isArray(e.data?.files) ? e.data.files : []) {
+      const abs = String(f?.path ?? '')
+      if (!abs.startsWith(dir) || out.has(abs)) continue
+      let size = bySize.get(abs)
+      if (size === undefined) {
+        // Presented from outside the deliverable folders: keep it only if the host still has it.
+        const st = await c.remote.workspaceFiles.stat(c.sessionId, abs).catch(() => null)
+        if (!st?.ok) continue
+        size = st.value.bytes ?? 0
+      }
+      out.set(abs, { path: toPagePaths(abs), name: abs.split('/').pop() ?? 'file', size: size ?? 0, modifiedAt: new Date(e.time).toISOString(), description: typeof f.description === 'string' ? f.description : undefined })
+    }
+  }
+  const when = events.length ? new Date(events[events.length - 1].time).toISOString() : new Date().toISOString()
+  for (const f of listed) {
+    const abs = dir + f.path
+    if (!out.has(abs)) out.set(abs, { path: toPagePaths(abs), name: f.name, size: f.size, modifiedAt: when })
+  }
+  return [...out.values()]
+}
+
+/** One file (or one Range of it) of a harness chat, streamed from its host. `pagePath` is the job-folder path from a file link. */
+export async function harnessFileStream(id: string, pagePath: string, opts: { range?: string | null; ifNoneMatch?: string | null; signal?: AbortSignal } = {}) {
+  const p = hostPathOf(id, pagePath)
+  if (!p) throw new HostFileError('File not found', 404)
+  const c = await harness(id)
+  return streamChatFile(c.remote, c.sessionId, p.abs, { ...opts, within: p.within })
+}
+
+/** A small file whole (text that must pass the secret filter first). */
+export async function harnessFileBytes(id: string, pagePath: string, signal?: AbortSignal): Promise<Uint8Array> {
+  const p = hostPathOf(id, pagePath)
+  if (!p) throw new HostFileError('File not found', 404)
+  const c = await harness(id)
+  return readChatFileBytes(c.remote, c.sessionId, p.abs, undefined, signal, p.within)
+}
+
+/** Whole history plus status, for the conversation route. */
+export async function harnessHistory(id: string) {
+  const c = await harness(id)
+  const events = await loadEvents(c)
   const state = await c.remote.session.state({ sessionId: c.sessionId })
   const lastEnd = [...events].reverse().find((e) => e.type === 'turn/end')
   const status = state.ok && state.value.running ? 'running' : lastEnd ? turnEndStatus(lastEnd) : 'idle'

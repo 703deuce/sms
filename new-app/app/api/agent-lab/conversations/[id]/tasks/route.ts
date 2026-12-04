@@ -1,4 +1,5 @@
 import { agentLabErrorResponse, agentLabJson, jobDir } from '@/lib/server/agent-lab'
+import { harnessTodos, isHarnessChat } from '@/lib/server/agent-lab-harness'
 
 export const dynamic = 'force-dynamic'
 
@@ -11,6 +12,8 @@ export async function GET(_request: Request, ctx: { params: Promise<{ id: string
     const { id } = await ctx.params
     const dir = jobDir(id)
     if (!dir) return Response.json({ error: 'Invalid conversation id' }, { status: 400 })
+    // A chat on the stock harness: the checklist is the agent's own todo list (stock `todo_write`), read from its Session.
+    if (await isHarnessChat(id).catch(() => false)) return Response.json({ task: await harnessTodos(id) })
     const out = await agentLabJson<{ stdout?: string | null }>('/api/bash/execute_bash_command', {
       method: 'POST',
       body: JSON.stringify({ command: `cat ${dir}/log/task.json 2>/dev/null`, timeout: 10 }),

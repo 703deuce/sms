@@ -1,4 +1,5 @@
 import { agentLabErrorResponse, agentLabJson, jobDir } from '@/lib/server/agent-lab'
+import { harnessFiles, isHarnessChat } from '@/lib/server/agent-lab-harness'
 import { fileToken } from '@/lib/server/agent-lab-files'
 
 export const dynamic = 'force-dynamic'
@@ -31,6 +32,15 @@ export async function GET(request: Request) {
     if (!conversation) return Response.json({ files: [] })
     const dir = jobDir(conversation)
     if (!dir) return Response.json({ error: 'Invalid conversation id' }, { status: 400 })
+    if (await isHarnessChat(conversation).catch(() => false)) {
+      // A chat on the stock harness: what the agent presented plus the deliverable folders, read through its own host
+      // (workspaceFiles), so the list never depends on a folder permission or the old agent server.
+      const files = (await harnessFiles(conversation)).flatMap((f) => {
+        const t = fileToken(f.path)
+        return t ? [{ path: t, id: t, url: `/api/agent-lab/file?f=${t}`, name: f.name, size: f.size, modifiedAt: f.modifiedAt }] : []
+      })
+      return Response.json({ files })
+    }
     // Only the deliverable folders: out/, background jobs' helpers/<id>/out/, and files an app sent back (connector-files/).
     // Working files elsewhere in the job folder (research/, evidence/, src/...) are not customer files.
     // log/ and work/ stay hidden; helpers/ is otherwise hidden; dotfiles never show.

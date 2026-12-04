@@ -269,7 +269,7 @@ function harnessLive(id: string, request: Request) {
       let draft = ''
       const flushDraft = () => {
         draftTimer = undefined
-        send('draft', { text: draft ? linkifyAgentFiles(redactSecrets(draft), id) : '' })
+        send('draft', { text: draft ? redactSecrets(draft) : '' })
       }
       // Our own limits (pause, the customer's AI budget) for the plain end note; provider faults are never shown.
       let limit: OurLimit = null
@@ -278,7 +278,7 @@ function harnessLive(id: string, request: Request) {
         event: (e) => {
           if (e.type === 'turn/start') setStatus('running')
           if (e.type === 'turn/end') setStatus(turnEndStatus(e))
-          const items = harnessItems([e], limit).map((i) => (i.type === 'message' && i.role === 'agent' ? { ...i, text: linkifyAgentFiles(redactSecrets(i.text), id) } : i))
+          const items = harnessItems([e], limit).map((i) => (i.type === 'message' && i.role === 'agent' ? { ...i, text: redactSecrets(i.text) } : i))
           if (items.length) send('items', { items, lastTs: new Date(e.time).toISOString() }, new Date(e.time).toISOString())
         },
         text: (t) => {

@@ -1,5 +1,7 @@
 import { agentLabErrorResponse, agentLabFetch, redactSecrets, safeWorkspacePath } from '@/lib/server/agent-lab'
 import { pathFromToken } from '@/lib/server/agent-lab-files'
+import { harnessFileBytes, harnessFileStream, isHarnessChat } from '@/lib/server/agent-lab-harness'
+import { HostFileError } from '@/lib/server/agent-lab-host-files'
 
 export const dynamic = 'force-dynamic'
 
@@ -15,25 +17,52 @@ const TYPES: Record<string, string> = {
   pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', ppt: 'application/vnd.ms-powerpoint',
 }
 
-/** Streams one file from the agent's project folder (Range supported so videos can seek). */
+/** `/workspace/jobs/<chat id>/…` -> the chat id. */
+function chatOf(path: string): string | null {
+  return /^\/workspace\/jobs\/([^/]+)\//.exec(path)?.[1] ?? null
+}
+
+/**
+ * Streams one file from the agent's project folder (Range supported so videos can seek).
+ * A chat on the stock harness is read through its own host (workspaceFiles, as the customer's user, one byte window at a time);
+ * older chats still come from the old agent server.
+ */
 export async function GET(request: Request) {
   try {
     const url = new URL(request.url)
     // f=<opaque token> (chattest-batch: links never show the server folder); path= still works for older links.
     const path = url.searchParams.get('f') ? pathFromToken(url.searchParams.get('f')) : safeWorkspacePath(url.searchParams.get('path'))
     if (!path) return Response.json({ error: 'Invalid path' }, { status: 400 })
-    const headers: Record<string, string> = {}
-    const range = request.headers.get('range')
     const isText = /\.(srt|vtt|md|txt|json)$/i.test(path)
-    if (range && !isText) headers.Range = range
-    const res = await agentLabFetch(`/api/file/download?path=${encodeURIComponent(path)}`, { headers, timeoutMs: 300_000 })
-    if (!res.ok) return Response.json({ error: `File not available (${res.status})` }, { status: res.status === 404 ? 404 : 502 })
     const ext = path.split('.').pop()?.toLowerCase() ?? ''
+    const name = (path.split('/').pop() ?? 'file').replace(/[^\w.\-]/g, '_')
     const out = new Headers()
     out.set('Content-Type', TYPES[ext] ?? 'application/octet-stream')
     out.set('Cache-Control', 'private, no-store')
-    const name = (path.split('/').pop() ?? 'file').replace(/[^\w.\-]/g, '_')
     out.set('Content-Disposition', `${url.searchParams.get('download') ? 'attachment' : 'inline'}; filename="${name}"`)
+
+    const chat = chatOf(path)
+    if (chat && (await isHarnessChat(chat).catch(() => false))) {
+      try {
+        if (isText) {
+          // Text files pass through the same secret filter as chat messages (whole file, capped).
+          const bytes = await harnessFileBytes(chat, path, request.signal)
+          return new Response(redactSecrets(new TextDecoder().decode(bytes)), { status: 200, headers: out })
+        }
+        const s = await harnessFileStream(chat, path, { range: request.headers.get('range'), ifNoneMatch: request.headers.get('if-none-match'), signal: request.signal })
+        for (const [k, v] of Object.entries(s.headers)) out.set(k, v)
+        return new Response(s.body, { status: s.status, headers: out })
+      } catch (err) {
+        if (err instanceof HostFileError) return Response.json({ error: `File not available (${err.status})` }, { status: err.status === 404 ? 404 : err.status === 413 ? 413 : 502 })
+        throw err
+      }
+    }
+
+    const headers: Record<string, string> = {}
+    const range = request.headers.get('range')
+    if (range && !isText) headers.Range = range
+    const res = await agentLabFetch(`/api/file/download?path=${encodeURIComponent(path)}`, { headers, timeoutMs: 300_000 })
+    if (!res.ok) return Response.json({ error: `File not available (${res.status})` }, { status: res.status === 404 ? 404 : 502 })
     for (const h of ['content-length', 'content-range', 'accept-ranges', 'etag', 'last-modified']) {
       const v = res.headers.get(h)
       if (v) out.set(h, v)
