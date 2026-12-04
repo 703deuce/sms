@@ -27,6 +27,7 @@ import { teamChanged, useAgents } from '@/components/agent-lab/team/use-team'
 import { gbUrl } from '@/components/agent-lab/ops/gb14'
 import { LIVE_ACTIVITY } from '@/components/agent-lab/ops/use-ops-data'
 import { parseHandoff, type Handoff, type TeamAgent } from '@/lib/agent-lab/team'
+import { conversationBelongsTo, resolveChatAddress, type OwnerContext } from '@/lib/agent-lab/conversation-owner'
 import { DetailToggle, ProgressDock, TurnSummary, useAdminDetail } from '@/components/agent-lab/agent-lab-progress'
 import { splitTurns, summarizeTurn, visibleAgentMessageIds, type StepInfo } from '@/lib/agent-lab/progress'
 
@@ -599,6 +600,14 @@ export function AgentLabChat() {
   const agents = agentsQ.data?.items ?? []
   const defaultAgentId = agentsQ.data?.default_id ?? 'agent-lab'
   const [convMap, setConvMap] = useState<Record<string, string>>({})
+  // BT-33: the map has arrived (or could not be loaded: then everything belongs to the main agent, as before).
+  const [convMapLoaded, setConvMapLoaded] = useState(false)
+  // Conversations this page created, and for which agent: the server's map takes a moment to list them.
+  const localOwners = useRef(new Map<string, string>())
+  // BT-33: the address names an agent (or a chat of one) that is not known yet: an empty chat that cannot send.
+  const [addressWaiting, setAddressWaiting] = useState(false)
+  const [agentWaitExpired, setAgentWaitExpired] = useState<string | null>(null)
+  const missingReloadedFor = useRef<{ agent: string; data: unknown } | null>(null)
   const [handoffs, setHandoffs] = useState<Handoff[]>([])
   const [agentId, setAgentId] = useState<string | null>(null)
   const openedFor = useRef<string | null>(null)
@@ -616,6 +625,8 @@ export function AgentLabChat() {
       setConvMap((prev) => (sameMap(prev, next) ? prev : next))
     } catch {
       /* the map is optional: everything then belongs to the main agent */
+    } finally {
+      setConvMapLoaded(true)
     }
   }, [])
 
@@ -623,26 +634,80 @@ export function AgentLabChat() {
     void loadConvMap()
   }, [loadConvMap])
 
+  const agentMissing = Boolean(agentParam && !agents.some((a) => a.id === agentParam))
+  // BT-33: an agent named in the address that the list still lacks after this long does not exist.
+  useEffect(() => {
+    if (!agentParam || !agentMissing) return
+    const t = setTimeout(() => setAgentWaitExpired(agentParam), 6000)
+    return () => clearTimeout(t)
+  }, [agentParam, agentMissing])
+
   useEffect(() => {
     // Act only when the address (?agent=, ?c=) has changed since this effect last acted on it. The effect also re-runs whenever the
     // agent list or the conversation map is refreshed; such a run must not reset or switch the customer's open chat (Nov 28 9:02 PM
     // ET test: a new chat was replaced by the main chat 60 ms after it was created, and the ?c= written for it was removed again).
     const changed = appliedParams.current !== paramsKey
-    if (cParam && /^[\w-]{8,80}$/.test(cParam)) {
-      if (changed && openedFor.current !== `c:${cParam}`) {
-        openedFor.current = `c:${cParam}`
-        setActiveId(cParam)
+    const validC = cParam && /^[\w-]{8,80}$/.test(cParam) ? cParam : null
+    // BT-33: an agent that the list lacks is refreshed once; if it is still missing after that (or after 6 s) it does not exist.
+    let missingForGood = false
+    if (agentParam && agentsQ.data && agentMissing) {
+      const seen = missingReloadedFor.current
+      if (!seen || seen.agent !== agentParam) {
+        missingReloadedFor.current = { agent: agentParam, data: agentsQ.data }
+        agentsQ.reload()
+      } else if (seen.data !== agentsQ.data) missingForGood = true
+      if (agentWaitExpired === agentParam) missingForGood = true
+    }
+    const decision = resolveChatAddress({
+      agentParam,
+      cParam: validC,
+      agents,
+      agentsLoaded: Boolean(agentsQ.data),
+      convMap,
+      convMapLoaded,
+      defaultAgentId,
+      local: localOwners.current,
+      agentMissingForGood: missingForGood,
+    })
+    setAddressWaiting(decision.kind === 'wait' && Boolean(agentParam || validC))
+    if (decision.kind === 'wait') {
+      // BT-33: never show (or post into) another agent's chat while the address is still being worked out.
+      if (changed && (agentParam || validC)) {
+        openedFor.current = null
+        setAgentId(null)
+        setActiveId(null)
+        setItems([])
+        setStatus('idle')
+        setJobs([])
+        setJobsActiveCount(0)
+      }
+      return
+    }
+    if (decision.kind === 'drop-c') {
+      // BT-33: ?c= is a conversation of a different agent than ?agent=. Drop it; the address then opens the agent's own chat.
+      const url = new URL(window.location.href)
+      url.searchParams.delete('c')
+      window.history.replaceState(null, '', url.toString())
+      return
+    }
+    if (decision.kind === 'conversation') {
+      const c = decision.id
+      if (changed && openedFor.current !== `c:${c}`) {
+        openedFor.current = `c:${c}`
+        setActiveId(c)
       }
       appliedParams.current = paramsKey
-      if (changed || convMap[cParam]) setAgentId(convMap[cParam] ?? (agentParam || defaultAgentId))
+      if (changed || convMap[c]) setAgentId(decision.agentId)
       return
     }
     if (!agentsQ.data) return
-    const want = agentParam && agents.some((a) => a.id === agentParam) ? agentParam : defaultAgentId
+    const want = decision.agentId
     const key = `a:${want}`
     const a = agents.find((x) => x.id === want)
+    // The address named an agent that does not exist: leave it unapplied, so the list gaining that agent later still opens it.
+    const applied = decision.fallback ? null : paramsKey
     if (openedFor.current === key) {
-      appliedParams.current = paramsKey
+      appliedParams.current = applied
       // the agent's main chat was just started on the server: follow it without resetting the screen (never while a new chat is being created)
       if (a?.conversation_id && !activeId && !freshChat.current && !creatingRef.current && !freshIdRef.current) setActiveId(a.conversation_id)
       return
@@ -650,16 +715,56 @@ export function AgentLabChat() {
     // The address is the same as last time and the chat on screen was opened by the customer (or by the address bar sync): keep it.
     if (!changed && appliedParams.current !== null) return
     openedFor.current = key
-    appliedParams.current = paramsKey
+    appliedParams.current = applied
     setAgentId(want)
-    setActiveId(a?.conversation_id ?? null)
+    setActiveId(decision.conversationId)
     setItems([])
     setStatus('idle')
     setJobs([])
     setJobsActiveCount(0)
     setMobileList(false)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [agentParam, cParam, agentsQ.data, convMap])
+  }, [agentParam, cParam, agentsQ.data, convMap, convMapLoaded, agentWaitExpired])
+
+  // BT-33, the general rule: the open conversation must belong to the selected agent. If it does not (a stale ?c=, a fast switch between
+  // agents, a late list), the screen returns to a new, empty chat for the selected agent. The server's map is read fresh before deciding.
+  const ownerCtx: OwnerContext = { local: localOwners.current, convMap, agents, defaultAgentId }
+  const ownerCtxRef = useRef(ownerCtx)
+  ownerCtxRef.current = ownerCtx
+  useEffect(() => {
+    if (!activeId || !agentId || !convMapLoaded) return
+    if (conversationBelongsTo(activeId, agentId, ownerCtxRef.current)) return
+    let cancelled = false
+    void (async () => {
+      let fresh = ownerCtxRef.current.convMap
+      try {
+        const d = await api<{ map: Record<string, string> }>(gbUrl('agents/conversation-map'))
+        fresh = d.map ?? fresh
+        setConvMap((prev) => (sameMap(prev, fresh) ? prev : fresh))
+      } catch {
+        /* decide on what is known */
+      }
+      if (cancelled || activeIdRef.current !== activeId) return
+      if (conversationBelongsTo(activeId, agentId, { ...ownerCtxRef.current, convMap: fresh })) return
+      console.warn('[agent-lab chat] conversation belongs to another agent; opening a new chat', { activeId, agentId })
+      freshChat.current = Boolean(agentsQ.data?.items.find((a) => a.id === agentId)?.conversation_id)
+      openedFor.current = `a:${agentId}`
+      setActiveId(null)
+      setItems([])
+      setStatus('idle')
+      setJobs([])
+      setJobsActiveCount(0)
+      const url = new URL(window.location.href)
+      if (url.searchParams.has('c')) {
+        url.searchParams.delete('c')
+        window.history.replaceState(null, '', url.toString())
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeId, agentId, convMap, convMapLoaded, agentsQ.data])
 
   useEffect(() => {
     setMobileAgents(false)
@@ -816,6 +921,8 @@ export function AgentLabChat() {
   /** One history load (everything that happened while the page was closed); the live stream takes over after it. */
   const loadHistory = useCallback(async (id: string) => {
     const data = await api<{ items: Item[]; status: string; lastTs: string | null }>(`/api/agent-lab/conversations/${id}`)
+    // BT-33: they switched chats (or agents) while this loaded: its items must not appear in the chat that is open now.
+    if (activeIdRef.current !== id) return data.status
     lastTs.current = data.lastTs
     applyStatus(id, data.status)
     mergeItems(data.items, true)
@@ -1068,6 +1175,11 @@ export function AgentLabChat() {
   function steer(text: string) {
     if (!activeId) return
     const id = activeId
+    // BT-33: never post into a conversation that belongs to a different agent than the one selected.
+    if (addressWaiting || (currentAgent && convMapLoaded && !conversationBelongsTo(id, currentAgent.id, ownerCtx))) {
+      setError('This chat is not open under the right agent yet. Please try again in a moment.')
+      return
+    }
     const pendingId = showPending(text)
     setError(null)
     enqueueSend(async () => {
@@ -1092,7 +1204,18 @@ export function AgentLabChat() {
   function send(spoken?: string) {
     const message = spoken ? [draft.trim(), spoken.trim()].filter(Boolean).join('\n\n') : draft.trim()
     if (!message && !attachments.length) return
-    const id = activeId ?? freshIdRef.current
+    if (addressWaiting) {
+      setError('Opening this agent. Please send your message again in a moment.')
+      return
+    }
+    // BT-33: a conversation must belong to the selected agent. If the one on screen does not, start a new chat for this agent instead.
+    const shownId = activeId ?? freshIdRef.current
+    const foreign = Boolean(shownId && currentAgent && convMapLoaded && !conversationBelongsTo(shownId, currentAgent.id, ownerCtx))
+    const id = foreign ? null : shownId
+    if (foreign) {
+      startNewConversation()
+      freshChat.current = Boolean(currentAgent?.conversation_id)
+    }
     const creating = id ? null : creatingRef.current // a new chat is already being created: this message goes to it, after it
     const holder: { id: string | null } | null = id || creating ? null : { id: null }
     const pendingFiles = attachments
@@ -1117,6 +1240,7 @@ export function AgentLabChat() {
           freshChat.current = false // only once the chat exists: a failed start keeps the screen on the fresh chat instead of falling back to the main one
           holder.id = started.id
           freshIdRef.current = started.id
+          localOwners.current.set(started.id, currentAgent?.id ?? defaultAgentId) // BT-33: ours, before the server's map lists it
           setActiveId(started.id)
           markAccepted(pendingId)
           // One list reload right after the chat is created: the server lists a queued chat from its first second (conversations route, startingChats).
