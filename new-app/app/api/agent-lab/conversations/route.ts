@@ -1,4 +1,5 @@
-import { agentLabErrorResponse, agentLabJson, attachmentNote, readMessageRequest, recordCustomerMessage, redactSecrets, runnerJson, saveAttachments } from '@/lib/server/agent-lab'
+import { harnessChats, harnessPrompt } from '@/lib/server/agent-lab-harness'
+import { agentLabErrorResponse, agentLabJson, attachmentNote, readMessageRequest, redactSecrets, runnerJson, saveAttachments } from '@/lib/server/agent-lab'
 export const dynamic = 'force-dynamic'
 
 type ConvInfo = {
@@ -46,7 +47,11 @@ export async function GET() {
         updatedAt: c.updated_at ?? null,
       }))
     const starting = await startingChats(new Set(page.items.map((c) => c.id.replace(/-/g, '').toLowerCase())))
-    const conversations = [...starting, ...listed].slice(0, 50)
+    // Chats on the stock harness (since Dec 4 2026), newest first, then the older chats.
+    const harness = (await harnessChats().catch(() => []))
+      .map((c) => ({ id: c.id, title: 'Conversation', status: 'idle', createdAt: c.createdAt ?? null, updatedAt: c.createdAt ?? null }))
+      .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
+    const conversations = [...harness, ...starting, ...listed].slice(0, 50)
     return Response.json({ conversations })
   } catch (err) {
     return agentLabErrorResponse(err)
@@ -54,12 +59,10 @@ export async function GET() {
 }
 
 /**
- * Start a conversation through the run daemon's normal start path (POST /runs on the runner), the same one server
- * jobs use: per-run settings and role trim, skill router + attached skills, vault refs, hooks, job folder marker,
- * run record (goal judge, skill gate, cost, learning, watchdog). The page picks the id first so attachments can be
- * uploaded into /workspace/jobs/<id>/inputs before the agent starts. It answers as soon as the run is queued: starting the
- * agent (skill router, model pick, hooks on a busy agent server) can take a minute, and the page must not wait for it. The
- * chat opens at once; reading it before the agent exists is handled by the conversation route.
+ * Start a conversation on the stock harness (Dec 4 2026): the AgentLab launcher starts the chat's own harness host (one per
+ * chat) and the first message becomes its Session's first prompt, sent by this server with the stock client. The page picks
+ * the id first so attachments land in /workspace/jobs/<id>/inputs before the agent starts. Answers once the prompt is
+ * accepted (the harness queues it durably); the reply streams on the live route.
  */
 export async function POST(request: Request) {
   try {
@@ -68,22 +71,9 @@ export async function POST(request: Request) {
     const id = crypto.randomUUID()
     const saved = files.length ? await saveAttachments(id, files) : []
     const message = (text || 'Please look at the attached files.') + attachmentNote(saved)
-    const run = await runnerJson<{ conversation_id: string; run_id: string; status?: string }>('/runs', {
-      method: 'POST',
-      body: JSON.stringify({
-        prompt: message,
-        source: 'user',
-        conversation_id: id,
-        created_by: 'transovo-page',
-        // The browser's time zone: the runner saves it for this chat (clock line, reminders, routines). Eastern if missing.
-        ...(timezone ? { timezone } : {}),
-        // GB-18: the chat belongs to this named agent (its persistent thread). Missing = the main agent, as before.
-        ...(agentId ? { agent_id: agentId, main: agentMain !== false } : {}),
-      }),
-      timeoutMs: 30_000,
-    })
-    if (text) recordCustomerMessage(run.conversation_id, text)
-    return Response.json({ id: run.conversation_id, runId: run.run_id })
+    // The chat runs on the stock harness: its own host (started by the launcher), its own Session; no runner in between.
+    await harnessPrompt(id, message, { agentId, main: agentMain !== false, timezone, requestId: crypto.randomUUID() })
+    return Response.json({ id, runId: null })
   } catch (err) {
     return agentLabErrorResponse(err)
   }

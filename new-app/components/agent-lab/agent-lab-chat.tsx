@@ -1630,7 +1630,7 @@ export function AgentLabChat() {
                 </ChatAgentContext.Provider>
               )}
               {running && streamText.trim() ? (
-                <div className="ml-9 max-w-[92%] text-sm" aria-live="polite">
+                <div className="ml-9 max-w-[92%] text-sm" aria-live="polite" data-role="agent" data-draft="true">
                   <AgentMarkdown text={streamText} />
                 </div>
               ) : null}

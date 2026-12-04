@@ -1,3 +1,4 @@
+import { harnessFollow, harnessItems, isHarnessChat, turnEndStatus } from '@/lib/server/agent-lab-harness'
 import { isConversationId, redactSecrets, runnerJson, toAgentLabItems, type RawEvent } from '@/lib/server/agent-lab'
 import { linkifyAgentFiles } from '@/lib/server/agent-lab-files'
 import { openConversationEvents, statusFromEvent } from '@/lib/server/agent-lab-live'
@@ -45,6 +46,7 @@ async function runStatus(id: string): Promise<string | null> {
 export async function GET(request: Request, ctx: { params: Promise<{ id: string }> }) {
   const { id } = await ctx.params
   if (!isConversationId(id)) return Response.json({ error: 'Unknown conversation' }, { status: 404 })
+  if (await isHarnessChat(id).catch(() => false)) return harnessLive(id, request)
   const url = new URL(request.url)
   // Browser auto-reconnect carries the last id we sent; a fresh open carries ?after= from the history load.
   const resumeFrom = request.headers.get('last-event-id') || url.searchParams.get('after') || null
@@ -226,5 +228,70 @@ export async function GET(request: Request, ctx: { params: Promise<{ id: string 
       Connection: 'keep-alive',
       'X-Accel-Buffering': 'no',
     },
+  })
+}
+
+/**
+ * Stock harness chat: the host's own `session.follow` stream (durable events + live `assistant-stream` text deltas) as the
+ * same SSE frames the page already reads (status / items / draft). The draft carries the reply as the model writes it.
+ */
+function harnessLive(id: string, request: Request) {
+  const abort = new AbortController()
+  request.signal.addEventListener('abort', () => abort.abort())
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      let closed = false
+      const send = (event: string, data: unknown, eventId?: string | null) => {
+        if (closed) return
+        try {
+          controller.enqueue(ENC.encode(`${eventId ? `id: ${eventId}\n` : ''}event: ${event}\ndata: ${JSON.stringify(data)}\n\n`))
+        } catch {
+          closed = true
+        }
+      }
+      const close = () => {
+        if (closed) return
+        closed = true
+        clearInterval(keepalive)
+        try {
+          controller.close()
+        } catch {
+          /* already closed */
+        }
+      }
+      controller.enqueue(ENC.encode('retry: 3000\n\n'))
+      const keepalive = setInterval(() => send('ping', {}), KEEPALIVE_MS)
+      let status: string | null = null
+      const setStatus = (s: string) => {
+        if (s !== status) send('status', { status: (status = s) })
+      }
+      let draftTimer: ReturnType<typeof setTimeout> | undefined
+      let draft = ''
+      const flushDraft = () => {
+        draftTimer = undefined
+        send('draft', { text: draft ? linkifyAgentFiles(redactSecrets(draft), id) : '' })
+      }
+      void harnessFollow(id, abort.signal, {
+        event: (e) => {
+          if (e.type === 'turn/start') setStatus('running')
+          if (e.type === 'turn/end') setStatus(turnEndStatus(e))
+          const items = harnessItems([e]).map((i) => (i.type === 'message' && i.role === 'agent' ? { ...i, text: linkifyAgentFiles(redactSecrets(i.text), id) } : i))
+          if (items.length) send('items', { items, lastTs: new Date(e.time).toISOString() }, new Date(e.time).toISOString())
+        },
+        text: (t) => {
+          draft = t
+          if (!t) flushDraft()
+          else if (!draftTimer) draftTimer = setTimeout(flushDraft, 100)
+        },
+      })
+        .catch((err) => console.warn(`[agent-lab live] harness follow ended for ${id}: ${String(err?.message ?? err)}`))
+        .finally(close)
+    },
+    cancel() {
+      abort.abort()
+    },
+  })
+  return new Response(stream, {
+    headers: { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' },
   })
 }

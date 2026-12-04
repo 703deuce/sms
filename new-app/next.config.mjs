@@ -21,7 +21,7 @@ const nextConfig = {
   outputFileTracingIncludes: {
     "/api/ad-studio/**": ["./lib/server/ad-studio/style-refs/**/*"],
   },
-  serverExternalPackages: ["@prisma/client", "prisma", "livekit-server-sdk"],
+  serverExternalPackages: ["@prisma/client", "prisma", "livekit-server-sdk", "@deepseek-ai/cordis", "@deepseek-ai/dsh-client-connection", "@deepseek-ai/dsh-api-gateway", "@deepseek-ai/dsh-typert-registry", "@deepseek-ai/dsh-api-session-controller", "ws", "undici"],
   typescript: {
     ignoreBuildErrors: isCoolifyBuild || true,
   },
