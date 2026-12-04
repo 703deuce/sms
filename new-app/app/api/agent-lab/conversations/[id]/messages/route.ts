@@ -1,5 +1,5 @@
 import { after } from 'next/server'
-import { harnessPrompt, isHarnessChat } from '@/lib/server/agent-lab-harness'
+import { harnessPrompt, isHarnessChat, promptImages } from '@/lib/server/agent-lab-harness'
 import { agentLabErrorResponse, agentLabJson, attachmentNote, isConversationId, readMessageRequest, recordCustomerMessage, runnerJson, saveAttachments, userMessage } from '@/lib/server/agent-lab'
 
 export const dynamic = 'force-dynamic'
@@ -15,7 +15,10 @@ export async function POST(request: Request, ctx: { params: Promise<{ id: string
     const message = (text || 'Please look at the attached files.') + attachmentNote(saved)
     if (await isHarnessChat(id).catch(() => false)) {
       // Stock harness chat: straight into its Session's inbox (durable; the request id makes a retried send land once).
-      await harnessPrompt(id, message, { requestId: request.headers.get('x-request-id') ?? undefined })
+      // Attached pictures also go in as native image parts; every file stays in the job folder for the agent's tools.
+      const images = await promptImages(files)
+      const hMessage = (text || 'Please look at the attached files.') + attachmentNote(saved, { inlineImages: images.length > 0 })
+      await harnessPrompt(id, hMessage, { requestId: request.headers.get('x-request-id') ?? undefined, images })
       return Response.json({ ok: true, attachments: saved })
     }
     // Hand the message to the run daemon: it saves it to a spool, delivers it in order through the chat's own queue (so a

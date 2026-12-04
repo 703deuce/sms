@@ -1,4 +1,4 @@
-import { harnessChats, harnessPrompt } from '@/lib/server/agent-lab-harness'
+import { harnessChats, harnessPrompt, promptImages, reasonStatus } from '@/lib/server/agent-lab-harness'
 import { agentLabErrorResponse, agentLabJson, attachmentNote, readMessageRequest, redactSecrets, runnerJson, saveAttachments } from '@/lib/server/agent-lab'
 export const dynamic = 'force-dynamic'
 
@@ -49,8 +49,9 @@ export async function GET() {
     const starting = await startingChats(new Set(page.items.map((c) => c.id.replace(/-/g, '').toLowerCase())))
     // Chats on the stock harness (since Dec 4 2026), newest first, then the older chats.
     const harness = (await harnessChats().catch(() => []))
-      .map((c) => ({ id: c.id, title: 'Conversation', status: 'idle', createdAt: c.createdAt ?? null, updatedAt: c.createdAt ?? null }))
-      .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
+      // Titles and state come from each chat's own session log (the harness's own title events), read by the launcher.
+      .map((c) => ({ id: c.id, title: redactSecrets(c.title || 'New conversation'), status: reasonStatus(c.turn), createdAt: c.createdAt ?? null, updatedAt: c.updatedAt ?? c.createdAt ?? null }))
+      .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
     const conversations = [...harness, ...starting, ...listed].slice(0, 50)
     return Response.json({ conversations })
   } catch (err) {
@@ -70,9 +71,10 @@ export async function POST(request: Request) {
     if (!text && !files.length) return Response.json({ error: 'Message is required' }, { status: 400 })
     const id = crypto.randomUUID()
     const saved = files.length ? await saveAttachments(id, files) : []
-    const message = (text || 'Please look at the attached files.') + attachmentNote(saved)
+    const images = await promptImages(files)
+    const message = (text || 'Please look at the attached files.') + attachmentNote(saved, { inlineImages: images.length > 0 })
     // The chat runs on the stock harness: its own host (started by the launcher), its own Session; no runner in between.
-    await harnessPrompt(id, message, { agentId, main: agentMain !== false, timezone, requestId: crypto.randomUUID() })
+    await harnessPrompt(id, message, { agentId, main: agentMain !== false, timezone, requestId: crypto.randomUUID(), images })
     return Response.json({ id, runId: null })
   } catch (err) {
     return agentLabErrorResponse(err)

@@ -52,7 +52,8 @@ async function launcher<T>(path: string, body?: unknown, timeoutMs = 150_000): P
 }
 
 type Ensure = { url: string; token: string; sessionId: string; fresh: boolean }
-type Chat = { id: string; agentId?: string | null; createdAt?: string | null; running: boolean }
+/** One chat as the launcher lists it; title, turn and updatedAt come from the chat's own durable session log (stock title events). */
+type Chat = { id: string; agentId?: string | null; createdAt?: string | null; running: boolean; title?: string | null; turn?: string | null; limit?: string | null; updatedAt?: string | null }
 
 let chatsCache: { at: number; ids: Set<string>; chats: Chat[] } | null = null
 export async function harnessChats(): Promise<Chat[]> {
@@ -116,15 +117,32 @@ function ok<T>(r: { ok: boolean; value?: T; error?: { message?: string } }, what
   return r.value as T
 }
 
+/** Image types the stock prompt accepts as picture parts (the host stores them with its attachment service). */
+const PROMPT_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif'])
+const PROMPT_IMAGE_MAX_BYTES = 5 * 2 ** 20
+const PROMPT_IMAGE_MAX = 4
+export type PromptImage = { type: 'image'; mediaType: string; data: string; name?: string }
+
+/** Native attachments: attached pictures also go into the prompt as stock image parts, so the model sees them directly. */
+export async function promptImages(files: File[]): Promise<PromptImage[]> {
+  const out: PromptImage[] = []
+  for (const f of files) {
+    if (out.length >= PROMPT_IMAGE_MAX) break
+    if (!PROMPT_IMAGE_TYPES.has(f.type) || f.size > PROMPT_IMAGE_MAX_BYTES) continue
+    out.push({ type: 'image', mediaType: f.type, data: Buffer.from(await f.arrayBuffer()).toString('base64'), name: f.name })
+  }
+  return out
+}
+
 /** Queue one customer message (requestId makes a retried send land once). Creates the Session on the chat's first message. */
-export async function harnessPrompt(id: string, text: string, opts: { agentId?: string; main?: boolean; timezone?: string; requestId?: string } = {}) {
+export async function harnessPrompt(id: string, text: string, opts: { agentId?: string; main?: boolean; timezone?: string; requestId?: string; images?: PromptImage[] } = {}) {
   const c = await harness(id, opts)
   if (c.fresh) ok(await c.remote.session.create({ cwd: HOST_JOBS + id, sessionId: c.sessionId }), 'Starting the chat')
   ok(await c.remote.session.prompt({
     requestId: opts.requestId ?? crypto.randomUUID(),
     sessionId: c.sessionId,
     mode: 'queue',
-    content: [{ type: 'text', text: text.replaceAll('/workspace/jobs/', HOST_JOBS) }],
+    content: [{ type: 'text', text: text.replaceAll('/workspace/jobs/', HOST_JOBS) }, ...(opts.images ?? [])],
     ...(opts.timezone ? { clientTimeZone: opts.timezone } : {}),
   }), 'Sending the message')
 }
@@ -140,14 +158,40 @@ export const toPagePaths = (s: string) => s.replaceAll(HOST_JOBS, '/workspace/jo
 type WireEvent = { type: string; seq: number; time: number; data: any }
 const textOf = (content: any[]) => (Array.isArray(content) ? content.filter((b) => b?.type === 'text').map((b) => b.text).join('\n').trim() : '')
 
-/** Status for the page from a turn end (completed -> finished, cancelled -> stopped, anything else -> error). */
+/** Status for the page from a stock turn-end reason kind (completed -> finished, aborted -> stopped, anything else -> paused). */
+export function reasonStatus(kind: string | null | undefined): string {
+  // An unfinished turn is "paused", never "error": provider faults are ours and are not shown to the customer (John, Dec 4).
+  return kind === 'completed' || kind === 'max-tokens' ? 'finished' : kind === 'aborted' ? 'stopped' : kind === 'working' ? 'running' : kind ? 'paused' : 'idle'
+}
 export function turnEndStatus(e: WireEvent): string {
-  const kind = String(e.data?.reason?.kind ?? '')
-  return kind === 'completed' ? 'finished' : /cancel/.test(kind) ? 'stopped' : 'error'
+  return reasonStatus(String(e.data?.reason?.kind ?? 'error'))
+}
+
+/** A limit AgentLab itself imposes on this customer, from the launcher: our operator pause, or the customer's own AI budget. */
+export type OurLimit = 'paused' | 'budget' | null | undefined
+
+/** The launcher's view of one chat (cached list), including any limit we impose on its customer. */
+export async function harnessChat(id: string): Promise<Chat | undefined> {
+  return (await harnessChats().catch(() => [] as Chat[])).find((c) => c.id === id)
+}
+
+/**
+ * L2 end notes (John, Dec 4 2026). Provider and model faults (rate limits, 5xx, timeouts, upstream quota, stream drops) are
+ * ours to absorb: the harness retries them itself with backoff (stock dsh-llm-retry, Ember row `retryPolicy`), and the
+ * customer never sees them. Only limits WE impose surface, in plain words: our pause, or the customer's own AI budget.
+ * Any other unfinished turn gets one neutral line with no error wording, so the customer knows to continue.
+ * Never parses message text; the limit comes from the launcher's structured state.
+ */
+export function turnEndNote(reason: any, limit?: OurLimit): string | null {
+  const kind = String(reason?.kind ?? '')
+  if (kind === 'completed' || kind === 'aborted' || kind === 'forked' || kind === 'max-tokens') return null
+  if (limit === 'budget') return "This workspace has used its AI budget for now, so the work paused here. The account owner can raise the budget, and then a message here picks it up again."
+  if (limit === 'paused') return 'AgentLab is paused for maintenance, so the work paused here. Once it is back, a message here picks it up again.'
+  return 'The work paused before it was finished. Send a message here and it will pick up where it left off.'
 }
 
 /** Durable Session events -> the page's chat items (customer messages, agent replies, tool steps, failed turns). */
-export function harnessItems(events: WireEvent[]): Array<Record<string, any>> {
+export function harnessItems(events: WireEvent[], limit?: OurLimit): Array<Record<string, any>> {
   const out: Array<Record<string, any>> = []
   for (const e of events) {
     const ts = new Date(e.time).toISOString()
@@ -164,8 +208,9 @@ export function harnessItems(events: WireEvent[]): Array<Record<string, any>> {
         try { args = JSON.parse(b.arguments || '{}') } catch { /* raw */ }
         out.push({ id: `${id}-t${i}`, ts, type: 'action', tool: b.name, title: args.description ?? b.name, text: toPagePaths(String(args.command ?? b.arguments ?? '')) })
       })
-    } else if (e.type === 'turn/end' && turnEndStatus(e) === 'error') {
-      out.push({ id, ts, type: 'error', isError: true, text: 'Something went wrong on our side; please try again' })
+    } else if (e.type === 'turn/end') {
+      const note = turnEndNote(e.data?.reason, limit)
+      if (note) out.push({ id, ts, type: 'message', role: 'agent', systemNote: true, text: note })
     }
   }
   return out
@@ -187,7 +232,8 @@ export async function harnessHistory(id: string) {
   const lastEnd = [...events].reverse().find((e) => e.type === 'turn/end')
   const status = state.ok && state.value.running ? 'running' : lastEnd ? turnEndStatus(lastEnd) : 'idle'
   const title = [...events].reverse().find((e) => e.type === 'session/title')?.data?.title
-  return { status, title: title as string | undefined, items: harnessItems(events), lastTs: events.length ? new Date(events.at(-1)!.time).toISOString() : null }
+  const limit = (await harnessChat(id))?.limit as OurLimit
+  return { status, title: title as string | undefined, items: harnessItems(events, limit), lastTs: events.length ? new Date(events.at(-1)!.time).toISOString() : null }
 }
 
 /** Live follow: durable events and the host's live assistant text (`assistant-stream` text deltas). */

@@ -202,11 +202,11 @@ export async function saveAttachments(conversationId: string, files: File[]): Pr
 }
 
 /** The note appended to Rick's message so the agent knows where the files are. */
-export function attachmentNote(paths: string[]): string {
+export function attachmentNote(paths: string[], opts: { inlineImages?: boolean } = {}): string {
   if (!paths.length) return ''
   const lines = paths.map(
     (p) =>
-      `- ${p}${IMAGE_EXT.test(p) ? ' (image: inspect it with `look`)' : /voice-memo-[^/]*\.(webm|m4a|ogg)$/i.test(p) ? ' (voice memo from the user: run `transcribe` on it and treat the words as their message)' : ''}`,
+      `- ${p}${IMAGE_EXT.test(p) ? (opts.inlineImages ? ' (image: also attached to this message as a picture)' : ' (image: inspect it with `look`)') : /voice-memo-[^/]*\.(webm|m4a|ogg)$/i.test(p) ? ' (voice memo from the user: run `transcribe` on it and treat the words as their message)' : ''}`,
   )
   return `\n\n[The user attached ${paths.length === 1 ? 'a file' : `${paths.length} files`}, saved in your job folder]\n${lines.join('\n')}`
 }

@@ -1,4 +1,4 @@
-import { harnessFollow, harnessItems, isHarnessChat, turnEndStatus } from '@/lib/server/agent-lab-harness'
+import { harnessChat, harnessFollow, harnessItems, isHarnessChat, turnEndStatus, type OurLimit } from '@/lib/server/agent-lab-harness'
 import { isConversationId, redactSecrets, runnerJson, toAgentLabItems, type RawEvent } from '@/lib/server/agent-lab'
 import { linkifyAgentFiles } from '@/lib/server/agent-lab-files'
 import { openConversationEvents, statusFromEvent } from '@/lib/server/agent-lab-live'
@@ -271,11 +271,14 @@ function harnessLive(id: string, request: Request) {
         draftTimer = undefined
         send('draft', { text: draft ? linkifyAgentFiles(redactSecrets(draft), id) : '' })
       }
+      // Our own limits (pause, the customer's AI budget) for the plain end note; provider faults are never shown.
+      let limit: OurLimit = null
+      void harnessChat(id).then((c) => { limit = c?.limit as OurLimit }).catch(() => {})
       void harnessFollow(id, abort.signal, {
         event: (e) => {
           if (e.type === 'turn/start') setStatus('running')
           if (e.type === 'turn/end') setStatus(turnEndStatus(e))
-          const items = harnessItems([e]).map((i) => (i.type === 'message' && i.role === 'agent' ? { ...i, text: linkifyAgentFiles(redactSecrets(i.text), id) } : i))
+          const items = harnessItems([e], limit).map((i) => (i.type === 'message' && i.role === 'agent' ? { ...i, text: linkifyAgentFiles(redactSecrets(i.text), id) } : i))
           if (items.length) send('items', { items, lastTs: new Date(e.time).toISOString() }, new Date(e.time).toISOString())
         },
         text: (t) => {
