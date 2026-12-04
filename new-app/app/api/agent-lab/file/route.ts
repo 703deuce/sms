@@ -45,6 +45,10 @@ export async function GET(request: Request) {
     out.set('Content-Disposition', `${url.searchParams.get('download') ? 'attachment' : 'inline'}; filename="${name}"`)
 
     const chat = chatOf(path)
+    // A first play of video/audio often has no Range. 200 media is gzipped by the edge (even with no-transform),
+    // which drops Accept-Ranges and Content-Length and leaves the player black. 206 responses are not gzipped, so
+    // a missing Range on media is served as a full-file range.
+    const range = !isText && /^(video|audio)\//.test(TYPES[ext] ?? '') ? (request.headers.get('range') || 'bytes=0-') : request.headers.get('range')
     if (chat && (await isHarnessChat(chat).catch(() => false))) {
       try {
         if (isText) {
@@ -52,7 +56,7 @@ export async function GET(request: Request) {
           const bytes = await harnessFileBytes(chat, path, request.signal)
           return new Response(redactSecrets(new TextDecoder().decode(bytes)), { status: 200, headers: out })
         }
-        const s = await harnessFileStream(chat, path, { range: request.headers.get('range'), ifNoneMatch: request.headers.get('if-none-match'), signal: request.signal })
+        const s = await harnessFileStream(chat, path, { range, ifNoneMatch: request.headers.get('if-none-match'), signal: request.signal })
         for (const [k, v] of Object.entries(s.headers)) out.set(k, v)
         return new Response(s.body, { status: s.status, headers: out })
       } catch (err) {
@@ -62,7 +66,6 @@ export async function GET(request: Request) {
     }
 
     const headers: Record<string, string> = {}
-    const range = request.headers.get('range')
     if (range && !isText) headers.Range = range
     const res = await agentLabFetch(`/api/file/download?path=${encodeURIComponent(path)}`, { headers, timeoutMs: 300_000 })
     if (!res.ok) return Response.json({ error: `File not available (${res.status})` }, { status: res.status === 404 ? 404 : 502 })

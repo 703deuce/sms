@@ -18,6 +18,8 @@ const nextConfig = {
   },
   allowedDevOrigins: ["127.0.0.1", "localhost"],
   output: "standalone",
+  // Media file routes must not be gzipped (players need Range and Content-Length).
+  compress: false,
   outputFileTracingIncludes: {
     "/api/ad-studio/**": ["./lib/server/ad-studio/style-refs/**/*"],
   },
