@@ -38,7 +38,10 @@ export async function GET(request: Request) {
     const name = (path.split('/').pop() ?? 'file').replace(/[^\w.\-]/g, '_')
     const out = new Headers()
     out.set('Content-Type', TYPES[ext] ?? 'application/octet-stream')
-    out.set('Cache-Control', 'private, no-store')
+    // no-transform + identity: a proxy or Next must not gzip media (gzip drops Content-Length and Accept-Ranges, and the player stays black).
+    out.set('Cache-Control', 'private, no-store, no-transform')
+    out.set('Content-Encoding', 'identity')
+    out.set('X-Accel-Buffering', 'no')
     out.set('Content-Disposition', `${url.searchParams.get('download') ? 'attachment' : 'inline'}; filename="${name}"`)
 
     const chat = chatOf(path)

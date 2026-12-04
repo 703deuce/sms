@@ -80,6 +80,13 @@ const nextConfig = {
           },
         ],
       },
+      {
+        source: "/api/agent-lab/file",
+        headers: [
+          { key: "Cache-Control", value: "private, no-store, no-transform" },
+          { key: "X-Accel-Buffering", value: "no" },
+        ],
+      },
     ];
   },
 };
