@@ -584,6 +584,9 @@ export function AgentLabChat() {
   const keepPendingRef = useRef(false)
   // Messages go out one after another, in the order they were sent, without waiting for the agent's replies.
   const sendChain = useRef<Promise<void>>(Promise.resolve())
+  // Set synchronously in send()/steer() so a second Enter in the same tick cannot submit the same message twice
+  // (state updates have not cleared the draft yet). Cleared when that send has been queued.
+  const sendBusy = useRef(false)
   // The first message of a new chat: later messages typed while it is being created wait behind it and go to the same chat.
   const creatingRef = useRef<{ id: string | null } | null>(null)
   const freshIdRef = useRef<string | null>(null)
@@ -1182,15 +1185,17 @@ export function AgentLabChat() {
 
   /** Quick steering while the agent works: sent as a normal message, read before its next step. */
   function steer(text: string) {
-    if (!activeId) return
+    if (!activeId || sendBusy.current) return
     const id = activeId
     // BT-33: never post into a conversation that belongs to a different agent than the one selected.
     if (addressWaiting || (currentAgent && convMapLoaded && !conversationBelongsTo(id, currentAgent.id, ownerCtx))) {
       setError('This chat is not open under the right agent yet. Please try again in a moment.')
       return
     }
+    sendBusy.current = true
     const pendingId = showPending(text)
     setError(null)
+    queueMicrotask(() => { sendBusy.current = false })
     enqueueSend(async () => {
       try {
         markAccepted(pendingId)
@@ -1211,6 +1216,7 @@ export function AgentLabChat() {
   }
 
   function send(spoken?: string) {
+    if (sendBusy.current) return
     const message = spoken ? [draft.trim(), spoken.trim()].filter(Boolean).join('\n\n') : draft.trim()
     if (!message && !attachments.length) return
     if (addressWaiting) {
@@ -1234,6 +1240,8 @@ export function AgentLabChat() {
     if (fileInput.current) fileInput.current.value = ''
     setError(null)
     if (holder) creatingRef.current = holder
+    sendBusy.current = true
+    queueMicrotask(() => { sendBusy.current = false })
     enqueueSend(async () => {
       const target = id ?? creating?.id ?? null
       try {
@@ -1695,6 +1703,7 @@ export function AgentLabChat() {
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !e.shiftKey) {
                   e.preventDefault()
+                  if (e.repeat || sending) return
                   send()
                 }
               }}

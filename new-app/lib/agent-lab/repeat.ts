@@ -93,5 +93,8 @@ export function withAttachmentLine(text: string, files: readonly string[]): stri
  * otherwise never matches its just-sent bubble and both stay on screen.
  */
 export function messageKey(text: string | null | undefined): string {
-  return (text ?? '').replace(/\r\n?/g, '\n').split(`\n\n${ATTACH_MARK}`)[0].trim()
+  // The just-sent bubble uses a paperclip line; the saved copy uses the agent-facing "[The user attached…]" note.
+  // Both have to reduce to the same words, or the pending bubble stays on screen as a second copy.
+  const normalized = (text ?? '').replace(/\r\n?/g, '\n')
+  return splitAttachmentNote(normalized).body.split(`\n\n${ATTACH_MARK}`)[0].trim()
 }
