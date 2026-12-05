@@ -38,6 +38,7 @@ import { QuickEditButton, QuickEditResult, useQuickEdit } from './code-mode/quic
 import { SecretsPane } from './secrets-pane'
 import { SeoPane } from './seo-pane'
 import { PlanCard } from './plan-card'
+import { SelfCheckShots, SelfCheckToggle, useSelfCheckSetting } from './self-check'
 import { QueuedStrip, settleQueued, type QueuedMessage } from './queued-strip'
 
 type Project = { id: string; title: string; status: string; createdAt: string | null; updatedAt: string | null }
@@ -428,6 +429,11 @@ type Pane = 'preview' | 'code' | 'database' | 'secrets' | 'seo' | 'history'
 function BuilderWorkspace({ id }: { id: string }) {
   const { items, status, title, error, send, pv, questions, builderEv, queued, sendLater, queueAct } = useBuilderChat(id)
   const running = RUNNING.has(status)
+  // Item 12: the self-check screenshots shown are the ones taken since the customer's latest message.
+  const lastAskAt = useMemo(() => {
+    for (let i = items.length - 1; i >= 0; i--) if (items[i].type === 'message' && items[i].role === 'user') return Date.parse(items[i].ts) || 0
+    return 0
+  }, [items])
   // Previews come from the server's registry (fetched on load / reconnect, then pushed), so the pane fills in without any agent
   // message; links in replies are the fallback.
   const registered = useMemo(() => pv.previews.map((p) => p.key), [pv.previews])
@@ -475,12 +481,14 @@ function BuilderWorkspace({ id }: { id: string }) {
   }, [items.length])
 
   const [planNext, setPlanNext] = useState(false)
+  const [selfCheck, setSelfCheck] = useSelfCheckSetting(id)
   const ask = async (text: string, attach: File[] = [], plan = false) => {
     setSendErr(null)
     try {
       // The customer's hand edits / undos reach the agent hidden (server-queued note, added by the harness to its next turn);
       // so does this message's context (what they selected in the preview, the view, the preview's errors).
-      await send(text, attach, ve.contextFor({ pane, device, mobileTab }), plan)
+      const ctx = ve.contextFor({ pane, device, mobileTab })
+      await send(text, attach, selfCheck ? { ...(ctx ?? { view: pane, viewDescription: '', selected: [], logs: [] }), selfCheck: true } : ctx, plan)
       ve.clearContext()
       return true
     } catch (e) {
@@ -557,6 +565,7 @@ function BuilderWorkspace({ id }: { id: string }) {
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-3 py-4">
         <CustomerThread items={items as never} live={running} />
         <QuestionCards id={id} open={questions} steer={(t) => ask(t)} />
+        <SelfCheckShots chat={id} running={running} since={lastAskAt} />
         {!running && versions.length ? (
           <div className="flex flex-wrap gap-1.5 pl-9" data-builder="next-steps">
             {NEXT_STEPS.map((s) => (
@@ -591,6 +600,7 @@ function BuilderWorkspace({ id }: { id: string }) {
             <Paperclip className="size-4" />
           </Button>
           <SelectToggle ve={ve} disabled={!current} />
+          <SelfCheckToggle on={selfCheck} set={setSelfCheck} />
           {!running ? (
             <Button type="button" variant="ghost" size="icon" role="switch" aria-checked={planNext} aria-label="Plan first" title="Plan this change first: you get an editable plan and a Build button" onClick={() => setPlanNext((v) => !v)} className={cn(planNext && 'bg-primary/10 text-primary')} data-builder-plan-next={planNext ? 'on' : 'off'}>
               <ListChecks className="size-4" />

@@ -112,6 +112,12 @@ export async function harnessBuilderSecurity(id: string): Promise<SecurityResult
 
 /** Item 7: the agent's own notes about this project (dsh-agentlab/memory, scope project). */
 export type ProjectNote = { id: string; text: string; at?: string | null }
+/** Item 12: the screenshots of the agent's visible self-check (launcher GET /chats/<id>/selfcheck), newest first. */
+export type SelfCheckShot = { path: string; name: string; at: number; bytes: number }
+export async function harnessSelfCheck(id: string): Promise<SelfCheckShot[]> {
+  const r = await launcher<{ shots?: SelfCheckShot[] }>(`/chats/${encodeURIComponent(id)}/selfcheck`, undefined, 15_000)
+  return r.shots ?? []
+}
 export async function harnessProjectMemory(id: string): Promise<ProjectNote[]> {
   const r = await launcher<{ notes?: ProjectNote[] }>(`/chats/${encodeURIComponent(id)}/project-memory`, undefined, 15_000)
   return r.notes ?? []

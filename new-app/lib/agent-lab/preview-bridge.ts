@@ -140,6 +140,8 @@ export type BuilderContext = {
   path?: string | null
   selected: SelectedElement[]
   logs: PreviewLog[]
+  /** Item 12: the customer turned Self-check on (the agent clicks through the change in the live preview and saves screenshots). */
+  selfCheck?: boolean
 }
 
 /** One sentence on what the customer is looking at (Lovable's view_description), from the page's own state. */
