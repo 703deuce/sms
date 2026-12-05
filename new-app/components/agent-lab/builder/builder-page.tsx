@@ -20,7 +20,7 @@ import { Button, buttonVariants } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { cn } from '@/lib/utils'
 import {
-  DEVICE_WIDTH, NEXT_STEPS, PUBLISH_ASKS, STARTERS, mergeBuilderItems, mergePreviews, previewPollMs, previewsIn,
+  DEVICE_WIDTH, NEXT_STEPS, PUBLISH_ASKS, STARTERS, mergeBuilderItems, mergePreviews, previewsIn, EMPTY_PREVIEW_STATE, applyBuilderEvent, previewVersion, type BuilderEvent, type PreviewState,
   restoreCommitMessage, restoreMessage, versionsIn, type AppVersion, type BuilderItem, type Device,
 } from '@/lib/agent-lab/builder'
 import { liveEdits } from '@/lib/agent-lab/builder-code'
@@ -236,6 +236,10 @@ function useBuilderChat(id: string) {
   const [title, setTitle] = useState('New project')
   const [error, setError] = useState<string | null>(null)
   const lastTs = useRef<string | null>(null)
+  // Preview state and open question cards are PUSHED on the live stream (`builder` / `questions` frames); the preview state is
+  // fetched once on load and on every reconnect to catch up. No intervals (Tony, Dec 5 2026: no polling).
+  const [pv, setPv] = useState<PreviewState>(EMPTY_PREVIEW_STATE)
+  const [questions, setQuestions] = useState<QPending[]>([])
 
   // The first message is shown at once (the chat is still starting on the server).
   useEffect(() => {
@@ -255,6 +259,17 @@ function useBuilderChat(id: string) {
     if (d.title) setTitle(d.title)
     setItems((prev) => mergeBuilderItems(prev, d.items))
     return d.status
+  }, [id])
+
+  const loadPreviews = useCallback(async () => {
+    try {
+      const r = await fetch(`/api/agent-lab/builder/previews?chat=${encodeURIComponent(id)}`, { cache: 'no-store' })
+      if (!r.ok) return
+      const d = (await r.json()) as Omit<BuilderEvent, 'kind'>
+      setPv((prev) => applyBuilderEvent(prev, { ...d, kind: 'previews' }))
+    } catch {
+      /* the stream's next reconnect catches up */
+    }
   }, [id])
 
   // Live updates: the same stream route as the chat page, with reconnect + history catch-up on every reconnect.
@@ -288,6 +303,16 @@ function useBuilderChat(id: string) {
         if (d.lastTs && (!lastTs.current || d.lastTs > lastTs.current)) lastTs.current = d.lastTs
         setItems((prev) => mergeBuilderItems(prev, d.items))
       })
+      es.addEventListener('builder', (m) => {
+        alive()
+        const d = JSON.parse((m as MessageEvent<string>).data) as BuilderEvent
+        setPv((prev) => applyBuilderEvent(prev, d))
+      })
+      es.addEventListener('questions', (m) => {
+        alive()
+        const d = JSON.parse((m as MessageEvent<string>).data) as { questions?: QPending[] }
+        setQuestions(d.questions ?? [])
+      })
       es.addEventListener('gone', () => {
         es?.close()
         es = null
@@ -303,6 +328,7 @@ function useBuilderChat(id: string) {
       es = null
       clearTimeout(timer)
       timer = setTimeout(() => {
+        void loadPreviews()
         void load().catch(() => undefined).finally(open)
       }, backoff)
       backoff = Math.min(backoff * 2, 30_000)
@@ -313,6 +339,7 @@ function useBuilderChat(id: string) {
         reconnect()
       }
     }, 5_000)
+    void loadPreviews()
     void load()
       .catch((e) => setError(e instanceof Error ? e.message : String(e)))
       .finally(open)
@@ -327,7 +354,7 @@ function useBuilderChat(id: string) {
       clearInterval(watchdog)
       document.removeEventListener('visibilitychange', onVisible)
     }
-  }, [id, load])
+  }, [id, load, loadPreviews])
 
   const send = useCallback(async (text: string, files: File[] = []) => {
     const message = text.trim()
@@ -348,51 +375,21 @@ function useBuilderChat(id: string) {
     }
   }, [id])
 
-  return { items, status, title, error, send, reload: load }
+  return { items, status, title, error, send, reload: load, pv, questions }
 }
 
 type Pane = 'preview' | 'code' | 'database' | 'secrets' | 'history'
 
 function BuilderWorkspace({ id }: { id: string }) {
-  const { items, status, title, error, send } = useBuilderChat(id)
+  const { items, status, title, error, send, pv, questions } = useBuilderChat(id)
   const running = RUNNING.has(status)
-  const statusRef = useRef(status)
-  statusRef.current = status
-  // Previews come from the server's registry (polled), so the pane fills in without any agent message; links in replies are the fallback.
-  const [registered, setRegistered] = useState<string[]>([])
-  const [building, setBuilding] = useState<string[]>([])
-  const [failedApps, setFailedApps] = useState<string[]>([])
+  // Previews come from the server's registry (fetched on load / reconnect, then pushed), so the pane fills in without any agent
+  // message; links in replies are the fallback.
+  const registered = useMemo(() => pv.previews.map((p) => p.key), [pv.previews])
   const fromChat = useMemo(() => previewsIn(items), [items])
   const previews = useMemo(() => mergePreviews(registered, fromChat), [registered, fromChat])
   const versions = useMemo(() => versionsIn(items), [items])
   const [picked, setPicked] = useState<string | null>(null)
-  useEffect(() => {
-    let live = true
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const tick = async () => {
-      try {
-        const r = await fetch(`/api/agent-lab/builder/previews?chat=${encodeURIComponent(id)}`, { cache: 'no-store' })
-        if (r.ok && live) {
-          const d = (await r.json()) as { previews?: Array<{ key: string }>; pending?: string[]; failed?: string[] }
-          const keys = (d.previews ?? []).map((p) => p.key)
-          setRegistered((old) => (old.length === keys.length && old.every((k, i) => k === keys[i]) ? old : keys))
-          setBuilding(d.pending ?? [])
-          setFailedApps(d.failed ?? [])
-          const wait = previewPollMs(keys.length, RUNNING.has(statusRef.current))
-          if (wait && live) timer = setTimeout(tick, wait)
-          return
-        }
-      } catch {
-        /* the next poll tries again */
-      }
-      if (live) timer = setTimeout(tick, 8_000)
-    }
-    void tick()
-    return () => {
-      live = false
-      if (timer) clearTimeout(timer)
-    }
-  }, [id, running])
   const current = picked && previews.includes(picked) ? picked : previews[previews.length - 1] ?? null
   const [pane, setPane] = useState<Pane>('preview')
   const [mobileTab, setMobileTab] = useState<'chat' | 'preview'>('chat')
@@ -453,28 +450,17 @@ function BuilderWorkspace({ id }: { id: string }) {
     }
   }
 
-  // After a hand edit / undo the server redeploys the preview: reload the frame once its version moves.
-  const refreshAfterRedeploy = useCallback(() => {
-    const base = current ? previewBase(current) : null
-    if (!base) return
-    const from = pStatus?.version ?? 0
-    let tries = 0
-    const tick = () => {
-      tries += 1
-      fetch(`${base}/__preview/status`, { cache: 'no-store' })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((j: PreviewStatus | null) => {
-          if (j?.version && j.version > from) setFrameKey((k) => k + 1)
-          else if (tries < 40) setTimeout(tick, 1500)
-        })
-        .catch(() => tries < 40 && setTimeout(tick, 1500))
-    }
-    setTimeout(tick, 1500)
-  }, [current, pStatus?.version])
+  // The preview reloads when its registered version moves (pushed: the agent's `preview`, a redeploy after a hand edit / undo).
+  const shownVersion = useRef<{ key: string | null; v: number | null }>({ key: null, v: null })
+  const curVersion = previewVersion(pv, current)
+  useEffect(() => {
+    const was = shownVersion.current
+    shownVersion.current = { key: current, v: curVersion }
+    if (was.key === current && curVersion !== null && was.v !== null && curVersion > was.v) setFrameKey((k) => k + 1)
+  }, [current, curVersion])
   const onCodeChanged = useCallback(() => {
-    refreshAfterRedeploy()
     void changes.refresh()
-  }, [refreshAfterRedeploy, changes])
+  }, [changes])
   const ve = useVisualEdits({
     chat: id,
     base: current ? previewBase(current) : null,
@@ -498,7 +484,7 @@ function BuilderWorkspace({ id }: { id: string }) {
     <div className="flex min-h-0 flex-1 flex-col" data-builder="chat">
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-3 py-4">
         <CustomerThread items={items as never} live={running} />
-        <QuestionCards id={id} running={running} />
+        <QuestionCards id={id} open={questions} />
         {!running && versions.length ? (
           <div className="flex flex-wrap gap-1.5 pl-9" data-builder="next-steps">
             {NEXT_STEPS.map((s) => (
@@ -592,7 +578,7 @@ function BuilderWorkspace({ id }: { id: string }) {
             <VisualEditBar ve={ve} running={running} onDiscard={() => setFrameKey((k) => k + 1)} />
             <div className="flex min-h-0 flex-1">
               <div className="min-w-0 flex-1">
-                <PreviewPane base={base} device={device} frameKey={frameKey} running={running} building={building} failedApps={failedApps} frameRef={frameRef} query={ve.supported && (ve.editing || designOpen) ? `?al-edit=${encodeURIComponent(window.location.origin)}` : ''} onStatus={setPStatus} />
+                <PreviewPane base={base} device={device} frameKey={frameKey} running={running} building={pv.pending} failedApps={pv.failed} redeploy={pv.redeploy} frameRef={frameRef} query={ve.supported && (ve.editing || designOpen) ? `?al-edit=${encodeURIComponent(window.location.origin)}` : ''} onStatus={setPStatus} />
               </div>
               {designOpen ? (
                 <div className="w-80 shrink-0 overflow-y-auto border-l border-border bg-background max-md:absolute max-md:inset-x-0 max-md:bottom-0 max-md:max-h-[60%] max-md:w-full max-md:border-t">
@@ -690,7 +676,7 @@ function DeviceBtn({ d, cur, set, icon: Icon, label }: { d: Device; cur: Device;
   )
 }
 
-function PreviewPane({ base, device, frameKey, running, building = [], failedApps = [], frameRef, query = '', onStatus }: { base: string | null; device: Device; frameKey: number; running: boolean; building?: string[]; failedApps?: string[]; frameRef?: Ref<HTMLIFrameElement>; query?: string; onStatus?: (s: PreviewStatus | null) => void }) {
+function PreviewPane({ base, device, frameKey, running, building = [], failedApps = [], redeploy = null, frameRef, query = '', onStatus }: { base: string | null; device: Device; frameKey: number; running: boolean; building?: string[]; failedApps?: string[]; redeploy?: PreviewState['redeploy']; frameRef?: Ref<HTMLIFrameElement>; query?: string; onStatus?: (s: PreviewStatus | null) => void }) {
   const [kind, setKind] = useState<string | null>(null)
   useEffect(() => {
     if (!base) return
@@ -727,7 +713,12 @@ function PreviewPane({ base, device, frameKey, running, building = [], failedApp
   const width = phoneApp ? null : DEVICE_WIDTH[device]
   const src = phoneApp ? `${base}/__preview/phone` : `${base}/${query}`
   return (
-    <div className="flex h-full justify-center p-0 md:p-3" data-builder="preview" data-device={device}>
+    <div className="relative flex h-full justify-center p-0 md:p-3" data-builder="preview" data-device={device}>
+      {redeploy && redeploy.state !== 'done' ? (
+        <div className={cn('absolute left-1/2 top-4 z-10 -translate-x-1/2 rounded-full border px-3 py-1 text-xs shadow-sm', redeploy.state === 'failed' ? 'border-destructive/40 bg-destructive/10 text-destructive' : 'border-border bg-background text-muted-foreground')} data-builder="redeploy" data-state={redeploy.state} title={redeploy.error ?? undefined}>
+          {redeploy.state === 'failed' ? 'Your change is saved, but the live preview could not be updated. Ask the agent to fix it.' : 'Updating the live preview…'}
+        </div>
+      ) : null}
       <iframe
         key={`${base}-${frameKey}-${query ? 'edit' : 'view'}`}
         ref={frameRef}
@@ -747,27 +738,14 @@ type QPending = { key: string; questions: QItem[]; createdAt: string }
 
 /**
  * Questions and plan approvals the agent is waiting on (the harness's ask_user_question / plan review, answered through
- * this chat's own harness connection). Checked while the agent is working; one card per open request.
+ * this chat's own harness connection). Pushed on the chat's live stream (`questions` frames, on open and on every change); one card per open request.
  */
-function QuestionCards({ id, running }: { id: string; running: boolean }) {
-  const [open, setOpen] = useState<QPending[]>([])
-  const load = useCallback(() => {
-    fetch(`/api/agent-lab/builder/questions?chat=${encodeURIComponent(id)}`, { cache: 'no-store' })
-      .then((r) => (r.ok ? r.json() : { questions: [] }))
-      .then((d: { questions?: QPending[] }) => setOpen(d.questions ?? []))
-      .catch(() => {})
-  }, [id])
-  useEffect(() => {
-    load()
-    if (!running) return
-    const t = setInterval(load, 2500)
-    return () => clearInterval(t)
-  }, [load, running])
+function QuestionCards({ id, open }: { id: string; open: QPending[] }) {
   if (!open.length) return null
   return (
     <>
       {open.map((p) => (
-        <QuestionCard key={p.key} chat={id} pending={p} onDone={load} />
+        <QuestionCard key={p.key} chat={id} pending={p} onDone={() => {}} />
       ))}
     </>
   )

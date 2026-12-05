@@ -1,4 +1,5 @@
-import { harnessChat, harnessFollow, harnessItems, isHarnessChat, turnEndStatus, type OurLimit } from '@/lib/server/agent-lab-harness'
+import { BUILDER_RECORD, harnessChat, harnessFollow, harnessItems, isHarnessChat, turnEndStatus, type OurLimit } from '@/lib/server/agent-lab-harness'
+import { onQuestionsChange, pendingQuestions } from '@/lib/server/agent-lab-questions'
 import { isConversationId, redactSecrets, runnerJson, toAgentLabItems, type RawEvent } from '@/lib/server/agent-lab'
 import { linkifyAgentFiles } from '@/lib/server/agent-lab-files'
 import { openConversationEvents, statusFromEvent } from '@/lib/server/agent-lab-live'
@@ -23,6 +24,9 @@ export const dynamic = 'force-dynamic'
  *   event: draft   {text}              the reply so far, from StreamingDeltaEvent content (only when the conversation's
  *                                      LLM has stream=true), redacted and linkified like saved messages; '' = cleared
  *   event: gone    {}                  the conversation does not exist (or failed to start): the page closes the stream
+ *   event: builder {kind, ...}         harness chats: a Builder event pushed by the launcher (kind 'previews' = the preview
+ *                                      state, 'redeploy' = a refresh outcome), carried as the plugin:agentlab/builder record
+ *   event: questions {questions}       harness chats: the open question / plan-approval cards (sent on open and on change)
  *   event: ping    {}                  heartbeat, sent on open and every KEEPALIVE_MS. The page's stall watchdog counts any
  *                                      frame (ping included) as proof the stream is alive; after STALL_MS of silence it
  *                                      closes the EventSource, reloads history and opens a new stream (agent-lab-chat.tsx)
@@ -250,6 +254,7 @@ function harnessLive(id: string, request: Request) {
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
       let closed = false
+      let offQuestions: () => void = () => {}
       const send = (event: string, data: unknown, eventId?: string | null) => {
         if (closed) return
         try {
@@ -266,6 +271,7 @@ function harnessLive(id: string, request: Request) {
         clearInterval(keepalive)
         clearTimeout(firstFrameTimer)
         if (draftTimer) clearTimeout(draftTimer)
+        offQuestions()
         abort.abort()
         console.info(`[agent-lab live] stream closed for ${id} after ${Math.round((Date.now() - openedAt) / 1000)} s: ${why}`)
         try {
@@ -280,6 +286,9 @@ function harnessLive(id: string, request: Request) {
       controller.enqueue(ENC.encode('retry: 3000\n\n'))
       send('ping', {})
       const keepalive = setInterval(() => send('ping', {}), KEEPALIVE_MS)
+      // Builder question / plan-approval cards: the open set now (catch-up after a reconnect), then every change as it happens.
+      send('questions', { questions: pendingQuestions(id) })
+      offQuestions = onQuestionsChange(id, () => send('questions', { questions: pendingQuestions(id) }))
       let gotFrame = false
       const firstFrameTimer = setTimeout(() => {
         if (!gotFrame) close(`no frame from the chat host within ${FIRST_FRAME_MS / 1000} s; the browser reconnects`)
@@ -298,8 +307,14 @@ function harnessLive(id: string, request: Request) {
       let limit: OurLimit = null
       void harnessChat(id).then((c) => { limit = c?.limit as OurLimit }).catch(() => {})
       void harnessFollow(id, abort.signal, {
-        event: (e) => {
+        event: (e, replay) => {
           gotFrame = true
+          // Builder events (preview created / changed / failed, redeploy outcome) as they are committed. Replayed history is
+          // skipped: the page fetched the current state with GET /builder/previews when it (re)connected.
+          if (e.type === BUILDER_RECORD) {
+            if (!replay && e.data && typeof e.data === 'object') send('builder', e.data)
+            return
+          }
           if (e.type === 'turn/start') setStatus('running')
           if (e.type === 'turn/end') setStatus(turnEndStatus(e))
           const items = harnessItems([e], limit).map((i) => (i.type === 'message' && i.role === 'agent' ? { ...i, text: redactSecrets(i.text) } : i))

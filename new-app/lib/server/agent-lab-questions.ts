@@ -12,6 +12,7 @@
  * server restarts, the Host forwards the still-open request again when the chat reconnects, so nothing is lost.
  */
 import { randomUUID } from 'node:crypto'
+import { EventEmitter } from 'node:events'
 
 export type QuestionOption = { label: string; description?: string }
 export type QuestionItem = {
@@ -30,6 +31,20 @@ type Held = PendingQuestion & { resolve: (a: QuestionAnswer) => void; reject: (e
 
 const g = globalThis as unknown as { __agentLabQuestions?: Map<string, Map<string, Held>> }
 const pending: Map<string, Map<string, Held>> = (g.__agentLabQuestions ??= new Map())
+/**
+ * Push, not polling (Dec 5 2026, Tony: no polling): every change to a chat's open questions is announced here, and the chat's
+ * live stream (/api/agent-lab/conversations/<id>/live, the one the Builder page already holds) sends it as a `questions` frame.
+ */
+const gq = globalThis as unknown as { __agentLabQuestionEvents?: EventEmitter }
+const changes: EventEmitter = (gq.__agentLabQuestionEvents ??= new EventEmitter().setMaxListeners(0))
+
+/** Subscribe to one chat's open-question changes; returns the unsubscribe function. */
+export function onQuestionsChange(chatId: string, fn: () => void): () => void {
+  changes.on(chatId, fn)
+  return () => {
+    changes.off(chatId, fn)
+  }
+}
 
 const clip = (s: unknown, n: number) => (typeof s === 'string' ? s.slice(0, n) : undefined)
 
@@ -60,6 +75,7 @@ export function holdQuestion(chatId: string, request: { questions?: unknown; sig
     const drop = () => {
       map.delete(key)
       if (!map.size) pending.delete(chatId)
+      changes.emit(chatId)
     }
     const held: Held = {
       key,
@@ -75,6 +91,7 @@ export function holdQuestion(chatId: string, request: { questions?: unknown; sig
       },
     }
     map.set(key, held)
+    changes.emit(chatId)
     request.signal?.addEventListener('abort', () => held.reject(new Error('the question was withdrawn')), { once: true })
   })
 }

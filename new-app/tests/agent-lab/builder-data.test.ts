@@ -28,17 +28,24 @@ describe('Builder data editor helpers', () => {
   })
 })
 
-import { mergePreviews, previewPollMs } from '@/lib/agent-lab/builder'
+import { EMPTY_PREVIEW_STATE, applyBuilderEvent, mergePreviews, previewVersion } from '@/lib/agent-lab/builder'
 describe('Builder preview pane source', () => {
   it('registry previews come first and chat links are only a fallback, without duplicates', () => {
     expect(mergePreviews(['site-ab12'], [])).toEqual(['site-ab12'])
     expect(mergePreviews(['a-1111', 'b-2222'], ['b-2222', 'c-3333'])).toEqual(['a-1111', 'b-2222', 'c-3333'])
     expect(mergePreviews([], ['old-link'])).toEqual(['old-link'])
   })
-  it('polls fast until the first preview exists, then slowly while the agent works, then stops', () => {
-    expect(previewPollMs(0, true)).toBe(3000)
-    expect(previewPollMs(0, false)).toBe(8000)
-    expect(previewPollMs(1, true)).toBe(15000)
-    expect(previewPollMs(1, false)).toBeNull()
+  it('builder events from the live stream update the preview state; nothing is polled', () => {
+    const a = applyBuilderEvent(EMPTY_PREVIEW_STATE, { kind: 'previews', previews: [], pending: ['site'], failed: [] })
+    expect(a.pending).toEqual(['site'])
+    const b = applyBuilderEvent(a, { kind: 'previews', previews: [{ key: 'site-ab12', name: 'site', version: 2 }], pending: [], failed: [] })
+    expect(b.previews.map((p) => p.key)).toEqual(['site-ab12'])
+    expect(previewVersion(b, 'site-ab12')).toBe(2)
+    const f = applyBuilderEvent(a, { kind: 'previews', previews: [], pending: [], failed: ['site'], errors: { site: 'build failed' } })
+    expect(f.failed).toEqual(['site'])
+    expect(f.errors.site).toBe('build failed')
+    const r = applyBuilderEvent(b, { kind: 'redeploy', app: 'site', state: 'failed', error: 'deploy exit 1' }, 5)
+    expect(r.redeploy).toEqual({ app: 'site', state: 'failed', error: 'deploy exit 1', at: 5 })
+    expect(applyBuilderEvent(r, { kind: 'something-else' })).toBe(r)
   })
 })
