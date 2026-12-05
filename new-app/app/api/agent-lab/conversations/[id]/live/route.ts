@@ -23,12 +23,25 @@ export const dynamic = 'force-dynamic'
  *   event: draft   {text}              the reply so far, from StreamingDeltaEvent content (only when the conversation's
  *                                      LLM has stream=true), redacted and linkified like saved messages; '' = cleared
  *   event: gone    {}                  the conversation does not exist (or failed to start): the page closes the stream
+ *   event: ping    {}                  heartbeat, sent on open and every KEEPALIVE_MS. The page's stall watchdog counts any
+ *                                      frame (ping included) as proof the stream is alive; after STALL_MS of silence it
+ *                                      closes the EventSource, reloads history and opens a new stream (agent-lab-chat.tsx)
  *   id: <lastTs>                       so the browser's automatic reconnect sends Last-Event-ID and misses nothing
  */
 
 const ENC = new TextEncoder()
-/** A comment line now and then so a proxy does not close a quiet stream (no request, nothing for the page to do). */
-const KEEPALIVE_MS = 25_000
+/**
+ * A `ping` event now and then: keeps a proxy from closing a quiet stream, and is the page's proof that the stream is still
+ * alive. It is a named event (not an SSE comment) because comments never reach EventSource listeners, so the page could
+ * not tell a quiet stream from a silently stalled one. The page's watchdog allows three missed pings (STALL_MS there).
+ */
+const KEEPALIVE_MS = 15_000
+/**
+ * Harness chats: the follow must deliver its opening snapshot within this time (launcher ensure can take up to 150 s while a
+ * stopped host starts). Past it the stream is ended, so the browser reconnects instead of waiting on an upstream that never
+ * answered.
+ */
+const FIRST_FRAME_MS = 240_000
 /** Batch a burst of socket events into one mapping pass. */
 const FLUSH_MS = 120
 /** A chat the page just created is a queued run until the agent server has its conversation (can take a minute). */
@@ -95,13 +108,8 @@ export async function GET(request: Request, ctx: { params: Promise<{ id: string 
 
       // The browser reconnects by itself after `retry` ms if the stream ends (SSE spec); only on an agent-server outage.
       controller.enqueue(ENC.encode('retry: 5000\n\n'))
-      keepalive = setInterval(() => {
-        try {
-          controller.enqueue(ENC.encode(': keepalive\n\n'))
-        } catch {
-          finish()
-        }
-      }, KEEPALIVE_MS)
+      send('ping', {})
+      keepalive = setInterval(() => send('ping', {}), KEEPALIVE_MS)
 
       const raw: RawEvent[] = []
       const sent = new Set<string>()
@@ -237,7 +245,8 @@ export async function GET(request: Request, ctx: { params: Promise<{ id: string 
  */
 function harnessLive(id: string, request: Request) {
   const abort = new AbortController()
-  request.signal.addEventListener('abort', () => abort.abort())
+  const openedAt = Date.now()
+  let endStream: (why: string) => void = () => {}
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
       let closed = false
@@ -249,18 +258,32 @@ function harnessLive(id: string, request: Request) {
           closed = true
         }
       }
-      const close = () => {
+      // One place that ends the stream, whatever ended it: the follow finished or failed, the browser went away, or the
+      // upstream never delivered its first frame. Every end is logged once with how long the stream lived.
+      const close = (why: string) => {
         if (closed) return
         closed = true
         clearInterval(keepalive)
+        clearTimeout(firstFrameTimer)
+        if (draftTimer) clearTimeout(draftTimer)
+        abort.abort()
+        console.info(`[agent-lab live] stream closed for ${id} after ${Math.round((Date.now() - openedAt) / 1000)} s: ${why}`)
         try {
           controller.close()
         } catch {
           /* already closed */
         }
       }
+      endStream = close
+      // The browser left (tab closed, reload, network drop): stop now, even if the follow is still opening upstream.
+      request.signal.addEventListener('abort', () => close('browser disconnected'))
       controller.enqueue(ENC.encode('retry: 3000\n\n'))
+      send('ping', {})
       const keepalive = setInterval(() => send('ping', {}), KEEPALIVE_MS)
+      let gotFrame = false
+      const firstFrameTimer = setTimeout(() => {
+        if (!gotFrame) close(`no frame from the chat host within ${FIRST_FRAME_MS / 1000} s; the browser reconnects`)
+      }, FIRST_FRAME_MS)
       let status: string | null = null
       const setStatus = (s: string) => {
         if (s !== status) send('status', { status: (status = s) })
@@ -276,22 +299,33 @@ function harnessLive(id: string, request: Request) {
       void harnessChat(id).then((c) => { limit = c?.limit as OurLimit }).catch(() => {})
       void harnessFollow(id, abort.signal, {
         event: (e) => {
+          gotFrame = true
           if (e.type === 'turn/start') setStatus('running')
           if (e.type === 'turn/end') setStatus(turnEndStatus(e))
           const items = harnessItems([e], limit).map((i) => (i.type === 'message' && i.role === 'agent' ? { ...i, text: redactSecrets(i.text) } : i))
           if (items.length) send('items', { items, lastTs: new Date(e.time).toISOString() }, new Date(e.time).toISOString())
         },
         text: (t) => {
+          gotFrame = true
           draft = t
           if (!t) flushDraft()
           else if (!draftTimer) draftTimer = setTimeout(flushDraft, 100)
         },
+        snapshot: () => {
+          gotFrame = true
+        },
       })
-        .catch((err) => console.warn(`[agent-lab live] harness follow ended for ${id}: ${String(err?.message ?? err)}`))
-        .finally(close)
+        .then(
+          // The follow ended normally (host closed it): end the stream so the browser reconnects and follows again.
+          () => close('follow ended'),
+          (err) => {
+            if (!closed) console.warn(`[agent-lab live] harness follow ended for ${id}: ${String(err?.message ?? err)}`)
+            close('follow failed')
+          },
+        )
     },
     cancel() {
-      abort.abort()
+      endStream('stream cancelled')
     },
   })
   return new Response(stream, {
