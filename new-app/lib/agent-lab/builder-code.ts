@@ -7,7 +7,20 @@
 import type { BuilderItem } from '@/lib/agent-lab/builder'
 
 export type ChangeFile = { path: string; display?: string; added?: number; deleted?: number; kind?: string }
-export type ChangeTurn = { seq: number; turn?: number; files: ChangeFile[]; added?: number; deleted?: number }
+/** `hand`/`label`: LC13, the customer's own edits (Design panel, click-to-edit text, quick edit) as review records; `at` = seconds. */
+export type ChangeTurn = { seq: number; turn?: number | null; files: ChangeFile[]; added?: number; deleted?: number; at?: number; hand?: string; label?: string }
+
+/** The newest record that changed files (pure, tested): by time when the server sends it (LC13: agent turns and hand edits
+ * interleave), else by seq (turn records only). */
+export function latestTurn(turns: readonly ChangeTurn[]): ChangeTurn | null {
+  const key = (t: ChangeTurn) => [t.at ?? 0, t.seq] as const
+  return turns.reduce<ChangeTurn | null>((best, t) => {
+    if (!t.files.length) return best
+    if (!best) return t
+    const [a1, s1] = key(t), [a2, s2] = key(best)
+    return a1 > a2 || (a1 === a2 && s1 > s2) ? t : best
+  }, null)
+}
 export type ReviewKey = { seq: number; index: number | null; hunk?: number | null }
 /** A git commit made before the project's host last started (the harness's turn records start fresh with each host). */
 export type SavedVersion = { app: string; commit: string; at: number; message: string; root: boolean; files: ChangeFile[] }
@@ -15,7 +28,7 @@ export type ChangesState = { turns: ChangeTurn[]; kept: ReviewKey[]; undone: Rev
 export type Hunk = { oldStart: number; oldLines: number; newStart: number; newLines: number; lines: string[] }
 export type FileDiff = { kind: string; path: string; before?: boolean; after?: boolean; hunks?: Hunk[]; turn?: number }
 /** One file waiting for review. `refs` = the change(s) Undo/Keep on the file covers (the newest turn's change only). */
-export type PendingFile = { path: string; display: string; seq: number; index: number; turn?: number; added: number; deleted: number; refs: { seq: number; index: number }[] }
+export type PendingFile = { path: string; display: string; seq: number; index: number; turn?: number | null; label?: string; added: number; deleted: number; refs: { seq: number; index: number }[] }
 
 const covers = (keys: readonly ReviewKey[], seq: number, index: number, hunk?: number) =>
   keys.some((k) => k.seq === seq && (k.index === null || k.index === undefined || (k.index === index && (k.hunk === null || k.hunk === undefined || k.hunk === hunk))))
@@ -36,14 +49,14 @@ export function hunkSettled(state: Pick<ChangesState, 'kept' | 'undone'>, seq: n
  */
 export function pendingFiles(state: ChangesState | null): PendingFile[] {
   if (!state) return []
-  const latest = state.turns.reduce<ChangeTurn | null>((best, t) => (t.files.length && (!best || t.seq > best.seq) ? t : best), null)
+  const latest = latestTurn(state.turns)
   if (!latest) return []
   const out: PendingFile[] = []
   latest.files.forEach((f, index) => {
     const fileKey = (k: ReviewKey) => k.seq === latest.seq && (k.index === null || k.index === undefined || (k.index === index && (k.hunk === null || k.hunk === undefined)))
     if (state.kept.some(fileKey) || state.undone.some(fileKey)) return
     out.push({
-      path: f.path, display: f.display || f.path, seq: latest.seq, index, turn: latest.turn,
+      path: f.path, display: f.display || f.path, seq: latest.seq, index, turn: latest.turn, ...(latest.label ? { label: latest.label } : {}),
       added: f.added ?? 0, deleted: f.deleted ?? 0, refs: [{ seq: latest.seq, index }],
     })
   })
@@ -52,7 +65,7 @@ export function pendingFiles(state: ChangesState | null): PendingFile[] {
 
 /** Item 11: the newest file-changing turn's review stats (Cursor's "kept / total"): total files, kept, undone, still to review. */
 export function reviewStats(state: ChangesState | null): { total: number; kept: number; undone: number; pending: number } {
-  const latest = state?.turns.reduce<ChangeTurn | null>((best, t) => (t.files.length && (!best || t.seq > best.seq) ? t : best), null)
+  const latest = state ? latestTurn(state.turns) : null
   if (!state || !latest) return { total: 0, kept: 0, undone: 0, pending: 0 }
   let kept = 0
   let undone = 0

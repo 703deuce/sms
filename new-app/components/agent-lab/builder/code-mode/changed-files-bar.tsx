@@ -95,6 +95,7 @@ export function ChangedFilesBar({ chat, state, running, refresh, onChanged }: { 
             {open ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
             {files.length} file{files.length === 1 ? '' : 's'} to review
           </button>
+          {files[0]?.label ? <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[11px] text-primary" data-review="hand">{files[0].label}</span> : null}
           <span className="text-muted-foreground" data-review="stats" title="Files the last change touched: kept, undone, total">
             · {stats.kept} kept{stats.undone ? ` · ${stats.undone} undone` : ''} · {stats.total} total
           </span>

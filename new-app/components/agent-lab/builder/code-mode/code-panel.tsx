@@ -247,11 +247,13 @@ function TurnHistory({ chat, changes, running, refresh, onRestored }: { chat: st
       {turns.map((t) => (
         <div key={t.seq} className="mb-2 rounded-md border border-border bg-background" data-turn={t.turn}>
           <div className="flex items-center gap-2 px-2 py-1.5">
-            <span className="font-medium">Turn {t.turn ?? '?'}</span>
+            <span className="font-medium">{t.hand ? (t.label ?? 'Your edit') : `Turn ${t.turn ?? '?'}`}</span>
             <span className="text-muted-foreground">{t.files.length} file{t.files.length === 1 ? '' : 's'} · <span className="text-emerald-600">+{t.added ?? 0}</span> <span className="text-red-600">−{t.deleted ?? 0}</span></span>
-            <Button size="sm" variant="ghost" className="ml-auto h-7" disabled={busy || running} onClick={() => askTurn(t.seq)} data-restore-turn={t.turn}>
-              <RotateCcw className="size-3.5" /> Restore to before this
-            </Button>
+            {t.hand ? null : (
+              <Button size="sm" variant="ghost" className="ml-auto h-7" disabled={busy || running} onClick={() => askTurn(t.seq)} data-restore-turn={t.turn}>
+                <RotateCcw className="size-3.5" /> Restore to before this
+              </Button>
+            )}
           </div>
           {confirm === t.seq ? (
             <div className="border-t border-border bg-amber-500/10 px-2 py-2">
