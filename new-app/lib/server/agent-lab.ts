@@ -238,7 +238,18 @@ function cleanProfile(v: unknown): ChatProfile | undefined {
   return (CHAT_PROFILES as readonly string[]).includes(String(v ?? '')) ? (String(v) as ChatProfile) : undefined
 }
 
-export async function readMessageRequest(request: Request): Promise<{ message: string; files: File[]; timezone?: string; agentId?: string; agentMain?: boolean; profile?: ChatProfile; plan?: boolean }> {
+/** Builder select-and-ask context (opaque JSON for the launcher, which validates and renders it); dropped when malformed or too big. */
+function cleanContext(v: unknown): Record<string, unknown> | undefined {
+  if (typeof v !== 'string' || !v || v.length > 300_000) return undefined
+  try {
+    const j = JSON.parse(v) as unknown
+    return j && typeof j === 'object' && !Array.isArray(j) ? (j as Record<string, unknown>) : undefined
+  } catch {
+    return undefined
+  }
+}
+
+export async function readMessageRequest(request: Request): Promise<{ message: string; files: File[]; timezone?: string; agentId?: string; agentMain?: boolean; profile?: ChatProfile; plan?: boolean; context?: Record<string, unknown> }> {
   const type = request.headers.get('content-type') ?? ''
   if (type.includes('multipart/form-data')) {
     const form = await request.formData()
@@ -251,6 +262,7 @@ export async function readMessageRequest(request: Request): Promise<{ message: s
       agentMain: form.get('agentMain') !== '0',
       profile: cleanProfile(form.get('profile')),
       plan: form.get('plan') === '1',
+      context: cleanContext(form.get('context')),
     }
   }
   const body = (await request.json().catch(() => ({}))) as { message?: string; timezone?: string; agentId?: string; agentMain?: boolean; profile?: string; plan?: boolean }

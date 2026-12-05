@@ -105,6 +105,14 @@ export async function harnessBuilderPreviews(id: string): Promise<BuilderPreview
   const r = await launcher<Partial<BuilderPreviews>>(`/chats/${encodeURIComponent(id)}/previews`, undefined, 30_000)
   return { previews: r.previews ?? [], pending: r.pending ?? [], failed: r.failed ?? [] }
 }
+/**
+ * Builder select-and-ask (Lovable item 1): queue this message's context (selected elements, the view, the preview's console errors,
+ * failed requests and runtime errors) with the launcher, which resolves source locations and leaves it as a hidden platform note the
+ * harness plugin adds to the agent's next step. `drop` removes it again when the message itself was not accepted.
+ */
+export async function harnessBuilderContext(id: string, context: Record<string, unknown> | null, drop = false): Promise<{ ok: boolean; queued?: boolean }> {
+  return launcher(`/chats/${encodeURIComponent(id)}/context`, drop ? { drop: true } : { context }, 30_000)
+}
 /** Builder data editor: one row (update/insert/delete), matched by primary key, in one of this chat's app databases. */
 export type AppDbEdit = { db: string; table: string; op: 'update' | 'insert' | 'delete'; key?: Record<string, unknown>; values?: Record<string, unknown> }
 export async function harnessAppDbEdit(id: string, edit: AppDbEdit): Promise<{ ok: boolean; error?: string; row?: unknown }> {

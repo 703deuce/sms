@@ -1,5 +1,5 @@
 import { after } from 'next/server'
-import { harnessPrompt, harnessUploadFile, isHarnessChat, promptImages } from '@/lib/server/agent-lab-harness'
+import { harnessBuilderContext, harnessPrompt, harnessUploadFile, isHarnessChat, promptImages } from '@/lib/server/agent-lab-harness'
 import { agentLabErrorResponse, agentLabJson, attachmentNote, isConversationId, readMessageRequest, recordCustomerMessage, runnerJson, saveAttachments, userMessage } from '@/lib/server/agent-lab'
 
 export const dynamic = 'force-dynamic'
@@ -9,7 +9,7 @@ export async function POST(request: Request, ctx: { params: Promise<{ id: string
   try {
     const { id } = await ctx.params
     if (!isConversationId(id)) return Response.json({ error: 'Invalid conversation id' }, { status: 400 })
-    const { message: text, files } = await readMessageRequest(request)
+    const { message: text, files, context } = await readMessageRequest(request)
     if (!text && !files.length) return Response.json({ error: 'Message is required' }, { status: 400 })
     const onHarness = await isHarnessChat(id).catch(() => false)
     // A harness chat's folder is private to its customer's user: its attachments are written by the launcher, not the old agent server.
@@ -20,8 +20,22 @@ export async function POST(request: Request, ctx: { params: Promise<{ id: string
       // Attached pictures also go in as native image parts; every file stays in the job folder for the agent's tools.
       const images = await promptImages(files)
       const hMessage = (text || 'Please look at the attached files.') + attachmentNote(saved, { inlineImages: images.length > 0 })
-      await harnessPrompt(id, hMessage, { requestId: request.headers.get('x-request-id') ?? undefined, images })
-      return Response.json({ ok: true, attachments: saved })
+      // Builder select-and-ask: the context goes in first (hidden note for the agent's next step), so it is there when the message
+      // lands; a context the launcher refuses never blocks the message itself. Removed again if the message is not accepted.
+      let withContext = false
+      if (context) {
+        withContext = await harnessBuilderContext(id, context).then((r) => r.queued === true, (e) => {
+          console.warn(`[agent-lab] builder context for ${id} not queued: ${e instanceof Error ? e.message : String(e)}`)
+          return false
+        })
+      }
+      try {
+        await harnessPrompt(id, hMessage, { requestId: request.headers.get('x-request-id') ?? undefined, images })
+      } catch (err) {
+        if (withContext) await harnessBuilderContext(id, null, true).catch(() => undefined)
+        throw err
+      }
+      return Response.json({ ok: true, attachments: saved, context: withContext })
     }
     // Hand the message to the run daemon: it saves it to a spool, delivers it in order through the chat's own queue (so a
     // long agent step cannot make this request time out and look like a dropped message) and starts or continues the run.
