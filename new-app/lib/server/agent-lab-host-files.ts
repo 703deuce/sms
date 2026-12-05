@@ -28,10 +28,18 @@ export class HostFileError extends Error {
   }
 }
 
+/**
+ * The host's answer for a file read, mapped to what the caller should tell the browser. M6d (Dec 5 2026): every failure that was
+ * not "not found" used to be a 502 with no reason, so a link to a folder (an agent message naming `out/site/`) or to a file
+ * outside the chat's folder looked like a server fault. Only a real host fault stays 502, and it carries the host's error code.
+ */
 function need<T>(r: Result<T>, what: string): T {
   if (r.ok) return r.value
   const code = r.error?.code ?? ''
-  throw new HostFileError(`${what} failed`, code.endsWith('not-found') ? 404 : 502)
+  if (code.endsWith('not-found') || code.endsWith('outside-workspace')) throw new HostFileError('File not found', 404)
+  if (code.endsWith('not-regular-file')) throw new HostFileError('That is a folder, not a file', 404)
+  if (code.endsWith('too-large')) throw new HostFileError('File too large to preview', 413)
+  throw new HostFileError(`${what} failed (${code || r.error?.message || 'host error'})`, 502)
 }
 
 /** One window per host read; the host's cap is 2 MiB, so this keeps a safe margin and bounds memory per request. */

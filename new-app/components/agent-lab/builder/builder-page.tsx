@@ -11,7 +11,7 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import { useCallback, useEffect, useMemo, useRef, useState, type Ref } from 'react'
 import {
   ArrowLeft, Code2, Database, Download, ExternalLink, GitBranch, Globe, History, KeyRound, Loader2, Monitor, MousePointerClick, Palette, Paperclip, Pencil,
-  Plus, RefreshCw, RotateCcw, Rocket, Send, Smartphone, Sparkles, Tablet, Trash2, X,
+  Plus, RefreshCw, RotateCcw, Rocket, Search, Send, Smartphone, Sparkles, Tablet, Trash2, X,
 } from 'lucide-react'
 import { CustomerThread } from '@/components/agent-lab/agent-lab-chat'
 import { ProgressDock } from '@/components/agent-lab/agent-lab-progress'
@@ -31,6 +31,7 @@ import { CodePanel, type CodeFile } from './code-mode/code-panel'
 import { DesignPanel } from './code-mode/design-panel'
 import { postToPreview, useVisualEdits, VisualEditBar, type PreviewStatus } from './code-mode/visual-edit'
 import { SecretsPane } from './secrets-pane'
+import { SeoPane } from './seo-pane'
 
 type Project = { id: string; title: string; status: string; createdAt: string | null; updatedAt: string | null }
 const RUNNING = new Set(['running', 'queued', 'starting'])
@@ -381,7 +382,7 @@ function useBuilderChat(id: string) {
   return { items, status, title, error, send, reload: load, pv, questions }
 }
 
-type Pane = 'preview' | 'code' | 'database' | 'secrets' | 'history'
+type Pane = 'preview' | 'code' | 'database' | 'secrets' | 'seo' | 'history'
 
 function BuilderWorkspace({ id }: { id: string }) {
   const { items, status, title, error, send, pv, questions } = useBuilderChat(id)
@@ -549,6 +550,7 @@ function BuilderWorkspace({ id }: { id: string }) {
         {codeMode ? <PaneTab active={pane === 'code'} onClick={() => setPane('code')} icon={Code2} label="Code" /> : null}
         <PaneTab active={pane === 'database'} onClick={() => setPane('database')} icon={Database} label="Database" />
         <PaneTab active={pane === 'secrets'} onClick={() => setPane('secrets')} icon={KeyRound} label="Secrets" />
+        <PaneTab active={pane === 'seo'} onClick={() => setPane('seo')} icon={Search} label="SEO" />
         <PaneTab active={pane === 'history'} onClick={() => setPane('history')} icon={History} label="History" />
         {pane === 'preview' ? (
           <div className="ml-auto flex items-center gap-0.5">
@@ -597,6 +599,7 @@ function BuilderWorkspace({ id }: { id: string }) {
           <CodePanel chat={id} files={codeFiles} running={running} live={live} changes={changes.state} refreshChanges={changes.refresh} onChanged={onCodeChanged} />
         ) : null}
         {pane === 'database' ? <DatabasePane id={id} running={running} /> : null}
+        {pane === 'seo' ? <SeoPane chat={id} app={currentApp ?? pStatus?.name ?? current} version={previewVersion(pv, current)} running={running} onFix={(t) => void ask(t)} /> : null}
         {pane === 'secrets' ? <SecretsPane chat={id} app={currentApp ?? pStatus?.name ?? current} running={running} /> : null}
         {pane === 'history' ? (
           <HistoryPane id={id} versions={versions} running={running} onRestore={(t) => void ask(t)} />
