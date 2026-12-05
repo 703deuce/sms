@@ -29,6 +29,22 @@ export function previewsIn(items: readonly BuilderItem[]): string[] {
   return out
 }
 
+/**
+ * The preview keys the pane can show: the ones the server registered for this project (the source of truth, no agent message
+ * needed) first, then any link the agent put in a reply that is not in the registry yet (fallback, e.g. an older chat).
+ */
+export function mergePreviews(registered: readonly string[], fromChat: readonly string[]): string[] {
+  const out: string[] = []
+  for (const k of [...registered, ...fromChat]) if (k && !out.includes(k)) out.push(k)
+  return out
+}
+
+/** How often the page asks for the registered previews: quickly while the first one is awaited, slowly once there is one. */
+export function previewPollMs(have: number, running: boolean): number | null {
+  if (!have) return running ? 3_000 : 8_000
+  return running ? 15_000 : null
+}
+
 /** One version of the project: a change the customer asked for and the agent finished (a completed turn with a reply). */
 export type BuilderVersion = { n: number; request: string; at: string; reply: string }
 

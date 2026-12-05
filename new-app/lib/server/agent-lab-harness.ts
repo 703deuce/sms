@@ -95,6 +95,16 @@ export async function harnessBuilderCode(id: string, op: BuilderCodeOp, body: Re
   return launcher(`/chats/${encodeURIComponent(id)}/${op}`, body, 300_000)
 }
 
+/**
+ * Builder preview pane: the chat's registered previews, straight from the gateway registry (the pane must not depend on the agent
+ * pasting a link). The same call makes the launcher create a first preview when out/<app>/ has a first version and no preview.
+ */
+export type BuilderPreview = { key: string; name: string; kind?: string | null; status?: string | null; updated?: string | null; version?: number | null; url?: string | null }
+export type BuilderPreviews = { previews: BuilderPreview[]; pending: string[]; failed: string[] }
+export async function harnessBuilderPreviews(id: string): Promise<BuilderPreviews> {
+  const r = await launcher<Partial<BuilderPreviews>>(`/chats/${encodeURIComponent(id)}/previews`, undefined, 30_000)
+  return { previews: r.previews ?? [], pending: r.pending ?? [], failed: r.failed ?? [] }
+}
 /** Builder data editor: one row (update/insert/delete), matched by primary key, in one of this chat's app databases. */
 export type AppDbEdit = { db: string; table: string; op: 'update' | 'insert' | 'delete'; key?: Record<string, unknown>; values?: Record<string, unknown> }
 export async function harnessAppDbEdit(id: string, edit: AppDbEdit): Promise<{ ok: boolean; error?: string; row?: unknown }> {
