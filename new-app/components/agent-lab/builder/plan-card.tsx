@@ -1,47 +1,110 @@
 'use client'
 
 /**
- * Item 9 (Cursor's plan-then-build): the stock plan review (dsh-plan-mode exit_plan_mode -> user-questions 'plan-review') as an
- * editable plan with a Build button. Build = the stock Approve answer; when the customer edited the plan, the edited plan follows
- * as a steer message in the same turn ("build this version"), which the agent reads at its very next step after approval.
- * "Keep planning" = the stock Keep planning answer with the customer's feedback.
+ * Item 9 (Cursor's plan-then-build), LC11 (Dec 5 2026, Tony): the stock plan review (dsh-plan-mode exit_plan_mode ->
+ * user-questions 'plan-review') as an editable plan with a Build button, with plan REVISIONS enforced by the harness:
+ * - Build on the unchanged plan = the stock Approve answer for THIS revision (the harness then leaves plan mode).
+ * - Build on an edited plan = the stock Keep planning answer carrying the edited plan: the proposed revision is rejected (it is
+ *   never built), and the agent must present the edited plan as the next revision. That next review is approved automatically
+ *   only when its plan is exactly the plan the customer submitted; anything else is shown for review again.
+ * - While plan mode is on, the platform's plan guard (dsh-agentlab/policy) blocks every change under out/ until an approval,
+ *   so nothing can be built from a revision the customer did not approve. No steer message: the old Build + steer could race.
  */
 import { Hammer, Loader2, MessageSquare } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 
-/** The steer text for an edited plan, or null when the plan was not changed (pure, tested). */
-export function editedPlanMessage(original: string, edited: string): string | null {
-  const a = original.replace(/\s+$/gm, '').trim()
-  const b = edited.replace(/\s+$/gm, '').trim()
-  if (!b || a === b) return null
-  return `I edited your plan before approving it. Build this version (it replaces the plan you proposed):\n\n${b}`
+/** A plan as compared for an exact match (trailing spaces and surrounding blank lines ignored). Pure, tested. */
+export function normalizePlan(plan: string): string {
+  return plan.replace(/\r\n/g, '\n').replace(/[ \t]+$/gm, '').trim()
 }
 
-export function PlanCard({ plan, approveLabel, keepLabel, busy, err, answer, steer }: {
+/** The edited plan, or null when the plan was not changed (pure, tested). */
+export function editedPlan(original: string, edited: string): string | null {
+  const a = normalizePlan(original)
+  const b = normalizePlan(edited)
+  if (!b || a === b) return null
+  return b
+}
+
+/** The Keep planning feedback that turns the customer's edit into the next plan revision (pure, tested). */
+export function revisionFeedback(plan: string, revision: number): string {
+  return `The customer edited the plan. Their edited plan is revision ${revision} and is the only plan they want built. Present exactly this plan again with exit_plan_mode, word for word and unchanged; it will be approved as is. Do not build anything before that approval.\n\n${normalizePlan(plan)}`
+}
+
+const key = (chat: string) => `builder-plan-${chat}`
+type Stored = { revision: number; submitted: string | null }
+export function readPlanState(chat: string): Stored {
+  try {
+    const j = JSON.parse(sessionStorage.getItem(key(chat)) ?? 'null')
+    if (j && typeof j.revision === 'number') return { revision: j.revision, submitted: typeof j.submitted === 'string' ? j.submitted : null }
+  } catch {
+    /* optional */
+  }
+  return { revision: 0, submitted: null }
+}
+function writePlanState(chat: string, st: Stored) {
+  try {
+    sessionStorage.setItem(key(chat), JSON.stringify(st))
+  } catch {
+    /* optional */
+  }
+}
+
+export function PlanCard({ chat, reviewKey, plan, approveLabel, keepLabel, busy, err, answer }: {
+  chat: string
+  reviewKey: string
   plan: string
   approveLabel: string
   keepLabel: string
   busy: boolean
   err: string | null
   answer: (label: string, feedback?: string) => Promise<boolean>
-  steer: (text: string) => Promise<boolean>
 }) {
   const [text, setText] = useState(plan)
   const [feedback, setFeedback] = useState('')
   const [step, setStep] = useState<string | null>(null)
-  const edited = editedPlanMessage(plan, text)
+  const [revision, setRevision] = useState(1)
+  const auto = useRef(false)
+  const answerRef = useRef(answer)
+  useEffect(() => {
+    answerRef.current = answer
+  }, [answer])
+  // one revision number per review shown; the review the customer's own edit asked for is approved without a click
+  useEffect(() => {
+    const st = readPlanState(chat)
+    const seen = sessionStorage.getItem(`${key(chat)}-seen-${reviewKey}`)
+    const rev = seen ? Number(seen) : st.revision + 1
+    if (!seen) {
+      try { sessionStorage.setItem(`${key(chat)}-seen-${reviewKey}`, String(rev)) } catch { /* optional */ }
+      writePlanState(chat, { ...st, revision: rev })
+    }
+    setRevision(rev)
+    if (!auto.current && st.submitted && normalizePlan(plan) === st.submitted) {
+      auto.current = true
+      writePlanState(chat, { revision: rev, submitted: null })
+      setStep('build')
+      void answerRef.current(approveLabel).finally(() => setStep(null))
+    }
+  }, [chat, reviewKey, plan, approveLabel])
+  const edited = editedPlan(plan, text)
   const build = async () => {
     setStep('build')
-    if (await answer(approveLabel)) {
-      if (edited) await steer(edited)
+    if (edited) {
+      // the proposed revision is rejected; the edited plan comes back as the next revision and is approved when it matches exactly
+      writePlanState(chat, { revision, submitted: edited })
+      await answer(keepLabel, revisionFeedback(edited, revision + 1))
+    } else {
+      writePlanState(chat, { revision, submitted: null })
+      await answer(approveLabel)
     }
     setStep(null)
   }
   return (
-    <div className="ml-9 rounded-xl border border-primary/40 bg-primary/5 p-3" data-builder="question" data-question-kind="plan">
+    <div className="ml-9 rounded-xl border border-primary/40 bg-primary/5 p-3" data-builder="question" data-question-kind="plan" data-plan-revision={revision}>
       <div className="mb-2 flex items-center gap-2 text-[11px] font-medium uppercase tracking-wide text-primary">
         Plan
+        <span className="rounded bg-primary/10 px-1.5 py-0.5 font-normal normal-case" data-plan-revision-label>Revision {revision}</span>
         <span className="font-normal normal-case text-muted-foreground">Edit anything below, then Build.</span>
       </div>
       <textarea
@@ -51,10 +114,10 @@ export function PlanCard({ plan, approveLabel, keepLabel, busy, err, answer, ste
         className="max-h-[28rem] min-h-48 w-full resize-y rounded-lg border border-border bg-background p-2 font-mono text-xs leading-relaxed"
         data-plan-editor
       />
-      {edited ? <p className="pt-1 text-[11px] text-muted-foreground" data-plan-edited>Your edited plan will be built.</p> : null}
+      {edited ? <p className="pt-1 text-[11px] text-muted-foreground" data-plan-edited>Your edited plan becomes revision {revision + 1}; only that version will be built.</p> : null}
       <div className="mt-2 flex flex-wrap items-center gap-2">
-        <Button type="button" size="sm" disabled={busy} onClick={() => void build()} data-plan-build>
-          {busy && step === 'build' ? <Loader2 className="size-3.5 animate-spin" /> : <Hammer className="size-3.5" />} Build
+        <Button type="button" size="sm" disabled={busy || step !== null} onClick={() => void build()} data-plan-build>
+          {step === 'build' ? <Loader2 className="size-3.5 animate-spin" /> : <Hammer className="size-3.5" />} Build
         </Button>
         <input
           value={feedback}
@@ -63,8 +126,8 @@ export function PlanCard({ plan, approveLabel, keepLabel, busy, err, answer, ste
           className="min-w-48 flex-1 rounded-lg border border-border bg-background px-2 py-1.5 text-xs"
           data-plan-feedback
         />
-        <Button type="button" size="sm" variant="outline" disabled={busy || (!feedback.trim() && !edited)} onClick={() => { setStep('keep'); void answer(keepLabel, feedback.trim() || edited || undefined).finally(() => setStep(null)) }} data-plan-keep>
-          {busy && step === 'keep' ? <Loader2 className="size-3.5 animate-spin" /> : <MessageSquare className="size-3.5" />} Keep planning
+        <Button type="button" size="sm" variant="outline" disabled={busy || step !== null || !feedback.trim()} onClick={() => { setStep('keep'); writePlanState(chat, { revision, submitted: null }); void answer(keepLabel, feedback.trim()).finally(() => setStep(null)) }} data-plan-keep>
+          {step === 'keep' ? <Loader2 className="size-3.5 animate-spin" /> : <MessageSquare className="size-3.5" />} Keep planning
         </Button>
       </div>
       {err ? <p className="mt-2 text-xs text-destructive">{err}</p> : null}

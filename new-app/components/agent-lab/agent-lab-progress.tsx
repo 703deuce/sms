@@ -96,18 +96,21 @@ export function ProgressDock({
   backgroundActive = false,
   needsYou = false,
   stats = false,
+  line: lineOverride = null,
 }: {
   items: ProgressItem[]
   live: boolean
   backgroundActive?: boolean
   needsYou?: boolean
+  /** LC11: a platform status that replaces the derived line (e.g. "Checking your website" while the finish check runs). */
+  line?: string | null
   /** Admin detail: show counts of calls by kind. Never for customers. */
   stats?: boolean
 }) {
   const p = useMemo(() => deriveProgress(items, live, { needsYou }), [items, live, needsYou])
   const now = useNow(live)
   if (!live && !backgroundActive) return null
-  const line = p.line || (backgroundActive ? 'Working in the background' : 'Thinking about your request')
+  const line = lineOverride || p.line || (backgroundActive ? 'Working in the background' : 'Thinking about your request')
   const secs = p.startedAt ? Math.max(0, now - p.startedAt) : 0
   const win = planWindow(p.plan)
   return (

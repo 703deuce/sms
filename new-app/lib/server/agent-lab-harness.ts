@@ -409,8 +409,11 @@ export function isCustomerMessage(source: any): boolean {
 }
 
 /** Durable Session events -> the page's chat items (customer messages, agent replies, tool steps, failed turns). */
-export function harnessItems(events: WireEvent[], limit?: OurLimit): Array<Record<string, any>> {
+export function harnessItems(events: WireEvent[], limit?: OurLimit, rejectedSeqs?: ReadonlySet<number>): Array<Record<string, any>> {
   const out: Array<Record<string, any>> = []
+  // LC11 (Dec 5 2026): a reply the platform's finish check sent back before completion was never the delivered answer: the
+  // check's own `verify` records (BUILDER_RECORD, kind 'verify') list those reply seqs, and they are never shown.
+  const rejected = rejectedSeqs ?? rejectedReplySeqs(events)
   for (const e of events) {
     const ts = new Date(e.time).toISOString()
     const id = `h-${e.seq}`
@@ -420,8 +423,10 @@ export function harnessItems(events: WireEvent[], limit?: OurLimit): Array<Recor
     } else if (e.type === 'assistant/message') {
       const blocks = e.data?.message?.content ?? []
       const text = textOf(blocks)
-      if (text) out.push({ id, ts, type: 'message', role: 'agent', text: toPagePaths(text) })
-      blocks.filter((b: any) => b?.type === 'tool-call').forEach((b: any, i: number) => {
+      const calls = blocks.filter((b: any) => b?.type === 'tool-call')
+      // final = an answer with no tool call: the agent's ready-for-completion signal (the Builder holds it until the platform completes the job)
+      if (text && !rejected.has(e.seq)) out.push({ id, ts, type: 'message', role: 'agent', text: toPagePaths(text), ...(calls.length ? {} : { final: true }) })
+      calls.forEach((b: any, i: number) => {
         let args: any = {}
         try { args = JSON.parse(b.arguments || '{}') } catch { /* raw */ }
         out.push({ id: `${id}-t${i}`, ts, type: 'action', tool: b.name, title: args.description ?? b.name, text: toPagePaths(String(args.command ?? b.arguments ?? '')) })
@@ -570,6 +575,16 @@ export async function harnessHistory(id: string) {
 
 /** Builder push channel: the launcher's Builder events, appended to the chat Session by the dsh-agentlab/builder-events plugin. */
 export const BUILDER_RECORD = 'plugin:agentlab/builder'
+
+/** LC11: the reply seqs the finish check sent back (from its `verify` records in these events). */
+export function rejectedReplySeqs(events: readonly WireEvent[]): Set<number> {
+  const out = new Set<number>()
+  for (const e of events) {
+    if (e.type !== BUILDER_RECORD || e.data?.kind !== 'verify' || !Array.isArray(e.data?.rejected)) continue
+    for (const s of e.data.rejected) if (Number.isInteger(s)) out.add(s)
+  }
+  return out
+}
 
 /** Live follow: durable events and the host's live assistant text (`assistant-stream` text deltas). */
 export async function harnessFollow(
