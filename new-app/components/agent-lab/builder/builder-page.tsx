@@ -544,9 +544,19 @@ function BuilderWorkspace({ id }: { id: string }) {
     shownVersion.current = { key: current, v: curVersion }
     if (was.key === current && curVersion !== null && was.v !== null && curVersion > was.v) setFrameKey((k) => k + 1)
   }, [current, curVersion])
+  // LC12 (Tony's plumbing test): the Design panel and History read the files once and went stale after an Undo, Redo, restore or
+  // hand edit made elsewhere on the page. Every change to the project's files bumps this revision; both re-read on it.
+  const [codeRev, setCodeRev] = useState(0)
   const onCodeChanged = useCallback(() => {
+    setCodeRev((r) => r + 1)
     void changes.refresh()
   }, [changes])
+  useEffect(() => {
+    if (!running) setCodeRev((r) => r + 1)   // a finished agent turn changed the files too
+  }, [running])
+  useEffect(() => {
+    if (curVersion !== null) setCodeRev((r) => r + 1)   // a new preview version (the agent's preview or a redeploy)
+  }, [curVersion])
   const ve = useVisualEdits({
     chat: id,
     base: current ? previewBase(current) : null,
@@ -714,7 +724,7 @@ function BuilderWorkspace({ id }: { id: string }) {
               </div>
               {designOpen ? (
                 <div className="w-80 shrink-0 overflow-y-auto border-l border-border bg-background max-md:absolute max-md:inset-x-0 max-md:bottom-0 max-md:max-h-[60%] max-md:w-full max-md:border-t">
-                  <DesignPanel chat={id} app={pStatus?.name ?? null} running={running} onLive={(name, value) => postToPreview(frameRef.current, base, { type: 'set-var', name, value }, ve.bridge)} onSaved={onCodeChanged} />
+                  <DesignPanel chat={id} app={pStatus?.name ?? null} rev={codeRev} running={running} onLive={(name, value) => postToPreview(frameRef.current, base, { type: 'set-var', name, value }, ve.bridge)} onSaved={onCodeChanged} />
                 </div>
               ) : null}
             </div>
@@ -731,7 +741,7 @@ function BuilderWorkspace({ id }: { id: string }) {
             <ProjectMemory chat={id} running={running} />
             <SecurityPanel chat={id} running={running} signal={builderEv?.kind === 'security' ? builderEv : null} onAsk={(t) => void ask(t)} />
             <StepsPanel chat={id} running={running} onRestored={onCodeChanged} />
-            <HistoryPane id={id} versions={versions} running={running} onRestore={(t) => void ask(t)} onRestored={onCodeChanged} />
+            <HistoryPane id={id} versions={versions} rev={codeRev} running={running} onRestore={(t) => void ask(t)} onRestored={onCodeChanged} />
           </div>
         ) : null}
       </div>
@@ -1169,7 +1179,7 @@ function DatabasePane({ id, running }: { id: string; running: boolean }) {
  * restore-version: the files become exactly that version as a NEW commit; the current state is saved first) after a confirm that
  * names the files it changes and the customer's own edits among them, with Redo right after.
  */
-function HistoryPane({ id, versions, running, onRestore, onRestored }: { id: string; versions: ReturnType<typeof versionsIn>; running: boolean; onRestore: (text: string) => void; onRestored: () => void }) {
+function HistoryPane({ id, versions, rev = 0, running, onRestore, onRestored }: { id: string; versions: ReturnType<typeof versionsIn>; rev?: number; running: boolean; onRestore: (text: string) => void; onRestored: () => void }) {
   const [commits, setCommits] = useState<AppVersion[] | null>(null)
   const [reload, setReload] = useState(0)
   const [ask, setAsk] = useState<{ key: string; files?: string[]; handEdited?: string[]; error?: string } | null>(null)
@@ -1188,7 +1198,7 @@ function HistoryPane({ id, versions, running, onRestore, onRestored }: { id: str
     return () => {
       live = false
     }
-  }, [id, running, reload])
+  }, [id, running, reload, rev])
   if (commits === null) return <div className="p-4 text-sm text-muted-foreground"><Loader2 className="mr-2 inline size-4 animate-spin" />Loading versions…</div>
   const confirmCommit = (v: AppVersion) => {
     const key = `${v.app}-${v.commit}`

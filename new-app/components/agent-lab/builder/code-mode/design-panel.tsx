@@ -6,22 +6,31 @@
  * straight into the theme file (no AI call), committed so History/rollback show it and the agent is told next turn.
  */
 import { Loader2, Palette, Save } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { DESIGN_COLOR, FONT_CHOICES, isFontVar } from '@/lib/agent-lab/builder-code'
 import { codeAction } from './api'
 
 type ThemeVar = { name: string; value: string; file: string }
 
-export function DesignPanel({ chat, app, running, onLive, onSaved }: { chat: string; app: string | null; running: boolean; onLive: (name: string, value: string) => void; onSaved: () => void }) {
+export function DesignPanel({ chat, app, rev = 0, running, onLive, onSaved }: { chat: string; app: string | null; rev?: number; running: boolean; onLive: (name: string, value: string) => void; onSaved: () => void }) {
   const [vars, setVars] = useState<ThemeVar[] | null>(null)
   const [draft, setDraft] = useState<Record<string, string>>({})
   const [err, setErr] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  // LC12: re-read the theme whenever the project's files change (rev: Undo, Redo, restore, hand edit, agent turn, new preview
+  // version), not only when the panel opens; unsaved picks are never overwritten.
+  const dirty = Object.keys(draft).length > 0
+  const dirtyRef = useRef(dirty)
+  dirtyRef.current = dirty
+  const shown = useRef<string | null>(null)
   useEffect(() => {
     if (!app) return
+    const key = `${chat}|${app}`
+    if (shown.current === key && dirtyRef.current) return
     let live = true
-    setVars(null)
+    if (shown.current !== key) setVars(null)
+    shown.current = key
     setErr(null)
     codeAction<{ vars: ThemeVar[] }>(chat, 'theme', { app })
       .then((d) => live && setVars(d.vars))
@@ -29,14 +38,13 @@ export function DesignPanel({ chat, app, running, onLive, onSaved }: { chat: str
     return () => {
       live = false
     }
-  }, [chat, app])
+  }, [chat, app, rev])
   if (!app) return <p className="p-6 text-sm text-muted-foreground">The design settings show here once the first version is live.</p>
   if (!vars) return <p className="p-6 text-sm text-muted-foreground"><Loader2 className="mr-2 inline size-4 animate-spin" />Reading the theme…</p>
   const set = (name: string, value: string) => {
     setDraft((d) => ({ ...d, [name]: value }))
     onLive(name, value)
   }
-  const dirty = Object.keys(draft).length > 0
   const save = async () => {
     setBusy(true)
     setErr(null)
