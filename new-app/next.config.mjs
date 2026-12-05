@@ -6,11 +6,22 @@ const appDir = path.dirname(fileURLToPath(import.meta.url));
 
 const isCoolifyBuild = Boolean(process.env.COOLIFY_RESOURCE_UUID);
 const featureScreenwriting = process.env.FEATURE_SCREENWRITING ?? "0";
+/**
+ * LC9 (item 8, Tony's test: the old Builder UI stayed on screen after a deploy until a hard refresh). One id per build, inlined
+ * into the client bundle AND the server bundle at build time; the live stream sends the server's id on every (re)connect and a
+ * page whose own id differs offers a reload. The commit when the build platform gives one, else the build's start time.
+ */
+const buildId =
+  process.env.SOURCE_COMMIT?.trim() ||
+  process.env.COOLIFY_BRANCH_COMMIT?.trim() ||
+  process.env.VERCEL_GIT_COMMIT_SHA?.trim() ||
+  `t${Date.now()}`;
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   env: {
     NEXT_PUBLIC_FEATURE_SCREENWRITING: featureScreenwriting,
+    NEXT_PUBLIC_BUILD_ID: buildId,
   },
   experimental: {
     agentUpgrade: "security",

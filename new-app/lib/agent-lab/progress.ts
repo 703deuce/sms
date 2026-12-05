@@ -87,6 +87,22 @@ function planOf(todos: unknown, plain: Plain): PlanStep[] | undefined {
   })
 }
 
+/**
+ * LC9 (item 5, Tony's test of chat 2616d31d): a plan approved in plan mode (exit_plan_mode) is the turn's plan even when the agent
+ * never calls todo_write, so the dock shows "x/y done · Step N of M" for it too. Steps = the plan's own top-level numbered items,
+ * else its top-level bullets under a steps-like section, else its title as one step (structure only; a later todo_write wins).
+ */
+export function planFromMarkdown(md: unknown, plain: Plain): PlanStep[] | undefined {
+  if (typeof md !== 'string' || !md.trim()) return undefined
+  const lines = md.replace(/\r/g, '').split('\n')
+  const numbered = lines.map((l) => /^(\d{1,2})[.)]\s+(.+)$/.exec(l)).filter((m): m is RegExpExecArray => !!m).map((m) => m[2])
+  const bullets = lines.map((l) => /^[-*]\s+(.+)$/.exec(l)).filter((m): m is RegExpExecArray => !!m).map((m) => m[1])
+  const title = lines.map((l) => /^#\s+(.+)$/.exec(l)).find(Boolean)?.[1]
+  const items = numbered.length ? numbered : bullets.length && bullets.length <= 12 ? bullets : title ? [title] : []
+  if (!items.length) return undefined
+  return items.slice(0, 20).map((x) => ({ text: plain(short(tidy(x.replace(/\*\*|__|`/g, '')), 80), 'Working on this step'), status: 'pending' }) as PlanStep)
+}
+
 /** An engine tool event (ACPToolCallEvent) into a plain step. */
 export function stepFromAcp(e: Record<string, any>, plain: Plain): StepInfo | null {
   const callId = String(e.tool_call_id ?? e.id ?? '')
@@ -102,6 +118,7 @@ export function stepFromAcp(e: Record<string, any>, plain: Plain): StepInfo | nu
   if (/^started$/i.test(rawTitle)) return mk('quiet', 'Started', { quiet: true })
 
   if (tool === 'todo_write' || tool === 'task_tracker') return mk('plan', 'Updating the plan', { quiet: true, plan: planOf(input.todos ?? input.task_list, plain) })
+  if (tool === 'exit_plan_mode') return mk('plan', 'Plan ready', { quiet: true, plan: state === 'failed' ? undefined : planFromMarkdown(input.plan, plain) })
   if (tool === 'skill' || tool === 'read_ref' || tool === 'think') return mk('quiet', 'Getting ready', { quiet: true })
 
   if (toolKind === 'search' && tool === 'search') {

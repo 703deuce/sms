@@ -21,13 +21,14 @@ import { Textarea } from '@/components/ui/textarea'
 import { cn } from '@/lib/utils'
 import {
   DEVICE_WIDTH, NEXT_STEPS, PUBLISH_ASKS, STARTERS, mergeBuilderItems, mergePreviews, previewsIn, EMPTY_PREVIEW_STATE, applyBuilderEvent, previewVersion, type BuilderEvent, type PreviewState,
-  restoreCommitMessage, restoreMessage, versionsIn, type AppVersion, type BuilderItem, type Device,
+  restoreMessage, versionsIn, type AppVersion, type BuilderItem, type Device,
 } from '@/lib/agent-lab/builder'
 import { liveEdits } from '@/lib/agent-lab/builder-code'
 import { cellText, changedValues, insertValues, rowKey, type CellText } from '@/lib/agent-lab/builder-data'
-import { useChanges, useCodeModeSetting } from './code-mode/api'
+import { codeAction, useChanges, useCodeModeSetting } from './code-mode/api'
 import { ChangedFilesBar } from './code-mode/changed-files-bar'
-import { CodePanel, type CodeFile } from './code-mode/code-panel'
+import { CodePanel, RestoreFiles, type CodeFile } from './code-mode/code-panel'
+import { RedoNote, useRedo } from './code-mode/redo'
 import { DesignPanel } from './code-mode/design-panel'
 import { postToPreview, SelectedChips, SelectToggle, useVisualEdits, VisualEditBar, type PreviewStatus } from './code-mode/visual-edit'
 import type { BuilderContext } from '@/lib/agent-lab/preview-bridge'
@@ -251,6 +252,8 @@ function useBuilderChat(id: string) {
   const [builderEv, setBuilderEv] = useState<BuilderEvent | null>(null)
   const [queued, setQueued] = useState<QueuedMessage[]>([])
   const [questions, setQuestions] = useState<QPending[]>([])
+  // LC9 (item 8): the server's build id arrives on every stream (re)connect; after a deploy it differs from this page's own.
+  const [newBuild, setNewBuild] = useState(false)
 
   // The first message is shown at once (the chat is still starting on the server).
   useEffect(() => {
@@ -328,6 +331,12 @@ function useBuilderChat(id: string) {
         const d = JSON.parse((m as MessageEvent<string>).data) as BuilderEvent
         setPv((prev) => applyBuilderEvent(prev, d))
         setBuilderEv(d)   // other Builder panels (security, ...) react to their own kinds
+      })
+      es.addEventListener('build', (m) => {
+        alive()
+        const d = JSON.parse((m as MessageEvent<string>).data) as { id?: string }
+        const mine = process.env.NEXT_PUBLIC_BUILD_ID ?? ''
+        setNewBuild(!!d.id && !!mine && d.id !== mine)
       })
       es.addEventListener('questions', (m) => {
         alive()
@@ -421,13 +430,13 @@ function useBuilderChat(id: string) {
     }
   }, [id, queued])
 
-  return { items, status, title, error, send, reload: load, pv, questions, builderEv, queued, sendLater, queueAct }
+  return { items, status, title, error, send, reload: load, pv, questions, builderEv, queued, sendLater, queueAct, newBuild }
 }
 
 type Pane = 'preview' | 'code' | 'database' | 'secrets' | 'seo' | 'history'
 
 function BuilderWorkspace({ id }: { id: string }) {
-  const { items, status, title, error, send, pv, questions, builderEv, queued, sendLater, queueAct } = useBuilderChat(id)
+  const { items, status, title, error, send, pv, questions, builderEv, queued, sendLater, queueAct, newBuild } = useBuilderChat(id)
   const running = RUNNING.has(status)
   // Item 12: the self-check screenshots shown are the ones taken since the customer's latest message.
   const lastAskAt = useMemo(() => {
@@ -527,6 +536,7 @@ function BuilderWorkspace({ id }: { id: string }) {
     frameRef,
     onSaved: onCodeChanged,
     onAskAgent: useCallback((t: string) => setDraft(t), []),
+    running,
   })
   const qe = useQuickEdit({ chat: id, app: current, onApplied: onCodeChanged, toAgent: (t) => ask(t) })
   const later = async () => {
@@ -580,6 +590,12 @@ function BuilderWorkspace({ id }: { id: string }) {
       <ProgressDock items={items as never} live={running} />
       {codeMode ? <ChangedFilesBar chat={id} state={changes.state} running={running} refresh={changes.refresh} onChanged={onCodeChanged} /> : null}
       {error || sendErr ? <p className="px-3 pb-1 text-xs text-destructive">{sendErr || error}</p> : null}
+      {newBuild ? (
+        <div className="mx-3 mb-1 flex items-center gap-2 rounded-md bg-primary/10 px-2 py-1.5 text-xs" data-builder-new-build>
+          <span className="flex-1">A newer version of the Builder is out. Reload to use it (your project and chat stay as they are).</span>
+          <Button size="sm" className="h-6" onClick={() => window.location.reload()}>Reload</Button>
+        </div>
+      ) : null}
       <div className="border-t border-border p-2">
         {files.length ? (
           <div className="flex flex-wrap gap-1.5 pb-2">
@@ -697,7 +713,7 @@ function BuilderWorkspace({ id }: { id: string }) {
             <ProjectMemory chat={id} running={running} />
             <SecurityPanel chat={id} running={running} signal={builderEv?.kind === 'security' ? builderEv : null} onAsk={(t) => void ask(t)} />
             <StepsPanel chat={id} running={running} onRestored={onCodeChanged} />
-            <HistoryPane id={id} versions={versions} running={running} onRestore={(t) => void ask(t)} />
+            <HistoryPane id={id} versions={versions} running={running} onRestore={(t) => void ask(t)} onRestored={onCodeChanged} />
           </div>
         ) : null}
       </div>
@@ -1128,8 +1144,22 @@ function DatabasePane({ id, running }: { id: string; running: boolean }) {
  * (launcher GET /chats/<id>/versions); Restore asks the agent to restore that exact commit and re-publish the preview.
  * Before the first commit exists, the chat's own request/reply turns are shown instead.
  */
-function HistoryPane({ id, versions, running, onRestore }: { id: string; versions: ReturnType<typeof versionsIn>; running: boolean; onRestore: (text: string) => void }) {
+/**
+ * History. LC9 (item 4, Tony's test of chat 2616d31d): Restore used to send the agent a chat message at once (one click, no confirm,
+ * later changes dropped, and a full agent turn). A saved version is now restored by the server itself (launcher builder_lc
+ * restore-version: the files become exactly that version as a NEW commit; the current state is saved first) after a confirm that
+ * names the files it changes and the customer's own edits among them, with Redo right after.
+ */
+function HistoryPane({ id, versions, running, onRestore, onRestored }: { id: string; versions: ReturnType<typeof versionsIn>; running: boolean; onRestore: (text: string) => void; onRestored: () => void }) {
   const [commits, setCommits] = useState<AppVersion[] | null>(null)
+  const [reload, setReload] = useState(0)
+  const [ask, setAsk] = useState<{ key: string; files?: string[]; handEdited?: string[]; error?: string } | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState<string | null>(null)
+  const redo = useRedo(id, () => {
+    onRestored()
+    setReload((n) => n + 1)
+  })
   useEffect(() => {
     let live = true
     fetch(`/api/agent-lab/builder/versions?chat=${encodeURIComponent(id)}`, { cache: 'no-store' })
@@ -1139,29 +1169,70 @@ function HistoryPane({ id, versions, running, onRestore }: { id: string; version
     return () => {
       live = false
     }
-  }, [id, running])
+  }, [id, running, reload])
   if (commits === null) return <div className="p-4 text-sm text-muted-foreground"><Loader2 className="mr-2 inline size-4 animate-spin" />Loading versions…</div>
+  const confirmCommit = (v: AppVersion) => {
+    const key = `${v.app}-${v.commit}`
+    setAsk({ key })
+    setMsg(null)
+    void codeAction<{ files?: string[]; handEdited?: string[] }>(id, 'restore-version', { app: v.app, commit: v.commit, dryRun: true })
+      .then((d) => setAsk((a) => (a?.key === key ? { key, files: d.files ?? [], handEdited: d.handEdited ?? [] } : a)))
+      .catch((e) => setAsk((a) => (a?.key === key ? { key, error: e instanceof Error ? e.message : String(e) } : a)))
+  }
+  const restoreCommit = async (v: AppVersion, n: number) => {
+    setBusy(true)
+    setMsg(null)
+    try {
+      await redo.track(`Restored ${v.app} to v${n}.`, [], () => codeAction(id, 'restore-version', { app: v.app, commit: v.commit }))
+      setMsg(`Restored to v${n}. The preview refreshes in a moment.`)
+      onRestored()
+    } catch (e) {
+      setMsg(e instanceof Error ? e.message : String(e))
+    } finally {
+      setAsk(null)
+      setBusy(false)
+      setReload((x) => x + 1)
+    }
+  }
   if (commits.length) {
     const apps = new Set(commits.map((c) => c.app))
     const latest = new Map<string, string>()
     for (const c of commits) latest.set(c.app, c.commit)
     return (
       <ol className="flex flex-col gap-2 p-3" data-builder="history" data-history-source="commits">
+        {msg ? <li className="rounded-md bg-muted px-2 py-1.5 text-xs" data-history-msg>{msg}</li> : null}
+        {redo.offer || redo.err ? <li className="overflow-hidden rounded-md"><RedoNote r={redo} /></li> : null}
         {[...commits].reverse().map((v, i, all) => {
           const current = latest.get(v.app) === v.commit
+          const n = all.length - i
+          const key = `${v.app}-${v.commit}`
           return (
-            <li key={`${v.app}-${v.commit}`} className="flex items-start gap-3 rounded-lg border border-border bg-background p-3">
-              <span className="mt-0.5 rounded-md bg-muted px-1.5 py-0.5 text-[11px] font-medium">v{all.length - i}</span>
-              <div className="min-w-0 flex-1">
-                <div className="line-clamp-2 text-sm">{v.message}</div>
-                <div className="mt-0.5 text-[11px] text-muted-foreground">
-                  {apps.size > 1 ? `${v.app} · ` : ''}{when(new Date(v.at * 1000).toISOString())}{current ? ' · current' : ''}
+            <li key={key} className="rounded-lg border border-border bg-background p-3">
+              <div className="flex items-start gap-3">
+                <span className="mt-0.5 rounded-md bg-muted px-1.5 py-0.5 text-[11px] font-medium">v{n}</span>
+                <div className="min-w-0 flex-1">
+                  <div className="line-clamp-2 text-sm">{v.message}</div>
+                  <div className="mt-0.5 text-[11px] text-muted-foreground">
+                    {apps.size > 1 ? `${v.app} · ` : ''}{when(new Date(v.at * 1000).toISOString())}{current ? ' · current' : ''}
+                  </div>
                 </div>
+                {!current ? (
+                  <Button type="button" variant="outline" size="sm" disabled={running || busy} onClick={() => confirmCommit(v)} data-restore={v.commit}>
+                    <RotateCcw className="size-3.5" /> Restore
+                  </Button>
+                ) : null}
               </div>
-              {!current ? (
-                <Button type="button" variant="outline" size="sm" disabled={running} onClick={() => onRestore(restoreCommitMessage(v))} data-restore={v.commit}>
-                  <RotateCcw className="size-3.5" /> Restore
-                </Button>
+              {ask?.key === key ? (
+                <div className="mt-2 rounded-md bg-amber-500/10 px-2 py-2 text-xs" data-restore-confirm-box>
+                  <p>Make {v.app} exactly like v{n}? Changes made after it are replaced, but nothing is lost: the current files are saved as a version first, and you can Redo. Only code is restored, not data in the app&apos;s database.</p>
+                  {ask.error ? <p className="mt-1 text-destructive">{ask.error}</p> : ask.files ? <RestoreFiles files={ask.files} handEdited={ask.handEdited ?? []} /> : <p className="mt-1 text-muted-foreground"><Loader2 className="mr-1 inline size-3 animate-spin" />Checking which files change…</p>}
+                  <div className="mt-2 flex gap-2">
+                    <Button size="sm" className="h-7" disabled={busy || running || !ask.files || !ask.files.length} onClick={() => void restoreCommit(v, n)} data-restore-confirm>
+                      {busy ? <Loader2 className="size-3.5 animate-spin" /> : null} Restore v{n}
+                    </Button>
+                    <Button size="sm" variant="ghost" className="h-7" onClick={() => setAsk(null)}>Cancel</Button>
+                  </div>
+                </div>
               ) : null}
             </li>
           )
