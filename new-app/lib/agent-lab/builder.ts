@@ -233,3 +233,11 @@ export function verifyLine(v: VerifyState | null, running: boolean, held: boolea
   if (v && v.phase !== 'complete' && v.label) return v.label
   return held ? 'Verifying your changes' : null
 }
+
+/** The header's status line (pure, tested): a turn that waits on the customer's answer is not "Building". */
+export function headerStatus(running: boolean, waitingPlan: boolean, waitingQuestion: boolean, versions: number): string {
+  if (running && waitingPlan) return 'Waiting for you to approve the plan'
+  if (running && waitingQuestion) return 'Waiting for your answer'
+  if (running) return 'Building…'
+  return versions ? `Version ${versions}` : 'Starting…'
+}

@@ -9,6 +9,10 @@
  *   only when its plan is exactly the plan the customer submitted; anything else is shown for review again.
  * - While plan mode is on, the platform's plan guard (dsh-agentlab/policy) blocks every change under out/ until an approval,
  *   so nothing can be built from a revision the customer did not approve. No steer message: the old Build + steer could race.
+ * LC13 (Tony's plumbing test): "include star ratings" typed in the change box + Enter did nothing, and Build then approved the
+ * UNCHANGED plan (the typed change was silently dropped). Now Enter (or "Revise plan") sends the change, the agent comes back with
+ * the next revision on a new card ("Revision 2"), and Build is held while a typed change is unsent. Build approves exactly the
+ * revision on screen; that plan is kept for the progress dock while it is built.
  */
 import { Hammer, Loader2, MessageSquare } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
@@ -43,6 +47,32 @@ export function readPlanState(chat: string): Stored {
   }
   return { revision: 0, submitted: null }
 }
+/** The plan the customer approved with Build (shown in the progress dock while it is built). */
+export type ApprovedPlan = { revision: number; plan: string; at: number }
+const approvedKey = (chat: string) => `builder-plan-approved-${chat}`
+export function readApprovedPlan(chat: string): ApprovedPlan | null {
+  try {
+    const j = JSON.parse(sessionStorage.getItem(approvedKey(chat)) ?? 'null')
+    if (j && typeof j.plan === 'string' && typeof j.revision === 'number') return j as ApprovedPlan
+  } catch {
+    /* optional */
+  }
+  return null
+}
+export function writeApprovedPlan(chat: string, p: ApprovedPlan) {
+  try {
+    sessionStorage.setItem(approvedKey(chat), JSON.stringify(p))
+    window.dispatchEvent(new CustomEvent('builder-plan-approved', { detail: { chat } }))
+  } catch {
+    /* optional */
+  }
+}
+/** What Build does with the card as it is (pure, tested): hold while a typed change is unsent, revise when the plan text was edited. */
+export function buildAction(plan: string, text: string, feedback: string): 'hold' | 'revise' | 'approve' {
+  if (feedback.trim()) return 'hold'
+  return editedPlan(plan, text) ? 'revise' : 'approve'
+}
+
 function writePlanState(chat: string, st: Stored) {
   try {
     sessionStorage.setItem(key(chat), JSON.stringify(st))
@@ -84,21 +114,30 @@ export function PlanCard({ chat, reviewKey, plan, approveLabel, keepLabel, busy,
       auto.current = true
       writePlanState(chat, { revision: rev, submitted: null })
       setStep('build')
-      void answerRef.current(approveLabel).finally(() => setStep(null))
+      void answerRef.current(approveLabel).then((ok) => { if (ok) writeApprovedPlan(chat, { revision: rev, plan: normalizePlan(plan), at: Date.now() }) }).finally(() => setStep(null))
     }
   }, [chat, reviewKey, plan, approveLabel])
   const edited = editedPlan(plan, text)
+  const action = buildAction(plan, text, feedback)
   const build = async () => {
+    if (action === 'hold') return
     setStep('build')
-    if (edited) {
+    if (action === 'revise' && edited) {
       // the proposed revision is rejected; the edited plan comes back as the next revision and is approved when it matches exactly
       writePlanState(chat, { revision, submitted: edited })
       await answer(keepLabel, revisionFeedback(edited, revision + 1))
     } else {
       writePlanState(chat, { revision, submitted: null })
-      await answer(approveLabel)
+      if (await answer(approveLabel)) writeApprovedPlan(chat, { revision, plan: normalizePlan(plan), at: Date.now() })
     }
     setStep(null)
+  }
+  const revise = () => {
+    const f = feedback.trim()
+    if (!f || busy || step !== null) return
+    setStep('keep')
+    writePlanState(chat, { revision, submitted: null })
+    void answer(keepLabel, `The customer asked for this change to plan revision ${revision}: ${f}\n\nUpdate the plan and present it again with exit_plan_mode as revision ${revision + 1}. Do not build anything before it is approved.`).then((ok) => { if (ok) setFeedback('') }).finally(() => setStep(null))
   }
   return (
     <div className="ml-9 rounded-xl border border-primary/40 bg-primary/5 p-3" data-builder="question" data-question-kind="plan" data-plan-revision={revision}>
@@ -116,20 +155,28 @@ export function PlanCard({ chat, reviewKey, plan, approveLabel, keepLabel, busy,
       />
       {edited ? <p className="pt-1 text-[11px] text-muted-foreground" data-plan-edited>Your edited plan becomes revision {revision + 1}; only that version will be built.</p> : null}
       <div className="mt-2 flex flex-wrap items-center gap-2">
-        <Button type="button" size="sm" disabled={busy || step !== null} onClick={() => void build()} data-plan-build>
+        <Button type="button" size="sm" disabled={busy || step !== null || action === 'hold'} title={action === 'hold' ? 'Send your change first (Enter or Revise plan); you get the new revision to build' : undefined} onClick={() => void build()} data-plan-build>
           {step === 'build' ? <Loader2 className="size-3.5 animate-spin" /> : <Hammer className="size-3.5" />} Build
         </Button>
         <input
           value={feedback}
           onChange={(e) => setFeedback(e.target.value)}
-          placeholder="Or tell the agent what to change in the plan…"
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+              e.preventDefault()
+              revise()
+            }
+          }}
+          placeholder="Or tell the agent what to change in the plan, then Enter…"
           className="min-w-48 flex-1 rounded-lg border border-border bg-background px-2 py-1.5 text-xs"
           data-plan-feedback
         />
-        <Button type="button" size="sm" variant="outline" disabled={busy || step !== null || !feedback.trim()} onClick={() => { setStep('keep'); writePlanState(chat, { revision, submitted: null }); void answer(keepLabel, feedback.trim()).finally(() => setStep(null)) }} data-plan-keep>
-          {step === 'keep' ? <Loader2 className="size-3.5 animate-spin" /> : <MessageSquare className="size-3.5" />} Keep planning
+        <Button type="button" size="sm" variant="outline" disabled={busy || step !== null || !feedback.trim()} onClick={revise} data-plan-keep>
+          {step === 'keep' ? <Loader2 className="size-3.5 animate-spin" /> : <MessageSquare className="size-3.5" />} Revise plan
         </Button>
       </div>
+      {action === 'hold' ? <p className="pt-1 text-[11px] text-muted-foreground" data-plan-hold>Press Enter or Revise plan to send your change; the agent comes back with revision {revision + 1} to build.</p> : null}
+      {step === 'keep' ? <p className="pt-1 text-[11px] text-muted-foreground" data-plan-revising>Sent. The agent is writing revision {revision + 1}…</p> : null}
       {err ? <p className="mt-2 text-xs text-destructive">{err}</p> : null}
     </div>
   )

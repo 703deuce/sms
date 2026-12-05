@@ -110,6 +110,14 @@ export async function harnessBuilderSecurity(id: string): Promise<SecurityResult
   return r.apps ?? []
 }
 
+/** LC13: site form submissions per app (the preview gateway stores them in the chat's forms/<app>.jsonl; launcher GET /chats/<id>/forms). */
+export type FormEntry = { id: string; t: number; page: string | null; fields: Record<string, string> }
+export type FormApp = { app: string; count: number; entries: FormEntry[] }
+export async function harnessBuilderForms(id: string): Promise<FormApp[]> {
+  const r = await launcher<{ apps?: FormApp[] }>(`/chats/${encodeURIComponent(id)}/forms`, undefined, 20_000)
+  return r.apps ?? []
+}
+
 /** Item 7: the agent's own notes about this project (dsh-agentlab/memory, scope project). */
 export type ProjectNote = { id: string; text: string; at?: string | null }
 /** Item 12: the screenshots of the agent's visible self-check (launcher GET /chats/<id>/selfcheck), newest first. */

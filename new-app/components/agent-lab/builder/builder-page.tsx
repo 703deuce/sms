@@ -10,7 +10,7 @@ import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useCallback, useEffect, useMemo, useRef, useState, type Ref } from 'react'
 import {
-  ArrowLeft, Code2, Database, Download, ExternalLink, GitBranch, Globe, History, ListChecks, ListPlus, KeyRound, Loader2, Monitor, MousePointerClick, Palette, Paperclip, Pencil,
+  ArrowLeft, Code2, Database, Download, ExternalLink, GitBranch, Globe, History, Inbox, ListChecks, ListPlus, KeyRound, Loader2, Monitor, MousePointerClick, Palette, Paperclip, Pencil,
   Plus, RefreshCw, RotateCcw, Rocket, Search, Send, Smartphone, Sparkles, Tablet, Trash2, X,
 } from 'lucide-react'
 import { CustomerThread } from '@/components/agent-lab/agent-lab-chat'
@@ -21,7 +21,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { cn } from '@/lib/utils'
 import {
   DEVICE_WIDTH, NEXT_STEPS, PUBLISH_ASKS, STARTERS, mergeBuilderItems, mergePreviews, previewsIn, EMPTY_PREVIEW_STATE, applyBuilderEvent, applyVerify, rejectedIds, visibleBuilderItems, verifyLine, type VerifyState, previewVersion, type BuilderEvent, type PreviewState,
-  restoreMessage, versionsIn, type AppVersion, type BuilderItem, type Device,
+  restoreMessage, versionsIn, headerStatus, type AppVersion, type BuilderItem, type Device,
 } from '@/lib/agent-lab/builder'
 import { liveEdits } from '@/lib/agent-lab/builder-code'
 import { cellText, changedValues, insertValues, rowKey, type CellText } from '@/lib/agent-lab/builder-data'
@@ -38,7 +38,8 @@ import { ProjectMemory } from './code-mode/project-memory'
 import { QuickEditButton, QuickEditResult, useQuickEdit } from './code-mode/quick-edit'
 import { SecretsPane } from './secrets-pane'
 import { SeoPane } from './seo-pane'
-import { PlanCard } from './plan-card'
+import { PlanCard, readApprovedPlan, type ApprovedPlan } from './plan-card'
+import { FormsPane } from './forms-pane'
 import { SelfCheckShots, SelfCheckToggle, useSelfCheckSetting } from './self-check'
 import { QueuedStrip, settleQueued, type QueuedMessage } from './queued-strip'
 
@@ -93,6 +94,7 @@ function useSender() {
       const { id } = await api<{ id: string }>('/api/agent-lab/conversations', { method: 'POST', body: form })
       try {
         sessionStorage.setItem(`builder-first-${id}`, message.trim())
+        if (plan) writePlanFirst(id, true)   // LC13: Plan first stays on for this project until the customer turns it off
       } catch {
         /* optional */
       }
@@ -447,7 +449,26 @@ function useBuilderChat(id: string) {
   return { items, status, title, error, send, reload: load, pv, questions, builderEv, queued, sendLater, queueAct, newBuild, verify, sentBack }
 }
 
-type Pane = 'preview' | 'code' | 'database' | 'secrets' | 'seo' | 'history'
+type Pane = 'preview' | 'code' | 'database' | 'secrets' | 'seo' | 'history' | 'forms'
+
+// LC13 (Tony's plumbing test): Plan first switched itself off after one message. It is a per-project setting now, kept until the
+// customer turns it off (also set by Plan first on the new-project screen).
+const planFirstKey = (chat: string) => `builder-plan-first-${chat}`
+export function readPlanFirst(chat: string): boolean {
+  try {
+    return localStorage.getItem(planFirstKey(chat)) === '1'
+  } catch {
+    return false
+  }
+}
+export function writePlanFirst(chat: string, on: boolean) {
+  try {
+    if (on) localStorage.setItem(planFirstKey(chat), '1')
+    else localStorage.removeItem(planFirstKey(chat))
+  } catch {
+    /* optional */
+  }
+}
 
 function BuilderWorkspace({ id }: { id: string }) {
   const { items: allItems, status, title, error, send, pv, questions, builderEv, queued, sendLater, queueAct, newBuild, verify, sentBack } = useBuilderChat(id)
@@ -507,7 +528,34 @@ function BuilderWorkspace({ id }: { id: string }) {
     endRef.current?.scrollIntoView({ block: 'end' })
   }, [items.length])
 
-  const [planNext, setPlanNext] = useState(false)
+  const [planNext, setPlanNextState] = useState(() => readPlanFirst(id))
+  useEffect(() => setPlanNextState(readPlanFirst(id)), [id])
+  const setPlanNext = useCallback((v: boolean | ((o: boolean) => boolean)) => {
+    setPlanNextState((o) => {
+      const n = typeof v === 'function' ? v(o) : v
+      writePlanFirst(id, n)
+      return n
+    })
+  }, [id])
+  // LC13: the plan approved with Build is shown in the progress dock while it is built (cleared when the turn ends)
+  const [approved, setApproved] = useState<ApprovedPlan | null>(() => readApprovedPlan(id))
+  const planRan = useRef(running)
+  useEffect(() => {
+    if (planRan.current && !running) {   // the turn that built it ended
+      setApproved(null)
+      try { sessionStorage.removeItem(`builder-plan-approved-${id}`) } catch { /* optional */ }
+    }
+    planRan.current = running
+  }, [running, id])
+  useEffect(() => {
+    const on = (e: Event) => { if ((e as CustomEvent<{ chat: string }>).detail?.chat === id) setApproved(readApprovedPlan(id)) }
+    window.addEventListener('builder-plan-approved', on)
+    return () => window.removeEventListener('builder-plan-approved', on)
+  }, [id])
+  const [formsSignal, setFormsSignal] = useState(0)
+  useEffect(() => {
+    if (builderEv?.kind === 'forms') setFormsSignal((n) => n + 1)
+  }, [builderEv])
   const [selfCheck, setSelfCheck] = useSelfCheckSetting(id)
   const ask = async (text: string, attach: File[] = [], plan = false) => {
     setSendErr(null)
@@ -533,7 +581,7 @@ function BuilderWorkspace({ id }: { id: string }) {
     if (!(await ask(text, attach, plan))) {
       setDraft(text)
       setFiles(attach)
-    } else if (plan) setPlanNext(false)
+    }
   }
 
   // The preview reloads when its registered version moves (pushed: the agent's `preview`, a redeploy after a hand edit / undo).
@@ -615,6 +663,7 @@ function BuilderWorkspace({ id }: { id: string }) {
         ) : null}
         <div ref={endRef} />
       </div>
+      {running && approved ? <ApprovedPlanStrip plan={approved} /> : null}
       <ProgressDock items={items as never} live={running} line={checkingLine} />
       {codeMode ? <ChangedFilesBar chat={id} state={changes.state} running={running} refresh={changes.refresh} onChanged={onCodeChanged} /> : null}
       {error || sendErr ? <p className="px-3 pb-1 text-xs text-destructive">{sendErr || error}</p> : null}
@@ -687,6 +736,7 @@ function BuilderWorkspace({ id }: { id: string }) {
         <PaneTab active={pane === 'secrets'} onClick={() => setPane('secrets')} icon={KeyRound} label="Secrets" />
         <PaneTab active={pane === 'seo'} onClick={() => setPane('seo')} icon={Search} label="SEO" />
         <PaneTab active={pane === 'history'} onClick={() => setPane('history')} icon={History} label="History" />
+        <PaneTab active={pane === 'forms'} onClick={() => setPane('forms')} icon={Inbox} label="Forms" />
         {pane === 'preview' ? (
           <div className="ml-auto flex items-center gap-0.5">
             {previews.length > 1 ? (
@@ -735,6 +785,7 @@ function BuilderWorkspace({ id }: { id: string }) {
         ) : null}
         {pane === 'database' ? <DatabasePane id={id} running={running} /> : null}
         {pane === 'seo' ? <SeoPane chat={id} app={currentApp ?? pStatus?.name ?? current} version={previewVersion(pv, current)} running={running} onFix={(t) => void ask(t)} /> : null}
+        {pane === 'forms' ? <FormsPane chat={id} signal={formsSignal} /> : null}
         {pane === 'secrets' ? <SecretsPane chat={id} app={currentApp ?? pStatus?.name ?? current} running={running} /> : null}
         {pane === 'history' ? (
           <div className="min-h-0 flex-1 overflow-y-auto">
@@ -757,7 +808,8 @@ function BuilderWorkspace({ id }: { id: string }) {
         <div className="min-w-0 flex-1">
           <div className="truncate text-sm font-medium" data-builder="title">{title}</div>
           <div className="flex items-center gap-1 text-[11px] text-muted-foreground">
-            {running ? <><Loader2 className="size-3 animate-spin" /> Building…</> : versions.length ? `Version ${versions.length}` : 'Starting…'}
+            {running && !questions.length ? <Loader2 className="size-3 animate-spin" /> : null}
+            <span data-builder="status">{headerStatus(running, questions.some((q) => q.questions.some((x) => x.intent?.kind === 'plan-review')), questions.length > 0, versions.length)}</span>
           </div>
         </div>
         <Button
@@ -804,6 +856,23 @@ function BuilderWorkspace({ id }: { id: string }) {
         <div className={cn('min-h-0 flex-col border-r border-border md:flex md:w-[36%] md:min-w-[320px] md:max-w-[520px]', mobileTab === 'chat' ? 'flex w-full' : 'hidden')}>{chat}</div>
         <div className={cn('min-h-0 flex-1 flex-col md:flex', mobileTab === 'preview' ? 'flex' : 'hidden')}>{right}</div>
       </div>
+    </div>
+  )
+}
+
+/** LC13: the plan the customer approved, shown above the progress dock while it is built (expand for the full text). */
+function ApprovedPlanStrip({ plan }: { plan: ApprovedPlan }) {
+  const [open, setOpen] = useState(false)
+  const title = plan.plan.split('\n').map((l) => l.replace(/^#+\s*/, '').trim()).find(Boolean) ?? 'Plan'
+  return (
+    <div className="shrink-0 border-t border-border bg-primary/5 px-3 py-1.5 text-xs" data-builder="approved-plan" data-plan-revision={plan.revision}>
+      <button type="button" className="flex w-full items-center gap-1.5 text-left" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+        <ListChecks className="size-3.5 text-primary" />
+        <span className="font-medium">Building the approved plan</span>
+        <span className="rounded bg-primary/10 px-1 text-[11px]">Revision {plan.revision}</span>
+        <span className="min-w-0 flex-1 truncate text-muted-foreground">{title}</span>
+      </button>
+      {open ? <pre className="mt-1 max-h-48 overflow-y-auto whitespace-pre-wrap font-sans text-[11px] text-muted-foreground">{plan.plan}</pre> : null}
     </div>
   )
 }
