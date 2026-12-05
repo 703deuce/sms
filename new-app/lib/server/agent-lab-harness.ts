@@ -226,13 +226,26 @@ export function mediaKind(name: string): 'video' | 'image' | 'audio' | 'other' {
   return (MEDIA_KINDS[ext] as any) ?? 'other'
 }
 
+/**
+ * A customer's own message (Dec 5 2026): the harness records who sent each message in `source.kind`; only "user" is the customer.
+ * Platform messages carry their own kind (the finish check "agentlab-donecheck", the restart note "agentlab-resume") and are
+ * never shown as the customer's bubble. Before Dec 5 the launcher sent its restart note as an ordinary prompt (kind "user"); that
+ * note is recognised by its structured request id, resume-<session id>-<interrupted-at ms>. A customer message the launcher
+ * re-delivered keeps a further "-m<i>" and is still shown. Never reads the message text.
+ */
+const LEGACY_RESUME_ID = /^resume-session-[0-9a-f-]{36}-\d+$/
+export function isCustomerMessage(source: any): boolean {
+  if (source?.kind !== 'user') return false
+  return !(typeof source.rpcId === 'string' && LEGACY_RESUME_ID.test(source.rpcId))
+}
+
 /** Durable Session events -> the page's chat items (customer messages, agent replies, tool steps, failed turns). */
 export function harnessItems(events: WireEvent[], limit?: OurLimit): Array<Record<string, any>> {
   const out: Array<Record<string, any>> = []
   for (const e of events) {
     const ts = new Date(e.time).toISOString()
     const id = `h-${e.seq}`
-    if (e.type === 'user/message' && e.data?.source?.kind === 'user') {
+    if (e.type === 'user/message' && isCustomerMessage(e.data?.source)) {
       const text = textOf(e.data.content)
       if (text) out.push({ id, ts, type: 'message', role: 'user', text: toPagePaths(text) })
     } else if (e.type === 'assistant/message') {
