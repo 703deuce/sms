@@ -8,8 +8,12 @@ import { once } from 'node:events'
 import type { AddressInfo } from 'node:net'
 import WebSocket, { WebSocketServer } from 'ws'
 import { afterEach, describe, expect, it } from 'vitest'
-import { RemoteStreamMuxClient } from '@deepseek-ai/dsh-api-gateway/src/client/stream-client.ts'
 import { watchSocketLiveness } from '@/lib/server/agent-lab-socket-liveness'
+
+// The stock stream client is not in the package's public exports; load its published source (package export "./src/*").
+// A non-literal specifier keeps tsc (no .ts-extension imports in this app) out of the vendored source.
+const STOCK_STREAM_CLIENT = '@deepseek-ai/dsh-api-gateway/src/client/stream-client.ts'
+const stock = () => import(/* @vite-ignore */ STOCK_STREAM_CLIENT) as Promise<{ RemoteStreamMuxClient: new (open: () => any, wait: boolean) => any }>
 
 const servers: WebSocketServer[] = []
 afterEach(async () => {
@@ -28,6 +32,7 @@ async function silentHost(answerPings: boolean) {
 }
 
 async function followUntilSettled(url: string, watch: boolean, waitMs: number) {
+  const { RemoteStreamMuxClient } = await stock()
   const opened: WebSocket[] = []
   const mux = new RemoteStreamMuxClient(() => {
     const ws = new WebSocket(url)
