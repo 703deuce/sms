@@ -16,7 +16,7 @@ import {
 import { CustomerThread } from '@/components/agent-lab/agent-lab-chat'
 import { ProgressDock } from '@/components/agent-lab/agent-lab-progress'
 import { previewBase } from '@/components/agent-lab/agent-lab-preview-card'
-import { Button, buttonVariants } from '@/components/ui/button'
+import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { cn } from '@/lib/utils'
 import {
@@ -318,8 +318,11 @@ function useBuilderChat(id: string) {
         es = null
         stopped = true
       })
+      // Any stream error (ERR_HTTP2_PROTOCOL_ERROR from a proxy, a server restart, a dropped network): close it and reconnect
+      // ourselves with catch-up (history after lastTs + the preview state), instead of the browser's silent auto-retry, which
+      // reuses the first ?after= and never refetches the preview state (website test, M6c).
       es.addEventListener('error', () => {
-        if (es?.readyState === EventSource.CLOSED) reconnect()
+        reconnect()
       })
     }
     const reconnect = () => {
@@ -391,6 +394,8 @@ function BuilderWorkspace({ id }: { id: string }) {
   const versions = useMemo(() => versionsIn(items), [items])
   const [picked, setPicked] = useState<string | null>(null)
   const current = picked && previews.includes(picked) ? picked : previews[previews.length - 1] ?? null
+  // The app folder behind the shown preview (out/<name>): app actions (Secrets, Download code) name the folder, not the preview key.
+  const currentApp = (current && pv.previews.find((p) => p.key === current)?.name) || null
   const [pane, setPane] = useState<Pane>('preview')
   const [mobileTab, setMobileTab] = useState<'chat' | 'preview'>('chat')
   const [device, setDevice] = useState<Device>('desktop')
@@ -592,7 +597,7 @@ function BuilderWorkspace({ id }: { id: string }) {
           <CodePanel chat={id} files={codeFiles} running={running} live={live} changes={changes.state} refreshChanges={changes.refresh} onChanged={onCodeChanged} />
         ) : null}
         {pane === 'database' ? <DatabasePane id={id} running={running} /> : null}
-        {pane === 'secrets' ? <SecretsPane chat={id} app={current} running={running} /> : null}
+        {pane === 'secrets' ? <SecretsPane chat={id} app={currentApp ?? pStatus?.name ?? current} running={running} /> : null}
         {pane === 'history' ? (
           <HistoryPane id={id} versions={versions} running={running} onRestore={(t) => void ask(t)} />
         ) : null}
@@ -634,7 +639,7 @@ function BuilderWorkspace({ id }: { id: string }) {
             <PublishMenu
               live={base}
               chat={id}
-              app={current}
+              app={currentApp ?? pStatus?.name ?? current}
               onClose={() => setPublishOpen(false)}
               onAsk={(t) => {
                 setPublishOpen(false)
@@ -1056,6 +1061,46 @@ function HistoryPane({ id, versions, running, onRestore }: { id: string; version
 
 type Partners = { hosting: { id: string; name: string; url: string }[]; shopify: string }
 
+/**
+ * Download code: fetched, then saved as <app>.zip. A plain download link saved the server's error JSON as "export.json" and Chrome
+ * reported "Site wasn't available" (website test, M6c); now an error is shown here in words.
+ */
+function DownloadCode({ chat, app }: { chat: string; app: string }) {
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+  const go = async () => {
+    setBusy(true)
+    setErr(null)
+    try {
+      const r = await fetch(`/api/agent-lab/builder/export?chat=${encodeURIComponent(chat)}&app=${encodeURIComponent(app)}`, { cache: 'no-store' })
+      if (!r.ok) {
+        const d = (await r.json().catch(() => ({}))) as { error?: string }
+        throw new Error(d.error || `The code could not be packaged (${r.status}).`)
+      }
+      const url = URL.createObjectURL(await r.blob())
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `${app.replace(/[^A-Za-z0-9._-]/g, '') || 'app'}.zip`
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      setTimeout(() => URL.revokeObjectURL(url), 10_000)
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <>
+      <Button type="button" size="sm" variant="outline" onClick={() => void go()} disabled={busy} data-builder="download-code">
+        {busy ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4" />} Download code (.zip)
+      </Button>
+      {err ? <p className="text-xs text-destructive" data-builder="download-error">{err}</p> : null}
+    </>
+  )
+}
+
 function PublishMenu({ live, chat, app, onAsk, onClose }: { live: string | null; chat: string; app: string | null; onAsk: (t: string) => void; onClose: () => void }) {
   // Affiliate slots: links come from the server at request time (BUILDER_AFF_* env), so they change without a code change.
   const [partners, setPartners] = useState<Partners | null>(null)
@@ -1082,11 +1127,7 @@ function PublishMenu({ live, chat, app, onAsk, onClose }: { live: string | null;
         <Button type="button" size="sm" onClick={() => onAsk(PUBLISH_ASKS.publish)}><Rocket className="size-4" /> Publish on AgentLab hosting</Button>
         <Button type="button" size="sm" variant="outline" onClick={() => onAsk(PUBLISH_ASKS.domain)}><Globe className="size-4" /> Connect my own domain</Button>
         <Button type="button" size="sm" variant="outline" onClick={() => onAsk(PUBLISH_ASKS.export)}><ExternalLink className="size-4" /> Use my own hosting (export)</Button>
-        {app ? (
-          <a href={`/api/agent-lab/builder/export?chat=${encodeURIComponent(chat)}&app=${encodeURIComponent(app)}`} download className={buttonVariants({ size: 'sm', variant: 'outline' })} data-builder="download-code">
-            <Download className="size-4" /> Download code (.zip)
-          </a>
-        ) : null}
+        {app ? <DownloadCode chat={chat} app={app} /> : null}
         <Button type="button" size="sm" variant="outline" onClick={() => onAsk(PUBLISH_ASKS.github)} data-builder="github"><GitBranch className="size-4" /> Put the code on my GitHub</Button>
       </div>
       {partners ? (

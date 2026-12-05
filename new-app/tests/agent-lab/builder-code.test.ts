@@ -14,16 +14,24 @@ const state = (over: Partial<ChangesState> = {}): ChangesState => ({
 })
 
 describe('builder code mode helpers', () => {
-  it('lists each pending file once, newest change first', () => {
+  it('lists only the newest turn\'s files, each diffed against the version before that turn', () => {
     const p = pendingFiles(state())
-    expect(p.map((f) => [f.path, f.seq])).toEqual([['out/a/index.html', 20], ['out/a/x.css', 10]])
-    expect(p[0].refs).toEqual([{ seq: 20, index: 0 }, { seq: 10, index: 0 }])
-    expect([p[0].added, p[0].deleted]).toEqual([4, 2])
+    expect(p.map((f) => [f.path, f.seq])).toEqual([['out/a/index.html', 20]])
+    expect(p[0].refs).toEqual([{ seq: 20, index: 0 }])
+    expect([p[0].added, p[0].deleted]).toEqual([1, 1])
+  })
+  it('a small change to a file the agent created earlier shows only that change (the website-test style.css case)', () => {
+    const s = state({ turns: [
+      { seq: 482, turn: 1, files: [{ path: 'out/site/style.css', added: 250, deleted: 0 }] },
+      { seq: 774, turn: 3, files: [{ path: 'out/site/style.css', added: 3, deleted: 2 }] },
+    ] })
+    const p = pendingFiles(s)
+    expect(p.map((f) => [f.added, f.deleted, f.refs])).toEqual([[3, 2, [{ seq: 774, index: 0 }]]])
   })
   it('drops files kept or undone at file or turn level, but not for a single hunk', () => {
-    expect(pendingFiles(state({ kept: [{ seq: 10, index: 1 }] })).map((f) => f.path)).toEqual(['out/a/index.html'])
-    expect(pendingFiles(state({ undone: [{ seq: 20, index: null }] })).map((f) => [f.path, f.seq])).toEqual([['out/a/x.css', 10]])
-    expect(pendingFiles(state({ undone: [{ seq: 20, index: 0, hunk: 0 }] })).length).toBe(2)
+    expect(pendingFiles(state({ kept: [{ seq: 20, index: 0 }] }))).toEqual([])
+    expect(pendingFiles(state({ undone: [{ seq: 20, index: null }] }))).toEqual([])
+    expect(pendingFiles(state({ undone: [{ seq: 20, index: 0, hunk: 0 }] })).length).toBe(1)
   })
   it('reports hunk state', () => {
     const s = state({ undone: [{ seq: 20, index: 0, hunk: 1 }], kept: [{ seq: 10, index: null }] })

@@ -3,7 +3,9 @@
 /**
  * Cursor-style changed-files bar (Tony t2404u): the agent's edits are already applied; this bar stays above the chat input across
  * follow-ups and lets the customer Keep or Undo per hunk, per file, or all at once. Undo reverse-applies the harness's own
- * before/after diff and commits it (so History shows it and the agent is told with the next message); Keep is metadata only.
+ * before/after diff and commits it (so History shows it and the agent is told: the hidden note joins the running turn at its next
+ * step, or the next turn); Keep is metadata only. The bar lists the newest finished turn's changes, so it stays usable while the
+ * agent works (M6c): a change the agent has since touched again is refused by the server ('the file changed since'), never forced.
  */
 import { Check, ChevronDown, ChevronRight, FileCode, Loader2, Undo2 } from 'lucide-react'
 import { useState } from 'react'
@@ -47,7 +49,7 @@ export function ChangedFilesBar({ chat, state, running, refresh, onChanged }: { 
         {busy ? <Loader2 className="size-3.5 animate-spin text-muted-foreground" /> : null}
         <span className="ml-auto flex gap-1">
           <button type="button" disabled={busy} className="rounded px-2 py-0.5 hover:bg-background disabled:opacity-50" onClick={() => void keepAll()} data-review="keep-all">Keep all</button>
-          <button type="button" disabled={busy || running} title={running ? 'Wait for the agent to finish' : undefined} className="rounded px-2 py-0.5 hover:bg-background disabled:opacity-50" onClick={() => void undoAll()} data-review="undo-all">Undo all</button>
+          <button type="button" disabled={busy} title={running ? 'The agent is told at its next step' : undefined} className="rounded px-2 py-0.5 hover:bg-background disabled:opacity-50" onClick={() => void undoAll()} data-review="undo-all">Undo all</button>
         </span>
       </div>
       {err ? <p className="px-3 pb-1 text-destructive">{err}</p> : null}
@@ -67,7 +69,7 @@ export function ChangedFilesBar({ chat, state, running, refresh, onChanged }: { 
                   <button type="button" disabled={busy} className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 hover:bg-background disabled:opacity-50" onClick={() => void run(async () => { for (const r of f.refs) await codeAction(chat, 'keep', { seq: r.seq, index: r.index }) })} data-review="keep-file">
                     <Check className="size-3" /> Keep
                   </button>
-                  <button type="button" disabled={busy || running} className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 hover:bg-background disabled:opacity-50" onClick={() => void run(async () => { for (const r of f.refs) await codeAction(chat, 'undo', { seq: r.seq, index: r.index, hunk: null }) }, true)} data-review="undo-file">
+                  <button type="button" disabled={busy} title={running ? 'The agent is told at its next step' : undefined} className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 hover:bg-background disabled:opacity-50" onClick={() => void run(async () => { for (const r of f.refs) await codeAction(chat, 'undo', { seq: r.seq, index: r.index, hunk: null }) }, true)} data-review="undo-file">
                     <Undo2 className="size-3" /> Undo
                   </button>
                 </div>
@@ -78,7 +80,7 @@ export function ChangedFilesBar({ chat, state, running, refresh, onChanged }: { 
                       seq={f.seq}
                       index={f.index}
                       state={state}
-                      busy={busy || running}
+                      busy={busy}
                       onHunk={(op, hunk) => void run(() => codeAction(chat, op, { seq: f.seq, index: f.index, hunk }), op === 'undo')}
                     />
                   </div>
