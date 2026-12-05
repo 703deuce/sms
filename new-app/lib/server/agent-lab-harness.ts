@@ -71,6 +71,14 @@ export async function harnessChats(fresh = false): Promise<Chat[]> {
   }
   return chatsCache.chats
 }
+export type AppDbTable = { name: string; count: number; columns: string[]; rows: Array<Record<string, unknown>>; error?: string }
+export type AppDb = { name: string; app: string; created?: string; tables: AppDbTable[] }
+/** Builder Database pane: this chat's own app databases with their tables and first rows (launcher GET /chats/<id>/appdb). */
+export async function harnessAppDb(id: string): Promise<AppDb[]> {
+  const r = await launcher<{ ok?: boolean; dbs?: AppDb[]; error?: string }>(`/chats/${encodeURIComponent(id)}/appdb`, undefined, 60_000)
+  if (r.ok === false) throw new AgentLabError(r.error || 'Could not read the database', 502)
+  return r.dbs ?? []
+}
 /** True for chats that run on the harness (everything started since the switch); older chats stay read-only history. */
 export async function isHarnessChat(id: string): Promise<boolean> {
   if (chatsCache?.ids.has(id)) return true
