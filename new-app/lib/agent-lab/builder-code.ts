@@ -14,7 +14,7 @@ export type SavedVersion = { app: string; commit: string; at: number; message: s
 export type ChangesState = { turns: ChangeTurn[]; kept: ReviewKey[]; undone: ReviewKey[]; notes: number; saved?: SavedVersion[] }
 export type Hunk = { oldStart: number; oldLines: number; newStart: number; newLines: number; lines: string[] }
 export type FileDiff = { kind: string; path: string; before?: boolean; after?: boolean; hunks?: Hunk[]; turn?: number }
-/** One file waiting for review. `refs` = every pending change to it, newest first (Undo/Keep on the file covers all of them). */
+/** One file waiting for review. `refs` = the change(s) Undo/Keep on the file covers (the newest turn's change only). */
 export type PendingFile = { path: string; display: string; seq: number; index: number; turn?: number; added: number; deleted: number; refs: { seq: number; index: number }[] }
 
 const covers = (keys: readonly ReviewKey[], seq: number, index: number, hunk?: number) =>
@@ -27,27 +27,27 @@ export function hunkSettled(state: Pick<ChangesState, 'kept' | 'undone'>, seq: n
   return null
 }
 
-/** Files still waiting for Keep/Undo, newest change per path first. A file is settled when its whole change was kept/undone. */
+/**
+ * Files still waiting for Keep/Undo: the unsettled files of the NEWEST turn that changed files. Each diff is against the version
+ * before that turn (the harness's own turn snapshot), so Undo reverts exactly that turn's change to the file. Changes of earlier
+ * turns count as kept once a newer turn changed files (Cursor's rule: moving on accepts); they stay undoable per turn under
+ * "Changes by turn". M6c (Dec 5 2026, website test): the bar used to merge every unreviewed turn, so a one-line header edit showed
+ * style.css as +250 −0 (its creation two turns earlier) and Undo on the file reverted all three turns, wiping the styling.
+ */
 export function pendingFiles(state: ChangesState | null): PendingFile[] {
   if (!state) return []
-  const out = new Map<string, PendingFile>()
-  for (const t of state.turns) {
-    t.files.forEach((f, index) => {
-      const fileKey = (k: ReviewKey) => k.seq === t.seq && (k.index === null || k.index === undefined || (k.index === index && (k.hunk === null || k.hunk === undefined)))
-      if (state.kept.some(fileKey) || state.undone.some(fileKey)) {
-        out.delete(f.path)
-        return
-      }
-      const prev = out.get(f.path)
-      out.delete(f.path)
-      out.set(f.path, {
-        path: f.path, display: f.display || f.path, seq: t.seq, index, turn: t.turn,
-        added: (prev?.added ?? 0) + (f.added ?? 0), deleted: (prev?.deleted ?? 0) + (f.deleted ?? 0),
-        refs: [{ seq: t.seq, index }, ...(prev?.refs ?? [])],
-      })
+  const latest = state.turns.reduce<ChangeTurn | null>((best, t) => (t.files.length && (!best || t.seq > best.seq) ? t : best), null)
+  if (!latest) return []
+  const out: PendingFile[] = []
+  latest.files.forEach((f, index) => {
+    const fileKey = (k: ReviewKey) => k.seq === latest.seq && (k.index === null || k.index === undefined || (k.index === index && (k.hunk === null || k.hunk === undefined)))
+    if (state.kept.some(fileKey) || state.undone.some(fileKey)) return
+    out.push({
+      path: f.path, display: f.display || f.path, seq: latest.seq, index, turn: latest.turn,
+      added: f.added ?? 0, deleted: f.deleted ?? 0, refs: [{ seq: latest.seq, index }],
     })
-  }
-  return [...out.values()].reverse()
+  })
+  return out
 }
 
 const EDIT_TOOL = /(^|[_-])(edit|write|create|patch|str_replace|apply|multi_edit|multiedit)/i
