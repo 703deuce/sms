@@ -209,7 +209,8 @@ function BuilderHome() {
 
 function useBuilderChat(id: string) {
   const [items, setItems] = useState<BuilderItem[]>([])
-  const [status, setStatus] = useState('queued')
+  // 'loading' until the server answers; 'queued' only for a project this page just started (its first message is waiting).
+  const [status, setStatus] = useState('loading')
   const [title, setTitle] = useState('New project')
   const [error, setError] = useState<string | null>(null)
   const lastTs = useRef<string | null>(null)
@@ -219,6 +220,7 @@ function useBuilderChat(id: string) {
     try {
       const first = sessionStorage.getItem(`builder-first-${id}`)
       if (first) setItems([{ id: `local-first`, ts: new Date().toISOString(), type: 'message', role: 'user', text: first, pending: true, accepted: true }])
+      if (first) setStatus((s) => (s === 'loading' ? 'queued' : s))
     } catch {
       /* optional */
     }
@@ -476,7 +478,7 @@ function BuilderWorkspace({ id }: { id: string }) {
       <div className="min-h-0 flex-1 overflow-auto">
         {pane === 'preview' ? <PreviewPane base={base} device={device} frameKey={frameKey} running={running} /> : null}
         {pane === 'code' ? <CodePane id={id} running={running} /> : null}
-        {pane === 'database' ? <DatabasePane /> : null}
+        {pane === 'database' ? <DatabasePane id={id} running={running} /> : null}
         {pane === 'history' ? (
           <HistoryPane versions={versions} running={running} onRestore={(v) => void ask(restoreMessage(v))} />
         ) : null}
@@ -625,11 +627,85 @@ function CodePane({ id, running }: { id: string; running: boolean }) {
   )
 }
 
-function DatabasePane() {
+type DbTable = { name: string; count: number; columns: string[]; rows: Array<Record<string, unknown>>; error?: string }
+type Db = { name: string; app: string; tables: DbTable[] }
+
+function cell(v: unknown): string {
+  if (v === null || v === undefined) return '—'
+  const t = typeof v === 'object' ? JSON.stringify(v) : String(v)
+  return t.length > 120 ? `${t.slice(0, 120)}…` : t
+}
+
+function DatabasePane({ id, running }: { id: string; running: boolean }) {
+  const [dbs, setDbs] = useState<Db[] | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [pick, setPick] = useState<string | null>(null)
+  const load = useCallback(() => {
+    fetch(`/api/agent-lab/builder/db?chat=${encodeURIComponent(id)}`, { cache: 'no-store' })
+      .then(async (r) => {
+        const d = (await r.json().catch(() => ({}))) as { dbs?: Db[]; error?: string }
+        if (!r.ok) throw new Error(d.error || 'Could not read the database')
+        setDbs(d.dbs ?? [])
+        setError(null)
+      })
+      .catch((e: Error) => setError(e.message))
+  }, [id])
+  useEffect(() => {
+    load()
+  }, [load, running])
+  const tables = useMemo(() => (dbs ?? []).flatMap((d) => d.tables.map((t) => ({ ...t, key: `${d.name}.${t.name}`, app: d.app }))), [dbs])
+  const open = tables.find((t) => t.key === pick) ?? tables[0]
+  if (error) return <div className="p-6 text-sm text-muted-foreground" data-builder="database">{error}</div>
+  if (dbs === null) return <div className="p-4 text-sm text-muted-foreground" data-builder="database"><Loader2 className="mr-2 inline size-4 animate-spin" />Loading database…</div>
+  if (!dbs.length)
+    return (
+      <div className="flex h-full flex-col items-center justify-center gap-2 p-8 text-center text-sm text-muted-foreground" data-builder="database">
+        <Database className="size-6" />
+        <p className="max-w-sm">This project has no database yet. Apps that keep data (accounts, orders, bookings) get their own private Postgres database, and its tables show here.</p>
+      </div>
+    )
   return (
-    <div className="flex h-full flex-col items-center justify-center gap-2 p-8 text-center text-sm text-muted-foreground" data-builder="database">
-      <Database className="size-6" />
-      <p className="max-w-sm">Apps that keep data get their own database. The table viewer for it is coming in the next Builder update.</p>
+    <div className="flex h-full min-h-0" data-builder="database">
+      <ul className="w-56 shrink-0 overflow-y-auto border-r border-border bg-background py-1 text-xs max-md:w-40">
+        {dbs.map((d) => (
+          <li key={d.name}>
+            <div className="px-2 pb-1 pt-2 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{d.app}</div>
+            {d.tables.length ? null : <div className="px-2 py-1 text-muted-foreground">No tables yet</div>}
+            {d.tables.map((t) => (
+              <button key={t.name} type="button" onClick={() => setPick(`${d.name}.${t.name}`)} className={cn('flex w-full items-center justify-between gap-1.5 px-2 py-1.5 text-left hover:bg-muted', open?.key === `${d.name}.${t.name}` && 'bg-muted font-medium')}>
+                <span className="truncate">{t.name}</span>
+                <span className="text-muted-foreground">{t.count}</span>
+              </button>
+            ))}
+          </li>
+        ))}
+        <li className="px-2 pt-2">
+          <Button type="button" variant="ghost" size="sm" onClick={load}><RefreshCw className="size-3.5" /> Refresh</Button>
+        </li>
+      </ul>
+      <div className="min-w-0 flex-1 overflow-auto bg-background">
+        {open ? (
+          open.error ? (
+            <div className="p-4 text-sm text-muted-foreground">{open.error}</div>
+          ) : (
+            <table className="min-w-full text-left font-mono text-xs">
+              <thead className="sticky top-0 bg-muted">
+                <tr>{open.columns.map((c) => <th key={c} className="whitespace-nowrap px-3 py-2 font-medium">{c}</th>)}</tr>
+              </thead>
+              <tbody>
+                {open.rows.map((r, i) => (
+                  <tr key={i} className="border-t border-border">
+                    {open.columns.map((c) => <td key={c} className="max-w-xs truncate whitespace-nowrap px-3 py-1.5">{cell(r[c])}</td>)}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )
+        ) : (
+          <div className="p-6 text-sm text-muted-foreground">No tables yet.</div>
+        )}
+        {open && open.count > open.rows.length ? <div className="p-3 text-[11px] text-muted-foreground">Showing the first {open.rows.length} of {open.count} rows.</div> : null}
+      </div>
     </div>
   )
 }
