@@ -110,6 +110,13 @@ export async function harnessBuilderSecurity(id: string): Promise<SecurityResult
   return r.apps ?? []
 }
 
+/** Item 7: the agent's own notes about this project (dsh-agentlab/memory, scope project). */
+export type ProjectNote = { id: string; text: string; at?: string | null }
+export async function harnessProjectMemory(id: string): Promise<ProjectNote[]> {
+  const r = await launcher<{ notes?: ProjectNote[] }>(`/chats/${encodeURIComponent(id)}/project-memory`, undefined, 15_000)
+  return r.notes ?? []
+}
+
 export async function harnessBuilderCode(id: string, op: BuilderCodeOp, body: Record<string, unknown>): Promise<unknown> {
   return launcher(`/chats/${encodeURIComponent(id)}/${op}`, body, 300_000)
 }

@@ -33,6 +33,7 @@ import { postToPreview, SelectedChips, SelectToggle, useVisualEdits, VisualEditB
 import type { BuilderContext } from '@/lib/agent-lab/preview-bridge'
 import { StepsPanel } from './code-mode/steps-panel'
 import { SecurityPanel } from './code-mode/security-panel'
+import { ProjectMemory } from './code-mode/project-memory'
 import { QuickEditButton, QuickEditResult, useQuickEdit } from './code-mode/quick-edit'
 import { SecretsPane } from './secrets-pane'
 import { SeoPane } from './seo-pane'
@@ -628,6 +629,7 @@ function BuilderWorkspace({ id }: { id: string }) {
         {pane === 'secrets' ? <SecretsPane chat={id} app={currentApp ?? pStatus?.name ?? current} running={running} /> : null}
         {pane === 'history' ? (
           <div className="min-h-0 flex-1 overflow-y-auto">
+            <ProjectMemory chat={id} running={running} />
             <SecurityPanel chat={id} running={running} signal={builderEv?.kind === 'security' ? builderEv : null} onAsk={(t) => void ask(t)} />
             <StepsPanel chat={id} running={running} onRestored={onCodeChanged} />
             <HistoryPane id={id} versions={versions} running={running} onRestore={(t) => void ask(t)} />
