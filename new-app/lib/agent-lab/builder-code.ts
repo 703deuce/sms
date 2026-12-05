@@ -50,6 +50,20 @@ export function pendingFiles(state: ChangesState | null): PendingFile[] {
   return out
 }
 
+/** Item 11: the newest file-changing turn's review stats (Cursor's "kept / total"): total files, kept, undone, still to review. */
+export function reviewStats(state: ChangesState | null): { total: number; kept: number; undone: number; pending: number } {
+  const latest = state?.turns.reduce<ChangeTurn | null>((best, t) => (t.files.length && (!best || t.seq > best.seq) ? t : best), null)
+  if (!state || !latest) return { total: 0, kept: 0, undone: 0, pending: 0 }
+  let kept = 0
+  let undone = 0
+  latest.files.forEach((_, index) => {
+    const fileKey = (k: ReviewKey) => k.seq === latest.seq && (k.index === null || k.index === undefined || (k.index === index && (k.hunk === null || k.hunk === undefined)))
+    if (state.undone.some(fileKey)) undone++
+    else if (state.kept.some(fileKey)) kept++
+  })
+  return { total: latest.files.length, kept, undone, pending: latest.files.length - kept - undone }
+}
+
 const EDIT_TOOL = /(^|[_-])(edit|write|create|patch|str_replace|apply|multi_edit|multiedit)/i
 
 export type LiveEdit = { id: string; path: string; tool: string; old?: string; new?: string }

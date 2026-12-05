@@ -10,6 +10,7 @@
 import { AlertTriangle, ChevronDown, ChevronRight, Loader2, RotateCcw } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Button } from '@/components/ui/button'
+import { RedoNote, useRedo } from './redo'
 
 export type StepRow = { app: string; commit: string; at: number; turn: number; step: number; now?: boolean; files: { path: string; added: number | null; deleted: number | null }[] }
 type Run = { key: string; app: string; turn: number; at: number; steps: StepRow[] }
@@ -41,6 +42,7 @@ export function StepsPanel({ chat, running, onRestored }: { chat: string; runnin
   const [open, setOpen] = useState<string | null>(null)
   const [confirm, setConfirm] = useState<{ step: StepRow; preview: Preview } | null>(null)
   const [busy, setBusy] = useState(false)
+  const redo = useRedo(chat, onRestored)   // item 11: Redo after a step restore
   const load = useCallback(async () => {
     try {
       const r = await fetch(`/api/agent-lab/builder/steps?chat=${encodeURIComponent(chat)}`, { cache: 'no-store' })
@@ -73,7 +75,8 @@ export function StepsPanel({ chat, running, onRestored }: { chat: string; runnin
     setBusy(true)
     setErr(null)
     try {
-      const r = await post<{ ok: boolean; notRestored?: string[] }>(chat, { app: confirm.step.app, commit: confirm.step.commit })
+      const step = confirm.step
+      const r = await redo.track(`Restored ${step.app} to before step ${step.step} of run ${step.turn}.`, [], () => post<{ ok: boolean; notRestored?: string[] }>(chat, { app: step.app, commit: step.commit }))
       if (!r.ok && r.notRestored?.length) setErr(`Restored, but these files still differ: ${r.notRestored.join(', ')}`)
       setConfirm(null)
       onRestored()
@@ -91,6 +94,7 @@ export function StepsPanel({ chat, running, onRestored }: { chat: string; runnin
     <section className="px-3 pt-3" data-builder="steps">
       <h3 className="pb-1 text-xs font-medium text-muted-foreground">Steps in recent runs</h3>
       {err ? <p className="pb-1 text-xs text-destructive">{err}</p> : null}
+      <div className="mb-1.5 overflow-hidden rounded-md border-border empty:hidden"><RedoNote r={redo} /></div>
       <ol className="flex flex-col gap-1.5">
         {runs.slice(0, 8).map((r) => (
           <li key={r.key} className="rounded-lg border border-border bg-background">
