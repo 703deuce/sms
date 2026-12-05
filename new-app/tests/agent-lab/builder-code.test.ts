@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildTree, escapeHtmlText, hunkSettled, liveEdits, pendingFiles, withHandEdits, type ChangesState } from '@/lib/agent-lab/builder-code'
+import { buildTree, escapeHtmlText, hunkSettled, liveEdits, pendingFiles, type ChangesState } from '@/lib/agent-lab/builder-code'
 import type { BuilderItem } from '@/lib/agent-lab/builder'
 
 const state = (over: Partial<ChangesState> = {}): ChangesState => ({
@@ -38,10 +38,6 @@ describe('builder code mode helpers', () => {
       { id: '3', ts: '', type: 'action', tool: 'write_file', text: JSON.stringify({ file_path: 'out/a/n.txt', content: 'hi' }) },
     ] as BuilderItem[]
     expect(liveEdits(items).map((e) => [e.path, e.old, e.new])).toEqual([['out/a/index.html', 'a', 'b'], ['out/a/n.txt', undefined, 'hi']])
-  })
-  it('appends hand edits to the next message only when there are some', () => {
-    expect(withHandEdits('hi', [])).toBe('hi')
-    expect(withHandEdits('hi', ['I undid X'])).toMatch(/^hi\n\n---\nChanges I made myself[^]*I undid X$/)
   })
   it('escapes text written into HTML and builds a sorted tree', () => {
     expect(escapeHtmlText('a < b & c')).toBe('a &lt; b &amp; c')

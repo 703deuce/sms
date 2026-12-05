@@ -10,25 +10,27 @@ import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useCallback, useEffect, useMemo, useRef, useState, type Ref } from 'react'
 import {
-  ArrowLeft, Code2, Database, ExternalLink, Globe, History, Loader2, Monitor, MousePointerClick, Palette, Paperclip, RefreshCw, RotateCcw,
-  Rocket, Send, Smartphone, Sparkles, Tablet, X,
+  ArrowLeft, Code2, Database, Download, ExternalLink, GitBranch, Globe, History, KeyRound, Loader2, Monitor, MousePointerClick, Palette, Paperclip, Pencil,
+  Plus, RefreshCw, RotateCcw, Rocket, Send, Smartphone, Sparkles, Tablet, Trash2, X,
 } from 'lucide-react'
 import { CustomerThread } from '@/components/agent-lab/agent-lab-chat'
 import { ProgressDock } from '@/components/agent-lab/agent-lab-progress'
 import { previewBase } from '@/components/agent-lab/agent-lab-preview-card'
-import { Button } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { cn } from '@/lib/utils'
 import {
   DEVICE_WIDTH, NEXT_STEPS, PUBLISH_ASKS, STARTERS, mergeBuilderItems, previewsIn,
   restoreCommitMessage, restoreMessage, versionsIn, type AppVersion, type BuilderItem, type Device,
 } from '@/lib/agent-lab/builder'
-import { liveEdits, withHandEdits } from '@/lib/agent-lab/builder-code'
-import { codeAction, useChanges, useCodeModeSetting } from './code-mode/api'
+import { liveEdits } from '@/lib/agent-lab/builder-code'
+import { cellText, changedValues, insertValues, rowKey, type CellText } from '@/lib/agent-lab/builder-data'
+import { useChanges, useCodeModeSetting } from './code-mode/api'
 import { ChangedFilesBar } from './code-mode/changed-files-bar'
 import { CodePanel, type CodeFile } from './code-mode/code-panel'
 import { DesignPanel } from './code-mode/design-panel'
 import { postToPreview, useVisualEdits, VisualEditBar, type PreviewStatus } from './code-mode/visual-edit'
+import { SecretsPane } from './secrets-pane'
 
 type Project = { id: string; title: string; status: string; createdAt: string | null; updatedAt: string | null }
 const RUNNING = new Set(['running', 'queued', 'starting'])
@@ -349,7 +351,7 @@ function useBuilderChat(id: string) {
   return { items, status, title, error, send, reload: load }
 }
 
-type Pane = 'preview' | 'code' | 'database' | 'history'
+type Pane = 'preview' | 'code' | 'database' | 'secrets' | 'history'
 
 function BuilderWorkspace({ id }: { id: string }) {
   const { items, status, title, error, send } = useBuilderChat(id)
@@ -397,10 +399,8 @@ function BuilderWorkspace({ id }: { id: string }) {
   const ask = async (text: string, attach: File[] = []) => {
     setSendErr(null)
     try {
-      // The customer's own hand edits / undos since the last turn go with the message, so the agent keeps them.
-      const notes = await codeAction<{ notes?: string[] }>(id, 'notes', { consume: false }).then((d) => d.notes ?? []).catch(() => [] as string[])
-      await send(withHandEdits(text, notes), attach)
-      if (notes.length) void codeAction(id, 'notes', { consume: true }).catch(() => undefined)
+      // The customer's hand edits / undos reach the agent hidden (server-queued note, added by the harness to its next turn).
+      await send(text, attach)
       return true
     } catch (e) {
       setSendErr(e instanceof Error ? e.message : String(e))
@@ -523,6 +523,7 @@ function BuilderWorkspace({ id }: { id: string }) {
         <PaneTab active={pane === 'preview'} onClick={() => setPane('preview')} icon={Globe} label="Preview" />
         {codeMode ? <PaneTab active={pane === 'code'} onClick={() => setPane('code')} icon={Code2} label="Code" /> : null}
         <PaneTab active={pane === 'database'} onClick={() => setPane('database')} icon={Database} label="Database" />
+        <PaneTab active={pane === 'secrets'} onClick={() => setPane('secrets')} icon={KeyRound} label="Secrets" />
         <PaneTab active={pane === 'history'} onClick={() => setPane('history')} icon={History} label="History" />
         {pane === 'preview' ? (
           <div className="ml-auto flex items-center gap-0.5">
@@ -571,6 +572,7 @@ function BuilderWorkspace({ id }: { id: string }) {
           <CodePanel chat={id} files={codeFiles} running={running} live={live} changes={changes.state} refreshChanges={changes.refresh} onChanged={onCodeChanged} />
         ) : null}
         {pane === 'database' ? <DatabasePane id={id} running={running} /> : null}
+        {pane === 'secrets' ? <SecretsPane chat={id} app={current} running={running} /> : null}
         {pane === 'history' ? (
           <HistoryPane id={id} versions={versions} running={running} onRestore={(t) => void ask(t)} />
         ) : null}
@@ -611,6 +613,8 @@ function BuilderWorkspace({ id }: { id: string }) {
           {publishOpen ? (
             <PublishMenu
               live={base}
+              chat={id}
+              app={current}
               onClose={() => setPublishOpen(false)}
               onAsk={(t) => {
                 setPublishOpen(false)
@@ -808,7 +812,7 @@ function QuestionCard({ chat, pending, onDone }: { chat: string; pending: QPendi
   )
 }
 
-type DbTable = { name: string; count: number; columns: string[]; rows: Array<Record<string, unknown>>; error?: string }
+type DbTable = { name: string; count: number; columns: string[]; rows: Array<Record<string, unknown>>; pk?: string[]; error?: string }
 type Db = { name: string; app: string; tables: DbTable[] }
 
 function cell(v: unknown): string {
@@ -834,7 +838,31 @@ function DatabasePane({ id, running }: { id: string; running: boolean }) {
   useEffect(() => {
     load()
   }, [load, running])
-  const tables = useMemo(() => (dbs ?? []).flatMap((d) => d.tables.map((t) => ({ ...t, key: `${d.name}.${t.name}`, app: d.app }))), [dbs])
+  const tables = useMemo(() => (dbs ?? []).flatMap((d) => d.tables.map((t) => ({ ...t, key: `${d.name}.${t.name}`, app: d.app, db: d.name }))), [dbs])
+  // Row editing (one row at a time, matched by primary key; see lib/agent-lab/builder-data.ts). editing: row index or 'new'.
+  const [editing, setEditing] = useState<number | 'new' | null>(null)
+  const [draft, setDraft] = useState<CellText>({})
+  const [saving, setSaving] = useState(false)
+  const [editErr, setEditErr] = useState<string | null>(null)
+  useEffect(() => {
+    setEditing(null)
+    setEditErr(null)
+  }, [pick])
+  const edit = async (t: { db: string; name: string }, op: 'update' | 'insert' | 'delete', key?: Record<string, unknown>, values?: Record<string, unknown>) => {
+    setSaving(true)
+    setEditErr(null)
+    try {
+      const r = await fetch('/api/agent-lab/builder/db', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chat: id, db: t.db, table: t.name, op, key, values }) })
+      const d = (await r.json().catch(() => ({}))) as { ok?: boolean; error?: string }
+      if (!r.ok || !d.ok) throw new Error(d.error || 'Could not save the row')
+      setEditing(null)
+      load()
+    } catch (e) {
+      setEditErr((e as Error).message)
+    } finally {
+      setSaving(false)
+    }
+  }
   const open = tables.find((t) => t.key === pick) ?? tables[0]
   if (error) return <div className="p-6 text-sm text-muted-foreground" data-builder="database">{error}</div>
   if (dbs === null) return <div className="p-4 text-sm text-muted-foreground" data-builder="database"><Loader2 className="mr-2 inline size-4 animate-spin" />Loading database…</div>
@@ -869,18 +897,66 @@ function DatabasePane({ id, running }: { id: string; running: boolean }) {
           open.error ? (
             <div className="p-4 text-sm text-muted-foreground">{open.error}</div>
           ) : (
-            <table className="min-w-full text-left font-mono text-xs">
-              <thead className="sticky top-0 bg-muted">
-                <tr>{open.columns.map((c) => <th key={c} className="whitespace-nowrap px-3 py-2 font-medium">{c}</th>)}</tr>
-              </thead>
-              <tbody>
-                {open.rows.map((r, i) => (
-                  <tr key={i} className="border-t border-border">
-                    {open.columns.map((c) => <td key={c} className="max-w-xs truncate whitespace-nowrap px-3 py-1.5">{cell(r[c])}</td>)}
+            <>
+              <div className="flex items-center gap-2 border-b border-border px-3 py-1.5 text-[11px] text-muted-foreground">
+                {open.pk?.length ? (
+                  <>
+                    <Button type="button" size="sm" variant="outline" disabled={saving || editing !== null} onClick={() => { setDraft({}); setEditing('new') }} data-db-add>
+                      <Plus className="size-3.5" /> Add row
+                    </Button>
+                    <span>Changes save straight to the live database. Empty boxes become empty (NULL).</span>
+                  </>
+                ) : (
+                  <span>This table has no primary key, so it is read-only here. Ask the agent to change its data.</span>
+                )}
+              </div>
+              {editErr ? <div className="bg-destructive/10 px-3 py-1.5 text-xs text-destructive" data-db-error>{editErr}</div> : null}
+              <table className="min-w-full text-left font-mono text-xs">
+                <thead className="sticky top-0 bg-muted">
+                  <tr>
+                    {open.pk?.length ? <th className="w-20 px-2 py-2" /> : null}
+                    {open.columns.map((c) => <th key={c} className="whitespace-nowrap px-3 py-2 font-medium">{c}{open.pk?.includes(c) ? ' 🔑' : ''}</th>)}
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {editing === 'new' ? (
+                    <tr className="border-t border-border bg-primary/5">
+                      <td className="whitespace-nowrap px-2 py-1">
+                        <Button type="button" size="sm" disabled={saving} onClick={() => void edit(open, 'insert', undefined, insertValues(draft))}>Add</Button>
+                        <Button type="button" size="sm" variant="ghost" onClick={() => setEditing(null)}>Cancel</Button>
+                      </td>
+                      {open.columns.map((c) => (
+                        <td key={c} className="px-1 py-1"><input aria-label={c} className="h-7 w-32 rounded border border-border bg-background px-1" placeholder="auto" value={draft[c] ?? ''} onChange={(e) => setDraft({ ...draft, [c]: e.target.value })} /></td>
+                      ))}
+                    </tr>
+                  ) : null}
+                  {open.rows.map((r, i) => {
+                    const key = rowKey(r, open.pk)
+                    return editing === i ? (
+                      <tr key={i} className="border-t border-border bg-primary/5">
+                        <td className="whitespace-nowrap px-2 py-1">
+                          <Button type="button" size="sm" disabled={saving || !key} onClick={() => { const v = changedValues(r, draft); if (key && Object.keys(v).length) void edit(open, 'update', key, v); else setEditing(null) }}>Save</Button>
+                          <Button type="button" size="sm" variant="ghost" onClick={() => setEditing(null)}>Cancel</Button>
+                        </td>
+                        {open.columns.map((c) => (
+                          <td key={c} className="px-1 py-1"><input aria-label={c} className="h-7 w-32 rounded border border-border bg-background px-1" value={draft[c] ?? ''} onChange={(e) => setDraft({ ...draft, [c]: e.target.value })} /></td>
+                        ))}
+                      </tr>
+                    ) : (
+                      <tr key={i} className="group border-t border-border">
+                        {open.pk?.length ? (
+                          <td className="whitespace-nowrap px-1 py-1">
+                            <Button type="button" variant="ghost" size="icon" className="size-7" aria-label="Edit row" disabled={!key || saving || editing !== null} onClick={() => { setDraft(Object.fromEntries(open.columns.map((c) => [c, cellText(r[c])]))); setEditing(i) }}><Pencil className="size-3.5" /></Button>
+                            <Button type="button" variant="ghost" size="icon" className="size-7" aria-label="Delete row" disabled={!key || saving || editing !== null} onClick={() => { if (key && window.confirm('Delete this row from the live database? This cannot be undone.')) void edit(open, 'delete', key) }}><Trash2 className="size-3.5" /></Button>
+                          </td>
+                        ) : null}
+                        {open.columns.map((c) => <td key={c} className="max-w-xs truncate whitespace-nowrap px-3 py-1.5">{cell(r[c])}</td>)}
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </>
           )
         ) : (
           <div className="p-6 text-sm text-muted-foreground">No tables yet.</div>
@@ -960,7 +1036,7 @@ function HistoryPane({ id, versions, running, onRestore }: { id: string; version
 
 type Partners = { hosting: { id: string; name: string; url: string }[]; shopify: string }
 
-function PublishMenu({ live, onAsk, onClose }: { live: string | null; onAsk: (t: string) => void; onClose: () => void }) {
+function PublishMenu({ live, chat, app, onAsk, onClose }: { live: string | null; chat: string; app: string | null; onAsk: (t: string) => void; onClose: () => void }) {
   // Affiliate slots: links come from the server at request time (BUILDER_AFF_* env), so they change without a code change.
   const [partners, setPartners] = useState<Partners | null>(null)
   useEffect(() => {
@@ -986,6 +1062,12 @@ function PublishMenu({ live, onAsk, onClose }: { live: string | null; onAsk: (t:
         <Button type="button" size="sm" onClick={() => onAsk(PUBLISH_ASKS.publish)}><Rocket className="size-4" /> Publish on AgentLab hosting</Button>
         <Button type="button" size="sm" variant="outline" onClick={() => onAsk(PUBLISH_ASKS.domain)}><Globe className="size-4" /> Connect my own domain</Button>
         <Button type="button" size="sm" variant="outline" onClick={() => onAsk(PUBLISH_ASKS.export)}><ExternalLink className="size-4" /> Use my own hosting (export)</Button>
+        {app ? (
+          <a href={`/api/agent-lab/builder/export?chat=${encodeURIComponent(chat)}&app=${encodeURIComponent(app)}`} download className={buttonVariants({ size: 'sm', variant: 'outline' })} data-builder="download-code">
+            <Download className="size-4" /> Download code (.zip)
+          </a>
+        ) : null}
+        <Button type="button" size="sm" variant="outline" onClick={() => onAsk(PUBLISH_ASKS.github)} data-builder="github"><GitBranch className="size-4" /> Put the code on my GitHub</Button>
       </div>
       {partners ? (
         <div className="mt-3 border-t border-border pt-2 text-xs text-muted-foreground" data-builder="partners">

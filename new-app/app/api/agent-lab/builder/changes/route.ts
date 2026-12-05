@@ -22,6 +22,13 @@ export async function GET(req: Request) {
     if (!(await builderChat(chat))) return Response.json({ error: 'Unknown project' }, { status: 404 })
     const seq = Number(q.get('seq'))
     const index = Number(q.get('index'))
+    const app = q.get('app') ?? ''
+    const commit = q.get('commit') ?? ''
+    const path = q.get('path') ?? ''
+    if (q.has('commit')) {
+      if (!/^[A-Za-z0-9._-]{1,80}$/.test(app) || !/^[0-9a-f]{40}$/.test(commit) || !path.startsWith(`out/${app}/`) || path.includes('..')) return Response.json({ error: 'Unknown version' }, { status: 400 })
+      return Response.json(await harnessBuilderChanges(chat, { app, commit, path }))
+    }
     const diff = q.has('seq') && Number.isInteger(seq) && Number.isInteger(index) && seq >= 0 && index >= 0 ? { seq, index } : undefined
     return Response.json(await harnessBuilderChanges(chat, diff))
   } catch (err) {

@@ -99,6 +99,7 @@ export const PUBLISH_ASKS = {
   publish: 'Publish this project so it stays live at its public address, and give me the link.',
   domain: 'I want this on my own domain. Tell me exactly what to set at my domain registrar to connect it.',
   export: 'Prepare this project for my own hosting: a zip of the app with step-by-step deploy instructions.',
+  github: 'Put this project\'s code on my GitHub: a new private repository under my connected GitHub account, without any secrets. Ask me before creating it.',
 } as const
 
 /**

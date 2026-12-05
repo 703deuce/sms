@@ -18,6 +18,12 @@ export function fileDiff(chat: string, seq: number, index: number): Promise<File
   return fetch(`/api/agent-lab/builder/changes?chat=${encodeURIComponent(chat)}&seq=${seq}&index=${index}`, { cache: 'no-store' }).then((r) => json<FileDiff>(r))
 }
 
+/** One file's change in a saved version (git commit). */
+export function commitDiff(chat: string, app: string, commit: string, path: string): Promise<FileDiff> {
+  const q = new URLSearchParams({ chat, app, commit, path })
+  return fetch(`/api/agent-lab/builder/changes?${q}`, { cache: 'no-store' }).then((r) => json<FileDiff>(r))
+}
+
 /** Changed files per agent turn + keep/undo state; refreshed when a turn ends and after every action. */
 export function useChanges(chat: string, running: boolean, enabled: boolean) {
   const [state, setState] = useState<ChangesState | null>(null)
