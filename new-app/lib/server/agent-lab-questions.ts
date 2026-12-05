@@ -1,0 +1,107 @@
+/**
+ * Builder question and plan-approval cards on the stock harness mechanism (Dec 5 2026).
+ *
+ * The harness's `ask_user_question` tool (dsh-tool-ask-user) and plan review (dsh-plan-mode's exit_plan_mode, intent
+ * `plan-review`) ask through `ctx.userQuestions`, whose answerer is the Agent-scoped waterfall `user-questions/request`,
+ * forwarded by the API gateway to Clients connected with `interactions=answer` (the same path the stock web UI's
+ * ui-user-questions plugin uses: `ctx.remote.$on('user-questions/request', …)`). Builder chats connect that way and answer
+ * ONLY for their own Session (the client `agent` context resolves no other Session, so any other request falls through to
+ * the next answerer exactly as before). General chats keep `interactions=none` and are unchanged.
+ *
+ * A forwarded request is held here until the customer answers on the Builder page (or the turn is cancelled). If this
+ * server restarts, the Host forwards the still-open request again when the chat reconnects, so nothing is lost.
+ */
+import { randomUUID } from 'node:crypto'
+
+export type QuestionOption = { label: string; description?: string }
+export type QuestionItem = {
+  id: string
+  question: string
+  header?: string
+  options?: QuestionOption[]
+  multiSelect?: boolean
+  detail?: string
+  intent?: { kind: string; approve?: string; reject?: string; always?: string }
+}
+export type QuestionAnswer = { answers: Array<{ id: string; selected: string[]; custom?: string }> }
+export type PendingQuestion = { key: string; questions: QuestionItem[]; createdAt: string }
+
+type Held = PendingQuestion & { resolve: (a: QuestionAnswer) => void; reject: (e: Error) => void }
+
+const g = globalThis as unknown as { __agentLabQuestions?: Map<string, Map<string, Held>> }
+const pending: Map<string, Map<string, Held>> = (g.__agentLabQuestions ??= new Map())
+
+const clip = (s: unknown, n: number) => (typeof s === 'string' ? s.slice(0, n) : undefined)
+
+/** Only the fields the page renders, size-capped. */
+function cleanQuestions(raw: unknown): QuestionItem[] {
+  if (!Array.isArray(raw)) return []
+  return raw.slice(0, 8).map((q: any) => ({
+    id: String(q?.id ?? ''),
+    question: clip(q?.question, 4000) ?? '',
+    header: clip(q?.header, 120),
+    multiSelect: q?.multiSelect === true,
+    detail: clip(q?.detail, 60_000),
+    intent: q?.intent && typeof q.intent === 'object' ? { kind: String(q.intent.kind), approve: clip(q.intent.approve, 200), reject: clip(q.intent.reject, 200), always: clip(q.intent.always, 200) } : undefined,
+    options: Array.isArray(q?.options) ? q.options.slice(0, 12).map((o: any) => ({ label: String(o?.label ?? '').slice(0, 300), description: clip(o?.description, 600) })) : undefined,
+  }))
+}
+
+/**
+ * The `user-questions/request` listener for one Builder chat. Resolves with the customer's answer; a cancelled turn or a
+ * dropped connection aborts `request.signal`, which withdraws the card (the Host re-forwards an open request on reconnect).
+ */
+export function holdQuestion(chatId: string, request: { questions?: unknown; signal?: AbortSignal }): Promise<QuestionAnswer> {
+  const questions = cleanQuestions(request.questions)
+  const key = randomUUID()
+  return new Promise<QuestionAnswer>((resolve, reject) => {
+    const map = pending.get(chatId) ?? new Map<string, Held>()
+    pending.set(chatId, map)
+    const drop = () => {
+      map.delete(key)
+      if (!map.size) pending.delete(chatId)
+    }
+    const held: Held = {
+      key,
+      questions,
+      createdAt: new Date().toISOString(),
+      resolve: (a) => {
+        drop()
+        resolve(a)
+      },
+      reject: (e) => {
+        drop()
+        reject(e)
+      },
+    }
+    map.set(key, held)
+    request.signal?.addEventListener('abort', () => held.reject(new Error('the question was withdrawn')), { once: true })
+  })
+}
+
+export function pendingQuestions(chatId: string): PendingQuestion[] {
+  return [...(pending.get(chatId)?.values() ?? [])].map(({ key, questions, createdAt }) => ({ key, questions, createdAt }))
+}
+
+/**
+ * Answer one held question. The batch must name every question once; for each, `selected` holds offered labels only (a
+ * skip is `selected: []` with no `custom`, which the tool tells the model is a skip).
+ */
+export function answerQuestion(chatId: string, key: string, answer: QuestionAnswer): 'ok' | 'gone' | 'bad' {
+  const held = pending.get(chatId)?.get(key)
+  if (!held) return 'gone'
+  const items = Array.isArray(answer?.answers) ? answer.answers : []
+  const ids = new Set(items.map((a) => a?.id))
+  if (ids.size !== items.length || items.length !== held.questions.length || !held.questions.every((q) => ids.has(q.id))) return 'bad'
+  const clean: QuestionAnswer = { answers: [] }
+  for (const q of held.questions) {
+    const a = items.find((x) => x.id === q.id)!
+    const labels = new Set((q.options ?? []).map((o) => o.label))
+    const selected = (Array.isArray(a.selected) ? a.selected : []).filter((s) => typeof s === 'string' && labels.has(s))
+    if (!q.multiSelect && selected.length > 1) return 'bad'
+    const custom = typeof a.custom === 'string' && a.custom.trim() ? a.custom.trim().slice(0, 4000) : undefined
+    clean.answers.push({ id: q.id, selected: custom && !q.multiSelect ? [] : selected, ...(custom ? { custom } : {}) })
+  }
+  held.resolve(clean)
+  return 'ok'
+}

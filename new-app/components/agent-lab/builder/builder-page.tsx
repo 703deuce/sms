@@ -20,8 +20,8 @@ import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { cn } from '@/lib/utils'
 import {
-  DEVICE_WIDTH, HOSTING_PARTNERS, NEXT_STEPS, PUBLISH_ASKS, SHOPIFY_PARTNER_URL, STARTERS, mergeBuilderItems, previewsIn,
-  restoreMessage, versionsIn, type BuilderItem, type Device,
+  DEVICE_WIDTH, NEXT_STEPS, PUBLISH_ASKS, STARTERS, mergeBuilderItems, previewsIn,
+  restoreCommitMessage, restoreMessage, versionsIn, type AppVersion, type BuilderItem, type Device,
 } from '@/lib/agent-lab/builder'
 
 type Project = { id: string; title: string; status: string; createdAt: string | null; updatedAt: string | null }
@@ -62,7 +62,7 @@ function useSender() {
   const router = useRouter()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const start = useCallback(async (message: string, files: File[] = []) => {
+  const start = useCallback(async (message: string, files: File[] = [], plan = false) => {
     if (!message.trim() && !files.length) return
     setBusy(true)
     setError(null)
@@ -70,6 +70,7 @@ function useSender() {
       const form = new FormData()
       form.set('message', message.trim())
       form.set('profile', 'builder')
+      if (plan) form.set('plan', '1')
       const tz = browserTimeZone()
       if (tz) form.set('timezone', tz)
       for (const f of files) form.append('files', f)
@@ -91,6 +92,8 @@ function useSender() {
 function BuilderHome() {
   const [draft, setDraft] = useState('')
   const [files, setFiles] = useState<File[]>([])
+  // Plan first: the agent writes a plan and waits for the customer's approval card before it builds (stock plan mode).
+  const [planFirst, setPlanFirst] = useState(false)
   const [projects, setProjects] = useState<Project[] | null>(null)
   const fileInput = useRef<HTMLInputElement>(null)
   const area = useRef<HTMLTextAreaElement>(null)
@@ -104,7 +107,7 @@ function BuilderHome() {
       live = false
     }
   }, [])
-  const submit = () => void start(draft, files)
+  const submit = () => void start(draft, files, planFirst)
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto" data-builder="home">
       <div className="relative isolate">
@@ -146,9 +149,22 @@ function BuilderHome() {
             ) : null}
             <div className="flex items-center justify-between gap-2">
               <input ref={fileInput} type="file" multiple hidden onChange={(e) => setFiles((l) => [...l, ...Array.from(e.target.files ?? [])].slice(0, 8))} />
-              <Button type="button" variant="ghost" size="sm" onClick={() => fileInput.current?.click()} title="Attach a screenshot, logo or file">
-                <Paperclip className="size-4" /> Attach
-              </Button>
+              <div className="flex items-center gap-1">
+                <Button type="button" variant="ghost" size="sm" onClick={() => fileInput.current?.click()} title="Attach a screenshot, logo or file">
+                  <Paperclip className="size-4" /> Attach
+                </Button>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={planFirst}
+                  onClick={() => setPlanFirst((v) => !v)}
+                  title="See and approve a plan before anything is built"
+                  className={cn('rounded-full border px-3 py-1 text-xs', planFirst ? 'border-primary bg-primary/10 text-primary' : 'border-border text-muted-foreground hover:bg-muted')}
+                  data-builder-plan-first={planFirst ? 'on' : 'off'}
+                >
+                  Plan first
+                </button>
+              </div>
               <Button type="button" onClick={submit} disabled={busy || (!draft.trim() && !files.length)} data-builder-send="home">
                 {busy ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />} Build it
               </Button>
@@ -392,17 +408,14 @@ function BuilderWorkspace({ id }: { id: string }) {
     <div className="flex min-h-0 flex-1 flex-col" data-builder="chat">
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-3 py-4">
         <CustomerThread items={items as never} live={running} />
+        <QuestionCards id={id} running={running} />
         {!running && versions.length ? (
           <div className="flex flex-wrap gap-1.5 pl-9" data-builder="next-steps">
-            {NEXT_STEPS.map((s) =>
-              s.href ? (
-                <Link key={s.id} href={s.href} className="rounded-full border border-border px-3 py-1 text-xs hover:bg-muted">{s.label}</Link>
-              ) : (
-                <button key={s.id} type="button" className="rounded-full border border-border px-3 py-1 text-xs hover:bg-muted" onClick={() => void ask(s.ask ?? s.label)}>
-                  {s.label}
-                </button>
-              ),
-            )}
+            {NEXT_STEPS.map((s) => (
+              <button key={s.id} type="button" className="rounded-full border border-border px-3 py-1 text-xs hover:bg-muted" onClick={() => void ask(s.ask)} data-next-step={s.id}>
+                {s.label}
+              </button>
+            ))}
           </div>
         ) : null}
         <div ref={endRef} />
@@ -480,7 +493,7 @@ function BuilderWorkspace({ id }: { id: string }) {
         {pane === 'code' ? <CodePane id={id} running={running} /> : null}
         {pane === 'database' ? <DatabasePane id={id} running={running} /> : null}
         {pane === 'history' ? (
-          <HistoryPane versions={versions} running={running} onRestore={(v) => void ask(restoreMessage(v))} />
+          <HistoryPane id={id} versions={versions} running={running} onRestore={(t) => void ask(t)} />
         ) : null}
       </div>
     </div>
@@ -627,6 +640,119 @@ function CodePane({ id, running }: { id: string; running: boolean }) {
   )
 }
 
+type QOption = { label: string; description?: string }
+type QItem = { id: string; question: string; header?: string; options?: QOption[]; multiSelect?: boolean; detail?: string; intent?: { kind: string; approve?: string } }
+type QPending = { key: string; questions: QItem[]; createdAt: string }
+
+/**
+ * Questions and plan approvals the agent is waiting on (the harness's ask_user_question / plan review, answered through
+ * this chat's own harness connection). Checked while the agent is working; one card per open request.
+ */
+function QuestionCards({ id, running }: { id: string; running: boolean }) {
+  const [open, setOpen] = useState<QPending[]>([])
+  const load = useCallback(() => {
+    fetch(`/api/agent-lab/builder/questions?chat=${encodeURIComponent(id)}`, { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : { questions: [] }))
+      .then((d: { questions?: QPending[] }) => setOpen(d.questions ?? []))
+      .catch(() => {})
+  }, [id])
+  useEffect(() => {
+    load()
+    if (!running) return
+    const t = setInterval(load, 2500)
+    return () => clearInterval(t)
+  }, [load, running])
+  if (!open.length) return null
+  return (
+    <>
+      {open.map((p) => (
+        <QuestionCard key={p.key} chat={id} pending={p} onDone={load} />
+      ))}
+    </>
+  )
+}
+
+function QuestionCard({ chat, pending, onDone }: { chat: string; pending: QPending; onDone: () => void }) {
+  const [picks, setPicks] = useState<Record<string, string[]>>({})
+  const [custom, setCustom] = useState<Record<string, string>>({})
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+  const plan = pending.questions.find((q) => q.intent?.kind === 'plan-review')
+  const send = async (override?: Record<string, string[]>) => {
+    setBusy(true)
+    setErr(null)
+    const chosen = override ?? picks
+    const answers = pending.questions.map((q) => ({ id: q.id, selected: chosen[q.id] ?? [], ...(custom[q.id]?.trim() ? { custom: custom[q.id].trim() } : {}) }))
+    const r = await fetch('/api/agent-lab/builder/questions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ chat, key: pending.key, answer: { answers } }),
+    }).catch(() => null)
+    setBusy(false)
+    if (!r || !r.ok) {
+      const d = r ? ((await r.json().catch(() => ({}))) as { error?: string }) : {}
+      setErr(d.error || 'Could not send the answer. Try again.')
+      if (r?.status === 409) onDone()
+      return
+    }
+    onDone()
+  }
+  const toggle = (q: QItem, label: string) =>
+    setPicks((m) => {
+      const cur = m[q.id] ?? []
+      return { ...m, [q.id]: q.multiSelect ? (cur.includes(label) ? cur.filter((x) => x !== label) : [...cur, label]) : [label] }
+    })
+  const ready = pending.questions.every((q) => (picks[q.id]?.length ?? 0) > 0 || custom[q.id]?.trim())
+  return (
+    <div className="ml-9 rounded-xl border border-primary/40 bg-primary/5 p-3" data-builder="question" data-question-kind={plan ? 'plan' : 'question'}>
+      <div className="mb-2 text-[11px] font-medium uppercase tracking-wide text-primary">{plan ? 'Plan to approve' : 'Quick question'}</div>
+      <div className="flex flex-col gap-3">
+        {pending.questions.map((q) => (
+          <div key={q.id} className="flex flex-col gap-1.5">
+            {q.header && !plan ? <div className="text-[11px] text-muted-foreground">{q.header}</div> : null}
+            <div className="text-sm font-medium">{q.question}</div>
+            {q.detail ? <div className="max-h-72 overflow-y-auto whitespace-pre-wrap rounded-lg border border-border bg-background p-2 text-xs leading-relaxed">{q.detail}</div> : null}
+            {q.options?.length ? (
+              <div className="flex flex-wrap gap-1.5">
+                {q.options.map((o) => {
+                  const on = (picks[q.id] ?? []).includes(o.label)
+                  return (
+                    <button
+                      key={o.label}
+                      type="button"
+                      disabled={busy}
+                      title={o.description}
+                      onClick={() => (plan || (!q.multiSelect && pending.questions.length === 1 && !custom[q.id]?.trim()) ? void send({ [q.id]: [o.label] }) : toggle(q, o.label))}
+                      className={cn('rounded-full border px-3 py-1 text-left text-xs', on ? 'border-primary bg-primary text-primary-foreground' : 'border-border bg-background hover:bg-muted')}
+                      data-option={o.label}
+                    >
+                      {o.label}
+                      {o.description ? <span className="block text-[11px] opacity-70">{o.description}</span> : null}
+                    </button>
+                  )
+                })}
+              </div>
+            ) : null}
+            <input
+              value={custom[q.id] ?? ''}
+              onChange={(e) => setCustom((m) => ({ ...m, [q.id]: e.target.value }))}
+              placeholder={plan ? 'Or say what to change…' : q.options?.length ? 'Or type your own answer…' : 'Type your answer…'}
+              className="rounded-lg border border-border bg-background px-2 py-1.5 text-sm"
+              data-question-input={q.id}
+            />
+          </div>
+        ))}
+      </div>
+      {err ? <p className="mt-2 text-xs text-destructive">{err}</p> : null}
+      <div className="mt-2 flex justify-end">
+        <Button type="button" size="sm" disabled={busy || !ready} onClick={() => void send()}>
+          {busy ? <Loader2 className="size-3.5 animate-spin" /> : <Send className="size-3.5" />} Send answer
+        </Button>
+      </div>
+    </div>
+  )
+}
+
 type DbTable = { name: string; count: number; columns: string[]; rows: Array<Record<string, unknown>>; error?: string }
 type Db = { name: string; app: string; tables: DbTable[] }
 
@@ -710,10 +836,55 @@ function DatabasePane({ id, running }: { id: string; running: boolean }) {
   )
 }
 
-function HistoryPane({ versions, running, onRestore }: { versions: ReturnType<typeof versionsIn>; running: boolean; onRestore: (v: ReturnType<typeof versionsIn>[number]) => void }) {
+/**
+ * Version history. Real versions are the git commits the agent makes in each app folder after every working change
+ * (launcher GET /chats/<id>/versions); Restore asks the agent to restore that exact commit and re-publish the preview.
+ * Before the first commit exists, the chat's own request/reply turns are shown instead.
+ */
+function HistoryPane({ id, versions, running, onRestore }: { id: string; versions: ReturnType<typeof versionsIn>; running: boolean; onRestore: (text: string) => void }) {
+  const [commits, setCommits] = useState<AppVersion[] | null>(null)
+  useEffect(() => {
+    let live = true
+    fetch(`/api/agent-lab/builder/versions?chat=${encodeURIComponent(id)}`, { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : { versions: [] }))
+      .then((d: { versions?: AppVersion[] }) => live && setCommits(d.versions ?? []))
+      .catch(() => live && setCommits([]))
+    return () => {
+      live = false
+    }
+  }, [id, running])
+  if (commits === null) return <div className="p-4 text-sm text-muted-foreground"><Loader2 className="mr-2 inline size-4 animate-spin" />Loading versions…</div>
+  if (commits.length) {
+    const apps = new Set(commits.map((c) => c.app))
+    const latest = new Map<string, string>()
+    for (const c of commits) latest.set(c.app, c.commit)
+    return (
+      <ol className="flex flex-col gap-2 p-3" data-builder="history" data-history-source="commits">
+        {[...commits].reverse().map((v, i, all) => {
+          const current = latest.get(v.app) === v.commit
+          return (
+            <li key={`${v.app}-${v.commit}`} className="flex items-start gap-3 rounded-lg border border-border bg-background p-3">
+              <span className="mt-0.5 rounded-md bg-muted px-1.5 py-0.5 text-[11px] font-medium">v{all.length - i}</span>
+              <div className="min-w-0 flex-1">
+                <div className="line-clamp-2 text-sm">{v.message}</div>
+                <div className="mt-0.5 text-[11px] text-muted-foreground">
+                  {apps.size > 1 ? `${v.app} · ` : ''}{when(new Date(v.at * 1000).toISOString())}{current ? ' · current' : ''}
+                </div>
+              </div>
+              {!current ? (
+                <Button type="button" variant="outline" size="sm" disabled={running} onClick={() => onRestore(restoreCommitMessage(v))} data-restore={v.commit}>
+                  <RotateCcw className="size-3.5" /> Restore
+                </Button>
+              ) : null}
+            </li>
+          )
+        })}
+      </ol>
+    )
+  }
   if (!versions.length) return <div className="p-6 text-sm text-muted-foreground">Every change you ask for becomes a version here, and you can go back to any of them.</div>
   return (
-    <ol className="flex flex-col gap-2 p-3" data-builder="history">
+    <ol className="flex flex-col gap-2 p-3" data-builder="history" data-history-source="turns">
       {[...versions].reverse().map((v, i) => (
         <li key={v.n} className="flex items-start gap-3 rounded-lg border border-border bg-background p-3">
           <span className="mt-0.5 rounded-md bg-muted px-1.5 py-0.5 text-[11px] font-medium">v{v.n}</span>
@@ -722,7 +893,7 @@ function HistoryPane({ versions, running, onRestore }: { versions: ReturnType<ty
             <div className="mt-0.5 text-[11px] text-muted-foreground">{when(v.at)}{i === 0 ? ' · current' : ''}</div>
           </div>
           {i > 0 ? (
-            <Button type="button" variant="outline" size="sm" disabled={running} onClick={() => onRestore(v)} data-restore={v.n}>
+            <Button type="button" variant="outline" size="sm" disabled={running} onClick={() => onRestore(restoreMessage(v))} data-restore={v.n}>
               <RotateCcw className="size-3.5" /> Restore
             </Button>
           ) : null}
@@ -732,9 +903,23 @@ function HistoryPane({ versions, running, onRestore }: { versions: ReturnType<ty
   )
 }
 
+type Partners = { hosting: { id: string; name: string; url: string }[]; shopify: string }
+
 function PublishMenu({ live, onAsk, onClose }: { live: string | null; onAsk: (t: string) => void; onClose: () => void }) {
+  // Affiliate slots: links come from the server at request time (BUILDER_AFF_* env), so they change without a code change.
+  const [partners, setPartners] = useState<Partners | null>(null)
+  useEffect(() => {
+    let on = true
+    fetch('/api/agent-lab/builder/partners', { cache: 'no-store' })
+      .then((r) => r.json())
+      .then((d: Partners) => on && setPartners(d))
+      .catch(() => {})
+    return () => {
+      on = false
+    }
+  }, [])
   return (
-    <div className="absolute right-0 top-10 z-30 w-80 rounded-xl border border-border bg-popover p-3 text-sm shadow-lg" data-builder="publish-menu">
+    <div className="absolute right-0 top-10 z-30 w-80 max-w-[calc(100vw-1.5rem)] rounded-xl border border-border bg-popover p-3 text-sm shadow-lg" data-builder="publish-menu">
       <div className="mb-2 flex items-center justify-between">
         <span className="font-medium">Publish</span>
         <button type="button" aria-label="Close" onClick={onClose}><X className="size-4" /></button>
@@ -747,17 +932,19 @@ function PublishMenu({ live, onAsk, onClose }: { live: string | null; onAsk: (t:
         <Button type="button" size="sm" variant="outline" onClick={() => onAsk(PUBLISH_ASKS.domain)}><Globe className="size-4" /> Connect my own domain</Button>
         <Button type="button" size="sm" variant="outline" onClick={() => onAsk(PUBLISH_ASKS.export)}><ExternalLink className="size-4" /> Use my own hosting (export)</Button>
       </div>
-      <div className="mt-3 border-t border-border pt-2 text-xs text-muted-foreground">
-        Need hosting or a store?{' '}
-        {HOSTING_PARTNERS.map((h, i) => (
-          <span key={h.id}>
-            <a href={h.url} target="_blank" rel="noopener sponsored" className="underline underline-offset-2">{h.name}</a>
-            {i < HOSTING_PARTNERS.length - 1 ? ', ' : ''}
-          </span>
-        ))}
-        {' · '}
-        <a href={SHOPIFY_PARTNER_URL} target="_blank" rel="noopener sponsored" className="underline underline-offset-2">Shopify</a>
-      </div>
+      {partners ? (
+        <div className="mt-3 border-t border-border pt-2 text-xs text-muted-foreground" data-builder="partners">
+          Need hosting or a store?{' '}
+          {partners.hosting.map((h, i) => (
+            <span key={h.id}>
+              <a href={h.url} target="_blank" rel="noopener sponsored" className="underline underline-offset-2" data-partner={h.id}>{h.name}</a>
+              {i < partners.hosting.length - 1 ? ', ' : ''}
+            </span>
+          ))}
+          {' · '}
+          <a href={partners.shopify} target="_blank" rel="noopener sponsored" className="underline underline-offset-2" data-partner="shopify">Shopify</a>
+        </div>
+      ) : null}
     </div>
   )
 }

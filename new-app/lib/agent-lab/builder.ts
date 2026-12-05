@@ -95,27 +95,35 @@ export const STARTERS: { id: string; label: string; prompt: string }[] = [
   { id: 'shopify', label: 'Shopify store', prompt: 'Connect to my Shopify store and build me a storefront for ' },
 ]
 
-/**
- * Publish menu. "Ours" = AgentLab hosting (we host it at <name>.sites.transovo.ai). "Theirs" = export + deploy to their own
- * host; each provider link is an affiliate slot (Tony t2378u). Until real affiliate links are set, the plain sign-up page is used.
- */
-export const HOSTING_PARTNERS: { id: string; name: string; url: string }[] = [
-  { id: 'hostinger', name: 'Hostinger', url: process.env.NEXT_PUBLIC_BUILDER_AFF_HOSTINGER || 'https://www.hostinger.com/' },
-  { id: 'bluehost', name: 'Bluehost', url: process.env.NEXT_PUBLIC_BUILDER_AFF_BLUEHOST || 'https://www.bluehost.com/' },
-  { id: 'vercel', name: 'Vercel', url: process.env.NEXT_PUBLIC_BUILDER_AFF_VERCEL || 'https://vercel.com/' },
-  { id: 'netlify', name: 'Netlify', url: process.env.NEXT_PUBLIC_BUILDER_AFF_NETLIFY || 'https://www.netlify.com/' },
-]
-export const SHOPIFY_PARTNER_URL = process.env.NEXT_PUBLIC_BUILDER_AFF_SHOPIFY || 'https://www.shopify.com/'
-
 export const PUBLISH_ASKS = {
   publish: 'Publish this project so it stays live at its public address, and give me the link.',
   domain: 'I want this on my own domain. Tell me exactly what to set at my domain registrar to connect it.',
   export: 'Prepare this project for my own hosting: a zip of the app with step-by-step deploy instructions.',
 } as const
 
-/** After a build: hand-offs to the rest of AgentLab (Tony t2374u: the builder leads people to the full agent). */
-export const NEXT_STEPS: { id: string; label: string; ask?: string; href?: string }[] = [
+/**
+ * After a build: hand-offs to the rest of AgentLab (Tony t2374u / Dec 5: the builder and the customer's other agents work
+ * together). Each chip is a plain request; the agent hands the work to the customer's main agent with the existing team
+ * hand-off (`team list` + session_send_message), per the builder profile.
+ */
+export const NEXT_STEPS: { id: string; label: string; ask: string }[] = [
   { id: 'domain', label: 'Connect a domain', ask: PUBLISH_ASKS.domain },
-  { id: 'receptionist', label: 'Add an AI receptionist', href: '/app/agent-lab' },
-  { id: 'agent', label: 'Get the full agent', href: '/app/agent-lab' },
+  {
+    id: 'receptionist',
+    label: 'Add an AI receptionist',
+    ask: 'Set up an AI receptionist for this business that answers the phone, answers questions and books jobs. Hand it to my main AgentLab agent with everything it needs about this project.',
+  },
+  {
+    id: 'agent',
+    label: 'Get the full agent',
+    ask: 'Hand this business to my main AgentLab agent so it can run it with me (follow-ups, scheduling, marketing). Send it everything about this project.',
+  },
 ]
+
+/** One real version of an app in the project: a git commit of out/<app>/ (launcher GET /chats/<id>/versions). */
+export type AppVersion = { app: string; commit: string; at: number; message: string }
+
+/** The exact restore request for a real version: names the app folder and commit, so the agent restores that commit. */
+export function restoreCommitMessage(v: AppVersion): string {
+  return `Restore ${v.app} to version ${v.commit.slice(0, 8)} ("${v.message.slice(0, 120)}"): run \`git -C out/${v.app} checkout ${v.commit} -- . && git -C out/${v.app} commit -qam "Restore: ${v.message.slice(0, 80).replace(/["`$\\]/g, '')}"\`, then update the live preview with the same name.`
+}

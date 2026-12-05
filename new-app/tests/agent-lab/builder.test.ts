@@ -38,3 +38,47 @@ describe('Builder helpers', () => {
     expect(isAgentChatRoute('/app/agent-lab/builder')).toBe(false)
   })
 })
+
+import { restoreCommitMessage, NEXT_STEPS } from '@/lib/agent-lab/builder'
+import { builderPartners } from '@/lib/agent-lab/builder-partners'
+import { answerQuestion, holdQuestion, pendingQuestions } from '@/lib/server/agent-lab-questions'
+
+describe('builder milestone 3', () => {
+  it('restore names the exact app folder and commit', () => {
+    const m = restoreCommitMessage({ app: 'gym-app', commit: 'a'.repeat(40), at: 1, message: 'Make the "button" blue `now`' })
+    expect(m).toContain(`git -C out/gym-app checkout ${'a'.repeat(40)} -- .`)
+    const inner = m.slice(m.indexOf('Restore: ') + 9, m.lastIndexOf('"`'))
+    expect(inner).toBe('Make the button blue now')
+  })
+  it('next steps are plain requests (hand-offs), no links', () => {
+    expect(NEXT_STEPS.every((s) => s.ask.length > 10)).toBe(true)
+  })
+  it('partner links come from the environment at request time, http(s) only', () => {
+    process.env.BUILDER_AFF_HOSTINGER = 'https://hostinger.example/ref=1'
+    process.env.BUILDER_AFF_SHOPIFY = 'javascript:alert(1)'
+    const p = builderPartners()
+    expect(p.hosting.find((h) => h.id === 'hostinger')?.url).toBe('https://hostinger.example/ref=1')
+    expect(p.shopify).toBe('https://www.shopify.com/')
+    delete process.env.BUILDER_AFF_HOSTINGER
+    delete process.env.BUILDER_AFF_SHOPIFY
+  })
+  it('a held question resolves only with a complete, valid answer', async () => {
+    const ctl = new AbortController()
+    const p = holdQuestion('chat-1', { questions: [{ id: 'c', question: 'Color?', options: [{ label: 'Red' }, { label: 'Blue' }] }], signal: ctl.signal })
+    const [q] = pendingQuestions('chat-1')
+    expect(q.questions[0].question).toBe('Color?')
+    expect(answerQuestion('chat-1', q.key, { answers: [] })).toBe('bad')
+    expect(answerQuestion('chat-1', q.key, { answers: [{ id: 'c', selected: ['Red', 'Blue'] }] })).toBe('bad')
+    expect(answerQuestion('chat-1', q.key, { answers: [{ id: 'c', selected: ['Green'] }] })).toBe('ok')
+    await expect(p).resolves.toEqual({ answers: [{ id: 'c', selected: [] }] })
+    expect(pendingQuestions('chat-1')).toEqual([])
+    expect(answerQuestion('chat-1', q.key, { answers: [{ id: 'c', selected: ['Red'] }] })).toBe('gone')
+  })
+  it('a cancelled turn withdraws the card', async () => {
+    const ctl = new AbortController()
+    const p = holdQuestion('chat-2', { questions: [{ id: 'x', question: 'Go?' }], signal: ctl.signal })
+    ctl.abort()
+    await expect(p).rejects.toThrow()
+    expect(pendingQuestions('chat-2')).toEqual([])
+  })
+})

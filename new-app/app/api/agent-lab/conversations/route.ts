@@ -69,14 +69,16 @@ export async function GET() {
  */
 export async function POST(request: Request) {
   try {
-    const { message: text, files, timezone, agentId, agentMain, profile } = await readMessageRequest(request)
+    const { message: text, files, timezone, agentId, agentMain, profile, plan } = await readMessageRequest(request)
     if (!text && !files.length) return Response.json({ error: 'Message is required' }, { status: 400 })
     const id = crypto.randomUUID()
     const saved = files.length ? await saveAttachments(id, files, harnessUploadFile) : []
     const images = await promptImages(files)
     const message = (text || 'Please look at the attached files.') + attachmentNote(saved, { inlineImages: images.length > 0 })
     // The chat runs on the stock harness: its own host (started by the launcher), its own Session; no runner in between.
-    await harnessPrompt(id, message, { agentId, main: agentMain !== false, profile, timezone, requestId: crypto.randomUUID(), images })
+    // `plan` (approve a plan before building) is a Builder option only. A Builder project is never an agent's main chat
+    // (team hand-offs go to the customer's main agent, not to a project).
+    await harnessPrompt(id, message, { agentId, main: profile === 'builder' ? false : agentMain !== false, profile, timezone, requestId: crypto.randomUUID(), images, plan: profile === 'builder' && plan === true })
     return Response.json({ id, runId: null })
   } catch (err) {
     return agentLabErrorResponse(err)
