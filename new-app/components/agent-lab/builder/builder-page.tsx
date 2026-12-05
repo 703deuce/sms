@@ -20,7 +20,7 @@ import { Button, buttonVariants } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { cn } from '@/lib/utils'
 import {
-  DEVICE_WIDTH, NEXT_STEPS, PUBLISH_ASKS, STARTERS, mergeBuilderItems, previewsIn,
+  DEVICE_WIDTH, NEXT_STEPS, PUBLISH_ASKS, STARTERS, mergeBuilderItems, mergePreviews, previewPollMs, previewsIn,
   restoreCommitMessage, restoreMessage, versionsIn, type AppVersion, type BuilderItem, type Device,
 } from '@/lib/agent-lab/builder'
 import { liveEdits } from '@/lib/agent-lab/builder-code'
@@ -356,9 +356,43 @@ type Pane = 'preview' | 'code' | 'database' | 'secrets' | 'history'
 function BuilderWorkspace({ id }: { id: string }) {
   const { items, status, title, error, send } = useBuilderChat(id)
   const running = RUNNING.has(status)
-  const previews = useMemo(() => previewsIn(items), [items])
+  const statusRef = useRef(status)
+  statusRef.current = status
+  // Previews come from the server's registry (polled), so the pane fills in without any agent message; links in replies are the fallback.
+  const [registered, setRegistered] = useState<string[]>([])
+  const [building, setBuilding] = useState<string[]>([])
+  const [failedApps, setFailedApps] = useState<string[]>([])
+  const fromChat = useMemo(() => previewsIn(items), [items])
+  const previews = useMemo(() => mergePreviews(registered, fromChat), [registered, fromChat])
   const versions = useMemo(() => versionsIn(items), [items])
   const [picked, setPicked] = useState<string | null>(null)
+  useEffect(() => {
+    let live = true
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const tick = async () => {
+      try {
+        const r = await fetch(`/api/agent-lab/builder/previews?chat=${encodeURIComponent(id)}`, { cache: 'no-store' })
+        if (r.ok && live) {
+          const d = (await r.json()) as { previews?: Array<{ key: string }>; pending?: string[]; failed?: string[] }
+          const keys = (d.previews ?? []).map((p) => p.key)
+          setRegistered((old) => (old.length === keys.length && old.every((k, i) => k === keys[i]) ? old : keys))
+          setBuilding(d.pending ?? [])
+          setFailedApps(d.failed ?? [])
+          const wait = previewPollMs(keys.length, RUNNING.has(statusRef.current))
+          if (wait && live) timer = setTimeout(tick, wait)
+          return
+        }
+      } catch {
+        /* the next poll tries again */
+      }
+      if (live) timer = setTimeout(tick, 8_000)
+    }
+    void tick()
+    return () => {
+      live = false
+      if (timer) clearTimeout(timer)
+    }
+  }, [id, running])
   const current = picked && previews.includes(picked) ? picked : previews[previews.length - 1] ?? null
   const [pane, setPane] = useState<Pane>('preview')
   const [mobileTab, setMobileTab] = useState<'chat' | 'preview'>('chat')
@@ -558,7 +592,7 @@ function BuilderWorkspace({ id }: { id: string }) {
             <VisualEditBar ve={ve} running={running} onDiscard={() => setFrameKey((k) => k + 1)} />
             <div className="flex min-h-0 flex-1">
               <div className="min-w-0 flex-1">
-                <PreviewPane base={base} device={device} frameKey={frameKey} running={running} frameRef={frameRef} query={ve.supported && (ve.editing || designOpen) ? `?al-edit=${encodeURIComponent(window.location.origin)}` : ''} onStatus={setPStatus} />
+                <PreviewPane base={base} device={device} frameKey={frameKey} running={running} building={building} failedApps={failedApps} frameRef={frameRef} query={ve.supported && (ve.editing || designOpen) ? `?al-edit=${encodeURIComponent(window.location.origin)}` : ''} onStatus={setPStatus} />
               </div>
               {designOpen ? (
                 <div className="w-80 shrink-0 overflow-y-auto border-l border-border bg-background max-md:absolute max-md:inset-x-0 max-md:bottom-0 max-md:max-h-[60%] max-md:w-full max-md:border-t">
@@ -656,7 +690,7 @@ function DeviceBtn({ d, cur, set, icon: Icon, label }: { d: Device; cur: Device;
   )
 }
 
-function PreviewPane({ base, device, frameKey, running, frameRef, query = '', onStatus }: { base: string | null; device: Device; frameKey: number; running: boolean; frameRef?: Ref<HTMLIFrameElement>; query?: string; onStatus?: (s: PreviewStatus | null) => void }) {
+function PreviewPane({ base, device, frameKey, running, building = [], failedApps = [], frameRef, query = '', onStatus }: { base: string | null; device: Device; frameKey: number; running: boolean; building?: string[]; failedApps?: string[]; frameRef?: Ref<HTMLIFrameElement>; query?: string; onStatus?: (s: PreviewStatus | null) => void }) {
   const [kind, setKind] = useState<string | null>(null)
   useEffect(() => {
     if (!base) return
@@ -677,7 +711,15 @@ function PreviewPane({ base, device, frameKey, running, frameRef, query = '', on
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3 p-8 text-center text-sm text-muted-foreground" data-builder="preview-empty">
         {running ? <Loader2 className="size-6 animate-spin text-primary" /> : <Globe className="size-6" />}
-        <p>{running ? 'Building your project… the live preview appears here as soon as the first version is up.' : 'Your live preview will appear here.'}</p>
+        <p>
+          {failedApps.length
+            ? 'The first version is built but could not be put online yet. The agent is checking it and will share the link.'
+            : building.length
+              ? 'Putting your first version online…'
+              : running
+                ? 'Building your project… the live preview appears here as soon as the first version is up.'
+                : 'Your live preview will appear here.'}
+        </p>
       </div>
     )
   }

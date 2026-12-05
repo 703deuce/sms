@@ -27,3 +27,18 @@ describe('Builder data editor helpers', () => {
     expect(PUBLISH_ASKS.github).toMatch(/Ask me before/)
   })
 })
+
+import { mergePreviews, previewPollMs } from '@/lib/agent-lab/builder'
+describe('Builder preview pane source', () => {
+  it('registry previews come first and chat links are only a fallback, without duplicates', () => {
+    expect(mergePreviews(['site-ab12'], [])).toEqual(['site-ab12'])
+    expect(mergePreviews(['a-1111', 'b-2222'], ['b-2222', 'c-3333'])).toEqual(['a-1111', 'b-2222', 'c-3333'])
+    expect(mergePreviews([], ['old-link'])).toEqual(['old-link'])
+  })
+  it('polls fast until the first preview exists, then slowly while the agent works, then stops', () => {
+    expect(previewPollMs(0, true)).toBe(3000)
+    expect(previewPollMs(0, false)).toBe(8000)
+    expect(previewPollMs(1, true)).toBe(15000)
+    expect(previewPollMs(1, false)).toBeNull()
+  })
+})
