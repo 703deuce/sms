@@ -280,13 +280,20 @@ function useBuilderChat(id: string) {
     let es: EventSource | null = null
     let timer: ReturnType<typeof setTimeout> | undefined
     let backoff = 1_000
-    let lastFrame = Date.now()
+    let silent: ReturnType<typeof setTimeout> | undefined   // one pending timeout, re-armed by each frame: no repeating timer
+    const arm = () => {
+      clearTimeout(silent)
+      silent = setTimeout(() => {
+        if (es) reconnect()   // nothing, not even the server's keep-alive, for 45 s: the connection is dead
+      }, 45_000)
+    }
     const open = () => {
       if (stopped) return
       const after = lastTs.current
       es = new EventSource(`/api/agent-lab/conversations/${encodeURIComponent(id)}/live${after ? `?after=${encodeURIComponent(after)}` : ''}`)
+      arm()
       const alive = () => {
-        lastFrame = Date.now()
+        arm()
         backoff = 1_000
       }
       es.addEventListener('open', () => {
@@ -332,18 +339,13 @@ function useBuilderChat(id: string) {
       es?.close()
       es = null
       clearTimeout(timer)
+      clearTimeout(silent)
       timer = setTimeout(() => {
         void loadPreviews()
         void load().catch(() => undefined).finally(open)
       }, backoff)
       backoff = Math.min(backoff * 2, 30_000)
     }
-    const watchdog = setInterval(() => {
-      if (es && Date.now() - lastFrame > 45_000) {
-        lastFrame = Date.now()
-        reconnect()
-      }
-    }, 5_000)
     void loadPreviews()
     void load()
       .catch((e) => setError(e instanceof Error ? e.message : String(e)))
@@ -356,7 +358,7 @@ function useBuilderChat(id: string) {
       stopped = true
       es?.close()
       clearTimeout(timer)
-      clearInterval(watchdog)
+      clearTimeout(silent)
       document.removeEventListener('visibilitychange', onVisible)
     }
   }, [id, load, loadPreviews])
