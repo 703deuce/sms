@@ -312,10 +312,13 @@ function harnessLive(id: string, request: Request) {
       void harnessFollow(id, abort.signal, {
         event: (e, replay) => {
           gotFrame = true
-          // Builder events (preview created / changed / failed, redeploy outcome) as they are committed. Replayed history is
-          // skipped: the page fetched the current state with GET /builder/previews when it (re)connected.
+          // Builder events (preview created / changed / failed, redeploy outcome) as they are committed. Replayed preview history
+          // is skipped: the page fetched the current state with GET /builder/previews when it (re)connected. LC11: the platform's
+          // completion records (`verify`: checking / fixing / complete, with the replies it sent back; `plan`: the approved plan
+          // revision) are forwarded on replay too, because a page that reconnects mid-check must know the job is not done yet.
           if (e.type === BUILDER_RECORD) {
-            if (!replay && e.data && typeof e.data === 'object') send('builder', e.data)
+            const replayable = e.data?.kind === 'verify' || e.data?.kind === 'plan'
+            if ((!replay || replayable) && e.data && typeof e.data === 'object') send('builder', e.data)
             return
           }
           if (e.type === 'turn/start') setStatus('running')

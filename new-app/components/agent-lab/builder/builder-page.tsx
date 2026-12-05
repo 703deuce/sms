@@ -20,7 +20,7 @@ import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { cn } from '@/lib/utils'
 import {
-  DEVICE_WIDTH, NEXT_STEPS, PUBLISH_ASKS, STARTERS, mergeBuilderItems, mergePreviews, previewsIn, EMPTY_PREVIEW_STATE, applyBuilderEvent, previewVersion, type BuilderEvent, type PreviewState,
+  DEVICE_WIDTH, NEXT_STEPS, PUBLISH_ASKS, STARTERS, mergeBuilderItems, mergePreviews, previewsIn, EMPTY_PREVIEW_STATE, applyBuilderEvent, applyVerify, rejectedIds, visibleBuilderItems, verifyLine, type VerifyState, previewVersion, type BuilderEvent, type PreviewState,
   restoreMessage, versionsIn, type AppVersion, type BuilderItem, type Device,
 } from '@/lib/agent-lab/builder'
 import { liveEdits } from '@/lib/agent-lab/builder-code'
@@ -254,6 +254,13 @@ function useBuilderChat(id: string) {
   const [questions, setQuestions] = useState<QPending[]>([])
   // LC9 (item 8): the server's build id arrives on every stream (re)connect; after a deploy it differs from this page's own.
   const [newBuild, setNewBuild] = useState(false)
+  // LC11: the platform's completion state for the current run (pushed `verify` frames) and every reply it sent back.
+  const [verify, setVerify] = useState<VerifyState | null>(null)
+  const [sentBack, setSentBack] = useState<number[]>([])
+  const statusRef = useRef(status)
+  useEffect(() => {
+    statusRef.current = status
+  }, [status])
 
   // The first message is shown at once (the chat is still starting on the server).
   useEffect(() => {
@@ -318,6 +325,8 @@ function useBuilderChat(id: string) {
       es.addEventListener('status', (m) => {
         alive()
         const d = JSON.parse((m as MessageEvent<string>).data) as { status: string }
+        // a new run starts with no completion state (a finished run's 'complete' must not release the next run's reply)
+        if (RUNNING.has(d.status) && !RUNNING.has(statusRef.current)) setVerify(null)
         setStatus(d.status)
       })
       es.addEventListener('items', (m) => {
@@ -331,6 +340,10 @@ function useBuilderChat(id: string) {
         const d = JSON.parse((m as MessageEvent<string>).data) as BuilderEvent
         setPv((prev) => applyBuilderEvent(prev, d))
         setBuilderEv(d)   // other Builder panels (security, ...) react to their own kinds
+        if (d.kind === 'verify') {
+          setVerify((prev) => applyVerify(prev, d))
+          if (Array.isArray(d.rejected)) setSentBack((prev) => [...new Set([...prev, ...(d.rejected as unknown[]).filter((n): n is number => Number.isInteger(n))])])
+        }
       })
       es.addEventListener('build', (m) => {
         alive()
@@ -389,6 +402,7 @@ function useBuilderChat(id: string) {
     if (!message && !files.length) return
     const local: BuilderItem = { id: `local-${crypto.randomUUID()}`, ts: new Date().toISOString(), type: 'message', role: 'user', text: message, pending: true }
     setItems((prev) => [...prev, local])
+    if (!RUNNING.has(statusRef.current)) setVerify(null)   // LC11: a new run; the last run's completion does not carry over
     try {
       const form = new FormData()
       form.set('message', message)
@@ -430,14 +444,18 @@ function useBuilderChat(id: string) {
     }
   }, [id, queued])
 
-  return { items, status, title, error, send, reload: load, pv, questions, builderEv, queued, sendLater, queueAct, newBuild }
+  return { items, status, title, error, send, reload: load, pv, questions, builderEv, queued, sendLater, queueAct, newBuild, verify, sentBack }
 }
 
 type Pane = 'preview' | 'code' | 'database' | 'secrets' | 'seo' | 'history'
 
 function BuilderWorkspace({ id }: { id: string }) {
-  const { items, status, title, error, send, pv, questions, builderEv, queued, sendLater, queueAct, newBuild } = useBuilderChat(id)
+  const { items: allItems, status, title, error, send, pv, questions, builderEv, queued, sendLater, queueAct, newBuild, verify, sentBack } = useBuilderChat(id)
   const running = RUNNING.has(status)
+  // LC11: replies the finish check sent back are never shown, and the run's final answer waits until the platform completes the job
+  const hidden = useMemo(() => rejectedIds(sentBack), [sentBack])
+  const { items, held } = useMemo(() => visibleBuilderItems(allItems, { running: running && verify?.phase !== 'complete', hidden }), [allItems, running, verify, hidden])
+  const checkingLine = verifyLine(verify, running, held)
   // Item 12: the self-check screenshots shown are the ones taken since the customer's latest message.
   const lastAskAt = useMemo(() => {
     for (let i = items.length - 1; i >= 0; i--) if (items[i].type === 'message' && items[i].role === 'user') return Date.parse(items[i].ts) || 0
@@ -574,7 +592,7 @@ function BuilderWorkspace({ id }: { id: string }) {
     <div className="flex min-h-0 flex-1 flex-col" data-builder="chat">
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-3 py-4">
         <CustomerThread items={items as never} live={running} />
-        <QuestionCards id={id} open={questions} steer={(t) => ask(t)} />
+        <QuestionCards id={id} open={questions} />
         <SelfCheckShots chat={id} running={running} since={lastAskAt} />
         {!running && versions.length ? (
           <div className="flex flex-wrap gap-1.5 pl-9" data-builder="next-steps">
@@ -587,7 +605,7 @@ function BuilderWorkspace({ id }: { id: string }) {
         ) : null}
         <div ref={endRef} />
       </div>
-      <ProgressDock items={items as never} live={running} />
+      <ProgressDock items={items as never} live={running} line={checkingLine} />
       {codeMode ? <ChangedFilesBar chat={id} state={changes.state} running={running} refresh={changes.refresh} onChanged={onCodeChanged} /> : null}
       {error || sendErr ? <p className="px-3 pb-1 text-xs text-destructive">{sendErr || error}</p> : null}
       {newBuild ? (
@@ -860,18 +878,18 @@ type QPending = { key: string; questions: QItem[]; createdAt: string }
  * Questions and plan approvals the agent is waiting on (the harness's ask_user_question / plan review, answered through
  * this chat's own harness connection). Pushed on the chat's live stream (`questions` frames, on open and on every change); one card per open request.
  */
-function QuestionCards({ id, open, steer }: { id: string; open: QPending[]; steer: (text: string) => Promise<boolean> }) {
+function QuestionCards({ id, open }: { id: string; open: QPending[] }) {
   if (!open.length) return null
   return (
     <>
       {open.map((p) => (
-        <QuestionCard key={p.key} chat={id} pending={p} onDone={() => {}} steer={steer} />
+        <QuestionCard key={p.key} chat={id} pending={p} onDone={() => {}} />
       ))}
     </>
   )
 }
 
-function QuestionCard({ chat, pending, onDone, steer }: { chat: string; pending: QPending; onDone: () => void; steer: (text: string) => Promise<boolean> }) {
+function QuestionCard({ chat, pending, onDone }: { chat: string; pending: QPending; onDone: () => void }) {
   const [picks, setPicks] = useState<Record<string, string[]>>({})
   const [custom, setCustom] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState(false)
@@ -909,6 +927,8 @@ function QuestionCard({ chat, pending, onDone, steer }: { chat: string; pending:
     const keep = plan.options?.find((o) => o.label !== approve)?.label ?? 'Keep planning'
     return (
       <PlanCard
+        chat={chat}
+        reviewKey={pending.key}
         plan={plan.detail ?? ''}
         approveLabel={approve}
         keepLabel={keep}
@@ -930,7 +950,6 @@ function QuestionCard({ chat, pending, onDone, steer }: { chat: string; pending:
           onDone()
           return true
         }}
-        steer={steer}
       />
     )
   }

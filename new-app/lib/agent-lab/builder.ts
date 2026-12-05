@@ -12,6 +12,8 @@ export type BuilderItem = {
   text: string
   pending?: boolean
   accepted?: boolean
+  /** LC11: an agent answer with no tool call (the ready signal the platform verifies before the job is complete) */
+  final?: boolean
   [k: string]: unknown
 }
 
@@ -181,4 +183,53 @@ export type AppVersion = { app: string; commit: string; at: number; message: str
 /** The exact restore request for a real version: names the app folder and commit, so the agent restores that commit. */
 export function restoreCommitMessage(v: AppVersion): string {
   return `Restore ${v.app} to version ${v.commit.slice(0, 8)} ("${v.message.slice(0, 120)}"): run \`git -C out/${v.app} checkout ${v.commit} -- . && git -C out/${v.app} commit -qam "Restore: ${v.message.slice(0, 80).replace(/["`$\\]/g, '')}"\`, then update the live preview with the same name.`
+}
+
+/**
+ * LC11 (Dec 5 2026, Tony): the platform owns completion. The agent's answer without a tool call is only its ready signal; the
+ * harness's finish check then runs and pushes `verify` frames (checking / fixing / finishing / complete) on the live stream.
+ * While the run is going, that answer is held back (the customer sees "Checking your website" / "Verifying your changes"), and a
+ * reply the check sent back is never shown. Pure helpers, tested.
+ */
+export type VerifyPhase = 'checking' | 'fixing' | 'finishing' | 'complete'
+export type VerifyState = { turn: number | null; phase: VerifyPhase; label: string | null; scope: string | null; rejected: number[] }
+const PHASES: readonly VerifyPhase[] = ['checking', 'fixing', 'finishing', 'complete']
+
+/** The next verify state from a `builder` frame (other kinds leave it as is). */
+export function applyVerify(prev: VerifyState | null, ev: BuilderEvent): VerifyState | null {
+  if (ev.kind !== 'verify' || !PHASES.includes(ev.phase as VerifyPhase)) return prev
+  const turn = typeof ev.turn === 'number' ? ev.turn : null
+  const rejected = Array.isArray(ev.rejected) ? ev.rejected.filter((n): n is number => Number.isInteger(n)) : []
+  const keep = prev && prev.turn === turn ? prev.rejected : []
+  return { turn, phase: ev.phase as VerifyPhase, label: typeof ev.label === 'string' ? ev.label : null, scope: typeof ev.scope === 'string' ? ev.scope : null, rejected: [...new Set([...keep, ...rejected])] }
+}
+
+/** Item ids of replies the check sent back (`h-<seq>`, the id harnessItems gives an agent message). */
+export function rejectedIds(rejected: Iterable<number>): Set<string> {
+  return new Set([...rejected].map((s) => `h-${s}`))
+}
+
+/**
+ * The thread as the customer should see it: sent-back replies removed, and while the run is going (`running`) the agent's
+ * trailing final answer held back until the platform completes the job. Returns the items and whether a reply is held.
+ */
+export function visibleBuilderItems(items: readonly BuilderItem[], { running, hidden }: { running: boolean; hidden: ReadonlySet<string> }): { items: BuilderItem[]; held: boolean } {
+  const shown = items.filter((i) => !hidden.has(i.id))
+  if (!running) return { items: shown, held: false }
+  let last = -1
+  for (let i = shown.length - 1; i >= 0; i--) {
+    const it = shown[i]
+    if (it.type === 'message' && it.role === 'user') break
+    if (it.type === 'message' && it.role === 'agent' && !it.systemNote) { if (it.final === true) last = i; break }
+    if (it.type === 'action') break
+  }
+  if (last < 0) return { items: shown, held: false }
+  return { items: shown.filter((_, i) => i !== last), held: true }
+}
+
+/** The progress line while the platform checks the work (null = the normal progress line). */
+export function verifyLine(v: VerifyState | null, running: boolean, held: boolean): string | null {
+  if (!running) return null
+  if (v && v.phase !== 'complete' && v.label) return v.label
+  return held ? 'Verifying your changes' : null
 }
