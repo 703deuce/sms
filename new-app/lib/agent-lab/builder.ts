@@ -54,6 +54,9 @@ export type PreviewState = {
 }
 export const EMPTY_PREVIEW_STATE: PreviewState = { previews: [], pending: [], failed: [], errors: {}, redeploy: null }
 
+/** The Builder SEO screen's report (launcher POST /chats/<id>/seo): items that pass, suggestions, and required items that fail. */
+export type SeoReport = { url: string; ok: string[]; warn: string[]; bad: string[] }
+
 /** One Builder event (the `builder` SSE frame, or the GET /previews body as kind 'previews'). */
 export type BuilderEvent = { kind: string; [k: string]: unknown }
 

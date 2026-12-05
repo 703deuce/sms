@@ -60,7 +60,10 @@ export async function GET(request: Request) {
         for (const [k, v] of Object.entries(s.headers)) out.set(k, v)
         return new Response(s.body, { status: s.status, headers: out })
       } catch (err) {
-        if (err instanceof HostFileError) return Response.json({ error: `File not available (${err.status})` }, { status: err.status === 404 ? 404 : err.status === 413 ? 413 : 502 })
+        if (err instanceof HostFileError) {
+          if (err.status === 502) console.warn(`[agent-lab file] ${chat}: ${err.message}`)
+          return Response.json({ error: err.status === 502 ? `File not available (${err.message})` : err.message }, { status: err.status === 404 ? 404 : err.status === 413 ? 413 : 502 })
+        }
         throw err
       }
     }

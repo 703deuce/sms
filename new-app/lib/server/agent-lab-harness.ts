@@ -100,10 +100,16 @@ export async function harnessBuilderCode(id: string, op: BuilderCodeOp, body: Re
  * pasting a link). The same call makes the launcher create a first preview when out/<app>/ has a first version and no preview.
  */
 export type BuilderPreview = { key: string; name: string; kind?: string | null; status?: string | null; updated?: string | null; version?: number | null; url?: string | null }
-export type BuilderPreviews = { previews: BuilderPreview[]; pending: string[]; failed: string[] }
+export type BuilderPreviews = { previews: BuilderPreview[]; pending: string[]; failed: string[]; errors: Record<string, string> }
 export async function harnessBuilderPreviews(id: string): Promise<BuilderPreviews> {
   const r = await launcher<Partial<BuilderPreviews>>(`/chats/${encodeURIComponent(id)}/previews`, undefined, 30_000)
-  return { previews: r.previews ?? [], pending: r.pending ?? [], failed: r.failed ?? [] }
+  return { previews: r.previews ?? [], pending: r.pending ?? [], failed: r.failed ?? [], errors: r.errors ?? {} }
+}
+/** Builder SEO screen: the seo kit's check of the app's live address (launcher POST /chats/<id>/seo). */
+export type { SeoReport } from '@/lib/agent-lab/builder'
+import type { SeoReport } from '@/lib/agent-lab/builder'
+export async function harnessBuilderSeo(id: string, app: string): Promise<SeoReport> {
+  return launcher<SeoReport>(`/chats/${encodeURIComponent(id)}/seo`, { app }, 120_000)
 }
 /**
  * Builder select-and-ask (Lovable item 1): queue this message's context (selected elements, the view, the preview's console errors,
