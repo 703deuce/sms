@@ -16,6 +16,7 @@ import WebSocket from 'ws'
 import { AgentLabError } from '@/lib/server/agent-lab'
 import { fileLink, friendlyFileTitle } from '@/lib/server/agent-lab-files'
 import { HostFileError, listChatFiles, readChatFileBytes, streamChatFile } from '@/lib/server/agent-lab-host-files'
+import { watchSocketLiveness } from '@/lib/server/agent-lab-socket-liveness'
 
 const CA = `-----BEGIN CERTIFICATE-----
 MIIBpzCCAU6gAwIBAgIUFo9VW2RzYrA8m3aKr8q7QbvMbywwCgYIKoZIzj0EAwIw
@@ -31,6 +32,10 @@ pGfw4de1Zum+AiAvH0Sh1cTFnF/t+jkyfrDteBLuF+IJ0I8FJIrW12j4kw==
 `
 const dispatcher = new Agent({ connect: { ca: CA } })
 const HOST_JOBS = '/opt/agent/workspace/jobs/'
+/** The host's /connect handshake answers at once when the host is up; past this it is not coming. */
+const CONNECT_TIMEOUT_MS = 30_000
+/** Opening the host's stream socket (TCP + TLS + upgrade). */
+const WS_HANDSHAKE_MS = 15_000
 
 function launcherBase(): string {
   const explicit = process.env.AGENT_LAB_LAUNCHER_URL?.trim().replace(/\/+$/, '')
@@ -77,7 +82,11 @@ type Client = { ctx: Context; remote: any; sessionId: string; token: string }
 const clients = new Map<string, Promise<Client>>()
 
 async function connect(e: Ensure): Promise<Client> {
-  const r = await tlsFetch(new URL(`connect?token=${encodeURIComponent(e.token)}&interactions=none`, e.url), { redirect: 'manual', dispatcher })
+  const r = await tlsFetch(new URL(`connect?token=${encodeURIComponent(e.token)}&interactions=none`, e.url), {
+    redirect: 'manual',
+    dispatcher,
+    signal: AbortSignal.timeout(CONNECT_TIMEOUT_MS),
+  })
   const cookie = (r.headers.get('set-cookie') || '').split(';')[0]
   if (r.status !== 302 || !cookie) throw new AgentLabError(`AgentLab chat host refused the connection (${r.status})`, 502)
   const ctx = new Context()
@@ -88,8 +97,14 @@ async function connect(e: Ensure): Promise<Client> {
       fetch: ((input: string, init: RequestInit) =>
         tlsFetch(new URL(input, e.url), { ...(init as any), headers: { ...Object.fromEntries(new Headers(init.headers)), cookie }, dispatcher })) as any,
       createWebSocket: (url: string) => {
-        const ws = new WebSocket(url, { headers: { cookie }, ca: CA })
-        ws.on('close', () => clients.delete(e.sessionId.slice('session-'.length)))
+        const ws = new WebSocket(url, { headers: { cookie }, ca: CA, handshakeTimeout: WS_HANDSHAKE_MS })
+        const chatId = e.sessionId.slice('session-'.length)
+        // The stock client never notices a host that went quiet without closing; this drops such a socket (see the module).
+        watchSocketLiveness(ws, `chat host socket for ${chatId}`)
+        ws.on('close', (code: number) => {
+          console.info(`[agent-lab harness] chat host socket for ${chatId} closed (${code})`)
+          clients.delete(chatId)
+        })
         return ws as any
       },
     },
@@ -367,13 +382,18 @@ export async function harnessHistory(id: string) {
 }
 
 /** Live follow: durable events and the host's live assistant text (`assistant-stream` text deltas). */
-export async function harnessFollow(id: string, signal: AbortSignal, on: { event: (e: WireEvent) => void; text: (t: string) => void }) {
+export async function harnessFollow(
+  id: string,
+  signal: AbortSignal,
+  on: { event: (e: WireEvent) => void; text: (t: string) => void; snapshot?: () => void },
+) {
   const c = await harness(id)
   const stream = c.remote.session.follow({ address: { kind: 'session', sessionId: c.sessionId }, assistantStream: true, activate: true }, signal)
   let draft = ''
   for await (const f of stream) {
     if (signal.aborted) break
     if (f.type === 'snapshot') {
+      on.snapshot?.()
       for (const r of f.records ?? []) on.event(r.event)
     } else if (f.type === 'event') {
       on.event(f.event)

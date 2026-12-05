@@ -63,6 +63,12 @@ type JobsPollResult = { ok: true; active: number } | { ok: false; stale: true } 
 type FileEntry = { path: string; name: string; size: number; modifiedAt: string }
 
 const RUNNING = new Set(['running', 'queued', 'starting'])
+/** Live stream watchdog: the server sends a `ping` at least every 15 s, so this much silence means the stream stalled. */
+const LIVE_STALL_MS = 45_000
+const LIVE_WATCHDOG_MS = 5_000
+/** Reconnect backoff for a stream that was closed or stalled: 1 s, 2 s, 4 s … capped at 30 s; reset once a stream opens. */
+const LIVE_RETRY_MIN_MS = 1_000
+const LIVE_RETRY_MAX_MS = 30_000
 const WRAP_UP =
   'Wrap it up and leave it: stop the current sub-work now (no more fixes or retries for it), make sure the best current output is saved, and deliver it with a short list of open issues.'
 const SKIP = 'Skip that: drop the part you are working on right now, note it as skipped, and move on with the rest of the task.'
@@ -1006,8 +1012,14 @@ export function AgentLabChat() {
   }, [pollJobs, loadHandoffs, loadTask, reloadDesk])
 
   // Open a conversation: load its history once, then follow it live over Server-Sent Events
-  // (/api/agent-lab/conversations/[id]/live, fed by the OpenHands agent server's event WebSocket). No timers: the
-  // browser's EventSource reconnects by itself after a dropped connection and sends Last-Event-ID, so nothing is missed.
+  // (/api/agent-lab/conversations/[id]/live). The browser's EventSource reconnects by itself after a cleanly dropped
+  // connection. Two cases it does not cover, both handled here on top of it:
+  //  - CLOSED (the server answered an error): retried with backoff, not only when the tab is next used.
+  //  - Silently stalled (an open stream that stopped delivering, or a reconnect attempt that never got an answer): the
+  //    server sends a `ping` at least every 15 s, so after LIVE_STALL_MS with no frame at all the watchdog closes the
+  //    EventSource and reconnects.
+  // Every reconnect first reloads the history (the same load as opening the chat), so whatever happened while the stream
+  // was down (replies, the turn ending) shows, then follows live again from the newest event.
   useEffect(() => {
     if (!activeId) return
     let stopped = false
@@ -1015,6 +1027,16 @@ export function AgentLabChat() {
     let wasRunning = false
     // chattest-batch: show the banner only for a real, sustained outage (45 s or more without a connection).
     let failSince = 0
+    // Watchdog state: when the stream last proved it was alive, the pending reconnect, and the next backoff step.
+    let lastFrame = Date.now()
+    let reconnectTimer: ReturnType<typeof setTimeout> | undefined
+    let reconnecting = false
+    let backoff = LIVE_RETRY_MIN_MS
+    // Set once the first history load has finished and the first stream was opened (before that nothing reconnects).
+    let ready = false
+    const alive = () => {
+      lastFrame = Date.now()
+    }
     const onTurnState = (s: string) => {
       const isRunning = RUNNING.has(s)
       if (wasRunning && !isRunning) {
@@ -1029,15 +1051,52 @@ export function AgentLabChat() {
       }
       wasRunning = isRunning
     }
-    const openLive = () => {
+    /** Drop the current stream (if any) and follow again after a backoff wait, catching up from the history first. */
+    const reconnect = (why: string, immediate = false) => {
       if (stopped) return
+      if (reconnecting) {
+        // Already waiting: only a tab-shown retry skips the rest of the wait. Already reloading: let that one finish.
+        if (!immediate || reconnectTimer === undefined) return
+        clearTimeout(reconnectTimer)
+      }
+      es?.close()
+      es = null
+      reconnecting = true
+      if (!failSince) failSince = Date.now()
+      if (Date.now() - failSince >= 45_000) setError('Live updates are reconnecting…')
+      const wait = immediate ? 0 : backoff
+      if (!immediate) backoff = Math.min(backoff * 2, LIVE_RETRY_MAX_MS)
+      console.info('[agent-lab live] reconnecting', { conversation: activeId, why, waitMs: wait })
+      reconnectTimer = setTimeout(() => {
+        reconnectTimer = undefined
+        if (stopped) return
+        void loadHistory(activeId)
+          .then((s) => {
+            if (!stopped) onTurnState(s)
+          })
+          .catch(() => {
+            /* the stream below catches up instead; the next stall check retries if it cannot open */
+          })
+          .finally(() => {
+            reconnecting = false
+            openLive()
+          })
+      }, wait)
+    }
+    const openLive = () => {
+      if (stopped || es) return
       const after = lastTs.current
+      lastFrame = Date.now()
       es = new EventSource(`/api/agent-lab/conversations/${encodeURIComponent(activeId)}/live${after ? `?after=${encodeURIComponent(after)}` : ''}`)
       es.addEventListener('open', () => {
+        alive()
         failSince = 0
+        backoff = LIVE_RETRY_MIN_MS
         setError(null)
       })
+      es.addEventListener('ping', alive)
       es.addEventListener('status', (m) => {
+        alive()
         const d = JSON.parse((m as MessageEvent<string>).data) as { status: string; startFailed?: boolean }
         applyStatus(activeId, d.status)
         if (d.startFailed) {
@@ -1046,6 +1105,7 @@ export function AgentLabChat() {
         onTurnState(d.status)
       })
       es.addEventListener('items', (m) => {
+        alive()
         const d = JSON.parse((m as MessageEvent<string>).data) as { items: Item[]; lastTs: string | null }
         if (d.lastTs && (!lastTs.current || d.lastTs > lastTs.current)) lastTs.current = d.lastTs
         // A saved agent message or a new step ends the streamed draft (the saved copy replaces it).
@@ -1063,20 +1123,29 @@ export function AgentLabChat() {
         stopped = true
       })
       es.addEventListener('draft', (m) => {
+        alive()
         setStreamText((JSON.parse((m as MessageEvent<string>).data) as { text: string }).text)
       })
       es.addEventListener('error', () => {
         if (!failSince) failSince = Date.now()
         if (Date.now() - failSince >= 45_000) setError('Live updates are reconnecting…')
-        // readyState CLOSED = the browser gave up (an HTTP error, not a dropped stream). Retry when the tab is next used.
-        if (es?.readyState === EventSource.CLOSED) {
-          es = null
-          setError('Live updates paused. They resume when you come back to this tab.')
-        }
+        // readyState CLOSED = the browser gave up (an HTTP error, not a dropped stream): retry with backoff ourselves.
+        if (es?.readyState === EventSource.CLOSED) reconnect('closed by the server')
       })
     }
+    // Stall watchdog. Background tabs may run this late (browsers throttle timers); it still fires, and coming back to the
+    // tab checks at once (onVisible).
+    const stalled = () => !!es && Date.now() - lastFrame > LIVE_STALL_MS
+    const watchdog = setInterval(() => {
+      if (!stopped && !reconnecting && stalled()) reconnect(`no frame for ${Math.round((Date.now() - lastFrame) / 1000)} s`)
+    }, LIVE_WATCHDOG_MS)
     const onVisible = () => {
-      if (document.visibilityState === 'visible' && !es && !stopped) openLive()
+      if (document.visibilityState !== 'visible' || stopped || !ready) return
+      // Back on the tab: a stream that is down or stalled reconnects now instead of after the remaining backoff wait.
+      if (!es || stalled()) {
+        backoff = LIVE_RETRY_MIN_MS
+        reconnect(es ? 'stalled (tab shown)' : 'not connected (tab shown)', true)
+      }
     }
     lastTs.current = null
     setStreamText('')
@@ -1088,12 +1157,17 @@ export function AgentLabChat() {
         wasRunning = RUNNING.has(s)
       })
       .catch((e) => setError(e instanceof Error ? e.message : String(e)))
-      .finally(openLive)
+      .finally(() => {
+        ready = true
+        openLive()
+      })
     document.addEventListener('visibilitychange', onVisible)
     window.addEventListener('focus', onVisible)
     return () => {
       stopped = true
       es?.close()
+      clearInterval(watchdog)
+      clearTimeout(reconnectTimer)
       document.removeEventListener('visibilitychange', onVisible)
       window.removeEventListener('focus', onVisible)
     }
