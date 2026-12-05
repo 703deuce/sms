@@ -1,0 +1,53 @@
+import { describe, expect, it } from 'vitest'
+import { buildTree, escapeHtmlText, hunkSettled, liveEdits, pendingFiles, withHandEdits, type ChangesState } from '@/lib/agent-lab/builder-code'
+import type { BuilderItem } from '@/lib/agent-lab/builder'
+
+const state = (over: Partial<ChangesState> = {}): ChangesState => ({
+  turns: [
+    { seq: 10, turn: 1, files: [{ path: 'out/a/index.html', added: 3, deleted: 1 }, { path: 'out/a/x.css', added: 1, deleted: 0 }] },
+    { seq: 20, turn: 2, files: [{ path: 'out/a/index.html', added: 1, deleted: 1 }] },
+  ],
+  kept: [],
+  undone: [],
+  notes: 0,
+  ...over,
+})
+
+describe('builder code mode helpers', () => {
+  it('lists each pending file once, newest change first', () => {
+    const p = pendingFiles(state())
+    expect(p.map((f) => [f.path, f.seq])).toEqual([['out/a/index.html', 20], ['out/a/x.css', 10]])
+    expect(p[0].refs).toEqual([{ seq: 20, index: 0 }, { seq: 10, index: 0 }])
+    expect([p[0].added, p[0].deleted]).toEqual([4, 2])
+  })
+  it('drops files kept or undone at file or turn level, but not for a single hunk', () => {
+    expect(pendingFiles(state({ kept: [{ seq: 10, index: 1 }] })).map((f) => f.path)).toEqual(['out/a/index.html'])
+    expect(pendingFiles(state({ undone: [{ seq: 20, index: null }] })).map((f) => [f.path, f.seq])).toEqual([['out/a/x.css', 10]])
+    expect(pendingFiles(state({ undone: [{ seq: 20, index: 0, hunk: 0 }] })).length).toBe(2)
+  })
+  it('reports hunk state', () => {
+    const s = state({ undone: [{ seq: 20, index: 0, hunk: 1 }], kept: [{ seq: 10, index: null }] })
+    expect(hunkSettled(s, 20, 0, 1)).toBe('undone')
+    expect(hunkSettled(s, 20, 0, 0)).toBeNull()
+    expect(hunkSettled(s, 10, 1, 3)).toBe('kept')
+  })
+  it('reads live edits from edit tool calls only', () => {
+    const items = [
+      { id: '1', ts: '', type: 'action', tool: 'bash', text: 'ls' },
+      { id: '2', ts: '', type: 'action', tool: 'edit', text: JSON.stringify({ path: 'out/a/index.html', old_string: 'a', new_string: 'b' }) },
+      { id: '3', ts: '', type: 'action', tool: 'write_file', text: JSON.stringify({ file_path: 'out/a/n.txt', content: 'hi' }) },
+    ] as BuilderItem[]
+    expect(liveEdits(items).map((e) => [e.path, e.old, e.new])).toEqual([['out/a/index.html', 'a', 'b'], ['out/a/n.txt', undefined, 'hi']])
+  })
+  it('appends hand edits to the next message only when there are some', () => {
+    expect(withHandEdits('hi', [])).toBe('hi')
+    expect(withHandEdits('hi', ['I undid X'])).toMatch(/^hi\n\n---\nChanges I made myself[^]*I undid X$/)
+  })
+  it('escapes text written into HTML and builds a sorted tree', () => {
+    expect(escapeHtmlText('a < b & c')).toBe('a &lt; b &amp; c')
+    const t = buildTree(['out/a/z.html', 'out/a/css/s.css', 'out/b.txt'])
+    expect(t[0].name).toBe('out')
+    expect(t[0].children?.map((c) => c.name)).toEqual(['a', 'b.txt'])
+    expect(t[0].children?.[0].children?.map((c) => c.name)).toEqual(['css', 'z.html'])
+  })
+})

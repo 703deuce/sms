@@ -8,9 +8,9 @@
  */
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type Ref } from 'react'
 import {
-  ArrowLeft, Code2, Database, ExternalLink, FileCode, Globe, History, Loader2, Monitor, Paperclip, RefreshCw, RotateCcw,
+  ArrowLeft, Code2, Database, ExternalLink, Globe, History, Loader2, Monitor, MousePointerClick, Palette, Paperclip, RefreshCw, RotateCcw,
   Rocket, Send, Smartphone, Sparkles, Tablet, X,
 } from 'lucide-react'
 import { CustomerThread } from '@/components/agent-lab/agent-lab-chat'
@@ -23,11 +23,15 @@ import {
   DEVICE_WIDTH, NEXT_STEPS, PUBLISH_ASKS, STARTERS, mergeBuilderItems, previewsIn,
   restoreCommitMessage, restoreMessage, versionsIn, type AppVersion, type BuilderItem, type Device,
 } from '@/lib/agent-lab/builder'
+import { liveEdits, withHandEdits } from '@/lib/agent-lab/builder-code'
+import { codeAction, useChanges, useCodeModeSetting } from './code-mode/api'
+import { ChangedFilesBar } from './code-mode/changed-files-bar'
+import { CodePanel, type CodeFile } from './code-mode/code-panel'
+import { DesignPanel } from './code-mode/design-panel'
+import { postToPreview, useVisualEdits, VisualEditBar, type PreviewStatus } from './code-mode/visual-edit'
 
 type Project = { id: string; title: string; status: string; createdAt: string | null; updatedAt: string | null }
-type FileEntry = { id: string; url: string; name: string; size: number; modifiedAt: string; path: string }
 const RUNNING = new Set(['running', 'queued', 'starting'])
-const CODE = /\.(html?|css|scss|m?[jt]sx?|json|md|txt|py|sql|ya?ml|toml|svg|prisma|sh)$/i
 
 function browserTimeZone(): string | undefined {
   try {
@@ -364,6 +368,14 @@ function BuilderWorkspace({ id }: { id: string }) {
   const [sendErr, setSendErr] = useState<string | null>(null)
   const fileInput = useRef<HTMLInputElement>(null)
   const endRef = useRef<HTMLDivElement>(null)
+  // Advanced Code mode (off by default) + visual edits: Builder only (see ./code-mode).
+  const [codeMode, setCodeMode] = useCodeModeSetting()
+  const changes = useChanges(id, running, codeMode)
+  const live = useMemo(() => liveEdits(items), [items])
+  const [codeFiles, setCodeFiles] = useState<CodeFile[] | null>(null)
+  const [designOpen, setDesignOpen] = useState(false)
+  const [pStatus, setPStatus] = useState<PreviewStatus | null>(null)
+  const frameRef = useRef<HTMLIFrameElement | null>(null)
 
   // A new live link (or a finished turn) reloads the preview so the customer sees the change.
   const prevCount = useRef(0)
@@ -385,7 +397,10 @@ function BuilderWorkspace({ id }: { id: string }) {
   const ask = async (text: string, attach: File[] = []) => {
     setSendErr(null)
     try {
-      await send(text, attach)
+      // The customer's own hand edits / undos since the last turn go with the message, so the agent keeps them.
+      const notes = await codeAction<{ notes?: string[] }>(id, 'notes', { consume: false }).then((d) => d.notes ?? []).catch(() => [] as string[])
+      await send(withHandEdits(text, notes), attach)
+      if (notes.length) void codeAction(id, 'notes', { consume: true }).catch(() => undefined)
       return true
     } catch (e) {
       setSendErr(e instanceof Error ? e.message : String(e))
@@ -404,6 +419,47 @@ function BuilderWorkspace({ id }: { id: string }) {
     }
   }
 
+  // After a hand edit / undo the server redeploys the preview: reload the frame once its version moves.
+  const refreshAfterRedeploy = useCallback(() => {
+    const base = current ? previewBase(current) : null
+    if (!base) return
+    const from = pStatus?.version ?? 0
+    let tries = 0
+    const tick = () => {
+      tries += 1
+      fetch(`${base}/__preview/status`, { cache: 'no-store' })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((j: PreviewStatus | null) => {
+          if (j?.version && j.version > from) setFrameKey((k) => k + 1)
+          else if (tries < 40) setTimeout(tick, 1500)
+        })
+        .catch(() => tries < 40 && setTimeout(tick, 1500))
+    }
+    setTimeout(tick, 1500)
+  }, [current, pStatus?.version])
+  const onCodeChanged = useCallback(() => {
+    refreshAfterRedeploy()
+    void changes.refresh()
+  }, [refreshAfterRedeploy, changes])
+  const ve = useVisualEdits({
+    chat: id,
+    base: current ? previewBase(current) : null,
+    status: pStatus,
+    frameRef,
+    onSaved: onCodeChanged,
+    onAskAgent: useCallback((t: string) => setDraft(t), []),
+  })
+  useEffect(() => {
+    if (!codeMode || pane !== 'code') return
+    let alive = true
+    api<{ files: CodeFile[] }>(`/api/agent-lab/builder/files?chat=${encodeURIComponent(id)}`)
+      .then((d) => alive && setCodeFiles(d.files))
+      .catch(() => alive && setCodeFiles((f) => f ?? []))
+    return () => {
+      alive = false
+    }
+  }, [codeMode, pane, id, running, live.length])
+
   const chat = (
     <div className="flex min-h-0 flex-1 flex-col" data-builder="chat">
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-3 py-4">
@@ -421,6 +477,7 @@ function BuilderWorkspace({ id }: { id: string }) {
         <div ref={endRef} />
       </div>
       <ProgressDock items={items as never} live={running} />
+      {codeMode ? <ChangedFilesBar chat={id} state={changes.state} running={running} refresh={changes.refresh} onChanged={onCodeChanged} /> : null}
       {error || sendErr ? <p className="px-3 pb-1 text-xs text-destructive">{sendErr || error}</p> : null}
       <div className="border-t border-border p-2">
         {files.length ? (
@@ -464,7 +521,7 @@ function BuilderWorkspace({ id }: { id: string }) {
     <div className="flex min-h-0 flex-1 flex-col bg-muted/30" data-builder="right">
       <div className="flex flex-wrap items-center gap-1 border-b border-border bg-background px-2 py-1.5">
         <PaneTab active={pane === 'preview'} onClick={() => setPane('preview')} icon={Globe} label="Preview" />
-        <PaneTab active={pane === 'code'} onClick={() => setPane('code')} icon={Code2} label="Code" />
+        {codeMode ? <PaneTab active={pane === 'code'} onClick={() => setPane('code')} icon={Code2} label="Code" /> : null}
         <PaneTab active={pane === 'database'} onClick={() => setPane('database')} icon={Database} label="Database" />
         <PaneTab active={pane === 'history'} onClick={() => setPane('history')} icon={History} label="History" />
         {pane === 'preview' ? (
@@ -474,6 +531,12 @@ function BuilderWorkspace({ id }: { id: string }) {
                 {previews.map((p) => <option key={p} value={p}>{p}</option>)}
               </select>
             ) : null}
+            <Button type="button" variant={ve.editing ? 'secondary' : 'ghost'} size="icon" aria-label="Edit text in the preview" title="Edit text in the preview" onClick={() => ve.setEditing(!ve.editing)} disabled={!base} data-builder="visual-edit">
+              <MousePointerClick className="size-4" />
+            </Button>
+            <Button type="button" variant={designOpen ? 'secondary' : 'ghost'} size="icon" aria-label="Design" title="Design: colors and fonts" onClick={() => setDesignOpen((o) => !o)} disabled={!base} data-builder="design-toggle">
+              <Palette className="size-4" />
+            </Button>
             <DeviceBtn d="desktop" cur={device} set={setDevice} icon={Monitor} label="Desktop" />
             <DeviceBtn d="tablet" cur={device} set={setDevice} icon={Tablet} label="Tablet" />
             <DeviceBtn d="phone" cur={device} set={setDevice} icon={Smartphone} label="Phone (390 px)" />
@@ -489,8 +552,24 @@ function BuilderWorkspace({ id }: { id: string }) {
         ) : null}
       </div>
       <div className="min-h-0 flex-1 overflow-auto">
-        {pane === 'preview' ? <PreviewPane base={base} device={device} frameKey={frameKey} running={running} /> : null}
-        {pane === 'code' ? <CodePane id={id} running={running} /> : null}
+        {pane === 'preview' ? (
+          <div className="flex h-full min-h-0 flex-col">
+            <VisualEditBar ve={ve} running={running} onDiscard={() => setFrameKey((k) => k + 1)} />
+            <div className="flex min-h-0 flex-1">
+              <div className="min-w-0 flex-1">
+                <PreviewPane base={base} device={device} frameKey={frameKey} running={running} frameRef={frameRef} query={ve.supported && (ve.editing || designOpen) ? `?al-edit=${encodeURIComponent(window.location.origin)}` : ''} onStatus={setPStatus} />
+              </div>
+              {designOpen ? (
+                <div className="w-80 shrink-0 overflow-y-auto border-l border-border bg-background max-md:absolute max-md:inset-x-0 max-md:bottom-0 max-md:max-h-[60%] max-md:w-full max-md:border-t">
+                  <DesignPanel chat={id} app={pStatus?.name ?? null} running={running} onLive={(name, value) => postToPreview(frameRef.current, base, { type: 'set-var', name, value })} onSaved={onCodeChanged} />
+                </div>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
+        {pane === 'code' && codeMode ? (
+          <CodePanel chat={id} files={codeFiles} running={running} live={live} changes={changes.state} refreshChanges={changes.refresh} onChanged={onCodeChanged} />
+        ) : null}
         {pane === 'database' ? <DatabasePane id={id} running={running} /> : null}
         {pane === 'history' ? (
           <HistoryPane id={id} versions={versions} running={running} onRestore={(t) => void ask(t)} />
@@ -511,6 +590,20 @@ function BuilderWorkspace({ id }: { id: string }) {
             {running ? <><Loader2 className="size-3 animate-spin" /> Building…</> : versions.length ? `Version ${versions.length}` : 'Starting…'}
           </div>
         </div>
+        <Button
+          type="button"
+          size="sm"
+          variant={codeMode ? 'secondary' : 'ghost'}
+          onClick={() => {
+            setCodeMode(!codeMode)
+            if (codeMode && pane === 'code') setPane('preview')
+          }}
+          aria-pressed={codeMode}
+          title="Advanced: file tree, live edits, keep/undo and per-turn restore"
+          data-builder="code-mode-toggle"
+        >
+          <Code2 className="size-4" /> <span className="max-sm:hidden">Code mode</span>
+        </Button>
         <div className="relative">
           <Button type="button" size="sm" onClick={() => setPublishOpen((o) => !o)} data-builder="publish">
             <Rocket className="size-4" /> Publish
@@ -559,19 +652,23 @@ function DeviceBtn({ d, cur, set, icon: Icon, label }: { d: Device; cur: Device;
   )
 }
 
-function PreviewPane({ base, device, frameKey, running }: { base: string | null; device: Device; frameKey: number; running: boolean }) {
+function PreviewPane({ base, device, frameKey, running, frameRef, query = '', onStatus }: { base: string | null; device: Device; frameKey: number; running: boolean; frameRef?: Ref<HTMLIFrameElement>; query?: string; onStatus?: (s: PreviewStatus | null) => void }) {
   const [kind, setKind] = useState<string | null>(null)
   useEffect(() => {
     if (!base) return
     let live = true
     fetch(`${base}/__preview/status`, { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : null))
-      .then((j: { kind?: string } | null) => live && setKind(j?.kind ?? 'static'))
+      .then((j: { kind?: string; name?: string; version?: number } | null) => {
+        if (!live) return
+        setKind(j?.kind ?? 'static')
+        onStatus?.(j?.name ? { name: j.name, kind: j.kind ?? 'static', version: j.version } : null)
+      })
       .catch(() => live && setKind('static'))
     return () => {
       live = false
     }
-  }, [base, frameKey])
+  }, [base, frameKey, onStatus])
   if (!base) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3 p-8 text-center text-sm text-muted-foreground" data-builder="preview-empty">
@@ -582,60 +679,18 @@ function PreviewPane({ base, device, frameKey, running }: { base: string | null;
   }
   const phoneApp = kind === 'expo'
   const width = phoneApp ? null : DEVICE_WIDTH[device]
-  const src = phoneApp ? `${base}/__preview/phone` : `${base}/`
+  const src = phoneApp ? `${base}/__preview/phone` : `${base}/${query}`
   return (
     <div className="flex h-full justify-center p-0 md:p-3" data-builder="preview" data-device={device}>
       <iframe
-        key={`${base}-${frameKey}`}
+        key={`${base}-${frameKey}-${query ? 'edit' : 'view'}`}
+        ref={frameRef}
         src={src}
         title="Live preview"
         style={width ? { width } : undefined}
         className={cn('h-full min-h-[480px] border-0 bg-white', width ? 'max-w-full rounded-xl border border-border shadow-sm' : 'w-full md:rounded-lg md:border md:border-border')}
         allow="fullscreen; autoplay; clipboard-write; gamepad; xr-spatial-tracking"
       />
-    </div>
-  )
-}
-
-function CodePane({ id, running }: { id: string; running: boolean }) {
-  const [files, setFiles] = useState<FileEntry[] | null>(null)
-  const [open, setOpen] = useState<FileEntry | null>(null)
-  const [text, setText] = useState<string>('')
-  useEffect(() => {
-    let live = true
-    api<{ files: FileEntry[] }>(`/api/agent-lab/files?conversation=${encodeURIComponent(id)}`)
-      .then((d) => live && setFiles(d.files.filter((f) => CODE.test(f.name) && !f.name.startsWith('.')).sort((a, b) => a.path.localeCompare(b.path))))
-      .catch(() => live && setFiles([]))
-    return () => {
-      live = false
-    }
-  }, [id, running])
-  useEffect(() => {
-    if (!open) return
-    let live = true
-    setText('Loading…')
-    fetch(open.url, { cache: 'no-store' })
-      .then((r) => r.text())
-      .then((t) => live && setText(t.length > 400_000 ? `${t.slice(0, 400_000)}\n…` : t))
-      .catch(() => live && setText('Could not open this file.'))
-    return () => {
-      live = false
-    }
-  }, [open])
-  if (files === null) return <div className="p-4 text-sm text-muted-foreground"><Loader2 className="mr-2 inline size-4 animate-spin" />Loading files…</div>
-  if (!files.length) return <div className="p-6 text-sm text-muted-foreground">The project&apos;s code shows here once the first version is built.</div>
-  return (
-    <div className="flex h-full min-h-0" data-builder="code">
-      <ul className="w-56 shrink-0 overflow-y-auto border-r border-border bg-background py-1 text-xs max-md:w-40">
-        {files.map((f) => (
-          <li key={f.id}>
-            <button type="button" onClick={() => setOpen(f)} className={cn('flex w-full items-center gap-1.5 px-2 py-1.5 text-left hover:bg-muted', open?.id === f.id && 'bg-muted font-medium')} title={f.name}>
-              <FileCode className="size-3.5 shrink-0 text-muted-foreground" /> <span className="truncate">{f.name}</span>
-            </button>
-          </li>
-        ))}
-      </ul>
-      <pre className="min-w-0 flex-1 overflow-auto bg-background p-3 font-mono text-xs leading-relaxed">{open ? text : 'Pick a file to read it.'}</pre>
     </div>
   )
 }
