@@ -2,9 +2,12 @@
 
 /**
  * Builder visual edits (Tony t2395u/t2396u; recipe from the edit-experience study). For static sites the preview gateway tags
- * plain-text elements with their source location and injects a small overlay only when this page's iframe asks (?al-edit=<origin>),
- * so sources stay clean and published sites never get it. The overlay posts text edits here; they are batched and written to the
- * source on Save (no AI call), each batch committed. Text that is not plain static text is handed to the agent.
+ * each element with its source location and injects a small overlay only when this page's iframe asks (?al-edit=<origin>),
+ * so sources stay clean and published sites never get it. LC9 (Tony's test of chat 2616d31d): an edit used to wait for a Save
+ * click (Done hid it, the next agent edit or a reload lost it, and no History version was made). Now each edited element is saved
+ * the moment the customer leaves it (Enter / click away): one request, written to the source (text runs only, so inline markup
+ * such as <span>/<em>/<br> and entities stay), committed as a version. While the agent works the server answers 423: the edit
+ * stays here and is saved as soon as the turn ends (no polling: the stream's running flag flips). No AI call.
  */
 import { AlertTriangle, Crosshair, Loader2, MousePointerClick, Save, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
@@ -18,7 +21,8 @@ import { codeAction } from './api'
 
 export type PreviewStatus = { name: string; kind: string; version?: number }
 /** One pending text edit: `src` = file:start:end (static HTML, tagged by the gateway) or `id` (React/Vite, our JSX tagger). */
-type TextEdit = { key: string; src?: string | null; id?: string | null; old: string; text: string }
+type TextEdit = { key: string; seq: number; src?: string | null; id?: string | null; h?: string | null; old: string; text: string; segs?: { old: string[]; new: string[] } }
+let editSeq = 0
 
 /** Legacy direct post (protocol 1). The Builder uses the bridge's post (private port, session + epoch) when it is connected. */
 export function postToPreview(frame: HTMLIFrameElement | null, base: string | null, msg: Record<string, unknown>, bridge?: PreviewBridge | null) {
@@ -27,16 +31,20 @@ export function postToPreview(frame: HTMLIFrameElement | null, base: string | nu
   frame.contentWindow.postMessage({ target: 'agentlab-visual', ...msg }, new URL(base).origin)
 }
 
-export function useVisualEdits({ chat, base, status, frameRef, onSaved, onAskAgent }: {
+export function useVisualEdits({ chat, base, status, frameRef, onSaved, onAskAgent, running = false }: {
   chat: string
   base: string | null
   status: PreviewStatus | null
   frameRef: RefObject<HTMLIFrameElement | null>
   onSaved: () => void
   onAskAgent: (text: string) => void
+  running?: boolean
 }) {
   const [mode, setModeState] = useState<OverlayMode>('off')
   const [pending, setPending] = useState<TextEdit[]>([])
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [waitAgent, setWaitAgent] = useState(false)
   const [vars, setVars] = useState<Record<string, string> | null>(null)
   const [ready, setReady] = useState(false)
   // Select-and-ask (Lovable item 1): elements the customer picked, the preview's problems since the last message, and where they are.
@@ -73,8 +81,18 @@ export function useVisualEdits({ chat, base, status, frameRef, onSaved, onAskAge
         const id = (d.id as string | null) ?? null
         const key = src ? `s:${src}` : `i:${id}`
         const { old, text } = d as unknown as { old: string; text: string }
-        setPending((l) => [...l.filter((x) => x.key !== key), { key, src, id, old: l.find((x) => x.key === key)?.old ?? old, text }])
+        const segs = d.segs && typeof d.segs === 'object' && Array.isArray((d.segs as { old?: unknown }).old) && Array.isArray((d.segs as { new?: unknown }).new)
+          ? (d.segs as { old: string[]; new: string[] }) : undefined
+        const h = typeof d.h === 'string' ? d.h : null
+        setError(null)
+        setWaitAgent(false)
+        // static text: every edit is its own step (the overlay sends each one against the text it last saved), kept in order;
+        // React text (tagger id): the newest replaces an unsaved one, keeping the first "old"
+        setPending((l) => (src && segs
+          ? [...l, { key, seq: ++editSeq, src, id, h, old, text, segs }]
+          : [...l.filter((x) => x.key !== key), { key, seq: ++editSeq, src, id, old: l.find((x) => x.key === key)?.old ?? old, text }]))
       }
+      if (d.type === 'text-edit-refused' && typeof d.reason === 'string') setError(d.reason)
       if (d.type === 'pick-dynamic') {
         // Not plain static text: hand it to the agent WITH the element (select-and-ask), not just its words.
         if (d.element && typeof d.element === 'object') setSelected([d.element as SelectedElement])
@@ -126,88 +144,88 @@ export function useVisualEdits({ chat, base, status, frameRef, onSaved, onAskAge
 
   const save = useCallback(async () => {
     if (!status || !pending.length) return
-    // Saved parts leave the pending list one by one: when a save is refused (the agent is working, or the file changed), the
-    // edits not saved yet stay pending (never lost) and the error reaches the bar.
-    const saved = new Set<(typeof pending)[number]>()
-    const byFile = new Map<string, { items: (typeof pending)[number][]; edits: { at: [number, number]; old: string; new: string }[] }>()
+    // In order, one request per edit. Saved edits leave the list; 423 (the agent is working) keeps the rest and waits for the turn
+    // to end; any other refusal (the page changed, a script builds that text) drops that edit with the reason shown.
+    const done = new Set<number>()
+    setSaving(true)
     try {
       for (const p of pending) {
-        if (p.id) {
-          await codeAction(chat, 'edit', { app: status.name, id: p.id, old: p.old, new: p.text.trim() })
-          saved.add(p)
-          continue
+        try {
+          if (p.id) await codeAction(chat, 'edit', { app: status.name, id: p.id, old: p.old, new: p.text.trim() })
+          else if (p.src && p.segs) await codeAction(chat, 'text-edit', { app: status.name, src: p.src, h: p.h ?? null, segs: p.segs })
+          else if (p.src) {
+            const m = /^(.*):(\d+):(\d+)$/.exec(p.src)
+            if (m) await codeAction(chat, 'edit', { app: status.name, file: m[1], edits: [{ at: [Number(m[2]), Number(m[3])], old: p.old, new: escapeHtmlText(p.text) }], label: 'text edit' })
+          }
+          done.add(p.seq)
+        } catch (e) {
+          const msg = e instanceof Error ? e.message : String(e)
+          if (/\b423\b|agent is working/i.test(msg)) { setWaitAgent(true); break }
+          done.add(p.seq)
+          setError(msg)
         }
-        const m = /^(.*):(\d+):(\d+)$/.exec(p.src ?? '')
-        if (!m) {
-          saved.add(p)   // not linked to a source location: nothing can be written (as before, it leaves the list)
-          continue
-        }
-        const g = byFile.get(m[1]) ?? { items: [], edits: [] }
-        g.items.push(p)
-        g.edits.push({ at: [Number(m[2]), Number(m[3])], old: p.old, new: escapeHtmlText(p.text) })
-        byFile.set(m[1], g)
-      }
-      for (const [file, g] of byFile) {
-        await codeAction(chat, 'edit', { app: status.name, file, edits: g.edits, label: `${g.edits.length} text edit${g.edits.length === 1 ? '' : 's'}` })
-        g.items.forEach((p) => saved.add(p))
       }
     } finally {
-      if (saved.size) {
-        setPending((l) => l.filter((p) => !saved.has(p)))
+      setSaving(false)
+      if (done.size) {
+        setPending((l) => l.filter((p) => !done.has(p.seq)))
         onSaved()
       }
     }
   }, [chat, status, pending, onSaved])
+  // Auto-save: as soon as an edit arrives, and again when the agent's turn ends (the running flag from the live stream).
+  const saveRef = useRef(save)
+  saveRef.current = save
+  const wasRunning = useRef(running)
+  useEffect(() => {
+    if (wasRunning.current && !running) setWaitAgent(false)   // the agent's turn ended: try the kept edits again
+    wasRunning.current = running
+  }, [running])
+  useEffect(() => {
+    if (!pending.length || saving || waitAgent) return
+    void saveRef.current()
+  }, [pending, saving, waitAgent])
 
   return {
     editing: mode === 'text', setEditing: (on: boolean) => setMode(on ? 'text' : 'off'),
     selecting: mode === 'select', setSelecting: (on: boolean) => setMode(on ? 'select' : 'off'),
-    pending, setPending, vars, ready, supported, save, selected, unselect, logs, contextFor, clearContext, frameQuery, bridge,
+    pending, setPending, vars, ready, supported, save, saving, error, setError, waitAgent, selected, unselect, logs, contextFor, clearContext, frameQuery, bridge,
   }
 }
 
 export function VisualEditBar({ ve, running, onDiscard }: { ve: ReturnType<typeof useVisualEdits>; running: boolean; onDiscard: () => void }) {
-  const [busy, setBusy] = useState(false)
-  const [err, setErr] = useState<string | null>(null)
   if (!ve.editing) return null
+  const n = ve.pending.length
   return (
     <div className="flex flex-wrap items-center gap-2 border-b border-border bg-primary/5 px-3 py-1.5 text-xs" data-builder="visual-edit-bar">
       <MousePointerClick className="size-3.5 text-primary" />
       {!ve.supported ? (
         <span>Click-to-edit works on websites and web apps. For this phone app, describe the change in the chat.</span>
-      ) : ve.pending.length ? (
-        <span>{ve.pending.length} text change{ve.pending.length === 1 ? '' : 's'} not saved yet</span>
+      ) : n && (ve.waitAgent || running) ? (
+        <span data-visual-waiting>{n} text change{n === 1 ? '' : 's'} kept here; saved as soon as the agent finishes</span>
+      ) : n || ve.saving ? (
+        <span className="inline-flex items-center gap-1" data-visual-saving><Loader2 className="size-3.5 animate-spin" /> Saving your change…</span>
       ) : (
-        <span>Click any text in the preview to change it. Press Enter when done. Other things: ask the agent.</span>
+        <span>Click any text in the preview to change it. Press Enter or click away to save it. Other things: ask the agent.</span>
       )}
-      {err ? <span className="text-destructive">{err}</span> : null}
+      {ve.error ? <span className="text-destructive" data-visual-error>{ve.error}</span> : null}
       <span className="ml-auto flex gap-1">
-        {ve.pending.length ? (
-          <>
-            <Button size="sm" variant="ghost" className="h-7" onClick={() => { ve.setPending([]); onDiscard() }}><X className="size-3.5" /> Discard</Button>
-            <Button
-              size="sm"
-              className="h-7"
-              disabled={busy || running}
-              title={running ? 'Wait for the agent to finish' : undefined}
-              onClick={async () => {
-                setBusy(true)
-                setErr(null)
-                try {
-                  await ve.save()
-                } catch (e) {
-                  setErr(e instanceof Error ? e.message : String(e))
-                } finally {
-                  setBusy(false)
-                }
-              }}
-              data-visual-save
-            >
-              {busy ? <Loader2 className="size-3.5 animate-spin" /> : <Save className="size-3.5" />} Save
-            </Button>
-          </>
+        {n && (ve.waitAgent || running) ? (
+          <Button size="sm" variant="ghost" className="h-7" onClick={() => { ve.setPending([]); onDiscard() }}><X className="size-3.5" /> Discard</Button>
         ) : null}
-        <Button size="sm" variant="ghost" className="h-7" onClick={() => ve.setEditing(false)}>Done</Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          className="h-7"
+          onClick={() => {
+            // Done never drops an edit: anything not saved yet is saved first (or stays queued for the end of the agent's turn)
+            if (ve.pending.length && !running && !ve.waitAgent) void ve.save()
+            ve.setEditing(false)
+          }}
+          data-visual-done
+        >
+          {ve.saving ? <Save className="size-3.5" /> : null} Done
+        </Button>
       </span>
     </div>
   )

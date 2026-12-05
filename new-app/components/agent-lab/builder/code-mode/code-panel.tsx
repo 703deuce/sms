@@ -195,6 +195,16 @@ function TurnHistory({ chat, changes, running, refresh, onRestored }: { chat: st
     void refresh()
   })
   const [check, setCheck] = useState<{ commit: string; files: string[]; handEdited: string[] } | null>(null)
+  // LC9 (item 7): the turn restore warning names the files it changes (server dry run; checkpoint records only, seq >= TURN_SEQ)
+  const [turnCheck, setTurnCheck] = useState<{ seq: number; files: string[]; handEdited: string[] } | null>(null)
+  const askTurn = (seq: number) => {
+    setConfirm(seq)
+    setTurnCheck(null)
+    if (seq < TURN_SEQ) return
+    void codeAction<{ files?: string[]; handEdited?: string[] }>(chat, 'restore-turn', { seq, dryRun: true })
+      .then((d) => setTurnCheck({ seq, files: d.files ?? [], handEdited: d.handEdited ?? [] }))
+      .catch(() => setTurnCheck(null))
+  }
   if (!changes) return <p className="p-4 text-xs text-muted-foreground"><Loader2 className="mr-1 inline size-3 animate-spin" />Loading…</p>
   const turns = [...changes.turns].reverse()
   const saved = [...(changes.saved ?? [])].reverse()
@@ -239,13 +249,14 @@ function TurnHistory({ chat, changes, running, refresh, onRestored }: { chat: st
           <div className="flex items-center gap-2 px-2 py-1.5">
             <span className="font-medium">Turn {t.turn ?? '?'}</span>
             <span className="text-muted-foreground">{t.files.length} file{t.files.length === 1 ? '' : 's'} · <span className="text-emerald-600">+{t.added ?? 0}</span> <span className="text-red-600">−{t.deleted ?? 0}</span></span>
-            <Button size="sm" variant="ghost" className="ml-auto h-7" disabled={busy || running} onClick={() => setConfirm(t.seq)} data-restore-turn={t.turn}>
+            <Button size="sm" variant="ghost" className="ml-auto h-7" disabled={busy || running} onClick={() => askTurn(t.seq)} data-restore-turn={t.turn}>
               <RotateCcw className="size-3.5" /> Restore to before this
             </Button>
           </div>
           {confirm === t.seq ? (
             <div className="border-t border-border bg-amber-500/10 px-2 py-2">
               <p>Put the project&apos;s files back to how they were before this turn? This undoes this turn and every later one. Only code is restored: data saved in the app&apos;s database is not rolled back.</p>
+              {turnCheck?.seq === t.seq ? <RestoreFiles files={turnCheck.files} handEdited={turnCheck.handEdited} /> : null}
               <div className="mt-2 flex gap-2">
                 <Button size="sm" className="h-7" disabled={busy} onClick={() => void restore(t.seq)} data-restore-confirm>{busy ? <Loader2 className="size-3.5 animate-spin" /> : null} Restore</Button>
                 <Button size="sm" variant="ghost" className="h-7" onClick={() => setConfirm(null)}>Cancel</Button>
@@ -293,14 +304,7 @@ function TurnHistory({ chat, changes, running, refresh, onRestored }: { chat: st
               {confirm === -1 - vi ? (
                 <div className="border-t border-border bg-amber-500/10 px-2 py-2">
                   <p>Put {v.app} back to how it was before this version? Nothing is lost: the current files are saved as a version first. Only code is restored: data saved in the app&apos;s database is not rolled back.</p>
-                  {check?.commit === v.commit ? (
-                    <p className="mt-1 text-muted-foreground" data-restore-files={check.files.length}>{check.files.length} file{check.files.length === 1 ? '' : 's'} will change.</p>
-                  ) : null}
-                  {check?.commit === v.commit && check.handEdited.length ? (
-                    <p className="mt-1 font-medium text-amber-700 dark:text-amber-400" data-restore-hand={check.handEdited.length}>
-                      This also takes back your own edits in: {check.handEdited.map((f) => f.replace(/^out\//, '')).join(', ')}
-                    </p>
-                  ) : null}
+                  {check?.commit === v.commit ? <RestoreFiles files={check.files} handEdited={check.handEdited} /> : null}
                   <div className="mt-2 flex gap-2">
                     <Button size="sm" className="h-7" disabled={busy} onClick={() => void restoreSaved(v.app, v.commit)}>{busy ? <Loader2 className="size-3.5 animate-spin" /> : null} Restore</Button>
                     <Button size="sm" variant="ghost" className="h-7" onClick={() => setConfirm(null)}>Cancel</Button>
@@ -326,6 +330,28 @@ function TurnHistory({ chat, changes, running, refresh, onRestored }: { chat: st
             </div>
           ))}
         </>
+      ) : null}
+    </div>
+  )
+}
+
+const TURN_SEQ = 1_000_000_000   // launcher builder_lc LC9: per-turn records from the step checkpoints (they support a dry run)
+
+/** LC9 (items 4 + 7): the files a restore changes, by name, and the customer's own hand edits among them. */
+export function RestoreFiles({ files, handEdited }: { files: string[]; handEdited: string[] }) {
+  const name = (f: string) => f.replace(/^out\//, '')
+  const shown = files.slice(0, 8)
+  return (
+    <div className="mt-1" data-restore-files={files.length}>
+      {files.length ? (
+        <p className="text-muted-foreground">
+          {files.length} file{files.length === 1 ? '' : 's'} will change: {shown.map(name).join(', ')}{files.length > shown.length ? `, and ${files.length - shown.length} more` : ''}
+        </p>
+      ) : <p className="text-muted-foreground">No files would change.</p>}
+      {handEdited.length ? (
+        <p className="mt-1 font-medium text-amber-700 dark:text-amber-400" data-restore-hand={handEdited.length}>
+          This also takes back your own edits in: {handEdited.map(name).join(', ')}
+        </p>
       ) : null}
     </div>
   )

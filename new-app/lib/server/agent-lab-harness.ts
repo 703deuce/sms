@@ -85,7 +85,7 @@ export async function harnessAppDb(id: string): Promise<AppDb[]> {
  * own workspace-changes snapshots; Keep is metadata; Undo/Restore reverse-apply those hunks and commit; hand edits write the
  * source as the customer's user and commit. Nothing here is used by general chats.
  */
-export const BUILDER_CODE_OPS = ['keep', 'undo', 'restore-turn', 'restore-commit', 'edit', 'notes', 'theme', 'quick-edit', 'quick-restore', 'restore-step', 'heads', 'redo', 'restore-check'] as const
+export const BUILDER_CODE_OPS = ['keep', 'undo', 'restore-turn', 'restore-commit', 'edit', 'notes', 'theme', 'quick-edit', 'quick-restore', 'restore-step', 'heads', 'redo', 'restore-check', 'text-edit', 'restore-version'] as const
 export type BuilderCodeOp = (typeof BUILDER_CODE_OPS)[number]
 export async function harnessBuilderChanges(id: string, diff?: { seq: number; index: number } | { app: string; commit: string; path: string }): Promise<unknown> {
   const q = !diff ? '' : 'seq' in diff ? `/diff?seq=${diff.seq}&index=${diff.index}` : `/commit?app=${encodeURIComponent(diff.app)}&commit=${diff.commit}&path=${encodeURIComponent(diff.path)}`

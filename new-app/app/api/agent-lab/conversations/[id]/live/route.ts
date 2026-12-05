@@ -27,6 +27,8 @@ export const dynamic = 'force-dynamic'
  *   event: builder {kind, ...}         harness chats: a Builder event pushed by the launcher (kind 'previews' = the preview
  *                                      state, 'redeploy' = a refresh outcome), carried as the plugin:agentlab/builder record
  *   event: questions {questions}       harness chats: the open question / plan-approval cards (sent on open and on change)
+ *   event: build   {id}                harness chats: the deployed build's id (NEXT_PUBLIC_BUILD_ID), sent on every open; a page
+ *                                      built from another deploy offers a reload (stale-bundle fix, LC9 item 8)
  *   event: ping    {}                  heartbeat, sent on open and every KEEPALIVE_MS. The page's stall watchdog counts any
  *                                      frame (ping included) as proof the stream is alive; after STALL_MS of silence it
  *                                      closes the EventSource, reloads history and opens a new stream (agent-lab-chat.tsx)
@@ -285,6 +287,7 @@ function harnessLive(id: string, request: Request) {
       request.signal.addEventListener('abort', () => close('browser disconnected'))
       controller.enqueue(ENC.encode('retry: 3000\n\n'))
       send('ping', {})
+      send('build', { id: process.env.NEXT_PUBLIC_BUILD_ID ?? '' })
       const keepalive = setInterval(() => send('ping', {}), KEEPALIVE_MS)
       // Builder question / plan-approval cards: the open set now (catch-up after a reconnect), then every change as it happens.
       send('questions', { questions: pendingQuestions(id) })
