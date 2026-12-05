@@ -6,17 +6,23 @@
  * so sources stay clean and published sites never get it. The overlay posts text edits here; they are batched and written to the
  * source on Save (no AI call), each batch committed. Text that is not plain static text is handed to the agent.
  */
-import { Loader2, MousePointerClick, Save, X } from 'lucide-react'
-import { useCallback, useEffect, useState, type RefObject } from 'react'
+import { AlertTriangle, Crosshair, Loader2, MousePointerClick, Save, X } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { Button } from '@/components/ui/button'
 import { escapeHtmlText } from '@/lib/agent-lab/builder-code'
+import {
+  PreviewBridge, addLog, bridgeQuery, buildContext, describeView, newBridgeSession,
+  type BuilderContext, type OverlayMessage, type OverlayMode, type PreviewLog, type SelectedElement,
+} from '@/lib/agent-lab/preview-bridge'
 import { codeAction } from './api'
 
 export type PreviewStatus = { name: string; kind: string; version?: number }
 /** One pending text edit: `src` = file:start:end (static HTML, tagged by the gateway) or `id` (React/Vite, our JSX tagger). */
 type TextEdit = { key: string; src?: string | null; id?: string | null; old: string; text: string }
 
-export function postToPreview(frame: HTMLIFrameElement | null, base: string | null, msg: Record<string, unknown>) {
+/** Legacy direct post (protocol 1). The Builder uses the bridge's post (private port, session + epoch) when it is connected. */
+export function postToPreview(frame: HTMLIFrameElement | null, base: string | null, msg: Record<string, unknown>, bridge?: PreviewBridge | null) {
+  if (bridge) return bridge.post(msg)
   if (!frame?.contentWindow || !base) return
   frame.contentWindow.postMessage({ target: 'agentlab-visual', ...msg }, new URL(base).origin)
 }
@@ -29,39 +35,94 @@ export function useVisualEdits({ chat, base, status, frameRef, onSaved, onAskAge
   onSaved: () => void
   onAskAgent: (text: string) => void
 }) {
-  const [editing, setEditing] = useState(false)
+  const [mode, setModeState] = useState<OverlayMode>('off')
   const [pending, setPending] = useState<TextEdit[]>([])
   const [vars, setVars] = useState<Record<string, string> | null>(null)
   const [ready, setReady] = useState(false)
+  // Select-and-ask (Lovable item 1): elements the customer picked, the preview's problems since the last message, and where they are.
+  const [selected, setSelected] = useState<SelectedElement[]>([])
+  const [logs, setLogs] = useState<PreviewLog[]>([])
+  const [page, setPage] = useState<{ path: string | null; title: string | null }>({ path: null, title: null })
   const supported = status?.kind === 'static' || status?.kind === 'server'
+  const origin = useMemo(() => (base ? new URL(base).origin : null), [base])
+  const onAskRef = useRef(onAskAgent)
+  onAskRef.current = onAskAgent
+  const [bridge] = useState(() => new PreviewBridge(newBridgeSession(), () => undefined, () => null, null))
 
   useEffect(() => {
-    if (!base) return
-    const origin = new URL(base).origin
-    const on = (e: MessageEvent) => {
-      if (e.origin !== origin || e.source !== frameRef.current?.contentWindow) return
-      const d = e.data as { source?: string; type?: string; src?: string | null; id?: string | null; old?: string; text?: string; vars?: Record<string, string>; tag?: string }
-      if (d?.source !== 'agentlab-visual') return
+    bridge.setTarget(origin)
+    setReady(false)
+    setSelected([])
+    setLogs([])
+  }, [bridge, origin])
+
+  useEffect(() => {
+    const onMessage = (d: OverlayMessage) => {
       if (d.type === 'ready') {
         setReady(true)
-        if (d.vars) setVars(d.vars)
-        postToPreview(frameRef.current, base, { type: 'mode', editing })
+        if (d.vars) setVars(d.vars as Record<string, string>)
+        setPage({ path: typeof d.path === 'string' ? d.path : null, title: typeof d.title === 'string' ? d.title : null })
+        setSelected([])
       }
-      if (d.type === 'vars' && d.vars) setVars(d.vars)
+      if (d.type === 'nav') setPage({ path: typeof d.path === 'string' ? d.path : null, title: typeof d.title === 'string' ? d.title : null })
+      if (d.type === 'vars' && d.vars) setVars(d.vars as Record<string, string>)
+      if (d.type === 'log' && d.entry && typeof d.entry === 'object') setLogs((l) => addLog(l, d.entry as PreviewLog))
+      if (d.type === 'selected' && Array.isArray(d.elements)) setSelected((d.elements as SelectedElement[]).slice(0, 5))
       if (d.type === 'text-edit' && (d.src || d.id) && typeof d.old === 'string' && typeof d.text === 'string') {
-        const key = d.src ? `s:${d.src}` : `i:${d.id}`
-        const { old, text } = d as { old: string; text: string }
-        setPending((l) => [...l.filter((x) => x.key !== key), { key, src: d.src, id: d.id, old: l.find((x) => x.key === key)?.old ?? old, text }])
+        const src = (d.src as string | null) ?? null
+        const id = (d.id as string | null) ?? null
+        const key = src ? `s:${src}` : `i:${id}`
+        const { old, text } = d as unknown as { old: string; text: string }
+        setPending((l) => [...l.filter((x) => x.key !== key), { key, src, id, old: l.find((x) => x.key === key)?.old ?? old, text }])
       }
-      if (d.type === 'pick-dynamic') onAskAgent(`Change this ${d.tag ?? 'element'} on the page${d.text ? ` ("${d.text.slice(0, 80)}")` : ''}: `)
+      if (d.type === 'pick-dynamic') {
+        // Not plain static text: hand it to the agent WITH the element (select-and-ask), not just its words.
+        if (d.element && typeof d.element === 'object') setSelected([d.element as SelectedElement])
+        onAskRef.current(`Change this ${String(d.tag ?? 'element')} on the page${d.text ? ` ("${String(d.text).slice(0, 80)}")` : ''}: `)
+      }
+    }
+    bridge.onMessage = onMessage
+    bridge.frame = () => frameRef.current?.contentWindow
+    const on = (e: MessageEvent) => {
+      bridge.handleWindowMessage(e)
     }
     window.addEventListener('message', on)
     return () => window.removeEventListener('message', on)
-  }, [base, frameRef, editing, onAskAgent])
+  }, [bridge, frameRef])
 
+  const setMode = useCallback((m: OverlayMode) => {
+    setModeState(m)
+    bridge.setMode(m)
+  }, [bridge])
+  // A reloaded frame says hello again; the bridge hands it the current mode with the port.
   useEffect(() => {
-    postToPreview(frameRef.current, base, { type: 'mode', editing })
-  }, [editing, base, frameRef])
+    if (ready) bridge.setMode(mode)
+  }, [ready, mode, bridge])
+
+  const unselect = useCallback((i: number) => {
+    setSelected((l) => l.filter((_, j) => j !== i))
+    bridge.post({ type: 'unselect', index: i })
+  }, [bridge])
+
+  /** The context that rides with the next message. */
+  const contextFor = useCallback((view: { pane: string; device: string; codeFile?: string | null; mobileTab?: string }): BuilderContext | null => {
+    return buildContext({
+      view: view.pane,
+      viewDescription: describeView({ ...view, path: page.path, title: page.title, app: status?.name ?? null }),
+      app: status?.name ?? null,
+      path: page.path,
+      selected,
+      logs,
+    })
+  }, [page, status?.name, selected, logs])
+  /** After the message was accepted: selection and problems start over (problems = "since the last message"). */
+  const clearContext = useCallback(() => {
+    setSelected([])
+    setLogs([])
+    bridge.post({ type: 'clear-selection' })
+  }, [bridge])
+
+  const frameQuery = origin && typeof window !== 'undefined' ? bridgeQuery(window.location.origin, bridge.session) : ''
 
   const save = useCallback(async () => {
     if (!status || !pending.length) return
@@ -82,7 +143,11 @@ export function useVisualEdits({ chat, base, status, frameRef, onSaved, onAskAge
     onSaved()
   }, [chat, status, pending, onSaved])
 
-  return { editing, setEditing, pending, setPending, vars, ready, supported, save, editParam: supported && editing ? `?al-edit=${encodeURIComponent(typeof window === 'undefined' ? '' : window.location.origin)}` : '' }
+  return {
+    editing: mode === 'text', setEditing: (on: boolean) => setMode(on ? 'text' : 'off'),
+    selecting: mode === 'select', setSelecting: (on: boolean) => setMode(on ? 'select' : 'off'),
+    pending, setPending, vars, ready, supported, save, selected, unselect, logs, contextFor, clearContext, frameQuery, bridge,
+  }
 }
 
 export function VisualEditBar({ ve, running, onDiscard }: { ve: ReturnType<typeof useVisualEdits>; running: boolean; onDiscard: () => void }) {
@@ -129,5 +194,48 @@ export function VisualEditBar({ ve, running, onDiscard }: { ve: ReturnType<typeo
         <Button size="sm" variant="ghost" className="h-7" onClick={() => ve.setEditing(false)}>Done</Button>
       </span>
     </div>
+  )
+}
+
+/** Composer strip: the elements picked in the preview (select-and-ask) and the preview problems that go with the next message. */
+export function SelectedChips({ ve }: { ve: ReturnType<typeof useVisualEdits> }) {
+  const errors = ve.logs.length
+  if (!ve.selected.length && !errors && !ve.selecting) return null
+  return (
+    <div className="flex flex-wrap items-center gap-1.5 pb-2 text-xs" data-builder="selected-chips">
+      {ve.selecting && !ve.selected.length ? (
+        <span className="inline-flex items-center gap-1 text-muted-foreground"><Crosshair className="size-3.5 text-violet-600" /> Click an element in the preview (Shift-click to add more)</span>
+      ) : null}
+      {ve.selected.map((e, i) => (
+        <span key={`${e.selector}-${i}`} className="inline-flex max-w-[16rem] items-center gap-1 rounded-md border border-violet-300 bg-violet-50 px-2 py-0.5 text-violet-900 dark:border-violet-800 dark:bg-violet-950 dark:text-violet-100" title={e.selector} data-selected-chip={i}>
+          <span className="font-mono">{e.tag}</span>
+          {e.text ? <span className="truncate">{e.text.slice(0, 40)}</span> : null}
+          <button type="button" aria-label={`Remove ${e.tag}`} onClick={() => ve.unselect(i)}><X className="size-3" /></button>
+        </span>
+      ))}
+      {errors ? (
+        <span className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-400" title={ve.logs.map((l) => l.text ?? `${l.method ?? ''} ${l.url ?? ''} ${l.status ?? ''}`).slice(-5).join('\n')} data-builder="preview-errors">
+          <AlertTriangle className="size-3.5" /> {errors} preview problem{errors === 1 ? '' : 's'} will be sent with your message
+        </span>
+      ) : null}
+    </div>
+  )
+}
+
+export function SelectToggle({ ve, disabled }: { ve: ReturnType<typeof useVisualEdits>; disabled?: boolean }) {
+  return (
+    <Button
+      type="button"
+      variant={ve.selecting ? 'secondary' : 'ghost'}
+      size="icon"
+      aria-label="Select an element in the preview"
+      aria-pressed={ve.selecting}
+      title="Select an element in the preview and ask about it"
+      onClick={() => ve.setSelecting(!ve.selecting)}
+      disabled={disabled || !ve.supported}
+      data-builder="select-toggle"
+    >
+      <Crosshair className="size-4" />
+    </Button>
   )
 }

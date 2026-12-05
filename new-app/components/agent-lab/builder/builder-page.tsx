@@ -29,7 +29,8 @@ import { useChanges, useCodeModeSetting } from './code-mode/api'
 import { ChangedFilesBar } from './code-mode/changed-files-bar'
 import { CodePanel, type CodeFile } from './code-mode/code-panel'
 import { DesignPanel } from './code-mode/design-panel'
-import { postToPreview, useVisualEdits, VisualEditBar, type PreviewStatus } from './code-mode/visual-edit'
+import { postToPreview, SelectedChips, SelectToggle, useVisualEdits, VisualEditBar, type PreviewStatus } from './code-mode/visual-edit'
+import type { BuilderContext } from '@/lib/agent-lab/preview-bridge'
 import { SecretsPane } from './secrets-pane'
 
 type Project = { id: string; title: string; status: string; createdAt: string | null; updatedAt: string | null }
@@ -359,7 +360,7 @@ function useBuilderChat(id: string) {
     }
   }, [id, load, loadPreviews])
 
-  const send = useCallback(async (text: string, files: File[] = []) => {
+  const send = useCallback(async (text: string, files: File[] = [], context: BuilderContext | null = null) => {
     const message = text.trim()
     if (!message && !files.length) return
     const local: BuilderItem = { id: `local-${crypto.randomUUID()}`, ts: new Date().toISOString(), type: 'message', role: 'user', text: message, pending: true }
@@ -367,6 +368,8 @@ function useBuilderChat(id: string) {
     try {
       const form = new FormData()
       form.set('message', message)
+      // Select-and-ask context (selected elements, view, preview problems): the server hands it to the agent as a hidden note.
+      if (context) form.set('context', JSON.stringify(context))
       for (const f of files) form.append('files', f)
       await api(`/api/agent-lab/conversations/${encodeURIComponent(id)}/messages`, { method: 'POST', body: form, headers: { 'x-request-id': local.id } })
       setItems((prev) => prev.map((i) => (i.id === local.id ? { ...i, accepted: true } : i)))
@@ -435,8 +438,10 @@ function BuilderWorkspace({ id }: { id: string }) {
   const ask = async (text: string, attach: File[] = []) => {
     setSendErr(null)
     try {
-      // The customer's hand edits / undos reach the agent hidden (server-queued note, added by the harness to its next turn).
-      await send(text, attach)
+      // The customer's hand edits / undos reach the agent hidden (server-queued note, added by the harness to its next turn);
+      // so does this message's context (what they selected in the preview, the view, the preview's errors).
+      await send(text, attach, ve.contextFor({ pane, device, mobileTab }))
+      ve.clearContext()
       return true
     } catch (e) {
       setSendErr(e instanceof Error ? e.message : String(e))
@@ -515,11 +520,13 @@ function BuilderWorkspace({ id }: { id: string }) {
             ))}
           </div>
         ) : null}
+        <SelectedChips ve={ve} />
         <div className="flex items-end gap-1.5 rounded-xl border border-border bg-background p-1.5 focus-within:ring-2 focus-within:ring-primary/40">
           <input ref={fileInput} type="file" multiple hidden onChange={(e) => setFiles((l) => [...l, ...Array.from(e.target.files ?? [])].slice(0, 8))} />
           <Button type="button" variant="ghost" size="icon" aria-label="Attach files" onClick={() => fileInput.current?.click()}>
             <Paperclip className="size-4" />
           </Button>
+          <SelectToggle ve={ve} disabled={!current} />
           <Textarea
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
@@ -529,7 +536,7 @@ function BuilderWorkspace({ id }: { id: string }) {
                 void submit()
               }
             }}
-            placeholder={running ? 'Add a change or say stop…' : 'Ask for a change…'}
+            placeholder={ve.selected.length ? 'Ask about the selected element…' : running ? 'Add a change or say stop…' : 'Ask for a change…'}
             className="max-h-40 min-h-[40px] flex-1 resize-none border-0 bg-transparent px-1 py-2 text-sm shadow-none focus-visible:ring-0"
             data-builder-input="chat"
           />
@@ -583,11 +590,11 @@ function BuilderWorkspace({ id }: { id: string }) {
             <VisualEditBar ve={ve} running={running} onDiscard={() => setFrameKey((k) => k + 1)} />
             <div className="flex min-h-0 flex-1">
               <div className="min-w-0 flex-1">
-                <PreviewPane base={base} device={device} frameKey={frameKey} running={running} building={pv.pending} failedApps={pv.failed} redeploy={pv.redeploy} frameRef={frameRef} query={ve.supported && (ve.editing || designOpen) ? `?al-edit=${encodeURIComponent(window.location.origin)}` : ''} onStatus={setPStatus} />
+                <PreviewPane base={base} device={device} frameKey={frameKey} running={running} building={pv.pending} failedApps={pv.failed} redeploy={pv.redeploy} frameRef={frameRef} query={ve.frameQuery} onStatus={setPStatus} />
               </div>
               {designOpen ? (
                 <div className="w-80 shrink-0 overflow-y-auto border-l border-border bg-background max-md:absolute max-md:inset-x-0 max-md:bottom-0 max-md:max-h-[60%] max-md:w-full max-md:border-t">
-                  <DesignPanel chat={id} app={pStatus?.name ?? null} running={running} onLive={(name, value) => postToPreview(frameRef.current, base, { type: 'set-var', name, value })} onSaved={onCodeChanged} />
+                  <DesignPanel chat={id} app={pStatus?.name ?? null} running={running} onLive={(name, value) => postToPreview(frameRef.current, base, { type: 'set-var', name, value }, ve.bridge)} onSaved={onCodeChanged} />
                 </div>
               ) : null}
             </div>
