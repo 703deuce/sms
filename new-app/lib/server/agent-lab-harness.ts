@@ -85,14 +85,46 @@ export async function harnessAppDb(id: string): Promise<AppDb[]> {
  * own workspace-changes snapshots; Keep is metadata; Undo/Restore reverse-apply those hunks and commit; hand edits write the
  * source as the customer's user and commit. Nothing here is used by general chats.
  */
-export const BUILDER_CODE_OPS = ['keep', 'undo', 'restore-turn', 'edit', 'notes', 'theme'] as const
+export const BUILDER_CODE_OPS = ['keep', 'undo', 'restore-turn', 'restore-commit', 'edit', 'notes', 'theme'] as const
 export type BuilderCodeOp = (typeof BUILDER_CODE_OPS)[number]
-export async function harnessBuilderChanges(id: string, diff?: { seq: number; index: number }): Promise<unknown> {
-  const q = diff ? `/diff?seq=${diff.seq}&index=${diff.index}` : ''
+export async function harnessBuilderChanges(id: string, diff?: { seq: number; index: number } | { app: string; commit: string; path: string }): Promise<unknown> {
+  const q = !diff ? '' : 'seq' in diff ? `/diff?seq=${diff.seq}&index=${diff.index}` : `/commit?app=${encodeURIComponent(diff.app)}&commit=${diff.commit}&path=${encodeURIComponent(diff.path)}`
   return launcher(`/chats/${encodeURIComponent(id)}/changes${q}`, undefined, 60_000)
 }
 export async function harnessBuilderCode(id: string, op: BuilderCodeOp, body: Record<string, unknown>): Promise<unknown> {
   return launcher(`/chats/${encodeURIComponent(id)}/${op}`, body, 300_000)
+}
+
+/** Builder data editor: one row (update/insert/delete), matched by primary key, in one of this chat's app databases. */
+export type AppDbEdit = { db: string; table: string; op: 'update' | 'insert' | 'delete'; key?: Record<string, unknown>; values?: Record<string, unknown> }
+export async function harnessAppDbEdit(id: string, edit: AppDbEdit): Promise<{ ok: boolean; error?: string; row?: unknown }> {
+  try {
+    return await launcher(`/chats/${encodeURIComponent(id)}/appdb-edit`, edit, 60_000)
+  } catch (err) {
+    if (err instanceof AgentLabError && err.status === 409) return { ok: false, error: err.message }
+    throw err
+  }
+}
+/** Builder secrets: names in, names out; values are only ever sent to the launcher (it writes out/<app>/.env as the customer). */
+export type SecretInfo = { name: string; protected: boolean }
+export async function harnessBuilderSecrets(id: string, body: { app: string; action: 'list' | 'set' | 'delete'; name?: string; value?: string }): Promise<{ ok?: boolean; secrets?: SecretInfo[]; error?: string }> {
+  return launcher(`/chats/${encodeURIComponent(id)}/secrets`, body, 120_000)
+}
+/** Builder export: the zip of the app's latest saved version (launcher git archive; .env never included), streamed through. */
+export async function harnessBuilderExport(id: string, app: string): Promise<Response> {
+  const token = process.env.AGENT_LAB_TOKEN?.trim()
+  if (!token) throw new AgentLabError('AgentLab is not configured', 503)
+  const res = await tlsFetch(`${launcherBase()}/chats/${encodeURIComponent(id)}/export?app=${encodeURIComponent(app)}`, {
+    headers: { 'X-Session-API-Key': token },
+    dispatcher,
+    signal: AbortSignal.timeout(180_000),
+  })
+  if (!res.ok) {
+    const d = (await res.json().catch(() => ({}))) as { error?: string }
+    throw new AgentLabError(d.error || `Could not package the app (${res.status})`, res.status === 401 ? 502 : res.status)
+  }
+  const data = await res.arrayBuffer()
+  return new Response(data, { headers: { 'Content-Type': 'application/zip', 'Content-Disposition': `attachment; filename="${app.replace(/[^A-Za-z0-9._-]/g, '')}.zip"`, 'Cache-Control': 'no-store' } })
 }
 
 export type AppVersion = { app: string; commit: string; at: number; message: string }

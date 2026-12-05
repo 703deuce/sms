@@ -4,15 +4,17 @@ import { Check, Loader2, Undo2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { cn } from '@/lib/utils'
 import { hunkSettled, type ChangesState, type FileDiff } from '@/lib/agent-lab/builder-code'
-import { fileDiff } from './api'
+import { commitDiff, fileDiff } from './api'
 
 /** One file's change (from the harness's real before/after snapshots), with Keep/Undo per hunk when `onHunk` is given. */
 export function DiffView({
-  chat, seq, index, state, busy, onHunk,
+  chat, seq = 0, index = 0, commit, state, busy, onHunk,
 }: {
   chat: string
-  seq: number
-  index: number
+  seq?: number
+  index?: number
+  /** A saved version's file instead of a harness turn's. */
+  commit?: { app: string; commit: string; path: string }
   state?: Pick<ChangesState, 'kept' | 'undone'> | null
   busy?: boolean
   onHunk?: (op: 'keep' | 'undo', hunk: number) => void
@@ -23,11 +25,11 @@ export function DiffView({
     let live = true
     setDiff(null)
     setErr(null)
-    fileDiff(chat, seq, index).then((d) => live && setDiff(d)).catch((e) => live && setErr(e instanceof Error ? e.message : String(e)))
+    ;(commit ? commitDiff(chat, commit.app, commit.commit, commit.path) : fileDiff(chat, seq, index)).then((d) => live && setDiff(d)).catch((e) => live && setErr(e instanceof Error ? e.message : String(e)))
     return () => {
       live = false
     }
-  }, [chat, seq, index])
+  }, [chat, seq, index, commit?.app, commit?.commit, commit?.path])
   if (err) return <p className="px-3 py-2 text-xs text-muted-foreground">{err}</p>
   if (!diff) return <p className="px-3 py-2 text-xs text-muted-foreground"><Loader2 className="mr-1 inline size-3 animate-spin" />Loading the change…</p>
   if (diff.kind !== 'text' || !diff.hunks?.length) return <p className="px-3 py-2 text-xs text-muted-foreground">No line-by-line view for this file (binary or very large).</p>

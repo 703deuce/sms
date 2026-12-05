@@ -9,7 +9,9 @@ import type { BuilderItem } from '@/lib/agent-lab/builder'
 export type ChangeFile = { path: string; display?: string; added?: number; deleted?: number; kind?: string }
 export type ChangeTurn = { seq: number; turn?: number; files: ChangeFile[]; added?: number; deleted?: number }
 export type ReviewKey = { seq: number; index: number | null; hunk?: number | null }
-export type ChangesState = { turns: ChangeTurn[]; kept: ReviewKey[]; undone: ReviewKey[]; notes: number }
+/** A git commit made before the project's host last started (the harness's turn records start fresh with each host). */
+export type SavedVersion = { app: string; commit: string; at: number; message: string; root: boolean; files: ChangeFile[] }
+export type ChangesState = { turns: ChangeTurn[]; kept: ReviewKey[]; undone: ReviewKey[]; notes: number; saved?: SavedVersion[] }
 export type Hunk = { oldStart: number; oldLines: number; newStart: number; newLines: number; lines: string[] }
 export type FileDiff = { kind: string; path: string; before?: boolean; after?: boolean; hunks?: Hunk[]; turn?: number }
 /** One file waiting for review. `refs` = every pending change to it, newest first (Undo/Keep on the file covers all of them). */
@@ -68,12 +70,6 @@ export function liveEdits(items: readonly BuilderItem[]): LiveEdit[] {
     out.push({ id: it.id, path: p, tool: it.tool, old: str(a.old_string ?? a.oldString ?? a.old_str), new: str(a.new_string ?? a.newString ?? a.new_str ?? a.content ?? a.contents) })
   }
   return out
-}
-
-/** The customer's own hand edits / undos, sent with their next message so the agent never overwrites them (Bolt's approach). */
-export function withHandEdits(text: string, notes: readonly string[]): string {
-  if (!notes.length) return text
-  return `${text}\n\n---\nChanges I made myself since your last turn (they are already saved; keep them and don't overwrite them):\n${notes.join('\n\n')}`
 }
 
 export function escapeHtmlText(s: string): string {

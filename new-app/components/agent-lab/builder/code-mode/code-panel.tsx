@@ -168,7 +168,23 @@ function TurnHistory({ chat, changes, running, refresh, onRestored }: { chat: st
   const [msg, setMsg] = useState<string | null>(null)
   if (!changes) return <p className="p-4 text-xs text-muted-foreground"><Loader2 className="mr-1 inline size-3 animate-spin" />Loading…</p>
   const turns = [...changes.turns].reverse()
-  if (!turns.length) return <p className="p-4 text-xs text-muted-foreground">Each agent turn&apos;s file changes show here once it edits the project. (After the project restarts, older turns are in History.)</p>
+  const saved = [...(changes.saved ?? [])].reverse()
+  if (!turns.length && !saved.length) return <p className="p-4 text-xs text-muted-foreground">Each agent turn&apos;s file changes show here once it edits the project.</p>
+  const restoreSaved = async (app: string, commit: string) => {
+    setBusy(true)
+    setMsg(null)
+    try {
+      await codeAction(chat, 'restore-commit', { app, commit })
+      setMsg('Restored. The preview refreshes in a moment.')
+      onRestored()
+    } catch (e) {
+      setMsg(e instanceof Error ? e.message : String(e))
+    } finally {
+      setConfirm(null)
+      setBusy(false)
+      await refresh()
+    }
+  }
   const restore = async (seq: number) => {
     setBusy(true)
     setMsg(null)
@@ -223,6 +239,49 @@ function TurnHistory({ chat, changes, running, refresh, onRestored }: { chat: st
           </ul>
         </div>
       ))}
+      {saved.length ? (
+        <>
+          <p className="mb-1 mt-3 px-1 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Earlier saved versions</p>
+          {saved.map((v, vi) => (
+            <div key={v.commit} className="mb-2 rounded-md border border-border bg-background" data-saved={v.commit.slice(0, 8)}>
+              <div className="flex items-center gap-2 px-2 py-1.5">
+                <span className="min-w-0 flex-1 truncate font-medium" title={v.message}>{v.message.replace(/^al:/, '')}</span>
+                <span className="shrink-0 text-muted-foreground">{new Date(v.at * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</span>
+                {!v.root ? (
+                  <Button size="sm" variant="ghost" className="h-7" disabled={busy || running} onClick={() => setConfirm(-1 - vi)} data-restore-saved={v.commit.slice(0, 8)}>
+                    <RotateCcw className="size-3.5" /> Restore to before this
+                  </Button>
+                ) : null}
+              </div>
+              {confirm === -1 - vi ? (
+                <div className="border-t border-border bg-amber-500/10 px-2 py-2">
+                  <p>Put {v.app} back to how it was before this version? Nothing is lost: the current files are saved as a version first. Only code is restored: data saved in the app&apos;s database is not rolled back.</p>
+                  <div className="mt-2 flex gap-2">
+                    <Button size="sm" className="h-7" disabled={busy} onClick={() => void restoreSaved(v.app, v.commit)}>{busy ? <Loader2 className="size-3.5 animate-spin" /> : null} Restore</Button>
+                    <Button size="sm" variant="ghost" className="h-7" onClick={() => setConfirm(null)}>Cancel</Button>
+                  </div>
+                </div>
+              ) : null}
+              <ul className="border-t border-border">
+                {v.files.map((f) => {
+                  const k = `${v.commit}:${f.path}`
+                  return (
+                    <li key={k}>
+                      <button type="button" className="flex w-full items-center gap-1.5 px-2 py-1 text-left hover:bg-muted" onClick={() => setOpenKey((o) => (o === k ? null : k))}>
+                        {openKey === k ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
+                        <span className="truncate">{f.path.replace(/^out\//, '')}</span>
+                        <span className="text-emerald-600">+{f.added ?? 0}</span>
+                        <span className="text-red-600">−{f.deleted ?? 0}</span>
+                      </button>
+                      {openKey === k ? <div className="px-2 pb-2"><DiffView chat={chat} commit={{ app: v.app, commit: v.commit, path: f.path }} /></div> : null}
+                    </li>
+                  )
+                })}
+              </ul>
+            </div>
+          ))}
+        </>
+      ) : null}
     </div>
   )
 }

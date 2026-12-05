@@ -13,7 +13,8 @@ import { escapeHtmlText } from '@/lib/agent-lab/builder-code'
 import { codeAction } from './api'
 
 export type PreviewStatus = { name: string; kind: string; version?: number }
-type TextEdit = { src: string; old: string; text: string }
+/** One pending text edit: `src` = file:start:end (static HTML, tagged by the gateway) or `id` (React/Vite, our JSX tagger). */
+type TextEdit = { key: string; src?: string | null; id?: string | null; old: string; text: string }
 
 export function postToPreview(frame: HTMLIFrameElement | null, base: string | null, msg: Record<string, unknown>) {
   if (!frame?.contentWindow || !base) return
@@ -32,14 +33,14 @@ export function useVisualEdits({ chat, base, status, frameRef, onSaved, onAskAge
   const [pending, setPending] = useState<TextEdit[]>([])
   const [vars, setVars] = useState<Record<string, string> | null>(null)
   const [ready, setReady] = useState(false)
-  const supported = status?.kind === 'static'
+  const supported = status?.kind === 'static' || status?.kind === 'server'
 
   useEffect(() => {
     if (!base) return
     const origin = new URL(base).origin
     const on = (e: MessageEvent) => {
       if (e.origin !== origin || e.source !== frameRef.current?.contentWindow) return
-      const d = e.data as { source?: string; type?: string; src?: string; old?: string; text?: string; vars?: Record<string, string>; tag?: string }
+      const d = e.data as { source?: string; type?: string; src?: string | null; id?: string | null; old?: string; text?: string; vars?: Record<string, string>; tag?: string }
       if (d?.source !== 'agentlab-visual') return
       if (d.type === 'ready') {
         setReady(true)
@@ -47,9 +48,10 @@ export function useVisualEdits({ chat, base, status, frameRef, onSaved, onAskAge
         postToPreview(frameRef.current, base, { type: 'mode', editing })
       }
       if (d.type === 'vars' && d.vars) setVars(d.vars)
-      if (d.type === 'text-edit' && d.src && typeof d.old === 'string' && typeof d.text === 'string') {
-        const { src, old, text } = d as TextEdit
-        setPending((l) => [...l.filter((x) => x.src !== src), { src, old: l.find((x) => x.src === src)?.old ?? old, text }])
+      if (d.type === 'text-edit' && (d.src || d.id) && typeof d.old === 'string' && typeof d.text === 'string') {
+        const key = d.src ? `s:${d.src}` : `i:${d.id}`
+        const { old, text } = d as { old: string; text: string }
+        setPending((l) => [...l.filter((x) => x.key !== key), { key, src: d.src, id: d.id, old: l.find((x) => x.key === key)?.old ?? old, text }])
       }
       if (d.type === 'pick-dynamic') onAskAgent(`Change this ${d.tag ?? 'element'} on the page${d.text ? ` ("${d.text.slice(0, 80)}")` : ''}: `)
     }
@@ -65,7 +67,11 @@ export function useVisualEdits({ chat, base, status, frameRef, onSaved, onAskAge
     if (!status || !pending.length) return
     const byFile = new Map<string, { at: [number, number]; old: string; new: string }[]>()
     for (const p of pending) {
-      const m = /^(.*):(\d+):(\d+)$/.exec(p.src)
+      if (p.id) {
+        await codeAction(chat, 'edit', { app: status.name, id: p.id, old: p.old, new: p.text.trim() })
+        continue
+      }
+      const m = /^(.*):(\d+):(\d+)$/.exec(p.src ?? '')
       if (!m) continue
       const list = byFile.get(m[1]) ?? []
       list.push({ at: [Number(m[2]), Number(m[3])], old: p.old, new: escapeHtmlText(p.text) })
@@ -87,7 +93,7 @@ export function VisualEditBar({ ve, running, onDiscard }: { ve: ReturnType<typeo
     <div className="flex flex-wrap items-center gap-2 border-b border-border bg-primary/5 px-3 py-1.5 text-xs" data-builder="visual-edit-bar">
       <MousePointerClick className="size-3.5 text-primary" />
       {!ve.supported ? (
-        <span>Click-to-edit works on websites for now. For this app, describe the change in the chat.</span>
+        <span>Click-to-edit works on websites and web apps. For this phone app, describe the change in the chat.</span>
       ) : ve.pending.length ? (
         <span>{ve.pending.length} text change{ve.pending.length === 1 ? '' : 's'} not saved yet</span>
       ) : (
