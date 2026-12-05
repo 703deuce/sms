@@ -80,6 +80,21 @@ export async function harnessAppDb(id: string): Promise<AppDb[]> {
   if (r.ok === false) throw new AgentLabError(r.error || 'Could not read the database', 502)
   return r.dbs ?? []
 }
+/**
+ * Builder Code mode / visual edits (Builder chats only): the launcher's per-chat code endpoints. Changes come from the harness's
+ * own workspace-changes snapshots; Keep is metadata; Undo/Restore reverse-apply those hunks and commit; hand edits write the
+ * source as the customer's user and commit. Nothing here is used by general chats.
+ */
+export const BUILDER_CODE_OPS = ['keep', 'undo', 'restore-turn', 'edit', 'notes', 'theme'] as const
+export type BuilderCodeOp = (typeof BUILDER_CODE_OPS)[number]
+export async function harnessBuilderChanges(id: string, diff?: { seq: number; index: number }): Promise<unknown> {
+  const q = diff ? `/diff?seq=${diff.seq}&index=${diff.index}` : ''
+  return launcher(`/chats/${encodeURIComponent(id)}/changes${q}`, undefined, 60_000)
+}
+export async function harnessBuilderCode(id: string, op: BuilderCodeOp, body: Record<string, unknown>): Promise<unknown> {
+  return launcher(`/chats/${encodeURIComponent(id)}/${op}`, body, 300_000)
+}
+
 export type AppVersion = { app: string; commit: string; at: number; message: string }
 /** Builder History pane: the real versions, i.e. the git commits of each app folder out/<app>/ (launcher GET /chats/<id>/versions). */
 export async function harnessVersions(id: string): Promise<AppVersion[]> {
