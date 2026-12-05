@@ -85,12 +85,44 @@ export async function harnessAppDb(id: string): Promise<AppDb[]> {
  * own workspace-changes snapshots; Keep is metadata; Undo/Restore reverse-apply those hunks and commit; hand edits write the
  * source as the customer's user and commit. Nothing here is used by general chats.
  */
-export const BUILDER_CODE_OPS = ['keep', 'undo', 'restore-turn', 'restore-commit', 'edit', 'notes', 'theme'] as const
+export const BUILDER_CODE_OPS = ['keep', 'undo', 'restore-turn', 'restore-commit', 'edit', 'notes', 'theme', 'quick-edit', 'quick-restore', 'restore-step', 'heads', 'redo', 'restore-check'] as const
 export type BuilderCodeOp = (typeof BUILDER_CODE_OPS)[number]
 export async function harnessBuilderChanges(id: string, diff?: { seq: number; index: number } | { app: string; commit: string; path: string }): Promise<unknown> {
   const q = !diff ? '' : 'seq' in diff ? `/diff?seq=${diff.seq}&index=${diff.index}` : `/commit?app=${encodeURIComponent(diff.app)}&commit=${diff.commit}&path=${encodeURIComponent(diff.path)}`
   return launcher(`/chats/${encodeURIComponent(id)}/changes${q}`, undefined, 60_000)
 }
+/** Item 4: per-step checkpoints of recent runs (dsh-agentlab/builder-steps; launcher GET /chats/<id>/steps). */
+export type BuilderStep = { app: string; commit: string; at: number; turn: number; step: number; now?: boolean; files: { path: string; added: number | null; deleted: number | null }[] }
+export async function harnessBuilderSteps(id: string): Promise<BuilderStep[]> {
+  const r = await launcher<{ steps?: BuilderStep[] }>(`/chats/${encodeURIComponent(id)}/steps`, undefined, 60_000)
+  return r.steps ?? []
+}
+
+/** Item 6: security check per app version (launcher GET /chats/<id>/security: npm audit + gitleaks of the HEAD commit). */
+export type SecurityFinding = { name: string; severity?: string | null; range?: string | null; direct?: boolean; title?: string | null; url?: string | null; fix?: boolean }
+export type SecurityResult = {
+  app: string; commit: string; state: 'done' | 'scanning'; at?: number; error?: string
+  deps?: { counts?: Record<string, number>; items?: SecurityFinding[]; skipped?: string; error?: string }
+  secrets?: { items?: { rule: string; file: string; lines: number[] }[]; error?: string }
+}
+export async function harnessBuilderSecurity(id: string): Promise<SecurityResult[]> {
+  const r = await launcher<{ apps?: SecurityResult[] }>(`/chats/${encodeURIComponent(id)}/security`, undefined, 30_000)
+  return r.apps ?? []
+}
+
+/** Item 7: the agent's own notes about this project (dsh-agentlab/memory, scope project). */
+export type ProjectNote = { id: string; text: string; at?: string | null }
+/** Item 12: the screenshots of the agent's visible self-check (launcher GET /chats/<id>/selfcheck), newest first. */
+export type SelfCheckShot = { path: string; name: string; at: number; bytes: number }
+export async function harnessSelfCheck(id: string): Promise<SelfCheckShot[]> {
+  const r = await launcher<{ shots?: SelfCheckShot[] }>(`/chats/${encodeURIComponent(id)}/selfcheck`, undefined, 15_000)
+  return r.shots ?? []
+}
+export async function harnessProjectMemory(id: string): Promise<ProjectNote[]> {
+  const r = await launcher<{ notes?: ProjectNote[] }>(`/chats/${encodeURIComponent(id)}/project-memory`, undefined, 15_000)
+  return r.notes ?? []
+}
+
 export async function harnessBuilderCode(id: string, op: BuilderCodeOp, body: Record<string, unknown>): Promise<unknown> {
   return launcher(`/chats/${encodeURIComponent(id)}/${op}`, body, 300_000)
 }
@@ -262,7 +294,7 @@ export async function promptImages(files: File[]): Promise<PromptImage[]> {
  * turn at its next step and ends a `job_output` wait, so "stop" or a change of plan reaches the agent mid-work. A message to an
  * idle chat is a normal `queue` prompt that starts the next turn. No message text is looked at.
  */
-export async function harnessPrompt(id: string, text: string, opts: { agentId?: string; main?: boolean; profile?: string; timezone?: string; requestId?: string; images?: PromptImage[]; plan?: boolean } = {}) {
+export async function harnessPrompt(id: string, text: string, opts: { agentId?: string; main?: boolean; profile?: string; timezone?: string; requestId?: string; images?: PromptImage[]; plan?: boolean; later?: boolean } = {}) {
   const c = await harness(id, { agentId: opts.agentId, main: opts.main, profile: opts.profile })
   if (c.fresh) ok(await c.remote.session.create({ cwd: HOST_JOBS + id, sessionId: c.sessionId }), 'Starting the chat')
   const working = c.fresh ? false : (await harnessChats(true).catch(() => [] as Chat[])).find((x) => x.id === id)?.turn === 'working'
@@ -279,10 +311,35 @@ export async function harnessPrompt(id: string, text: string, opts: { agentId?: 
   ok(await c.remote.session.prompt({
     requestId: opts.requestId ?? crypto.randomUUID(),
     sessionId: c.sessionId,
-    mode: working ? 'steer' : 'queue',
+    // later (Builder item 8): the customer chose "after this run": a stock next-turn queue item they can still edit or remove.
+    mode: working && !opts.later ? 'steer' : 'queue',
     content: [{ type: 'text', text: text.replaceAll('/workspace/jobs/', HOST_JOBS) }, ...(opts.images ?? [])],
     ...(opts.timezone ? { clientTimeZone: opts.timezone } : {}),
   }), 'Sending the message')
+}
+
+/**
+ * Builder item 8: edit, remove or send-now one of the customer's messages still waiting in the agent's inbox (stock
+ * session/updateQueue). The page knows its message by the request id it sent; the stock queue state carries it as rpcId.
+ * Throws 409 when the message already reached the agent.
+ */
+export type QueueAction = { kind: 'edit'; text: string } | { kind: 'remove' } | { kind: 'steer' }
+export async function harnessQueueUpdate(id: string, requestId: string, action: QueueAction): Promise<void> {
+  const c = await harness(id)
+  const st = await c.remote.session.state({ sessionId: c.sessionId })
+  const item = st.ok ? (st.value.queue ?? []).find((q: { rpcId?: string }) => q.rpcId === requestId) : undefined
+  if (!item) throw new AgentLabError('This message already reached the agent.', 409)
+  const r = await c.remote.session.updateQueue({
+    sessionId: c.sessionId,
+    itemId: item.id,
+    action: action.kind === 'edit' ? { kind: 'edit', content: [{ type: 'text', text: action.text.replaceAll('/workspace/jobs/', HOST_JOBS) }] } : { kind: action.kind },
+  })
+  if (!r.ok) {
+    const code = (r.error as { code?: string } | undefined)?.code
+    if (code === 'session/queue-item-not-found') throw new AgentLabError('This message already reached the agent.', 409)
+    if (code === 'session/steer-unavailable') throw new AgentLabError('The agent finished this run; the message starts the next one.', 409)
+    throw new AgentLabError(`Changing the message failed: ${r.error?.message ?? 'harness error'}`, 502)
+  }
 }
 
 export async function harnessCancel(id: string) {
@@ -503,7 +560,12 @@ export async function harnessHistory(id: string) {
   const status = state.ok && state.value.running ? 'running' : lastEnd ? turnEndStatus(lastEnd) : 'idle'
   const title = [...events].reverse().find((e) => e.type === 'session/title')?.data?.title
   const limit = (await harnessChat(id))?.limit as OurLimit
-  return { status, title: title as string | undefined, items: harnessItems(events, limit), lastTs: events.length ? new Date(events.at(-1)!.time).toISOString() : null }
+  // Item 8: the customer's "after this run" messages still waiting (stock queue state; the request id the page sent is the rpcId).
+  const queued = state.ok
+    ? (state.value.queue ?? []).filter((q: { placement?: string; rpcId?: string }) => q.placement === 'queued' && typeof q.rpcId === 'string' && q.rpcId.startsWith('local-'))
+      .map((q: { rpcId?: string; content?: unknown[] }) => ({ id: q.rpcId as string, text: toPagePaths(textOf(q.content as any[])) }))
+    : []
+  return { status, title: title as string | undefined, items: harnessItems(events, limit), lastTs: events.length ? new Date(events.at(-1)!.time).toISOString() : null, queued }
 }
 
 /** Builder push channel: the launcher's Builder events, appended to the chat Session by the dsh-agentlab/builder-events plugin. */

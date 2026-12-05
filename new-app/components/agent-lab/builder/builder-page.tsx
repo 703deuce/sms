@@ -10,7 +10,7 @@ import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useCallback, useEffect, useMemo, useRef, useState, type Ref } from 'react'
 import {
-  ArrowLeft, Code2, Database, Download, ExternalLink, GitBranch, Globe, History, KeyRound, Loader2, Monitor, MousePointerClick, Palette, Paperclip, Pencil,
+  ArrowLeft, Code2, Database, Download, ExternalLink, GitBranch, Globe, History, ListChecks, ListPlus, KeyRound, Loader2, Monitor, MousePointerClick, Palette, Paperclip, Pencil,
   Plus, RefreshCw, RotateCcw, Rocket, Search, Send, Smartphone, Sparkles, Tablet, Trash2, X,
 } from 'lucide-react'
 import { CustomerThread } from '@/components/agent-lab/agent-lab-chat'
@@ -31,8 +31,15 @@ import { CodePanel, type CodeFile } from './code-mode/code-panel'
 import { DesignPanel } from './code-mode/design-panel'
 import { postToPreview, SelectedChips, SelectToggle, useVisualEdits, VisualEditBar, type PreviewStatus } from './code-mode/visual-edit'
 import type { BuilderContext } from '@/lib/agent-lab/preview-bridge'
+import { StepsPanel } from './code-mode/steps-panel'
+import { SecurityPanel } from './code-mode/security-panel'
+import { ProjectMemory } from './code-mode/project-memory'
+import { QuickEditButton, QuickEditResult, useQuickEdit } from './code-mode/quick-edit'
 import { SecretsPane } from './secrets-pane'
 import { SeoPane } from './seo-pane'
+import { PlanCard } from './plan-card'
+import { SelfCheckShots, SelfCheckToggle, useSelfCheckSetting } from './self-check'
+import { QueuedStrip, settleQueued, type QueuedMessage } from './queued-strip'
 
 type Project = { id: string; title: string; status: string; createdAt: string | null; updatedAt: string | null }
 const RUNNING = new Set(['running', 'queued', 'starting'])
@@ -241,6 +248,8 @@ function useBuilderChat(id: string) {
   // Preview state and open question cards are PUSHED on the live stream (`builder` / `questions` frames); the preview state is
   // fetched once on load and on every reconnect to catch up. No intervals (Tony, Dec 5 2026: no polling).
   const [pv, setPv] = useState<PreviewState>(EMPTY_PREVIEW_STATE)
+  const [builderEv, setBuilderEv] = useState<BuilderEvent | null>(null)
+  const [queued, setQueued] = useState<QueuedMessage[]>([])
   const [questions, setQuestions] = useState<QPending[]>([])
 
   // The first message is shown at once (the chat is still starting on the server).
@@ -255,8 +264,10 @@ function useBuilderChat(id: string) {
   }, [id])
 
   const load = useCallback(async () => {
-    const d = await api<{ items: BuilderItem[]; status: string; title: string; lastTs: string | null }>(`/api/agent-lab/conversations/${encodeURIComponent(id)}`)
+    const d = await api<{ items: BuilderItem[]; status: string; title: string; lastTs: string | null; queued?: { id: string; text: string }[] }>(`/api/agent-lab/conversations/${encodeURIComponent(id)}`)
     lastTs.current = d.lastTs
+    // catch-up on open / reconnect: the server's queue is the truth for messages still waiting (item 8)
+    if (d.queued) setQueued(d.queued.map((q) => ({ id: q.id, text: q.text, at: Date.now() })))
     setStatus(d.status)
     if (d.title) setTitle(d.title)
     setItems((prev) => mergeBuilderItems(prev, d.items))
@@ -316,6 +327,7 @@ function useBuilderChat(id: string) {
         alive()
         const d = JSON.parse((m as MessageEvent<string>).data) as BuilderEvent
         setPv((prev) => applyBuilderEvent(prev, d))
+        setBuilderEv(d)   // other Builder panels (security, ...) react to their own kinds
       })
       es.addEventListener('questions', (m) => {
         alive()
@@ -363,7 +375,7 @@ function useBuilderChat(id: string) {
     }
   }, [id, load, loadPreviews])
 
-  const send = useCallback(async (text: string, files: File[] = [], context: BuilderContext | null = null) => {
+  const send = useCallback(async (text: string, files: File[] = [], context: BuilderContext | null = null, plan = false) => {
     const message = text.trim()
     if (!message && !files.length) return
     const local: BuilderItem = { id: `local-${crypto.randomUUID()}`, ts: new Date().toISOString(), type: 'message', role: 'user', text: message, pending: true }
@@ -373,6 +385,8 @@ function useBuilderChat(id: string) {
       form.set('message', message)
       // Select-and-ask context (selected elements, view, preview problems): the server hands it to the agent as a hidden note.
       if (context) form.set('context', JSON.stringify(context))
+      // Item 9: plan this change first (stock plan mode); the plan comes back as an editable card with Build.
+      if (plan) form.set('plan', '1')
       for (const f of files) form.append('files', f)
       await api(`/api/agent-lab/conversations/${encodeURIComponent(id)}/messages`, { method: 'POST', body: form, headers: { 'x-request-id': local.id } })
       setItems((prev) => prev.map((i) => (i.id === local.id ? { ...i, accepted: true } : i)))
@@ -384,14 +398,42 @@ function useBuilderChat(id: string) {
     }
   }, [id])
 
-  return { items, status, title, error, send, reload: load, pv, questions }
+  // Item 8: "after this run" messages wait as stock next-turn queue items (editable / removable until the agent takes them).
+  useEffect(() => {
+    setQueued((q) => (q.length ? settleQueued(q, items.filter((i) => i.type === 'message' && i.role === 'user' && !i.pending)) : q))
+  }, [items])
+  const sendLater = useCallback(async (text: string) => {
+    const message = text.trim()
+    if (!message) return
+    const rid = `local-${crypto.randomUUID()}`
+    const form = new FormData()
+    form.set('message', message)
+    form.set('later', '1')
+    await api(`/api/agent-lab/conversations/${encodeURIComponent(id)}/messages`, { method: 'POST', body: form, headers: { 'x-request-id': rid } })
+    setQueued((q) => [...q, { id: rid, text: message, at: Date.now() }])
+  }, [id])
+  const queueAct = useCallback(async (rid: string, action: 'edit' | 'remove' | 'steer', text?: string) => {
+    await api(`/api/agent-lab/conversations/${encodeURIComponent(id)}/queue`, { method: 'POST', body: JSON.stringify({ requestId: rid, action, text }), headers: { 'content-type': 'application/json' } })
+    setQueued((q) => (action === 'edit' && text ? q.map((x) => (x.id === rid ? { ...x, text: text.trim() } : x)) : q.filter((x) => x.id !== rid)))
+    if (action === 'steer') {
+      const sent = queued.find((x) => x.id === rid)
+      if (sent) setItems((prev) => [...prev, { id: rid, ts: new Date().toISOString(), type: 'message', role: 'user', text: sent.text, pending: true, accepted: true } as BuilderItem])
+    }
+  }, [id, queued])
+
+  return { items, status, title, error, send, reload: load, pv, questions, builderEv, queued, sendLater, queueAct }
 }
 
 type Pane = 'preview' | 'code' | 'database' | 'secrets' | 'seo' | 'history'
 
 function BuilderWorkspace({ id }: { id: string }) {
-  const { items, status, title, error, send, pv, questions } = useBuilderChat(id)
+  const { items, status, title, error, send, pv, questions, builderEv, queued, sendLater, queueAct } = useBuilderChat(id)
   const running = RUNNING.has(status)
+  // Item 12: the self-check screenshots shown are the ones taken since the customer's latest message.
+  const lastAskAt = useMemo(() => {
+    for (let i = items.length - 1; i >= 0; i--) if (items[i].type === 'message' && items[i].role === 'user') return Date.parse(items[i].ts) || 0
+    return 0
+  }, [items])
   // Previews come from the server's registry (fetched on load / reconnect, then pushed), so the pane fills in without any agent
   // message; links in replies are the fallback.
   const registered = useMemo(() => pv.previews.map((p) => p.key), [pv.previews])
@@ -438,12 +480,15 @@ function BuilderWorkspace({ id }: { id: string }) {
     endRef.current?.scrollIntoView({ block: 'end' })
   }, [items.length])
 
-  const ask = async (text: string, attach: File[] = []) => {
+  const [planNext, setPlanNext] = useState(false)
+  const [selfCheck, setSelfCheck] = useSelfCheckSetting(id)
+  const ask = async (text: string, attach: File[] = [], plan = false) => {
     setSendErr(null)
     try {
       // The customer's hand edits / undos reach the agent hidden (server-queued note, added by the harness to its next turn);
       // so does this message's context (what they selected in the preview, the view, the preview's errors).
-      await send(text, attach, ve.contextFor({ pane, device, mobileTab }))
+      const ctx = ve.contextFor({ pane, device, mobileTab })
+      await send(text, attach, selfCheck ? { ...(ctx ?? { view: pane, viewDescription: '', selected: [], logs: [] }), selfCheck: true } : ctx, plan)
       ve.clearContext()
       return true
     } catch (e) {
@@ -455,12 +500,13 @@ function BuilderWorkspace({ id }: { id: string }) {
     const text = draft
     const attach = files
     if (!text.trim() && !attach.length) return
+    const plan = planNext && !running
     setDraft('')
     setFiles([])
-    if (!(await ask(text, attach))) {
+    if (!(await ask(text, attach, plan))) {
       setDraft(text)
       setFiles(attach)
-    }
+    } else if (plan) setPlanNext(false)
   }
 
   // The preview reloads when its registered version moves (pushed: the agent's `preview`, a redeploy after a hand edit / undo).
@@ -482,6 +528,27 @@ function BuilderWorkspace({ id }: { id: string }) {
     onSaved: onCodeChanged,
     onAskAgent: useCallback((t: string) => setDraft(t), []),
   })
+  const qe = useQuickEdit({ chat: id, app: current, onApplied: onCodeChanged, toAgent: (t) => ask(t) })
+  const later = async () => {
+    const text = draft
+    if (!text.trim()) return
+    setDraft('')
+    setSendErr(null)
+    try {
+      await sendLater(text)
+    } catch (e) {
+      setDraft(text)   // typing is never lost
+      setSendErr(e instanceof Error ? e.message : String(e))
+    }
+  }
+  const quick = async () => {
+    const text = draft
+    const el = ve.selected[0]
+    if (!text.trim() || !el) return
+    setDraft('')
+    if (await qe.run(text.trim(), el)) ve.clearContext()
+    else setDraft(text)   // typing is never lost
+  }
   useEffect(() => {
     if (!codeMode || pane !== 'code') return
     let alive = true
@@ -497,7 +564,8 @@ function BuilderWorkspace({ id }: { id: string }) {
     <div className="flex min-h-0 flex-1 flex-col" data-builder="chat">
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-3 py-4">
         <CustomerThread items={items as never} live={running} />
-        <QuestionCards id={id} open={questions} />
+        <QuestionCards id={id} open={questions} steer={(t) => ask(t)} />
+        <SelfCheckShots chat={id} running={running} since={lastAskAt} />
         {!running && versions.length ? (
           <div className="flex flex-wrap gap-1.5 pl-9" data-builder="next-steps">
             {NEXT_STEPS.map((s) => (
@@ -523,6 +591,8 @@ function BuilderWorkspace({ id }: { id: string }) {
             ))}
           </div>
         ) : null}
+        <QueuedStrip queued={queued} running={running} act={queueAct} />
+        <QuickEditResult qe={qe} />
         <SelectedChips ve={ve} />
         <div className="flex items-end gap-1.5 rounded-xl border border-border bg-background p-1.5 focus-within:ring-2 focus-within:ring-primary/40">
           <input ref={fileInput} type="file" multiple hidden onChange={(e) => setFiles((l) => [...l, ...Array.from(e.target.files ?? [])].slice(0, 8))} />
@@ -530,6 +600,12 @@ function BuilderWorkspace({ id }: { id: string }) {
             <Paperclip className="size-4" />
           </Button>
           <SelectToggle ve={ve} disabled={!current} />
+          <SelfCheckToggle on={selfCheck} set={setSelfCheck} />
+          {!running ? (
+            <Button type="button" variant="ghost" size="icon" role="switch" aria-checked={planNext} aria-label="Plan first" title="Plan this change first: you get an editable plan and a Build button" onClick={() => setPlanNext((v) => !v)} className={cn(planNext && 'bg-primary/10 text-primary')} data-builder-plan-next={planNext ? 'on' : 'off'}>
+              <ListChecks className="size-4" />
+            </Button>
+          ) : null}
           <Textarea
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
@@ -543,6 +619,12 @@ function BuilderWorkspace({ id }: { id: string }) {
             className="max-h-40 min-h-[40px] flex-1 resize-none border-0 bg-transparent px-1 py-2 text-sm shadow-none focus-visible:ring-0"
             data-builder-input="chat"
           />
+          {running ? (
+            <Button type="button" variant="ghost" size="icon" aria-label="Send after this run" title="Send after this run (you can still edit or remove it until then)" disabled={!draft.trim()} onClick={() => void later()} data-builder-send="later">
+              <ListPlus className="size-4" />
+            </Button>
+          ) : null}
+          {ve.selected.length === 1 && !running ? <QuickEditButton qe={qe} disabled={!draft.trim() || !current} onClick={() => void quick()} /> : null}
           <Button type="button" size="icon" aria-label="Send" onClick={() => void submit()} disabled={!draft.trim() && !files.length} data-builder-send="chat">
             <Send className="size-4" />
           </Button>
@@ -611,7 +693,12 @@ function BuilderWorkspace({ id }: { id: string }) {
         {pane === 'seo' ? <SeoPane chat={id} app={currentApp ?? pStatus?.name ?? current} version={previewVersion(pv, current)} running={running} onFix={(t) => void ask(t)} /> : null}
         {pane === 'secrets' ? <SecretsPane chat={id} app={currentApp ?? pStatus?.name ?? current} running={running} /> : null}
         {pane === 'history' ? (
-          <HistoryPane id={id} versions={versions} running={running} onRestore={(t) => void ask(t)} />
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            <ProjectMemory chat={id} running={running} />
+            <SecurityPanel chat={id} running={running} signal={builderEv?.kind === 'security' ? builderEv : null} onAsk={(t) => void ask(t)} />
+            <StepsPanel chat={id} running={running} onRestored={onCodeChanged} />
+            <HistoryPane id={id} versions={versions} running={running} onRestore={(t) => void ask(t)} />
+          </div>
         ) : null}
       </div>
     </div>
@@ -757,18 +844,18 @@ type QPending = { key: string; questions: QItem[]; createdAt: string }
  * Questions and plan approvals the agent is waiting on (the harness's ask_user_question / plan review, answered through
  * this chat's own harness connection). Pushed on the chat's live stream (`questions` frames, on open and on every change); one card per open request.
  */
-function QuestionCards({ id, open }: { id: string; open: QPending[] }) {
+function QuestionCards({ id, open, steer }: { id: string; open: QPending[]; steer: (text: string) => Promise<boolean> }) {
   if (!open.length) return null
   return (
     <>
       {open.map((p) => (
-        <QuestionCard key={p.key} chat={id} pending={p} onDone={() => {}} />
+        <QuestionCard key={p.key} chat={id} pending={p} onDone={() => {}} steer={steer} />
       ))}
     </>
   )
 }
 
-function QuestionCard({ chat, pending, onDone }: { chat: string; pending: QPending; onDone: () => void }) {
+function QuestionCard({ chat, pending, onDone, steer }: { chat: string; pending: QPending; onDone: () => void; steer: (text: string) => Promise<boolean> }) {
   const [picks, setPicks] = useState<Record<string, string[]>>({})
   const [custom, setCustom] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState(false)
@@ -789,9 +876,10 @@ function QuestionCard({ chat, pending, onDone }: { chat: string; pending: QPendi
       const d = r ? ((await r.json().catch(() => ({}))) as { error?: string }) : {}
       setErr(d.error || 'Could not send the answer. Try again.')
       if (r?.status === 409) onDone()
-      return
+      return false
     }
     onDone()
+    return true
   }
   const toggle = (q: QItem, label: string) =>
     setPicks((m) => {
@@ -799,6 +887,37 @@ function QuestionCard({ chat, pending, onDone }: { chat: string; pending: QPendi
       return { ...m, [q.id]: q.multiSelect ? (cur.includes(label) ? cur.filter((x) => x !== label) : [...cur, label]) : [label] }
     })
   const ready = pending.questions.every((q) => (picks[q.id]?.length ?? 0) > 0 || custom[q.id]?.trim())
+  if (plan && pending.questions.length === 1) {
+    // Item 9: editable plan + Build (the stock Approve), or Keep planning with feedback (the stock option + its free text).
+    const approve = plan.intent?.approve ?? 'Approve'
+    const keep = plan.options?.find((o) => o.label !== approve)?.label ?? 'Keep planning'
+    return (
+      <PlanCard
+        plan={plan.detail ?? ''}
+        approveLabel={approve}
+        keepLabel={keep}
+        busy={busy}
+        err={err}
+        answer={async (label, feedback) => {
+          if (feedback) setCustom({ [plan.id]: feedback })
+          const answers = [{ id: plan.id, selected: [label], ...(feedback ? { custom: feedback } : {}) }]
+          setBusy(true)
+          setErr(null)
+          const r = await fetch('/api/agent-lab/builder/questions', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chat, key: pending.key, answer: { answers } }) }).catch(() => null)
+          setBusy(false)
+          if (!r || !r.ok) {
+            const d = r ? ((await r.json().catch(() => ({}))) as { error?: string }) : {}
+            setErr(d.error || 'Could not send the answer. Try again.')
+            if (r?.status === 409) onDone()
+            return false
+          }
+          onDone()
+          return true
+        }}
+        steer={steer}
+      />
+    )
+  }
   return (
     <div className="ml-9 rounded-xl border border-primary/40 bg-primary/5 p-3" data-builder="question" data-question-kind={plan ? 'plan' : 'question'}>
       <div className="mb-2 text-[11px] font-medium uppercase tracking-wide text-primary">{plan ? 'Plan to approve' : 'Quick question'}</div>

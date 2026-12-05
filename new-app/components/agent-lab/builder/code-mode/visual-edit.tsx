@@ -126,21 +126,37 @@ export function useVisualEdits({ chat, base, status, frameRef, onSaved, onAskAge
 
   const save = useCallback(async () => {
     if (!status || !pending.length) return
-    const byFile = new Map<string, { at: [number, number]; old: string; new: string }[]>()
-    for (const p of pending) {
-      if (p.id) {
-        await codeAction(chat, 'edit', { app: status.name, id: p.id, old: p.old, new: p.text.trim() })
-        continue
+    // Saved parts leave the pending list one by one: when a save is refused (the agent is working, or the file changed), the
+    // edits not saved yet stay pending (never lost) and the error reaches the bar.
+    const saved = new Set<(typeof pending)[number]>()
+    const byFile = new Map<string, { items: (typeof pending)[number][]; edits: { at: [number, number]; old: string; new: string }[] }>()
+    try {
+      for (const p of pending) {
+        if (p.id) {
+          await codeAction(chat, 'edit', { app: status.name, id: p.id, old: p.old, new: p.text.trim() })
+          saved.add(p)
+          continue
+        }
+        const m = /^(.*):(\d+):(\d+)$/.exec(p.src ?? '')
+        if (!m) {
+          saved.add(p)   // not linked to a source location: nothing can be written (as before, it leaves the list)
+          continue
+        }
+        const g = byFile.get(m[1]) ?? { items: [], edits: [] }
+        g.items.push(p)
+        g.edits.push({ at: [Number(m[2]), Number(m[3])], old: p.old, new: escapeHtmlText(p.text) })
+        byFile.set(m[1], g)
       }
-      const m = /^(.*):(\d+):(\d+)$/.exec(p.src ?? '')
-      if (!m) continue
-      const list = byFile.get(m[1]) ?? []
-      list.push({ at: [Number(m[2]), Number(m[3])], old: p.old, new: escapeHtmlText(p.text) })
-      byFile.set(m[1], list)
+      for (const [file, g] of byFile) {
+        await codeAction(chat, 'edit', { app: status.name, file, edits: g.edits, label: `${g.edits.length} text edit${g.edits.length === 1 ? '' : 's'}` })
+        g.items.forEach((p) => saved.add(p))
+      }
+    } finally {
+      if (saved.size) {
+        setPending((l) => l.filter((p) => !saved.has(p)))
+        onSaved()
+      }
     }
-    for (const [file, edits] of byFile) await codeAction(chat, 'edit', { app: status.name, file, edits, label: `${edits.length} text edit${edits.length === 1 ? '' : 's'}` })
-    setPending([])
-    onSaved()
   }, [chat, status, pending, onSaved])
 
   return {

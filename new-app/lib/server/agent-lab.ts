@@ -249,7 +249,7 @@ function cleanContext(v: unknown): Record<string, unknown> | undefined {
   }
 }
 
-export async function readMessageRequest(request: Request): Promise<{ message: string; files: File[]; timezone?: string; agentId?: string; agentMain?: boolean; profile?: ChatProfile; plan?: boolean; context?: Record<string, unknown> }> {
+export async function readMessageRequest(request: Request): Promise<{ message: string; files: File[]; timezone?: string; agentId?: string; agentMain?: boolean; profile?: ChatProfile; plan?: boolean; context?: Record<string, unknown>; later?: boolean }> {
   const type = request.headers.get('content-type') ?? ''
   if (type.includes('multipart/form-data')) {
     const form = await request.formData()
@@ -263,6 +263,7 @@ export async function readMessageRequest(request: Request): Promise<{ message: s
       profile: cleanProfile(form.get('profile')),
       plan: form.get('plan') === '1',
       context: cleanContext(form.get('context')),
+      later: form.get('later') === '1',
     }
   }
   const body = (await request.json().catch(() => ({}))) as { message?: string; timezone?: string; agentId?: string; agentMain?: boolean; profile?: string; plan?: boolean }

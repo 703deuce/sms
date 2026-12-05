@@ -6,12 +6,13 @@
  * mounts it. Live view = the harness's own edit tool calls as they stream; history/diffs = the harness's turn snapshots.
  */
 import { ChevronDown, ChevronRight, FileCode, Folder, FolderOpen, History, Loader2, Pencil, RotateCcw, Save, X } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { buildTree, type ChangesState, type LiveEdit, type TreeNode } from '@/lib/agent-lab/builder-code'
 import { codeAction } from './api'
 import { DiffView } from './diff-view'
+import { RedoNote, useRedo } from './redo'
 
 export type CodeFile = { id: string; url: string; name: string; path: string }
 
@@ -34,6 +35,10 @@ export function CodePanel({
   const [err, setErr] = useState<string | null>(null)
   const [tab, setTab] = useState<'file' | 'history'>('file')
   const [reload, setReload] = useState(0)
+  // Item 3 (project lock, typing never lost): unsaved hand edits are kept per file for the whole page session. A file the agent (or
+  // anyone) changed on disk while the customer typed is never overwritten silently: `disk` holds the newer text and Save asks.
+  const drafts = useRef(new Map<string, { text: string; base: string }>())
+  const [disk, setDisk] = useState<string | null>(null)
   const byPath = useMemo(() => new Map((files ?? []).map((f) => [f.path, f])), [files])
   const tree = useMemo(() => buildTree((files ?? []).map((f) => f.path)), [files])
   const current = live.at(-1)
@@ -52,8 +57,17 @@ export function CodePanel({
       .then((r) => r.text())
       .then((t) => {
         if (!alive) return
+        const dr = open ? drafts.current.get(open) : undefined
+        if (dr) {
+          setOrig(dr.base)
+          setText(dr.text)
+          setEditing(true)
+          setDisk(t !== dr.base ? t : null)
+          return
+        }
         setText(t)
         setOrig(t)
+        setDisk(null)
       })
       .catch(() => alive && setText('Could not open this file.'))
     return () => {
@@ -61,13 +75,17 @@ export function CodePanel({
     }
   }, [open, byPath, live.length, reload])
 
-  const save = async () => {
-    if (!open || text === orig) return setEditing(false)
+  const save = async (overDisk = false) => {
+    if (!open || (text === orig && !overDisk)) return setEditing(false)
+    if (disk !== null && !overDisk) return setErr('This file changed while you were editing. Your text is kept: save it over the newer version, or discard yours.')
     setBusy(true)
     setErr(null)
     try {
-      await codeAction(chat, 'edit', { path: open, edits: [{ old: orig, new: text }], label: 'code editor' })
+      // compare-and-swap on the server: `old` must still be the whole file as it was (the version this text was based on)
+      await codeAction(chat, 'edit', { path: open, edits: [{ old: overDisk && disk !== null ? disk : orig, new: text }], label: 'code editor' })
+      drafts.current.delete(open)
       setOrig(text)
+      setDisk(null)
       setEditing(false)
       onChanged()
     } catch (e) {
@@ -98,9 +116,9 @@ export function CodePanel({
             <span className="ml-auto flex gap-1">
               {editing ? (
                 <>
-                  <Button size="sm" variant="ghost" className="h-7" onClick={() => { setText(orig); setEditing(false) }}><X className="size-3.5" /> Cancel</Button>
-                  <Button size="sm" className="h-7" onClick={() => void save()} disabled={busy || running || text === orig} title={running ? 'Wait for the agent to finish' : undefined} data-code-save>
-                    {busy ? <Loader2 className="size-3.5 animate-spin" /> : <Save className="size-3.5" />} Save
+                  <Button size="sm" variant="ghost" className="h-7" onClick={() => { if (open) drafts.current.delete(open); setText(disk ?? orig); setOrig(disk ?? orig); setDisk(null); setErr(null); setEditing(false) }}><X className="size-3.5" /> {disk !== null ? 'Discard mine' : 'Cancel'}</Button>
+                  <Button size="sm" className="h-7" onClick={() => void save(disk !== null)} disabled={busy || running || (text === orig && disk === null)} title={running ? 'Saving waits until the agent finishes; your text is kept' : disk !== null ? 'Save your text over the newer version' : undefined} data-code-save>
+                    {busy ? <Loader2 className="size-3.5 animate-spin" /> : <Save className="size-3.5" />} {disk !== null ? 'Save mine anyway' : 'Save'}
                   </Button>
                 </>
               ) : (
@@ -110,6 +128,11 @@ export function CodePanel({
           ) : null}
         </div>
         {err ? <p className="px-3 py-1 text-xs text-destructive">{err}</p> : null}
+        {tab === 'file' && editing && (running || disk !== null) ? (
+          <p className="border-b border-border bg-amber-50 px-3 py-1 text-xs text-amber-900 dark:bg-amber-950 dark:text-amber-100" data-builder="edit-lock">
+            {running ? 'The agent is working on this project. Your text is kept here; save it when it finishes.' : 'This file changed while you were editing. Your text is kept: save it over the newer version, or discard yours.'}
+          </p>
+        ) : null}
         {tab === 'file' ? (
           <div className="flex min-h-0 flex-1 flex-col">
             {editingPath && current?.new ? (
@@ -120,7 +143,7 @@ export function CodePanel({
               </div>
             ) : null}
             {editing ? (
-              <textarea value={text} onChange={(e) => setText(e.target.value)} spellCheck={false} className="min-h-0 flex-1 resize-none bg-background p-3 font-mono text-xs leading-relaxed outline-none" data-code-editor />
+              <textarea value={text} onChange={(e) => { setText(e.target.value); if (open) drafts.current.set(open, { text: e.target.value, base: orig }) }} spellCheck={false} className="min-h-0 flex-1 resize-none bg-background p-3 font-mono text-xs leading-relaxed outline-none" data-code-editor />
             ) : (
               <pre className="min-h-0 flex-1 overflow-auto bg-background p-3 font-mono text-xs leading-relaxed">{open ? text : 'Pick a file to read it.'}</pre>
             )}
@@ -166,6 +189,12 @@ function TurnHistory({ chat, changes, running, refresh, onRestored }: { chat: st
   const [confirm, setConfirm] = useState<number | null>(null)
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState<string | null>(null)
+  // Item 11: Redo after a restore; the files a saved-version restore would overwrite that hold the customer's own hand edits.
+  const redo = useRedo(chat, () => {
+    onRestored()
+    void refresh()
+  })
+  const [check, setCheck] = useState<{ commit: string; files: string[]; handEdited: string[] } | null>(null)
   if (!changes) return <p className="p-4 text-xs text-muted-foreground"><Loader2 className="mr-1 inline size-3 animate-spin" />Loading…</p>
   const turns = [...changes.turns].reverse()
   const saved = [...(changes.saved ?? [])].reverse()
@@ -174,7 +203,7 @@ function TurnHistory({ chat, changes, running, refresh, onRestored }: { chat: st
     setBusy(true)
     setMsg(null)
     try {
-      await codeAction(chat, 'restore-commit', { app, commit })
+      await redo.track(`Restored ${app} to before that version.`, [], () => codeAction(chat, 'restore-commit', { app, commit }))
       setMsg('Restored. The preview refreshes in a moment.')
       onRestored()
     } catch (e) {
@@ -189,7 +218,8 @@ function TurnHistory({ chat, changes, running, refresh, onRestored }: { chat: st
     setBusy(true)
     setMsg(null)
     try {
-      const r = await codeAction<{ ok?: boolean; failed?: string[] }>(chat, 'restore-turn', { seq })
+      const later = changes.turns.filter((t) => t.seq >= seq).map((t) => ({ seq: t.seq, index: null, hunk: null }))
+      const r = await redo.track('Restored the project to before that turn.', later, () => codeAction<{ ok?: boolean; failed?: string[] }>(chat, 'restore-turn', { seq }))
       setMsg(r.failed?.length ? `Restored, except: ${r.failed.join('; ')}` : 'Restored. The preview refreshes in a moment.')
       onRestored()
     } catch (e) {
@@ -203,6 +233,7 @@ function TurnHistory({ chat, changes, running, refresh, onRestored }: { chat: st
   return (
     <div className="min-h-0 flex-1 overflow-y-auto p-2 text-xs" data-builder="turn-history">
       {msg ? <p className="mb-2 rounded-md bg-muted px-2 py-1.5">{msg}</p> : null}
+      <div className="mb-2 overflow-hidden rounded-md empty:hidden"><RedoNote r={redo} /></div>
       {turns.map((t) => (
         <div key={t.seq} className="mb-2 rounded-md border border-border bg-background" data-turn={t.turn}>
           <div className="flex items-center gap-2 px-2 py-1.5">
@@ -248,7 +279,13 @@ function TurnHistory({ chat, changes, running, refresh, onRestored }: { chat: st
                 <span className="min-w-0 flex-1 truncate font-medium" title={v.message}>{v.message.replace(/^al:/, '')}</span>
                 <span className="shrink-0 text-muted-foreground">{new Date(v.at * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</span>
                 {!v.root ? (
-                  <Button size="sm" variant="ghost" className="h-7" disabled={busy || running} onClick={() => setConfirm(-1 - vi)} data-restore-saved={v.commit.slice(0, 8)}>
+                  <Button size="sm" variant="ghost" className="h-7" disabled={busy || running} onClick={() => {
+                    setConfirm(-1 - vi)
+                    setCheck(null)
+                    void codeAction<{ files?: string[]; handEdited?: string[] }>(chat, 'restore-check', { app: v.app, commit: v.commit })
+                      .then((d) => setCheck({ commit: v.commit, files: d.files ?? [], handEdited: d.handEdited ?? [] }))
+                      .catch(() => setCheck(null))
+                  }} data-restore-saved={v.commit.slice(0, 8)}>
                     <RotateCcw className="size-3.5" /> Restore to before this
                   </Button>
                 ) : null}
@@ -256,6 +293,14 @@ function TurnHistory({ chat, changes, running, refresh, onRestored }: { chat: st
               {confirm === -1 - vi ? (
                 <div className="border-t border-border bg-amber-500/10 px-2 py-2">
                   <p>Put {v.app} back to how it was before this version? Nothing is lost: the current files are saved as a version first. Only code is restored: data saved in the app&apos;s database is not rolled back.</p>
+                  {check?.commit === v.commit ? (
+                    <p className="mt-1 text-muted-foreground" data-restore-files={check.files.length}>{check.files.length} file{check.files.length === 1 ? '' : 's'} will change.</p>
+                  ) : null}
+                  {check?.commit === v.commit && check.handEdited.length ? (
+                    <p className="mt-1 font-medium text-amber-700 dark:text-amber-400" data-restore-hand={check.handEdited.length}>
+                      This also takes back your own edits in: {check.handEdited.map((f) => f.replace(/^out\//, '')).join(', ')}
+                    </p>
+                  ) : null}
                   <div className="mt-2 flex gap-2">
                     <Button size="sm" className="h-7" disabled={busy} onClick={() => void restoreSaved(v.app, v.commit)}>{busy ? <Loader2 className="size-3.5 animate-spin" /> : null} Restore</Button>
                     <Button size="sm" variant="ghost" className="h-7" onClick={() => setConfirm(null)}>Cancel</Button>

@@ -117,7 +117,10 @@ export function ProgressDock({
           <div className="flex flex-col gap-0.5">
             <div className="flex items-baseline justify-between px-2 text-[11px] font-medium text-muted-foreground">
               <span>Plan</span>
-              {p.planStep ? <span>Step {p.planStep} of {p.plan.length}</span> : null}
+              <span data-testid="plan-count">
+                {p.plan.filter((s) => s.status === 'done').length}/{p.plan.length} done
+                {p.planStep ? <> · Step {p.planStep} of {p.plan.length}</> : null}
+              </span>
             </div>
             <ul className="flex flex-col">
               {win.before ? <li className="px-2 py-0.5 text-[11px] text-muted-foreground">{win.before} earlier step{win.before === 1 ? '' : 's'} done</li> : null}
