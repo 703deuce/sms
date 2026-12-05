@@ -98,6 +98,18 @@ export async function harnessBuilderSteps(id: string): Promise<BuilderStep[]> {
   return r.steps ?? []
 }
 
+/** Item 6: security check per app version (launcher GET /chats/<id>/security: npm audit + gitleaks of the HEAD commit). */
+export type SecurityFinding = { name: string; severity?: string | null; range?: string | null; direct?: boolean; title?: string | null; url?: string | null; fix?: boolean }
+export type SecurityResult = {
+  app: string; commit: string; state: 'done' | 'scanning'; at?: number; error?: string
+  deps?: { counts?: Record<string, number>; items?: SecurityFinding[]; skipped?: string; error?: string }
+  secrets?: { items?: { rule: string; file: string; lines: number[] }[]; error?: string }
+}
+export async function harnessBuilderSecurity(id: string): Promise<SecurityResult[]> {
+  const r = await launcher<{ apps?: SecurityResult[] }>(`/chats/${encodeURIComponent(id)}/security`, undefined, 30_000)
+  return r.apps ?? []
+}
+
 export async function harnessBuilderCode(id: string, op: BuilderCodeOp, body: Record<string, unknown>): Promise<unknown> {
   return launcher(`/chats/${encodeURIComponent(id)}/${op}`, body, 300_000)
 }

@@ -32,6 +32,7 @@ import { DesignPanel } from './code-mode/design-panel'
 import { postToPreview, SelectedChips, SelectToggle, useVisualEdits, VisualEditBar, type PreviewStatus } from './code-mode/visual-edit'
 import type { BuilderContext } from '@/lib/agent-lab/preview-bridge'
 import { StepsPanel } from './code-mode/steps-panel'
+import { SecurityPanel } from './code-mode/security-panel'
 import { QuickEditButton, QuickEditResult, useQuickEdit } from './code-mode/quick-edit'
 import { SecretsPane } from './secrets-pane'
 import { SeoPane } from './seo-pane'
@@ -243,6 +244,7 @@ function useBuilderChat(id: string) {
   // Preview state and open question cards are PUSHED on the live stream (`builder` / `questions` frames); the preview state is
   // fetched once on load and on every reconnect to catch up. No intervals (Tony, Dec 5 2026: no polling).
   const [pv, setPv] = useState<PreviewState>(EMPTY_PREVIEW_STATE)
+  const [builderEv, setBuilderEv] = useState<BuilderEvent | null>(null)
   const [questions, setQuestions] = useState<QPending[]>([])
 
   // The first message is shown at once (the chat is still starting on the server).
@@ -318,6 +320,7 @@ function useBuilderChat(id: string) {
         alive()
         const d = JSON.parse((m as MessageEvent<string>).data) as BuilderEvent
         setPv((prev) => applyBuilderEvent(prev, d))
+        setBuilderEv(d)   // other Builder panels (security, ...) react to their own kinds
       })
       es.addEventListener('questions', (m) => {
         alive()
@@ -386,13 +389,13 @@ function useBuilderChat(id: string) {
     }
   }, [id])
 
-  return { items, status, title, error, send, reload: load, pv, questions }
+  return { items, status, title, error, send, reload: load, pv, questions, builderEv }
 }
 
 type Pane = 'preview' | 'code' | 'database' | 'secrets' | 'seo' | 'history'
 
 function BuilderWorkspace({ id }: { id: string }) {
-  const { items, status, title, error, send, pv, questions } = useBuilderChat(id)
+  const { items, status, title, error, send, pv, questions, builderEv } = useBuilderChat(id)
   const running = RUNNING.has(status)
   // Previews come from the server's registry (fetched on load / reconnect, then pushed), so the pane fills in without any agent
   // message; links in replies are the fallback.
@@ -625,6 +628,7 @@ function BuilderWorkspace({ id }: { id: string }) {
         {pane === 'secrets' ? <SecretsPane chat={id} app={currentApp ?? pStatus?.name ?? current} running={running} /> : null}
         {pane === 'history' ? (
           <div className="min-h-0 flex-1 overflow-y-auto">
+            <SecurityPanel chat={id} running={running} signal={builderEv?.kind === 'security' ? builderEv : null} onAsk={(t) => void ask(t)} />
             <StepsPanel chat={id} running={running} onRestored={onCodeChanged} />
             <HistoryPane id={id} versions={versions} running={running} onRestore={(t) => void ask(t)} />
           </div>
