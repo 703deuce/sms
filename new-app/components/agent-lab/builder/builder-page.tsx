@@ -31,6 +31,7 @@ import { CodePanel, type CodeFile } from './code-mode/code-panel'
 import { DesignPanel } from './code-mode/design-panel'
 import { postToPreview, SelectedChips, SelectToggle, useVisualEdits, VisualEditBar, type PreviewStatus } from './code-mode/visual-edit'
 import type { BuilderContext } from '@/lib/agent-lab/preview-bridge'
+import { QuickEditButton, QuickEditResult, useQuickEdit } from './code-mode/quick-edit'
 import { SecretsPane } from './secrets-pane'
 import { SeoPane } from './seo-pane'
 
@@ -482,6 +483,15 @@ function BuilderWorkspace({ id }: { id: string }) {
     onSaved: onCodeChanged,
     onAskAgent: useCallback((t: string) => setDraft(t), []),
   })
+  const qe = useQuickEdit({ chat: id, app: current, onApplied: onCodeChanged, toAgent: (t) => ask(t) })
+  const quick = async () => {
+    const text = draft
+    const el = ve.selected[0]
+    if (!text.trim() || !el) return
+    setDraft('')
+    if (await qe.run(text.trim(), el)) ve.clearContext()
+    else setDraft(text)   // typing is never lost
+  }
   useEffect(() => {
     if (!codeMode || pane !== 'code') return
     let alive = true
@@ -523,6 +533,7 @@ function BuilderWorkspace({ id }: { id: string }) {
             ))}
           </div>
         ) : null}
+        <QuickEditResult qe={qe} />
         <SelectedChips ve={ve} />
         <div className="flex items-end gap-1.5 rounded-xl border border-border bg-background p-1.5 focus-within:ring-2 focus-within:ring-primary/40">
           <input ref={fileInput} type="file" multiple hidden onChange={(e) => setFiles((l) => [...l, ...Array.from(e.target.files ?? [])].slice(0, 8))} />
@@ -543,6 +554,7 @@ function BuilderWorkspace({ id }: { id: string }) {
             className="max-h-40 min-h-[40px] flex-1 resize-none border-0 bg-transparent px-1 py-2 text-sm shadow-none focus-visible:ring-0"
             data-builder-input="chat"
           />
+          {ve.selected.length === 1 && !running ? <QuickEditButton qe={qe} disabled={!draft.trim() || !current} onClick={() => void quick()} /> : null}
           <Button type="button" size="icon" aria-label="Send" onClick={() => void submit()} disabled={!draft.trim() && !files.length} data-builder-send="chat">
             <Send className="size-4" />
           </Button>
