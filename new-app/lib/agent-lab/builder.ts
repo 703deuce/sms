@@ -39,10 +39,45 @@ export function mergePreviews(registered: readonly string[], fromChat: readonly 
   return out
 }
 
-/** How often the page asks for the registered previews: quickly while the first one is awaited, slowly once there is one. */
-export function previewPollMs(have: number, running: boolean): number | null {
-  if (!have) return running ? 3_000 : 8_000
-  return running ? 15_000 : null
+/**
+ * The preview pane's server state. Filled once by GET /api/agent-lab/builder/previews on page load and on every live-stream
+ * reconnect, then kept current by `builder` frames on the chat's live stream (the launcher pushes them; the page never polls).
+ */
+export type PreviewEntry = { key: string; name?: string | null; version?: number | null; url?: string | null }
+export type RedeployState = { app: string; state: 'building' | 'done' | 'failed'; error?: string | null; at: number }
+export type PreviewState = {
+  previews: PreviewEntry[]
+  pending: string[]
+  failed: string[]
+  errors: Record<string, string>
+  redeploy: RedeployState | null
+}
+export const EMPTY_PREVIEW_STATE: PreviewState = { previews: [], pending: [], failed: [], errors: {}, redeploy: null }
+
+/** One Builder event (the `builder` SSE frame, or the GET /previews body as kind 'previews'). */
+export type BuilderEvent = { kind: string; [k: string]: unknown }
+
+const strs = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [])
+
+/** Apply one Builder event to the preview state; unknown kinds leave it unchanged (other Builder features add their own). */
+export function applyBuilderEvent(state: PreviewState, ev: BuilderEvent, now = Date.now()): PreviewState {
+  if (ev.kind === 'previews') {
+    const previews = (Array.isArray(ev.previews) ? ev.previews : [])
+      .filter((p): p is PreviewEntry => !!p && typeof (p as PreviewEntry).key === 'string')
+      .map((p) => ({ key: p.key, name: p.name ?? null, version: typeof p.version === 'number' ? p.version : null, url: p.url ?? null }))
+    const errors = ev.errors && typeof ev.errors === 'object' ? (ev.errors as Record<string, string>) : {}
+    return { ...state, previews, pending: strs(ev.pending), failed: strs(ev.failed), errors }
+  }
+  if (ev.kind === 'redeploy' && typeof ev.app === 'string' && (ev.state === 'building' || ev.state === 'done' || ev.state === 'failed')) {
+    return { ...state, redeploy: { app: ev.app, state: ev.state, error: typeof ev.error === 'string' ? ev.error : null, at: now } }
+  }
+  return state
+}
+
+/** The registered version of one preview key (moves when the agent, the first-preview step or a redeploy updates it). */
+export function previewVersion(state: PreviewState, key: string | null): number | null {
+  if (!key) return null
+  return state.previews.find((p) => p.key === key)?.version ?? null
 }
 
 /** One version of the project: a change the customer asked for and the agent finished (a completed turn with a reply). */

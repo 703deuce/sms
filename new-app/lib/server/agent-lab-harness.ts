@@ -492,11 +492,14 @@ export async function harnessHistory(id: string) {
   return { status, title: title as string | undefined, items: harnessItems(events, limit), lastTs: events.length ? new Date(events.at(-1)!.time).toISOString() : null }
 }
 
+/** Builder push channel: the launcher's Builder events, appended to the chat Session by the dsh-agentlab/builder-events plugin. */
+export const BUILDER_RECORD = 'plugin:agentlab/builder'
+
 /** Live follow: durable events and the host's live assistant text (`assistant-stream` text deltas). */
 export async function harnessFollow(
   id: string,
   signal: AbortSignal,
-  on: { event: (e: WireEvent) => void; text: (t: string) => void; snapshot?: () => void },
+  on: { event: (e: WireEvent, replay?: boolean) => void; text: (t: string) => void; snapshot?: () => void },
 ) {
   const c = await harness(id)
   const stream = c.remote.session.follow({ address: { kind: 'session', sessionId: c.sessionId }, assistantStream: true, activate: true }, signal)
@@ -505,7 +508,7 @@ export async function harnessFollow(
     if (signal.aborted) break
     if (f.type === 'snapshot') {
       on.snapshot?.()
-      for (const r of f.records ?? []) on.event(r.event)
+      for (const r of f.records ?? []) on.event(r.event, true)
     } else if (f.type === 'event') {
       on.event(f.event)
     } else if (f.type === 'assistant-stream') {
