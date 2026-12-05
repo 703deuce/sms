@@ -85,12 +85,19 @@ export async function harnessAppDb(id: string): Promise<AppDb[]> {
  * own workspace-changes snapshots; Keep is metadata; Undo/Restore reverse-apply those hunks and commit; hand edits write the
  * source as the customer's user and commit. Nothing here is used by general chats.
  */
-export const BUILDER_CODE_OPS = ['keep', 'undo', 'restore-turn', 'restore-commit', 'edit', 'notes', 'theme', 'quick-edit', 'quick-restore'] as const
+export const BUILDER_CODE_OPS = ['keep', 'undo', 'restore-turn', 'restore-commit', 'edit', 'notes', 'theme', 'quick-edit', 'quick-restore', 'restore-step'] as const
 export type BuilderCodeOp = (typeof BUILDER_CODE_OPS)[number]
 export async function harnessBuilderChanges(id: string, diff?: { seq: number; index: number } | { app: string; commit: string; path: string }): Promise<unknown> {
   const q = !diff ? '' : 'seq' in diff ? `/diff?seq=${diff.seq}&index=${diff.index}` : `/commit?app=${encodeURIComponent(diff.app)}&commit=${diff.commit}&path=${encodeURIComponent(diff.path)}`
   return launcher(`/chats/${encodeURIComponent(id)}/changes${q}`, undefined, 60_000)
 }
+/** Item 4: per-step checkpoints of recent runs (dsh-agentlab/builder-steps; launcher GET /chats/<id>/steps). */
+export type BuilderStep = { app: string; commit: string; at: number; turn: number; step: number; now?: boolean; files: { path: string; added: number | null; deleted: number | null }[] }
+export async function harnessBuilderSteps(id: string): Promise<BuilderStep[]> {
+  const r = await launcher<{ steps?: BuilderStep[] }>(`/chats/${encodeURIComponent(id)}/steps`, undefined, 60_000)
+  return r.steps ?? []
+}
+
 export async function harnessBuilderCode(id: string, op: BuilderCodeOp, body: Record<string, unknown>): Promise<unknown> {
   return launcher(`/chats/${encodeURIComponent(id)}/${op}`, body, 300_000)
 }

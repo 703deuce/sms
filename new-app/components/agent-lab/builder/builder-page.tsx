@@ -31,6 +31,7 @@ import { CodePanel, type CodeFile } from './code-mode/code-panel'
 import { DesignPanel } from './code-mode/design-panel'
 import { postToPreview, SelectedChips, SelectToggle, useVisualEdits, VisualEditBar, type PreviewStatus } from './code-mode/visual-edit'
 import type { BuilderContext } from '@/lib/agent-lab/preview-bridge'
+import { StepsPanel } from './code-mode/steps-panel'
 import { QuickEditButton, QuickEditResult, useQuickEdit } from './code-mode/quick-edit'
 import { SecretsPane } from './secrets-pane'
 import { SeoPane } from './seo-pane'
@@ -623,7 +624,10 @@ function BuilderWorkspace({ id }: { id: string }) {
         {pane === 'seo' ? <SeoPane chat={id} app={currentApp ?? pStatus?.name ?? current} version={previewVersion(pv, current)} running={running} onFix={(t) => void ask(t)} /> : null}
         {pane === 'secrets' ? <SecretsPane chat={id} app={currentApp ?? pStatus?.name ?? current} running={running} /> : null}
         {pane === 'history' ? (
-          <HistoryPane id={id} versions={versions} running={running} onRestore={(t) => void ask(t)} />
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            <StepsPanel chat={id} running={running} onRestored={onCodeChanged} />
+            <HistoryPane id={id} versions={versions} running={running} onRestore={(t) => void ask(t)} />
+          </div>
         ) : null}
       </div>
     </div>
