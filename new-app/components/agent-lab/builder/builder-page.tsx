@@ -10,7 +10,7 @@ import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useCallback, useEffect, useMemo, useRef, useState, type Ref } from 'react'
 import {
-  ArrowLeft, Code2, Database, Download, ExternalLink, GitBranch, Globe, History, ListPlus, KeyRound, Loader2, Monitor, MousePointerClick, Palette, Paperclip, Pencil,
+  ArrowLeft, Code2, Database, Download, ExternalLink, GitBranch, Globe, History, ListChecks, ListPlus, KeyRound, Loader2, Monitor, MousePointerClick, Palette, Paperclip, Pencil,
   Plus, RefreshCw, RotateCcw, Rocket, Search, Send, Smartphone, Sparkles, Tablet, Trash2, X,
 } from 'lucide-react'
 import { CustomerThread } from '@/components/agent-lab/agent-lab-chat'
@@ -37,6 +37,7 @@ import { ProjectMemory } from './code-mode/project-memory'
 import { QuickEditButton, QuickEditResult, useQuickEdit } from './code-mode/quick-edit'
 import { SecretsPane } from './secrets-pane'
 import { SeoPane } from './seo-pane'
+import { PlanCard } from './plan-card'
 import { QueuedStrip, settleQueued, type QueuedMessage } from './queued-strip'
 
 type Project = { id: string; title: string; status: string; createdAt: string | null; updatedAt: string | null }
@@ -373,7 +374,7 @@ function useBuilderChat(id: string) {
     }
   }, [id, load, loadPreviews])
 
-  const send = useCallback(async (text: string, files: File[] = [], context: BuilderContext | null = null) => {
+  const send = useCallback(async (text: string, files: File[] = [], context: BuilderContext | null = null, plan = false) => {
     const message = text.trim()
     if (!message && !files.length) return
     const local: BuilderItem = { id: `local-${crypto.randomUUID()}`, ts: new Date().toISOString(), type: 'message', role: 'user', text: message, pending: true }
@@ -383,6 +384,8 @@ function useBuilderChat(id: string) {
       form.set('message', message)
       // Select-and-ask context (selected elements, view, preview problems): the server hands it to the agent as a hidden note.
       if (context) form.set('context', JSON.stringify(context))
+      // Item 9: plan this change first (stock plan mode); the plan comes back as an editable card with Build.
+      if (plan) form.set('plan', '1')
       for (const f of files) form.append('files', f)
       await api(`/api/agent-lab/conversations/${encodeURIComponent(id)}/messages`, { method: 'POST', body: form, headers: { 'x-request-id': local.id } })
       setItems((prev) => prev.map((i) => (i.id === local.id ? { ...i, accepted: true } : i)))
@@ -471,12 +474,13 @@ function BuilderWorkspace({ id }: { id: string }) {
     endRef.current?.scrollIntoView({ block: 'end' })
   }, [items.length])
 
-  const ask = async (text: string, attach: File[] = []) => {
+  const [planNext, setPlanNext] = useState(false)
+  const ask = async (text: string, attach: File[] = [], plan = false) => {
     setSendErr(null)
     try {
       // The customer's hand edits / undos reach the agent hidden (server-queued note, added by the harness to its next turn);
       // so does this message's context (what they selected in the preview, the view, the preview's errors).
-      await send(text, attach, ve.contextFor({ pane, device, mobileTab }))
+      await send(text, attach, ve.contextFor({ pane, device, mobileTab }), plan)
       ve.clearContext()
       return true
     } catch (e) {
@@ -488,12 +492,13 @@ function BuilderWorkspace({ id }: { id: string }) {
     const text = draft
     const attach = files
     if (!text.trim() && !attach.length) return
+    const plan = planNext && !running
     setDraft('')
     setFiles([])
-    if (!(await ask(text, attach))) {
+    if (!(await ask(text, attach, plan))) {
       setDraft(text)
       setFiles(attach)
-    }
+    } else if (plan) setPlanNext(false)
   }
 
   // The preview reloads when its registered version moves (pushed: the agent's `preview`, a redeploy after a hand edit / undo).
@@ -551,7 +556,7 @@ function BuilderWorkspace({ id }: { id: string }) {
     <div className="flex min-h-0 flex-1 flex-col" data-builder="chat">
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-3 py-4">
         <CustomerThread items={items as never} live={running} />
-        <QuestionCards id={id} open={questions} />
+        <QuestionCards id={id} open={questions} steer={(t) => ask(t)} />
         {!running && versions.length ? (
           <div className="flex flex-wrap gap-1.5 pl-9" data-builder="next-steps">
             {NEXT_STEPS.map((s) => (
@@ -586,6 +591,11 @@ function BuilderWorkspace({ id }: { id: string }) {
             <Paperclip className="size-4" />
           </Button>
           <SelectToggle ve={ve} disabled={!current} />
+          {!running ? (
+            <Button type="button" variant="ghost" size="icon" role="switch" aria-checked={planNext} aria-label="Plan first" title="Plan this change first: you get an editable plan and a Build button" onClick={() => setPlanNext((v) => !v)} className={cn(planNext && 'bg-primary/10 text-primary')} data-builder-plan-next={planNext ? 'on' : 'off'}>
+              <ListChecks className="size-4" />
+            </Button>
+          ) : null}
           <Textarea
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
@@ -824,18 +834,18 @@ type QPending = { key: string; questions: QItem[]; createdAt: string }
  * Questions and plan approvals the agent is waiting on (the harness's ask_user_question / plan review, answered through
  * this chat's own harness connection). Pushed on the chat's live stream (`questions` frames, on open and on every change); one card per open request.
  */
-function QuestionCards({ id, open }: { id: string; open: QPending[] }) {
+function QuestionCards({ id, open, steer }: { id: string; open: QPending[]; steer: (text: string) => Promise<boolean> }) {
   if (!open.length) return null
   return (
     <>
       {open.map((p) => (
-        <QuestionCard key={p.key} chat={id} pending={p} onDone={() => {}} />
+        <QuestionCard key={p.key} chat={id} pending={p} onDone={() => {}} steer={steer} />
       ))}
     </>
   )
 }
 
-function QuestionCard({ chat, pending, onDone }: { chat: string; pending: QPending; onDone: () => void }) {
+function QuestionCard({ chat, pending, onDone, steer }: { chat: string; pending: QPending; onDone: () => void; steer: (text: string) => Promise<boolean> }) {
   const [picks, setPicks] = useState<Record<string, string[]>>({})
   const [custom, setCustom] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState(false)
@@ -856,9 +866,10 @@ function QuestionCard({ chat, pending, onDone }: { chat: string; pending: QPendi
       const d = r ? ((await r.json().catch(() => ({}))) as { error?: string }) : {}
       setErr(d.error || 'Could not send the answer. Try again.')
       if (r?.status === 409) onDone()
-      return
+      return false
     }
     onDone()
+    return true
   }
   const toggle = (q: QItem, label: string) =>
     setPicks((m) => {
@@ -866,6 +877,37 @@ function QuestionCard({ chat, pending, onDone }: { chat: string; pending: QPendi
       return { ...m, [q.id]: q.multiSelect ? (cur.includes(label) ? cur.filter((x) => x !== label) : [...cur, label]) : [label] }
     })
   const ready = pending.questions.every((q) => (picks[q.id]?.length ?? 0) > 0 || custom[q.id]?.trim())
+  if (plan && pending.questions.length === 1) {
+    // Item 9: editable plan + Build (the stock Approve), or Keep planning with feedback (the stock option + its free text).
+    const approve = plan.intent?.approve ?? 'Approve'
+    const keep = plan.options?.find((o) => o.label !== approve)?.label ?? 'Keep planning'
+    return (
+      <PlanCard
+        plan={plan.detail ?? ''}
+        approveLabel={approve}
+        keepLabel={keep}
+        busy={busy}
+        err={err}
+        answer={async (label, feedback) => {
+          if (feedback) setCustom({ [plan.id]: feedback })
+          const answers = [{ id: plan.id, selected: [label], ...(feedback ? { custom: feedback } : {}) }]
+          setBusy(true)
+          setErr(null)
+          const r = await fetch('/api/agent-lab/builder/questions', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chat, key: pending.key, answer: { answers } }) }).catch(() => null)
+          setBusy(false)
+          if (!r || !r.ok) {
+            const d = r ? ((await r.json().catch(() => ({}))) as { error?: string }) : {}
+            setErr(d.error || 'Could not send the answer. Try again.')
+            if (r?.status === 409) onDone()
+            return false
+          }
+          onDone()
+          return true
+        }}
+        steer={steer}
+      />
+    )
+  }
   return (
     <div className="ml-9 rounded-xl border border-primary/40 bg-primary/5 p-3" data-builder="question" data-question-kind={plan ? 'plan' : 'question'}>
       <div className="mb-2 text-[11px] font-medium uppercase tracking-wide text-primary">{plan ? 'Plan to approve' : 'Quick question'}</div>
