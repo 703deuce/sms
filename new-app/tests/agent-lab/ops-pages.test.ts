@@ -105,7 +105,7 @@ describe('agent lab work pages', () => {
     const ids = visibleSidebarNav(f).map((i) => i.id)
     for (const i of AGENT_NAV) expect(ids).toContain(i.id)
     expect(AGENT_NAV.map((i) => i.label)).toEqual([
-      'Dashboard', 'Needs you', 'Responsibilities', 'Activity', 'Calendar', 'Calls', 'Assignments', 'Goals', 'Team', 'Business brain', 'Permissions', 'Connections', 'Computer', 'Vault',
+      'Dashboard', 'Builder', 'Needs you', 'Responsibilities', 'Activity', 'Calendar', 'Calls', 'Assignments', 'Goals', 'Team', 'Business brain', 'Rules', 'Improvements', 'Permissions', 'Connections', 'Skills', 'Computer', 'Vault',
     ])
     if (VIDEO_NAV_HIDDEN) {
       for (const v of ['clips', 'editor', 'motion-studio', 'streamer', 'templates']) expect(ids).not.toContain(v)
@@ -117,6 +117,7 @@ describe('agent lab work pages', () => {
     expect(activeAgentNavId('/app/agent-lab/connections')).toBe('agent-connections')
     expect(activeAgentNavId('/app/agent-lab/needs-you/')).toBe('agent-needs-you')
     expect(activeAgentNavId('/app/clips')).toBeNull()
+    expect(activeAgentNavId('/app/agent-lab/builder')).toBe('agent-builder')
   })
 })
 

@@ -1,0 +1,687 @@
+'use client'
+
+/**
+ * AgentLab Builder (Tony t2378u-t2380u, Dec 5 2026). A Lovable / Base44 / Replit-style builder on the SAME Agent Lab plumbing:
+ * the chat is a normal harness chat started with the launcher profile "builder" (its AGENTS.md specializes the agent), the
+ * messages go through the normal chat routes, and the right pane shows the newest live link (`preview` / `host-site`) from the
+ * agent's replies. Home = prompt + starters + recent projects; project = chat left, preview/code/history right (phone: tabs).
+ */
+import Link from 'next/link'
+import { useRouter, useSearchParams } from 'next/navigation'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  ArrowLeft, Code2, Database, ExternalLink, FileCode, Globe, History, Loader2, Monitor, Paperclip, RefreshCw, RotateCcw,
+  Rocket, Send, Smartphone, Sparkles, Tablet, X,
+} from 'lucide-react'
+import { CustomerThread } from '@/components/agent-lab/agent-lab-chat'
+import { ProgressDock } from '@/components/agent-lab/agent-lab-progress'
+import { previewBase } from '@/components/agent-lab/agent-lab-preview-card'
+import { Button } from '@/components/ui/button'
+import { Textarea } from '@/components/ui/textarea'
+import { cn } from '@/lib/utils'
+import {
+  DEVICE_WIDTH, HOSTING_PARTNERS, NEXT_STEPS, PUBLISH_ASKS, SHOPIFY_PARTNER_URL, STARTERS, mergeBuilderItems, previewsIn,
+  restoreMessage, versionsIn, type BuilderItem, type Device,
+} from '@/lib/agent-lab/builder'
+
+type Project = { id: string; title: string; status: string; createdAt: string | null; updatedAt: string | null }
+type FileEntry = { id: string; url: string; name: string; size: number; modifiedAt: string; path: string }
+const RUNNING = new Set(['running', 'queued', 'starting'])
+const CODE = /\.(html?|css|scss|m?[jt]sx?|json|md|txt|py|sql|ya?ml|toml|svg|prisma|sh)$/i
+
+function browserTimeZone(): string | undefined {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone
+  } catch {
+    return undefined
+  }
+}
+
+async function api<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, { cache: 'no-store', ...init })
+  const data = (await res.json().catch(() => ({}))) as T & { error?: string }
+  if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`)
+  return data
+}
+
+function when(ts: string | null | undefined): string {
+  if (!ts) return ''
+  const d = new Date(ts)
+  return Number.isNaN(d.getTime()) ? '' : d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+}
+
+export function BuilderPage() {
+  const search = useSearchParams()
+  const project = search?.get('p') ?? null
+  return project ? <BuilderWorkspace key={project} id={project} /> : <BuilderHome />
+}
+
+/* ---------------------------------------------------------------- home ---------------------------------------------------------------- */
+
+function useSender() {
+  const router = useRouter()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const start = useCallback(async (message: string, files: File[] = []) => {
+    if (!message.trim() && !files.length) return
+    setBusy(true)
+    setError(null)
+    try {
+      const form = new FormData()
+      form.set('message', message.trim())
+      form.set('profile', 'builder')
+      const tz = browserTimeZone()
+      if (tz) form.set('timezone', tz)
+      for (const f of files) form.append('files', f)
+      const { id } = await api<{ id: string }>('/api/agent-lab/conversations', { method: 'POST', body: form })
+      try {
+        sessionStorage.setItem(`builder-first-${id}`, message.trim())
+      } catch {
+        /* optional */
+      }
+      router.push(`/app/agent-lab/builder?p=${encodeURIComponent(id)}`)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+      setBusy(false)
+    }
+  }, [router])
+  return { start, busy, error }
+}
+
+function BuilderHome() {
+  const [draft, setDraft] = useState('')
+  const [files, setFiles] = useState<File[]>([])
+  const [projects, setProjects] = useState<Project[] | null>(null)
+  const fileInput = useRef<HTMLInputElement>(null)
+  const area = useRef<HTMLTextAreaElement>(null)
+  const { start, busy, error } = useSender()
+  useEffect(() => {
+    let live = true
+    api<{ projects: Project[] }>('/api/agent-lab/builder/projects')
+      .then((d) => live && setProjects(d.projects))
+      .catch(() => live && setProjects([]))
+    return () => {
+      live = false
+    }
+  }, [])
+  const submit = () => void start(draft, files)
+  return (
+    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto" data-builder="home">
+      <div className="relative isolate">
+        <div className="pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(60%_80%_at_50%_0%,hsl(var(--primary)/0.18),transparent_70%)]" />
+        <div className="mx-auto flex w-full max-w-3xl flex-col items-center px-4 pb-8 pt-14 text-center md:pt-24">
+          <span className="mb-4 inline-flex items-center gap-1.5 rounded-full border border-border bg-background/70 px-3 py-1 text-xs text-muted-foreground">
+            <Sparkles className="size-3.5 text-primary" /> AgentLab Builder
+          </span>
+          <h1 className="text-3xl font-semibold tracking-tight md:text-5xl">What do you want to build?</h1>
+          <p className="mt-3 max-w-xl text-sm text-muted-foreground md:text-base">
+            Websites, web apps and SaaS with logins and a database, phone apps, 3D sites and online stores. Describe it and watch it come to life.
+          </p>
+          <div className="mt-8 w-full rounded-2xl border border-border bg-background p-3 text-left shadow-sm focus-within:ring-2 focus-within:ring-primary/40">
+            <Textarea
+              ref={area}
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault()
+                  submit()
+                }
+              }}
+              placeholder="Describe your website or app…"
+              className="min-h-[110px] resize-none border-0 bg-transparent p-1 text-base shadow-none focus-visible:ring-0"
+              data-builder-input="home"
+            />
+            {files.length ? (
+              <div className="flex flex-wrap gap-1.5 px-1 pb-2">
+                {files.map((f, i) => (
+                  <span key={`${f.name}-${i}`} className="inline-flex items-center gap-1 rounded-md bg-muted px-2 py-1 text-xs">
+                    {f.name}
+                    <button type="button" aria-label={`Remove ${f.name}`} onClick={() => setFiles((l) => l.filter((_, j) => j !== i))}>
+                      <X className="size-3" />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            ) : null}
+            <div className="flex items-center justify-between gap-2">
+              <input ref={fileInput} type="file" multiple hidden onChange={(e) => setFiles((l) => [...l, ...Array.from(e.target.files ?? [])].slice(0, 8))} />
+              <Button type="button" variant="ghost" size="sm" onClick={() => fileInput.current?.click()} title="Attach a screenshot, logo or file">
+                <Paperclip className="size-4" /> Attach
+              </Button>
+              <Button type="button" onClick={submit} disabled={busy || (!draft.trim() && !files.length)} data-builder-send="home">
+                {busy ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />} Build it
+              </Button>
+            </div>
+          </div>
+          {error ? <p className="mt-3 text-sm text-destructive">{error}</p> : null}
+          <div className="mt-5 flex flex-wrap justify-center gap-2">
+            {STARTERS.map((s) => (
+              <button
+                key={s.id}
+                type="button"
+                data-starter={s.id}
+                onClick={() => {
+                  setDraft(s.prompt)
+                  requestAnimationFrame(() => {
+                    area.current?.focus()
+                    area.current?.setSelectionRange(s.prompt.length, s.prompt.length)
+                  })
+                }}
+                className="rounded-full border border-border bg-background px-3.5 py-1.5 text-sm hover:bg-muted"
+              >
+                {s.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+      <div className="mx-auto w-full max-w-5xl px-4 pb-16">
+        <h2 className="mb-3 text-sm font-medium text-muted-foreground">Your projects</h2>
+        {projects === null ? (
+          <div className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin" /> Loading…</div>
+        ) : projects.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No projects yet. Describe one above to start.</p>
+        ) : (
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {projects.map((p) => (
+              <Link
+                key={p.id}
+                href={`/app/agent-lab/builder?p=${encodeURIComponent(p.id)}`}
+                className="group rounded-xl border border-border bg-card p-4 transition hover:border-primary/50 hover:shadow-sm"
+                data-project={p.id}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="truncate font-medium">{p.title}</span>
+                  {RUNNING.has(p.status) ? <Loader2 className="size-3.5 shrink-0 animate-spin text-primary" /> : null}
+                </div>
+                <div className="mt-1 text-xs text-muted-foreground">{when(p.updatedAt)}</div>
+              </Link>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
+/* ------------------------------------------------------------- workspace ------------------------------------------------------------- */
+
+function useBuilderChat(id: string) {
+  const [items, setItems] = useState<BuilderItem[]>([])
+  const [status, setStatus] = useState('queued')
+  const [title, setTitle] = useState('New project')
+  const [error, setError] = useState<string | null>(null)
+  const lastTs = useRef<string | null>(null)
+
+  // The first message is shown at once (the chat is still starting on the server).
+  useEffect(() => {
+    try {
+      const first = sessionStorage.getItem(`builder-first-${id}`)
+      if (first) setItems([{ id: `local-first`, ts: new Date().toISOString(), type: 'message', role: 'user', text: first, pending: true, accepted: true }])
+    } catch {
+      /* optional */
+    }
+  }, [id])
+
+  const load = useCallback(async () => {
+    const d = await api<{ items: BuilderItem[]; status: string; title: string; lastTs: string | null }>(`/api/agent-lab/conversations/${encodeURIComponent(id)}`)
+    lastTs.current = d.lastTs
+    setStatus(d.status)
+    if (d.title) setTitle(d.title)
+    setItems((prev) => mergeBuilderItems(prev, d.items))
+    return d.status
+  }, [id])
+
+  // Live updates: the same stream route as the chat page, with reconnect + history catch-up on every reconnect.
+  useEffect(() => {
+    let stopped = false
+    let es: EventSource | null = null
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let backoff = 1_000
+    let lastFrame = Date.now()
+    const open = () => {
+      if (stopped) return
+      const after = lastTs.current
+      es = new EventSource(`/api/agent-lab/conversations/${encodeURIComponent(id)}/live${after ? `?after=${encodeURIComponent(after)}` : ''}`)
+      const alive = () => {
+        lastFrame = Date.now()
+        backoff = 1_000
+      }
+      es.addEventListener('open', () => {
+        alive()
+        setError(null)
+      })
+      es.addEventListener('ping', alive)
+      es.addEventListener('status', (m) => {
+        alive()
+        const d = JSON.parse((m as MessageEvent<string>).data) as { status: string }
+        setStatus(d.status)
+      })
+      es.addEventListener('items', (m) => {
+        alive()
+        const d = JSON.parse((m as MessageEvent<string>).data) as { items: BuilderItem[]; lastTs: string | null }
+        if (d.lastTs && (!lastTs.current || d.lastTs > lastTs.current)) lastTs.current = d.lastTs
+        setItems((prev) => mergeBuilderItems(prev, d.items))
+      })
+      es.addEventListener('gone', () => {
+        es?.close()
+        es = null
+        stopped = true
+      })
+      es.addEventListener('error', () => {
+        if (es?.readyState === EventSource.CLOSED) reconnect()
+      })
+    }
+    const reconnect = () => {
+      if (stopped) return
+      es?.close()
+      es = null
+      clearTimeout(timer)
+      timer = setTimeout(() => {
+        void load().catch(() => undefined).finally(open)
+      }, backoff)
+      backoff = Math.min(backoff * 2, 30_000)
+    }
+    const watchdog = setInterval(() => {
+      if (es && Date.now() - lastFrame > 45_000) {
+        lastFrame = Date.now()
+        reconnect()
+      }
+    }, 5_000)
+    void load()
+      .catch((e) => setError(e instanceof Error ? e.message : String(e)))
+      .finally(open)
+    const onVisible = () => {
+      if (document.visibilityState === 'visible' && !es) reconnect()
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      stopped = true
+      es?.close()
+      clearTimeout(timer)
+      clearInterval(watchdog)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
+  }, [id, load])
+
+  const send = useCallback(async (text: string, files: File[] = []) => {
+    const message = text.trim()
+    if (!message && !files.length) return
+    const local: BuilderItem = { id: `local-${crypto.randomUUID()}`, ts: new Date().toISOString(), type: 'message', role: 'user', text: message, pending: true }
+    setItems((prev) => [...prev, local])
+    try {
+      const form = new FormData()
+      form.set('message', message)
+      for (const f of files) form.append('files', f)
+      await api(`/api/agent-lab/conversations/${encodeURIComponent(id)}/messages`, { method: 'POST', body: form, headers: { 'x-request-id': local.id } })
+      setItems((prev) => prev.map((i) => (i.id === local.id ? { ...i, accepted: true } : i)))
+      setStatus((s) => (RUNNING.has(s) ? s : 'running'))
+    } catch (e) {
+      setItems((prev) => prev.filter((i) => i.id !== local.id))
+      setError(e instanceof Error ? e.message : String(e))
+      throw e
+    }
+  }, [id])
+
+  return { items, status, title, error, send, reload: load }
+}
+
+type Pane = 'preview' | 'code' | 'database' | 'history'
+
+function BuilderWorkspace({ id }: { id: string }) {
+  const { items, status, title, error, send } = useBuilderChat(id)
+  const running = RUNNING.has(status)
+  const previews = useMemo(() => previewsIn(items), [items])
+  const versions = useMemo(() => versionsIn(items), [items])
+  const [picked, setPicked] = useState<string | null>(null)
+  const current = picked && previews.includes(picked) ? picked : previews[previews.length - 1] ?? null
+  const [pane, setPane] = useState<Pane>('preview')
+  const [mobileTab, setMobileTab] = useState<'chat' | 'preview'>('chat')
+  const [device, setDevice] = useState<Device>('desktop')
+  const [frameKey, setFrameKey] = useState(0)
+  const [publishOpen, setPublishOpen] = useState(false)
+  const [draft, setDraft] = useState('')
+  const [files, setFiles] = useState<File[]>([])
+  const [sendErr, setSendErr] = useState<string | null>(null)
+  const fileInput = useRef<HTMLInputElement>(null)
+  const endRef = useRef<HTMLDivElement>(null)
+
+  // A new live link (or a finished turn) reloads the preview so the customer sees the change.
+  const prevCount = useRef(0)
+  useEffect(() => {
+    if (previews.length !== prevCount.current) {
+      prevCount.current = previews.length
+      setFrameKey((k) => k + 1)
+    }
+  }, [previews.length])
+  const wasRunning = useRef(running)
+  useEffect(() => {
+    if (wasRunning.current && !running) setFrameKey((k) => k + 1)
+    wasRunning.current = running
+  }, [running])
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ block: 'end' })
+  }, [items.length])
+
+  const ask = async (text: string, attach: File[] = []) => {
+    setSendErr(null)
+    try {
+      await send(text, attach)
+      return true
+    } catch (e) {
+      setSendErr(e instanceof Error ? e.message : String(e))
+      return false
+    }
+  }
+  const submit = async () => {
+    const text = draft
+    const attach = files
+    if (!text.trim() && !attach.length) return
+    setDraft('')
+    setFiles([])
+    if (!(await ask(text, attach))) {
+      setDraft(text)
+      setFiles(attach)
+    }
+  }
+
+  const chat = (
+    <div className="flex min-h-0 flex-1 flex-col" data-builder="chat">
+      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-3 py-4">
+        <CustomerThread items={items as never} live={running} />
+        {!running && versions.length ? (
+          <div className="flex flex-wrap gap-1.5 pl-9" data-builder="next-steps">
+            {NEXT_STEPS.map((s) =>
+              s.href ? (
+                <Link key={s.id} href={s.href} className="rounded-full border border-border px-3 py-1 text-xs hover:bg-muted">{s.label}</Link>
+              ) : (
+                <button key={s.id} type="button" className="rounded-full border border-border px-3 py-1 text-xs hover:bg-muted" onClick={() => void ask(s.ask ?? s.label)}>
+                  {s.label}
+                </button>
+              ),
+            )}
+          </div>
+        ) : null}
+        <div ref={endRef} />
+      </div>
+      <ProgressDock items={items as never} live={running} />
+      {error || sendErr ? <p className="px-3 pb-1 text-xs text-destructive">{sendErr || error}</p> : null}
+      <div className="border-t border-border p-2">
+        {files.length ? (
+          <div className="flex flex-wrap gap-1.5 pb-2">
+            {files.map((f, i) => (
+              <span key={`${f.name}-${i}`} className="inline-flex items-center gap-1 rounded-md bg-muted px-2 py-1 text-xs">
+                {f.name}
+                <button type="button" aria-label={`Remove ${f.name}`} onClick={() => setFiles((l) => l.filter((_, j) => j !== i))}><X className="size-3" /></button>
+              </span>
+            ))}
+          </div>
+        ) : null}
+        <div className="flex items-end gap-1.5 rounded-xl border border-border bg-background p-1.5 focus-within:ring-2 focus-within:ring-primary/40">
+          <input ref={fileInput} type="file" multiple hidden onChange={(e) => setFiles((l) => [...l, ...Array.from(e.target.files ?? [])].slice(0, 8))} />
+          <Button type="button" variant="ghost" size="icon" aria-label="Attach files" onClick={() => fileInput.current?.click()}>
+            <Paperclip className="size-4" />
+          </Button>
+          <Textarea
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault()
+                void submit()
+              }
+            }}
+            placeholder={running ? 'Add a change or say stop…' : 'Ask for a change…'}
+            className="max-h-40 min-h-[40px] flex-1 resize-none border-0 bg-transparent px-1 py-2 text-sm shadow-none focus-visible:ring-0"
+            data-builder-input="chat"
+          />
+          <Button type="button" size="icon" aria-label="Send" onClick={() => void submit()} disabled={!draft.trim() && !files.length} data-builder-send="chat">
+            <Send className="size-4" />
+          </Button>
+        </div>
+      </div>
+    </div>
+  )
+
+  const base = current ? previewBase(current) : null
+  const right = (
+    <div className="flex min-h-0 flex-1 flex-col bg-muted/30" data-builder="right">
+      <div className="flex flex-wrap items-center gap-1 border-b border-border bg-background px-2 py-1.5">
+        <PaneTab active={pane === 'preview'} onClick={() => setPane('preview')} icon={Globe} label="Preview" />
+        <PaneTab active={pane === 'code'} onClick={() => setPane('code')} icon={Code2} label="Code" />
+        <PaneTab active={pane === 'database'} onClick={() => setPane('database')} icon={Database} label="Database" />
+        <PaneTab active={pane === 'history'} onClick={() => setPane('history')} icon={History} label="History" />
+        {pane === 'preview' ? (
+          <div className="ml-auto flex items-center gap-0.5">
+            {previews.length > 1 ? (
+              <select className="mr-1 h-8 max-w-40 rounded-md border border-border bg-background px-1 text-xs" value={current ?? ''} onChange={(e) => setPicked(e.target.value)} aria-label="Which preview">
+                {previews.map((p) => <option key={p} value={p}>{p}</option>)}
+              </select>
+            ) : null}
+            <DeviceBtn d="desktop" cur={device} set={setDevice} icon={Monitor} label="Desktop" />
+            <DeviceBtn d="tablet" cur={device} set={setDevice} icon={Tablet} label="Tablet" />
+            <DeviceBtn d="phone" cur={device} set={setDevice} icon={Smartphone} label="Phone (390 px)" />
+            <Button type="button" variant="ghost" size="icon" aria-label="Reload preview" onClick={() => setFrameKey((k) => k + 1)} disabled={!base}>
+              <RefreshCw className="size-4" />
+            </Button>
+            {base ? (
+              <a href={`${base}/`} target="_blank" rel="noopener" aria-label="Open in a new tab" className="inline-flex size-9 items-center justify-center rounded-md hover:bg-muted">
+                <ExternalLink className="size-4" />
+              </a>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+      <div className="min-h-0 flex-1 overflow-auto">
+        {pane === 'preview' ? <PreviewPane base={base} device={device} frameKey={frameKey} running={running} /> : null}
+        {pane === 'code' ? <CodePane id={id} running={running} /> : null}
+        {pane === 'database' ? <DatabasePane /> : null}
+        {pane === 'history' ? (
+          <HistoryPane versions={versions} running={running} onRestore={(v) => void ask(restoreMessage(v))} />
+        ) : null}
+      </div>
+    </div>
+  )
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col" data-builder="workspace" data-project={id}>
+      <header className="flex items-center gap-2 border-b border-border bg-background px-2 py-1.5">
+        <Link href="/app/agent-lab/builder" aria-label="All projects" className="inline-flex size-9 items-center justify-center rounded-md hover:bg-muted">
+          <ArrowLeft className="size-4" />
+        </Link>
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-sm font-medium" data-builder="title">{title}</div>
+          <div className="flex items-center gap-1 text-[11px] text-muted-foreground">
+            {running ? <><Loader2 className="size-3 animate-spin" /> Building…</> : versions.length ? `Version ${versions.length}` : 'Starting…'}
+          </div>
+        </div>
+        <div className="relative">
+          <Button type="button" size="sm" onClick={() => setPublishOpen((o) => !o)} data-builder="publish">
+            <Rocket className="size-4" /> Publish
+          </Button>
+          {publishOpen ? (
+            <PublishMenu
+              live={base}
+              onClose={() => setPublishOpen(false)}
+              onAsk={(t) => {
+                setPublishOpen(false)
+                void ask(t)
+              }}
+            />
+          ) : null}
+        </div>
+      </header>
+      {/* Phone: Chat / Preview tabs. Desktop: chat left, preview right. */}
+      <div className="flex border-b border-border md:hidden">
+        {(['chat', 'preview'] as const).map((t) => (
+          <button key={t} type="button" onClick={() => setMobileTab(t)} className={cn('flex-1 py-2 text-sm', mobileTab === t ? 'border-b-2 border-primary font-medium' : 'text-muted-foreground')} data-mobile-tab={t}>
+            {t === 'chat' ? 'Chat' : 'Preview'}
+          </button>
+        ))}
+      </div>
+      <div className="flex min-h-0 flex-1">
+        <div className={cn('min-h-0 flex-col border-r border-border md:flex md:w-[36%] md:min-w-[320px] md:max-w-[520px]', mobileTab === 'chat' ? 'flex w-full' : 'hidden')}>{chat}</div>
+        <div className={cn('min-h-0 flex-1 flex-col md:flex', mobileTab === 'preview' ? 'flex' : 'hidden')}>{right}</div>
+      </div>
+    </div>
+  )
+}
+
+function PaneTab({ active, onClick, icon: Icon, label }: { active: boolean; onClick: () => void; icon: typeof Globe; label: string }) {
+  return (
+    <button type="button" onClick={onClick} className={cn('inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs', active ? 'bg-muted font-medium' : 'text-muted-foreground hover:bg-muted/60')} data-pane={label.toLowerCase()}>
+      <Icon className="size-3.5" /> <span className="max-sm:hidden">{label}</span>
+    </button>
+  )
+}
+
+function DeviceBtn({ d, cur, set, icon: Icon, label }: { d: Device; cur: Device; set: (d: Device) => void; icon: typeof Monitor; label: string }) {
+  return (
+    <Button type="button" variant={cur === d ? 'secondary' : 'ghost'} size="icon" aria-label={label} title={label} onClick={() => set(d)} data-device={d}>
+      <Icon className="size-4" />
+    </Button>
+  )
+}
+
+function PreviewPane({ base, device, frameKey, running }: { base: string | null; device: Device; frameKey: number; running: boolean }) {
+  const [kind, setKind] = useState<string | null>(null)
+  useEffect(() => {
+    if (!base) return
+    let live = true
+    fetch(`${base}/__preview/status`, { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j: { kind?: string } | null) => live && setKind(j?.kind ?? 'static'))
+      .catch(() => live && setKind('static'))
+    return () => {
+      live = false
+    }
+  }, [base, frameKey])
+  if (!base) {
+    return (
+      <div className="flex h-full flex-col items-center justify-center gap-3 p-8 text-center text-sm text-muted-foreground" data-builder="preview-empty">
+        {running ? <Loader2 className="size-6 animate-spin text-primary" /> : <Globe className="size-6" />}
+        <p>{running ? 'Building your project… the live preview appears here as soon as the first version is up.' : 'Your live preview will appear here.'}</p>
+      </div>
+    )
+  }
+  const phoneApp = kind === 'expo'
+  const width = phoneApp ? null : DEVICE_WIDTH[device]
+  const src = phoneApp ? `${base}/__preview/phone` : `${base}/`
+  return (
+    <div className="flex h-full justify-center p-0 md:p-3" data-builder="preview" data-device={device}>
+      <iframe
+        key={`${base}-${frameKey}`}
+        src={src}
+        title="Live preview"
+        style={width ? { width } : undefined}
+        className={cn('h-full min-h-[480px] border-0 bg-white', width ? 'max-w-full rounded-xl border border-border shadow-sm' : 'w-full md:rounded-lg md:border md:border-border')}
+        allow="fullscreen; autoplay; clipboard-write; gamepad; xr-spatial-tracking"
+      />
+    </div>
+  )
+}
+
+function CodePane({ id, running }: { id: string; running: boolean }) {
+  const [files, setFiles] = useState<FileEntry[] | null>(null)
+  const [open, setOpen] = useState<FileEntry | null>(null)
+  const [text, setText] = useState<string>('')
+  useEffect(() => {
+    let live = true
+    api<{ files: FileEntry[] }>(`/api/agent-lab/files?conversation=${encodeURIComponent(id)}`)
+      .then((d) => live && setFiles(d.files.filter((f) => CODE.test(f.name) && !f.name.startsWith('.')).sort((a, b) => a.path.localeCompare(b.path))))
+      .catch(() => live && setFiles([]))
+    return () => {
+      live = false
+    }
+  }, [id, running])
+  useEffect(() => {
+    if (!open) return
+    let live = true
+    setText('Loading…')
+    fetch(open.url, { cache: 'no-store' })
+      .then((r) => r.text())
+      .then((t) => live && setText(t.length > 400_000 ? `${t.slice(0, 400_000)}\n…` : t))
+      .catch(() => live && setText('Could not open this file.'))
+    return () => {
+      live = false
+    }
+  }, [open])
+  if (files === null) return <div className="p-4 text-sm text-muted-foreground"><Loader2 className="mr-2 inline size-4 animate-spin" />Loading files…</div>
+  if (!files.length) return <div className="p-6 text-sm text-muted-foreground">The project&apos;s code shows here once the first version is built.</div>
+  return (
+    <div className="flex h-full min-h-0" data-builder="code">
+      <ul className="w-56 shrink-0 overflow-y-auto border-r border-border bg-background py-1 text-xs max-md:w-40">
+        {files.map((f) => (
+          <li key={f.id}>
+            <button type="button" onClick={() => setOpen(f)} className={cn('flex w-full items-center gap-1.5 px-2 py-1.5 text-left hover:bg-muted', open?.id === f.id && 'bg-muted font-medium')} title={f.name}>
+              <FileCode className="size-3.5 shrink-0 text-muted-foreground" /> <span className="truncate">{f.name}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      <pre className="min-w-0 flex-1 overflow-auto bg-background p-3 font-mono text-xs leading-relaxed">{open ? text : 'Pick a file to read it.'}</pre>
+    </div>
+  )
+}
+
+function DatabasePane() {
+  return (
+    <div className="flex h-full flex-col items-center justify-center gap-2 p-8 text-center text-sm text-muted-foreground" data-builder="database">
+      <Database className="size-6" />
+      <p className="max-w-sm">Apps that keep data get their own database. The table viewer for it is coming in the next Builder update.</p>
+    </div>
+  )
+}
+
+function HistoryPane({ versions, running, onRestore }: { versions: ReturnType<typeof versionsIn>; running: boolean; onRestore: (v: ReturnType<typeof versionsIn>[number]) => void }) {
+  if (!versions.length) return <div className="p-6 text-sm text-muted-foreground">Every change you ask for becomes a version here, and you can go back to any of them.</div>
+  return (
+    <ol className="flex flex-col gap-2 p-3" data-builder="history">
+      {[...versions].reverse().map((v, i) => (
+        <li key={v.n} className="flex items-start gap-3 rounded-lg border border-border bg-background p-3">
+          <span className="mt-0.5 rounded-md bg-muted px-1.5 py-0.5 text-[11px] font-medium">v{v.n}</span>
+          <div className="min-w-0 flex-1">
+            <div className="line-clamp-2 text-sm">{v.request}</div>
+            <div className="mt-0.5 text-[11px] text-muted-foreground">{when(v.at)}{i === 0 ? ' · current' : ''}</div>
+          </div>
+          {i > 0 ? (
+            <Button type="button" variant="outline" size="sm" disabled={running} onClick={() => onRestore(v)} data-restore={v.n}>
+              <RotateCcw className="size-3.5" /> Restore
+            </Button>
+          ) : null}
+        </li>
+      ))}
+    </ol>
+  )
+}
+
+function PublishMenu({ live, onAsk, onClose }: { live: string | null; onAsk: (t: string) => void; onClose: () => void }) {
+  return (
+    <div className="absolute right-0 top-10 z-30 w-80 rounded-xl border border-border bg-popover p-3 text-sm shadow-lg" data-builder="publish-menu">
+      <div className="mb-2 flex items-center justify-between">
+        <span className="font-medium">Publish</span>
+        <button type="button" aria-label="Close" onClick={onClose}><X className="size-4" /></button>
+      </div>
+      {live ? (
+        <a href={`${live}/`} target="_blank" rel="noopener" className="mb-2 block truncate rounded-md bg-muted px-2 py-1.5 text-xs text-primary underline-offset-2 hover:underline">{live.replace(/^https?:\/\//, '')}</a>
+      ) : null}
+      <div className="flex flex-col gap-1.5">
+        <Button type="button" size="sm" onClick={() => onAsk(PUBLISH_ASKS.publish)}><Rocket className="size-4" /> Publish on AgentLab hosting</Button>
+        <Button type="button" size="sm" variant="outline" onClick={() => onAsk(PUBLISH_ASKS.domain)}><Globe className="size-4" /> Connect my own domain</Button>
+        <Button type="button" size="sm" variant="outline" onClick={() => onAsk(PUBLISH_ASKS.export)}><ExternalLink className="size-4" /> Use my own hosting (export)</Button>
+      </div>
+      <div className="mt-3 border-t border-border pt-2 text-xs text-muted-foreground">
+        Need hosting or a store?{' '}
+        {HOSTING_PARTNERS.map((h, i) => (
+          <span key={h.id}>
+            <a href={h.url} target="_blank" rel="noopener sponsored" className="underline underline-offset-2">{h.name}</a>
+            {i < HOSTING_PARTNERS.length - 1 ? ', ' : ''}
+          </span>
+        ))}
+        {' · '}
+        <a href={SHOPIFY_PARTNER_URL} target="_blank" rel="noopener sponsored" className="underline underline-offset-2">Shopify</a>
+      </div>
+    </div>
+  )
+}
