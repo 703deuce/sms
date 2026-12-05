@@ -288,7 +288,7 @@ export async function promptImages(files: File[]): Promise<PromptImage[]> {
  * turn at its next step and ends a `job_output` wait, so "stop" or a change of plan reaches the agent mid-work. A message to an
  * idle chat is a normal `queue` prompt that starts the next turn. No message text is looked at.
  */
-export async function harnessPrompt(id: string, text: string, opts: { agentId?: string; main?: boolean; profile?: string; timezone?: string; requestId?: string; images?: PromptImage[]; plan?: boolean } = {}) {
+export async function harnessPrompt(id: string, text: string, opts: { agentId?: string; main?: boolean; profile?: string; timezone?: string; requestId?: string; images?: PromptImage[]; plan?: boolean; later?: boolean } = {}) {
   const c = await harness(id, { agentId: opts.agentId, main: opts.main, profile: opts.profile })
   if (c.fresh) ok(await c.remote.session.create({ cwd: HOST_JOBS + id, sessionId: c.sessionId }), 'Starting the chat')
   const working = c.fresh ? false : (await harnessChats(true).catch(() => [] as Chat[])).find((x) => x.id === id)?.turn === 'working'
@@ -305,10 +305,35 @@ export async function harnessPrompt(id: string, text: string, opts: { agentId?: 
   ok(await c.remote.session.prompt({
     requestId: opts.requestId ?? crypto.randomUUID(),
     sessionId: c.sessionId,
-    mode: working ? 'steer' : 'queue',
+    // later (Builder item 8): the customer chose "after this run": a stock next-turn queue item they can still edit or remove.
+    mode: working && !opts.later ? 'steer' : 'queue',
     content: [{ type: 'text', text: text.replaceAll('/workspace/jobs/', HOST_JOBS) }, ...(opts.images ?? [])],
     ...(opts.timezone ? { clientTimeZone: opts.timezone } : {}),
   }), 'Sending the message')
+}
+
+/**
+ * Builder item 8: edit, remove or send-now one of the customer's messages still waiting in the agent's inbox (stock
+ * session/updateQueue). The page knows its message by the request id it sent; the stock queue state carries it as rpcId.
+ * Throws 409 when the message already reached the agent.
+ */
+export type QueueAction = { kind: 'edit'; text: string } | { kind: 'remove' } | { kind: 'steer' }
+export async function harnessQueueUpdate(id: string, requestId: string, action: QueueAction): Promise<void> {
+  const c = await harness(id)
+  const st = await c.remote.session.state({ sessionId: c.sessionId })
+  const item = st.ok ? (st.value.queue ?? []).find((q: { rpcId?: string }) => q.rpcId === requestId) : undefined
+  if (!item) throw new AgentLabError('This message already reached the agent.', 409)
+  const r = await c.remote.session.updateQueue({
+    sessionId: c.sessionId,
+    itemId: item.id,
+    action: action.kind === 'edit' ? { kind: 'edit', content: [{ type: 'text', text: action.text.replaceAll('/workspace/jobs/', HOST_JOBS) }] } : { kind: action.kind },
+  })
+  if (!r.ok) {
+    const code = (r.error as { code?: string } | undefined)?.code
+    if (code === 'session/queue-item-not-found') throw new AgentLabError('This message already reached the agent.', 409)
+    if (code === 'session/steer-unavailable') throw new AgentLabError('The agent finished this run; the message starts the next one.', 409)
+    throw new AgentLabError(`Changing the message failed: ${r.error?.message ?? 'harness error'}`, 502)
+  }
 }
 
 export async function harnessCancel(id: string) {
@@ -529,7 +554,12 @@ export async function harnessHistory(id: string) {
   const status = state.ok && state.value.running ? 'running' : lastEnd ? turnEndStatus(lastEnd) : 'idle'
   const title = [...events].reverse().find((e) => e.type === 'session/title')?.data?.title
   const limit = (await harnessChat(id))?.limit as OurLimit
-  return { status, title: title as string | undefined, items: harnessItems(events, limit), lastTs: events.length ? new Date(events.at(-1)!.time).toISOString() : null }
+  // Item 8: the customer's "after this run" messages still waiting (stock queue state; the request id the page sent is the rpcId).
+  const queued = state.ok
+    ? (state.value.queue ?? []).filter((q: { placement?: string; rpcId?: string }) => q.placement === 'queued' && typeof q.rpcId === 'string' && q.rpcId.startsWith('local-'))
+      .map((q: { rpcId?: string; content?: unknown[] }) => ({ id: q.rpcId as string, text: toPagePaths(textOf(q.content as any[])) }))
+    : []
+  return { status, title: title as string | undefined, items: harnessItems(events, limit), lastTs: events.length ? new Date(events.at(-1)!.time).toISOString() : null, queued }
 }
 
 /** Builder push channel: the launcher's Builder events, appended to the chat Session by the dsh-agentlab/builder-events plugin. */

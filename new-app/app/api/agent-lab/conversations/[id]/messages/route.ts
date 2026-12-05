@@ -9,7 +9,7 @@ export async function POST(request: Request, ctx: { params: Promise<{ id: string
   try {
     const { id } = await ctx.params
     if (!isConversationId(id)) return Response.json({ error: 'Invalid conversation id' }, { status: 400 })
-    const { message: text, files, context } = await readMessageRequest(request)
+    const { message: text, files, context, later } = await readMessageRequest(request)
     if (!text && !files.length) return Response.json({ error: 'Message is required' }, { status: 400 })
     const onHarness = await isHarnessChat(id).catch(() => false)
     // A harness chat's folder is private to its customer's user: its attachments are written by the launcher, not the old agent server.
@@ -30,7 +30,7 @@ export async function POST(request: Request, ctx: { params: Promise<{ id: string
         })
       }
       try {
-        await harnessPrompt(id, hMessage, { requestId: request.headers.get('x-request-id') ?? undefined, images })
+        await harnessPrompt(id, hMessage, { requestId: request.headers.get('x-request-id') ?? undefined, images, later })
       } catch (err) {
         if (withContext) await harnessBuilderContext(id, null, true).catch(() => undefined)
         throw err
