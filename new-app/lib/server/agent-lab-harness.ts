@@ -17,6 +17,7 @@ import { AgentLabError } from '@/lib/server/agent-lab'
 import { fileLink, friendlyFileTitle } from '@/lib/server/agent-lab-files'
 import { HostFileError, listChatFiles, readChatFileBytes, streamChatFile } from '@/lib/server/agent-lab-host-files'
 import { watchSocketLiveness } from '@/lib/server/agent-lab-socket-liveness'
+import { holdQuestion } from '@/lib/server/agent-lab-questions'
 
 const CA = `-----BEGIN CERTIFICATE-----
 MIIBpzCCAU6gAwIBAgIUFo9VW2RzYrA8m3aKr8q7QbvMbywwCgYIKoZIzj0EAwIw
@@ -79,6 +80,11 @@ export async function harnessAppDb(id: string): Promise<AppDb[]> {
   if (r.ok === false) throw new AgentLabError(r.error || 'Could not read the database', 502)
   return r.dbs ?? []
 }
+export type AppVersion = { app: string; commit: string; at: number; message: string }
+/** Builder History pane: the real versions, i.e. the git commits of each app folder out/<app>/ (launcher GET /chats/<id>/versions). */
+export async function harnessVersions(id: string): Promise<AppVersion[]> {
+  return (await launcher<{ versions?: AppVersion[] }>(`/chats/${encodeURIComponent(id)}/versions`, undefined, 30_000)).versions ?? []
+}
 /** True for chats that run on the harness (everything started since the switch); older chats stay read-only history. */
 export async function isHarnessChat(id: string): Promise<boolean> {
   if (chatsCache?.ids.has(id)) return true
@@ -89,8 +95,14 @@ export async function isHarnessChat(id: string): Promise<boolean> {
 type Client = { ctx: Context; remote: any; sessionId: string; token: string }
 const clients = new Map<string, Promise<Client>>()
 
-async function connect(e: Ensure): Promise<Client> {
-  const r = await tlsFetch(new URL(`connect?token=${encodeURIComponent(e.token)}&interactions=none`, e.url), {
+/**
+ * Connect a stock client to the chat's host. `answerer` (Builder chats only) connects with `interactions=answer` and answers
+ * the harness's forwarded question / plan-review requests for THIS chat's Session (lib/server/agent-lab-questions.ts); every
+ * other chat connects with `interactions=none` exactly as before.
+ */
+async function connect(e: Ensure, answerer = false): Promise<Client> {
+  const interactions = answerer ? 'answer' : 'none'
+  const r = await tlsFetch(new URL(`connect?token=${encodeURIComponent(e.token)}&interactions=${interactions}`, e.url), {
     redirect: 'manual',
     dispatcher,
     signal: AbortSignal.timeout(CONNECT_TIMEOUT_MS),
@@ -99,7 +111,7 @@ async function connect(e: Ensure): Promise<Client> {
   if (r.status !== 302 || !cookie) throw new AgentLabError(`AgentLab chat host refused the connection (${r.status})`, 502)
   const ctx = new Context()
   installConnection(ctx, {
-    interactions: 'none',
+    interactions,
     transport: {
       streamBaseUrl: e.url,
       fetch: ((input: string, init: RequestInit) =>
@@ -122,6 +134,16 @@ async function connect(e: Ensure): Promise<Client> {
   await (ctx as any).remote.$mount(SessionRemote)
   // The host's own file API (list / stat / readBytes): every file read of a chat runs inside its host, as the customer's user.
   await (ctx as any).remote.$mount(FilesRemote)
+  if (answerer) {
+    const chatId = e.sessionId.slice('session-'.length)
+    // The forwarded-event dispatcher resolves the request's Session through the client `agent` context (the stock web
+    // client's session controller registers the same key). Only this chat's Session resolves; any other falls through.
+    ;(ctx as any).typert.contexts.registerClient('agent', {
+      identity: (candidate: unknown) => (candidate === ctx ? e.sessionId : undefined),
+      resolve: (sessionId: string) => (sessionId === e.sessionId ? ctx : undefined),
+    })
+    ;(ctx as any).remote.$on('user-questions/request', (request: any) => holdQuestion(chatId, request))
+  }
   return { ctx, remote: (ctx as any).remote, sessionId: e.sessionId, token: e.token }
 }
 
@@ -132,7 +154,8 @@ export async function harness(id: string, opts: { agentId?: string; main?: boole
   let c = clients.get(id) ? await clients.get(id)!.catch(() => null) : null
   if (!c || c.token !== e.token) {
     if (c) void c.ctx.fiber.dispose()
-    const p = connect(e)
+    const profile = opts.profile ?? (await harnessChats().catch(() => [] as Chat[])).find((x) => x.id === id)?.profile
+    const p = connect(e, profile === 'builder')
     clients.set(id, p)
     p.catch(() => clients.delete(id))
     c = await p
@@ -168,10 +191,20 @@ export async function promptImages(files: File[]): Promise<PromptImage[]> {
  * turn at its next step and ends a `job_output` wait, so "stop" or a change of plan reaches the agent mid-work. A message to an
  * idle chat is a normal `queue` prompt that starts the next turn. No message text is looked at.
  */
-export async function harnessPrompt(id: string, text: string, opts: { agentId?: string; main?: boolean; profile?: string; timezone?: string; requestId?: string; images?: PromptImage[] } = {}) {
+export async function harnessPrompt(id: string, text: string, opts: { agentId?: string; main?: boolean; profile?: string; timezone?: string; requestId?: string; images?: PromptImage[]; plan?: boolean } = {}) {
   const c = await harness(id, { agentId: opts.agentId, main: opts.main, profile: opts.profile })
   if (c.fresh) ok(await c.remote.session.create({ cwd: HOST_JOBS + id, sessionId: c.sessionId }), 'Starting the chat')
   const working = c.fresh ? false : (await harnessChats(true).catch(() => [] as Chat[])).find((x) => x.id === id)?.turn === 'working'
+  if (opts.plan && !working) {
+    // Builder "plan first": the stock plan mode (dsh-plan-mode `/plan <message>`), run as the stock commands RPC exactly as
+    // the web composer runs it. The agent plans, then exit_plan_mode asks for approval through the Builder's plan card.
+    const r = await (c.ctx as any).connection.rpc.call('/api', 'commands/execute', {
+      args: { agentId: c.sessionId, line: `/plan ${text.replaceAll('/workspace/jobs/', HOST_JOBS)}`, submittedAttachments: [] },
+    })
+    ok(r, 'Starting the plan')
+    if (r.value?.result?.kind && r.value.result.kind !== 'success') throw new AgentLabError(`Starting the plan failed: ${r.value.result.text ?? r.value.result.kind}`, 502)
+    return
+  }
   ok(await c.remote.session.prompt({
     requestId: opts.requestId ?? crypto.randomUUID(),
     sessionId: c.sessionId,

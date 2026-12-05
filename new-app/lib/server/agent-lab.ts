@@ -238,7 +238,7 @@ function cleanProfile(v: unknown): ChatProfile | undefined {
   return (CHAT_PROFILES as readonly string[]).includes(String(v ?? '')) ? (String(v) as ChatProfile) : undefined
 }
 
-export async function readMessageRequest(request: Request): Promise<{ message: string; files: File[]; timezone?: string; agentId?: string; agentMain?: boolean; profile?: ChatProfile }> {
+export async function readMessageRequest(request: Request): Promise<{ message: string; files: File[]; timezone?: string; agentId?: string; agentMain?: boolean; profile?: ChatProfile; plan?: boolean }> {
   const type = request.headers.get('content-type') ?? ''
   if (type.includes('multipart/form-data')) {
     const form = await request.formData()
@@ -250,10 +250,11 @@ export async function readMessageRequest(request: Request): Promise<{ message: s
       agentId: cleanAgentId(form.get('agentId')),
       agentMain: form.get('agentMain') !== '0',
       profile: cleanProfile(form.get('profile')),
+      plan: form.get('plan') === '1',
     }
   }
-  const body = (await request.json().catch(() => ({}))) as { message?: string; timezone?: string; agentId?: string; agentMain?: boolean; profile?: string }
-  return { message: String(body.message ?? '').trim(), files: [], timezone: cleanTimeZone(body.timezone), agentId: cleanAgentId(body.agentId), agentMain: body.agentMain !== false, profile: cleanProfile(body.profile) }
+  const body = (await request.json().catch(() => ({}))) as { message?: string; timezone?: string; agentId?: string; agentMain?: boolean; profile?: string; plan?: boolean }
+  return { message: String(body.message ?? '').trim(), files: [], timezone: cleanTimeZone(body.timezone), agentId: cleanAgentId(body.agentId), agentMain: body.agentMain !== false, profile: cleanProfile(body.profile), plan: body.plan === true }
 }
 
 // ---- Conversation events → compact chat items ----
