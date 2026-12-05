@@ -231,7 +231,14 @@ function cleanAgentId(v: unknown): string | undefined {
   return /^[a-z0-9][a-z0-9_-]{0,47}$/.test(s) ? s : undefined
 }
 
-export async function readMessageRequest(request: Request): Promise<{ message: string; files: File[]; timezone?: string; agentId?: string; agentMain?: boolean }> {
+/** Builder (Tony t2378u): a chat started from a specialized page carries its profile; only known profiles pass. */
+export const CHAT_PROFILES = ['builder'] as const
+export type ChatProfile = (typeof CHAT_PROFILES)[number]
+function cleanProfile(v: unknown): ChatProfile | undefined {
+  return (CHAT_PROFILES as readonly string[]).includes(String(v ?? '')) ? (String(v) as ChatProfile) : undefined
+}
+
+export async function readMessageRequest(request: Request): Promise<{ message: string; files: File[]; timezone?: string; agentId?: string; agentMain?: boolean; profile?: ChatProfile }> {
   const type = request.headers.get('content-type') ?? ''
   if (type.includes('multipart/form-data')) {
     const form = await request.formData()
@@ -242,10 +249,11 @@ export async function readMessageRequest(request: Request): Promise<{ message: s
       timezone: cleanTimeZone(form.get('timezone')),
       agentId: cleanAgentId(form.get('agentId')),
       agentMain: form.get('agentMain') !== '0',
+      profile: cleanProfile(form.get('profile')),
     }
   }
-  const body = (await request.json().catch(() => ({}))) as { message?: string; timezone?: string; agentId?: string; agentMain?: boolean }
-  return { message: String(body.message ?? '').trim(), files: [], timezone: cleanTimeZone(body.timezone), agentId: cleanAgentId(body.agentId), agentMain: body.agentMain !== false }
+  const body = (await request.json().catch(() => ({}))) as { message?: string; timezone?: string; agentId?: string; agentMain?: boolean; profile?: string }
+  return { message: String(body.message ?? '').trim(), files: [], timezone: cleanTimeZone(body.timezone), agentId: cleanAgentId(body.agentId), agentMain: body.agentMain !== false, profile: cleanProfile(body.profile) }
 }
 
 // ---- Conversation events → compact chat items ----

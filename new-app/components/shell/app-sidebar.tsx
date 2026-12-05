@@ -41,6 +41,7 @@ import {
   Users,
   Video,
   WandSparkles,
+  Hammer,
   type LucideIcon,
 } from 'lucide-react'
 import { LogoMark } from '@/components/brand/logo-mark'
@@ -126,6 +127,7 @@ const ICONS: Record<SidebarNavIcon, LucideIcon> = {
   agentSkills: Sparkles,
   agentRules: ScrollText,
   agentImprovements: History,
+  agentBuilder: Hammer,
 }
 
 const navButtonClass =

@@ -61,7 +61,7 @@ async function launcher<T>(path: string, body?: unknown, timeoutMs = 150_000): P
 
 type Ensure = { url: string; token: string; sessionId: string; fresh: boolean }
 /** One chat as the launcher lists it; title, turn and updatedAt come from the chat's own durable session log (stock title events). */
-type Chat = { id: string; agentId?: string | null; createdAt?: string | null; running: boolean; title?: string | null; turn?: string | null; limit?: string | null; updatedAt?: string | null }
+type Chat = { id: string; agentId?: string | null; profile?: string | null; createdAt?: string | null; running: boolean; title?: string | null; turn?: string | null; limit?: string | null; updatedAt?: string | null }
 
 let chatsCache: { at: number; ids: Set<string>; chats: Chat[] } | null = null
 export async function harnessChats(fresh = false): Promise<Chat[]> {
@@ -118,7 +118,7 @@ async function connect(e: Ensure): Promise<Client> {
 }
 
 /** Start the chat's host if needed (launcher) and return a connected stock client; `fresh` = the chat is brand new. */
-export async function harness(id: string, opts: { agentId?: string; main?: boolean } = {}): Promise<Client & { fresh: boolean }> {
+export async function harness(id: string, opts: { agentId?: string; main?: boolean; profile?: string } = {}): Promise<Client & { fresh: boolean }> {
   const e = await launcher<Ensure>(`/chats/${id}/ensure`, opts)
   chatsCache?.ids.add(id)
   let c = clients.get(id) ? await clients.get(id)!.catch(() => null) : null
@@ -160,8 +160,8 @@ export async function promptImages(files: File[]): Promise<PromptImage[]> {
  * turn at its next step and ends a `job_output` wait, so "stop" or a change of plan reaches the agent mid-work. A message to an
  * idle chat is a normal `queue` prompt that starts the next turn. No message text is looked at.
  */
-export async function harnessPrompt(id: string, text: string, opts: { agentId?: string; main?: boolean; timezone?: string; requestId?: string; images?: PromptImage[] } = {}) {
-  const c = await harness(id, opts)
+export async function harnessPrompt(id: string, text: string, opts: { agentId?: string; main?: boolean; profile?: string; timezone?: string; requestId?: string; images?: PromptImage[] } = {}) {
+  const c = await harness(id, { agentId: opts.agentId, main: opts.main, profile: opts.profile })
   if (c.fresh) ok(await c.remote.session.create({ cwd: HOST_JOBS + id, sessionId: c.sessionId }), 'Starting the chat')
   const working = c.fresh ? false : (await harnessChats(true).catch(() => [] as Chat[])).find((x) => x.id === id)?.turn === 'working'
   ok(await c.remote.session.prompt({

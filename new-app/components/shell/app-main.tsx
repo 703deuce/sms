@@ -1,10 +1,10 @@
 'use client'
 import { usePathname } from 'next/navigation'
-import { isAgentChatRoute, isClipEditRoute } from '@/lib/sidebar-nav'
+import { isAgentChatRoute, isBuilderRoute, isClipEditRoute } from '@/lib/sidebar-nav'
 export function AppMain({ children }: { children: React.ReactNode }) {
   const pathname = usePathname() ?? ''
   const immersive = isClipEditRoute(pathname)
-  const fillHeight = immersive || isAgentChatRoute(pathname)
+  const fillHeight = immersive || isAgentChatRoute(pathname) || isBuilderRoute(pathname)
   // Agent Lab on a phone: every control at least 44px tall (Tony t874u: usable on a phone). Switches and checkboxes keep their own size.
   const agentPage = pathname === '/app' || pathname.startsWith('/app/agent-lab') || pathname.startsWith('/app/settings')
   const touch = agentPage

@@ -12,7 +12,7 @@ export type SidebarNavIcon =
   | 'studio' | 'motionStudio' | 'media' | 'brand' | 'templates' | 'exports' | 'learn' | 'settings' | 'agentLab'
   | 'agentChat' | 'agentNeeds' | 'agentResponsibilities' | 'agentActivity' | 'agentCalendar' | 'agentCalls'
   | 'agentAssignments' | 'agentPermissions' | 'agentConnections' | 'agentComputer' | 'agentFiles' | 'agentHome' | 'agentMemory'
-  | 'agentGoals' | 'agentTeam' | 'agentBrain' | 'agentVault' | 'agentSkills' | 'agentRules' | 'agentImprovements'
+  | 'agentGoals' | 'agentTeam' | 'agentBrain' | 'agentVault' | 'agentSkills' | 'agentRules' | 'agentImprovements' | 'agentBuilder'
 export type SidebarNavItem = { id: string; label: string; href: string; icon: SidebarNavIcon; group: SidebarNavGroup }
 export type CreateMenuItem = { id: string; label: string; href: string; icon: SidebarNavIcon }
 
@@ -97,6 +97,8 @@ const VIDEO_NAV_IDS = new Set([
 /** Agent Lab pages, all on the main menu: the work pages, a divider, then setup pages. */
 export const AGENT_NAV: SidebarNavItem[] = [
   { id: 'agent-home', label: 'Dashboard', href: '/app', icon: 'agentHome', group: 'agent' },
+  // Tony t2378u/t2380u: the website / app builder (chat + live preview), on the same Agent Lab plumbing.
+  { id: 'agent-builder', label: 'Builder', href: '/app/agent-lab/builder', icon: 'agentBuilder', group: 'agent' },
   // GB-18 (t365u): no generic 'Chat' entry; each agent in the Agents list opens its own direct chat.
   { id: 'agent-needs-you', label: 'Needs you', href: '/app/agent-lab/needs-you', icon: 'agentNeeds', group: 'agent' },
   { id: 'agent-responsibilities', label: 'Responsibilities', href: '/app/agent-lab/responsibilities', icon: 'agentResponsibilities', group: 'agent' },
@@ -179,4 +181,10 @@ export function isClipEditRoute(pathname: string): boolean {
 export function isAgentChatRoute(pathname: string): boolean {
   const p = pathname.replace(/\/+$/, '') || '/'
   return p === '/app/agent-lab'
+}
+
+/** The Builder page (chat + live preview) also fills the area beside the side menu. */
+export function isBuilderRoute(pathname: string): boolean {
+  const p = pathname.replace(/\/+$/, '') || '/'
+  return p === '/app/agent-lab/builder'
 }
