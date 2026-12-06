@@ -4,7 +4,7 @@ import type React from 'react'
 import { render } from '@testing-library/react'
 import { AppSidebar } from '@/components/shell/app-sidebar'
 import { SidebarProvider } from '@/components/ui/sidebar'
-import { AGENT_NAV, SIDEBAR_HIDDEN_HREFS } from '@/lib/sidebar-nav'
+import { AGENT_NAV, AGENT_PAGES, SIDEBAR_HIDDEN_HREFS } from '@/lib/sidebar-nav'
 
 const pathnameRef = { current: '/app/clips' }
 const searchRef = { current: new URLSearchParams() }
@@ -71,13 +71,19 @@ describe('AppSidebar nav', () => {
   })
 
   it('renders nav order and hides forbidden hrefs', () => {
+    // On an Agent page the Agent dropdown is open, so its sub-pages are in the DOM.
+    pathnameRef.current = '/app/agent-lab/needs-you'
     const { container } = render(
       <SidebarProvider defaultOpen>
         <AppSidebar recordingNavEnabled />
       </SidebarProvider>,
     )
     // Agent pages lead the menu; video-editing items are hidden while VIDEO_NAV_HIDDEN (their pages are kept).
-    expect(navOrder(container)).toEqual(['workspace-switcher', 'agent-create', ...AGENT_NAV.map((i) => i.id), 'learn', 'settings'])
+    expect(navOrder(container)).toEqual(['workspace-switcher', 'agent-create', ...AGENT_NAV.map((i) => i.id), 'settings', 'learn'])
+    expect(AGENT_PAGES[0].label).toBe('Chat')
+    expect([...container.querySelectorAll('[data-nav-group] > [data-sidebar="group-label"]')].map((e) => e.textContent)).toEqual([
+      'Communication', 'Customers', 'Business', 'Build',
+    ])
     const navAnchors = [...container.querySelectorAll('[data-nav-id] a[href]')]
     expect(container.querySelectorAll('a[href^="/app/clips/templates"]')).toHaveLength(0)
     for (const h of SIDEBAR_HIDDEN_HREFS) {
@@ -91,6 +97,7 @@ describe('AppSidebar nav', () => {
       // /app/agent-lab: the active item is that agent in the Agents list (GB-18), not a generic Chat entry
       ['/app/agent-lab/needs-you', new URLSearchParams(), 'agent-needs-you'],
       ['/app/agent-lab/connections', new URLSearchParams(), 'agent-connections'],
+      ['/app/agent-lab/inbox', new URLSearchParams(), 'inbox'],
     ]
     for (const [path, params, id] of cases) {
       pathnameRef.current = path
@@ -113,7 +120,9 @@ describe('AppSidebar nav', () => {
         <AppSidebar recordingNavEnabled />
       </SidebarProvider>,
     )
-    const ids = [...AGENT_NAV.map((i) => i.id), 'learn', 'settings']
+    // The Agent dropdown's sub-pages are folded away while the menu is icons only; the Agent row itself stays.
+    const pageIds = new Set(AGENT_PAGES.map((i) => i.id))
+    const ids = [...AGENT_NAV.map((i) => i.id).filter((id) => !pageIds.has(id)), 'learn', 'settings']
     for (const id of ids) {
       const el = container.querySelector(`[data-nav-id="${id}"]`)
       expect(el, id).toBeTruthy()

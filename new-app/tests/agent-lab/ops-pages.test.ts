@@ -105,8 +105,14 @@ describe('agent lab work pages', () => {
     const ids = visibleSidebarNav(f).map((i) => i.id)
     for (const i of AGENT_NAV) expect(ids).toContain(i.id)
     expect(AGENT_NAV.map((i) => i.label)).toEqual([
-      'Dashboard', 'Builder', 'Needs you', 'Responsibilities', 'Activity', 'Calendar', 'Calls', 'Assignments', 'Goals', 'Team', 'Business brain', 'Rules', 'Improvements', 'Permissions', 'Connections', 'Skills', 'Computer', 'Vault',
+      'Dashboard', 'Agent',
+      'Chat', 'Needs you', 'Activity', 'Responsibilities', 'Assignments', 'Goals', 'Team', 'Business brain', 'Rules', 'Improvements', 'Permissions', 'Skills', 'Computer', 'Vault',
+      'Inbox', 'SMS', 'AI Receptionist', 'Calls', 'Phone numbers',
+      'Contacts', 'Calendar', 'Reviews',
+      'Payments', 'Automations',
+      'Builder', 'Connections',
     ])
+    expect(AGENT_NAV.filter((i) => i.planned).map((i) => i.id)).toEqual(['inbox', 'sms', 'receptionist', 'phone-numbers', 'contacts', 'reviews', 'payments', 'automations'])
     if (VIDEO_NAV_HIDDEN) {
       for (const v of ['clips', 'editor', 'motion-studio', 'streamer', 'templates']) expect(ids).not.toContain(v)
     }
@@ -114,6 +120,8 @@ describe('agent lab work pages', () => {
     // the full product list still exists for when video comes back
     expect(buildSidebarNav(f).some((i) => i.id === 'motion-studio')).toBe(true)
     expect(activeAgentNavId('/app/agent-lab')).toBe('agent-chat')
+    expect(activeAgentNavId('/app/agent-lab/inbox')).toBe('inbox')
+    expect(activeAgentNavId('/app/agent-lab/automations')).toBe('automations')
     expect(activeAgentNavId('/app/agent-lab/connections')).toBe('agent-connections')
     expect(activeAgentNavId('/app/agent-lab/needs-you/')).toBe('agent-needs-you')
     expect(activeAgentNavId('/app/clips')).toBeNull()
@@ -198,7 +206,8 @@ describe('display names and calls', () => {
     expect(ids).not.toContain('agent-files')
     expect(ids).not.toContain('agent-memory')
     expect(ids).not.toContain('agent-pages')
-    expect(ids.slice(-4)).toEqual(['agent-connections', 'agent-skills', 'agent-computer', 'agent-vault'])
+    expect(ids).toContain('agent-vault')
+    expect(ids.indexOf('agent-vault')).toBeLessThan(ids.indexOf('inbox')) // Vault is in the Agent dropdown, before the platform groups
   })
 })
 

@@ -6,14 +6,27 @@ export type SidebarNavFlags = {
   scriptEditor: boolean
   t2v: boolean
 }
-export type SidebarNavGroup = 'home' | 'products' | 'library' | 'footer' | 'agent' | 'agentSetup'
+export type SidebarNavGroup =
+  | 'home' | 'products' | 'library' | 'footer'
+  | 'top' | 'agentSub' | 'communication' | 'customers' | 'business' | 'build'
 export type SidebarNavIcon =
   | 'home' | 'clips' | 'streamer' | 'editor' | 'youtubeVideo' | 'captions' | 'record' | 'aiVideo'
   | 'studio' | 'motionStudio' | 'media' | 'brand' | 'templates' | 'exports' | 'learn' | 'settings' | 'agentLab'
   | 'agentChat' | 'agentNeeds' | 'agentResponsibilities' | 'agentActivity' | 'agentCalendar' | 'agentCalls'
   | 'agentAssignments' | 'agentPermissions' | 'agentConnections' | 'agentComputer' | 'agentFiles' | 'agentHome' | 'agentMemory'
   | 'agentGoals' | 'agentTeam' | 'agentBrain' | 'agentVault' | 'agentSkills' | 'agentRules' | 'agentImprovements' | 'agentBuilder'
-export type SidebarNavItem = { id: string; label: string; href: string; icon: SidebarNavIcon; group: SidebarNavGroup }
+  | 'inbox' | 'sms' | 'receptionist' | 'phoneNumbers' | 'contacts' | 'reviews' | 'payments' | 'automations'
+export type SidebarNavItem = {
+  id: string
+  label: string
+  href: string
+  icon: SidebarNavIcon
+  group: SidebarNavGroup
+  /** Page is a placeholder that is not built yet; the menu shows a small "Soon" tag. */
+  planned?: boolean
+  /** Small sub-heading inside the Agent dropdown that this item sits under. */
+  section?: string
+}
 export type CreateMenuItem = { id: string; label: string; href: string; icon: SidebarNavIcon }
 
 /** Segments under /app/clips/ that are NOT project ids. */
@@ -94,31 +107,65 @@ const VIDEO_NAV_IDS = new Set([
   'motion-studio', 'media', 'brand', 'templates', 'exports',
 ])
 
-/** Agent Lab pages, all on the main menu: the work pages, a divider, then setup pages. */
-export const AGENT_NAV: SidebarNavItem[] = [
-  { id: 'agent-home', label: 'Dashboard', href: '/app', icon: 'agentHome', group: 'agent' },
-  // Tony t2378u/t2380u: the website / app builder (chat + live preview), on the same Agent Lab plumbing.
-  { id: 'agent-builder', label: 'Builder', href: '/app/agent-lab/builder', icon: 'agentBuilder', group: 'agent' },
-  // GB-18 (t365u): no generic 'Chat' entry; each agent in the Agents list opens its own direct chat.
-  { id: 'agent-needs-you', label: 'Needs you', href: '/app/agent-lab/needs-you', icon: 'agentNeeds', group: 'agent' },
-  { id: 'agent-responsibilities', label: 'Responsibilities', href: '/app/agent-lab/responsibilities', icon: 'agentResponsibilities', group: 'agent' },
-  { id: 'agent-activity', label: 'Activity', href: '/app/agent-lab/activity', icon: 'agentActivity', group: 'agent' },
-  { id: 'agent-calendar', label: 'Calendar', href: '/app/agent-lab/calendar', icon: 'agentCalendar', group: 'agent' },
-  { id: 'agent-calls', label: 'Calls', href: '/app/agent-lab/calls', icon: 'agentCalls', group: 'agent' },
-  { id: 'agent-assignments', label: 'Assignments', href: '/app/agent-lab/assignments', icon: 'agentAssignments', group: 'agent' },
-  { id: 'agent-goals', label: 'Goals', href: '/app/agent-lab/goals', icon: 'agentGoals', group: 'agent' },
-  { id: 'agent-team', label: 'Team', href: '/app/agent-lab/team', icon: 'agentTeam', group: 'agentSetup' },
-  { id: 'agent-brain', label: 'Business brain', href: '/app/agent-lab/brain', icon: 'agentBrain', group: 'agentSetup' },
-  { id: 'agent-rules', label: 'Rules', href: '/app/agent-lab/rules', icon: 'agentRules', group: 'agentSetup' },
-  { id: 'agent-improvements', label: 'Improvements', href: '/app/agent-lab/improvements', icon: 'agentImprovements', group: 'agentSetup' },
-  { id: 'agent-permissions', label: 'Permissions', href: '/app/agent-lab/permissions', icon: 'agentPermissions', group: 'agentSetup' },
-  { id: 'agent-connections', label: 'Connections', href: '/app/agent-lab/connections', icon: 'agentConnections', group: 'agentSetup' },
-  { id: 'agent-skills', label: 'Skills', href: '/app/agent-lab/skills', icon: 'agentSkills', group: 'agentSetup' },
-  { id: 'agent-computer', label: 'Computer', href: '/app/agent-lab/computer', icon: 'agentComputer', group: 'agentSetup' },
+/** Group headings in the sidebar, in order. The top group has no heading. */
+export const NAV_GROUP_LABELS: Partial<Record<SidebarNavGroup, string>> = {
+  communication: 'Communication',
+  customers: 'Customers',
+  business: 'Business',
+  build: 'Build',
+}
+
+/** The Agent dropdown row itself. It only opens and closes the sub-pages below; it is not a page. */
+export const AGENT_PARENT: SidebarNavItem = { id: 'agent', label: 'Agent', href: '/app/agent-lab', icon: 'agentLab', group: 'top' }
+
+/**
+ * Pages under the Agent dropdown (Tony t2727u): Chat first, then the agent's own pages, grouped by a small sub-heading.
+ * Agent-specific setup (brain, rules, permissions, skills, ...) lives here, not under Settings.
+ */
+export const AGENT_PAGES: SidebarNavItem[] = [
+  // The existing chat route: opens the agent conversation view with no chat id or ?c= in the link.
+  { id: 'agent-chat', label: 'Chat', href: '/app/agent-lab', icon: 'agentChat', group: 'agentSub' },
+  { id: 'agent-needs-you', label: 'Needs you', href: '/app/agent-lab/needs-you', icon: 'agentNeeds', group: 'agentSub' },
+  { id: 'agent-activity', label: 'Activity', href: '/app/agent-lab/activity', icon: 'agentActivity', group: 'agentSub' },
+  { id: 'agent-responsibilities', label: 'Responsibilities', href: '/app/agent-lab/responsibilities', icon: 'agentResponsibilities', group: 'agentSub', section: 'Work' },
+  { id: 'agent-assignments', label: 'Assignments', href: '/app/agent-lab/assignments', icon: 'agentAssignments', group: 'agentSub', section: 'Work' },
+  { id: 'agent-goals', label: 'Goals', href: '/app/agent-lab/goals', icon: 'agentGoals', group: 'agentSub', section: 'Work' },
+  { id: 'agent-team', label: 'Team', href: '/app/agent-lab/team', icon: 'agentTeam', group: 'agentSub', section: 'Team & knowledge' },
+  { id: 'agent-brain', label: 'Business brain', href: '/app/agent-lab/brain', icon: 'agentBrain', group: 'agentSub', section: 'Team & knowledge' },
+  { id: 'agent-rules', label: 'Rules', href: '/app/agent-lab/rules', icon: 'agentRules', group: 'agentSub', section: 'Team & knowledge' },
+  { id: 'agent-improvements', label: 'Improvements', href: '/app/agent-lab/improvements', icon: 'agentImprovements', group: 'agentSub', section: 'Team & knowledge' },
+  { id: 'agent-permissions', label: 'Permissions', href: '/app/agent-lab/permissions', icon: 'agentPermissions', group: 'agentSub', section: 'Access & tools' },
+  { id: 'agent-skills', label: 'Skills', href: '/app/agent-lab/skills', icon: 'agentSkills', group: 'agentSub', section: 'Access & tools' },
+  { id: 'agent-computer', label: 'Computer', href: '/app/agent-lab/computer', icon: 'agentComputer', group: 'agentSub', section: 'Access & tools' },
   // t904u-t905u: Files, Memory & skills and Pages are off the menu (their pages stay, by URL; Files is in the chat header).
-  // Vault left the chat header for the main menu (t905u). It opens the chat's existing Vault panel.
-  { id: 'agent-vault', label: 'Vault', href: '/app/agent-lab?panel=vault', icon: 'agentVault', group: 'agentSetup' },
+  // Vault opens the chat's existing Vault panel.
+  { id: 'agent-vault', label: 'Vault', href: '/app/agent-lab?panel=vault', icon: 'agentVault', group: 'agentSub', section: 'Access & tools' },
 ]
+
+/**
+ * Platform menu (Tony t2724u/t2726u), in order. Items with `planned` open a placeholder page until they are built.
+ * The old Responsibilities / Assignments / Goals pages are not deleted; Automations links to them.
+ */
+export const PLATFORM_NAV: SidebarNavItem[] = [
+  { id: 'agent-home', label: 'Dashboard', href: '/app', icon: 'agentHome', group: 'top' },
+  AGENT_PARENT,
+  { id: 'inbox', label: 'Inbox', href: '/app/agent-lab/inbox', icon: 'inbox', group: 'communication', planned: true },
+  { id: 'sms', label: 'SMS', href: '/app/agent-lab/sms', icon: 'sms', group: 'communication', planned: true },
+  { id: 'receptionist', label: 'AI Receptionist', href: '/app/agent-lab/receptionist', icon: 'receptionist', group: 'communication', planned: true },
+  { id: 'agent-calls', label: 'Calls', href: '/app/agent-lab/calls', icon: 'agentCalls', group: 'communication' },
+  { id: 'phone-numbers', label: 'Phone numbers', href: '/app/agent-lab/phone-numbers', icon: 'phoneNumbers', group: 'communication', planned: true },
+  { id: 'contacts', label: 'Contacts', href: '/app/agent-lab/contacts', icon: 'contacts', group: 'customers', planned: true },
+  { id: 'agent-calendar', label: 'Calendar', href: '/app/agent-lab/calendar', icon: 'agentCalendar', group: 'customers' },
+  { id: 'reviews', label: 'Reviews', href: '/app/agent-lab/reviews', icon: 'reviews', group: 'customers', planned: true },
+  { id: 'payments', label: 'Payments', href: '/app/agent-lab/payments', icon: 'payments', group: 'business', planned: true },
+  { id: 'automations', label: 'Automations', href: '/app/agent-lab/automations', icon: 'automations', group: 'business', planned: true },
+  // Tony t2378u/t2380u: the website / app builder (chat + live preview), on the same Agent Lab plumbing.
+  { id: 'agent-builder', label: 'Builder', href: '/app/agent-lab/builder', icon: 'agentBuilder', group: 'build' },
+  { id: 'agent-connections', label: 'Connections', href: '/app/agent-lab/connections', icon: 'agentConnections', group: 'build' },
+]
+
+/** Every Agent Lab menu item in display order (platform menu with the Agent pages after the Agent row). */
+export const AGENT_NAV: SidebarNavItem[] = PLATFORM_NAV.flatMap((i) => (i.id === AGENT_PARENT.id ? [i, ...AGENT_PAGES] : [i]))
 
 /** The menu as shown: Agent Lab pages first, then whatever products are not hidden, then the footer. */
 export function visibleSidebarNav(f: SidebarNavFlags): SidebarNavItem[] {
