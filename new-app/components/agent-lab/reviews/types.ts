@@ -9,6 +9,7 @@ export type Stats = {
   replies: { total: number; replied: number | null; unreplied: number | null }; median_reply_hours: number | null
   trend: { month: string; n: number; avg: number | null }[]; by_site: { source: string; name: string; n: number; avg: number | null }[]
   distribution: { stars: number; n: number }[]; sentiment: { sentiment: string | null; n: number }[]
+  topics: { tag: string; n: number }[]; sentiment_trend: { month: string; positive: number; neutral: number; negative: number }[]
   funnel: { created: number; sent: number | null; opened: number | null; clicked: number | null; reviewed: number | null; feedback: number | null; scheduled: number | null }
   channels: { channel: string; status: string; n: number }[]; open_feedback: number
   latest: { id: string; source: string; author: string | null; rating: number | null; body: string | null; posted_at: string; replied: number; sentiment: string | null }[]

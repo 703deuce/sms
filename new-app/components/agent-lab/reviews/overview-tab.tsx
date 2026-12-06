@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useId, useRef, useState } from 'react'
-import { ArrowRight, CheckCircle2, Circle, Filter, Globe, LineChart, MessageSquareText, Trophy } from 'lucide-react'
+import { ArrowRight, CheckCircle2, Circle, Filter, Globe, LineChart, MessageSquareText, Tags, Trophy } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { useRv } from '@/lib/reviews/client'
 import { cn } from '@/lib/utils'
@@ -81,6 +81,77 @@ function Bar({ value, max, className }: { value: number; max: number; className?
   )
 }
 
+function ThemesPanel({ stats }: { stats: Stats }) {
+  const pos = stats.sentiment.find((s) => s.sentiment === 'positive')?.n ?? 0
+  const neg = stats.sentiment.find((s) => s.sentiment === 'negative')?.n ?? 0
+  const neu = stats.sentiment.reduce((a, s) => a + (s.sentiment === 'positive' || s.sentiment === 'negative' ? 0 : (s.n ?? 0)), 0)
+  const total = pos + neg + neu
+  const maxTopic = Math.max(1, ...(stats.topics ?? []).map((t) => t.n))
+  const months = (stats.sentiment_trend ?? []).slice(-6)
+  const monthLabel = (m: string) => new Date(`${m}-15`).toLocaleDateString(undefined, { month: 'short' })
+  if (!total && !(stats.topics ?? []).length) {
+    return (
+      <RvCard icon={Tags} title="What customers are saying" description="Sentiment and themes from your reviews, read by the AI">
+        <p className="text-sm text-muted-foreground">Themes show up once reviews with written feedback come in.</p>
+      </RvCard>
+    )
+  }
+  return (
+    <RvCard icon={Tags} title="What customers are saying" description="Sentiment and themes from your reviews, read by the AI — not keyword counts">
+      <div className="grid gap-8 md:grid-cols-2">
+        <div>
+          <h4 className="mb-3 text-xs font-medium text-muted-foreground">Sentiment · last 90 days</h4>
+          <ul className="space-y-2.5">
+            {([
+              { label: 'Positive', n: pos, cls: 'bg-success' },
+              { label: 'Neutral', n: neu, cls: undefined },
+              { label: 'Negative', n: neg, cls: 'bg-destructive/70' },
+            ] as const).map((r) => (
+              <li key={r.label} className="grid grid-cols-[72px_1fr_28px] items-center gap-2 text-xs">
+                <span className="text-muted-foreground">{r.label}</span><Bar value={r.n} max={Math.max(1, total)} className={r.cls} /><span className="text-right tabular-nums text-muted-foreground">{r.n}</span>
+              </li>
+            ))}
+          </ul>
+          {months.length > 1 ? (
+            <div className="mt-5">
+              <h4 className="mb-2 text-xs font-medium text-muted-foreground">By month</h4>
+              <ul className="space-y-2">
+                {months.map((m) => {
+                  const t = m.positive + m.neutral + m.negative
+                  return (
+                    <li key={m.month} className="grid grid-cols-[44px_1fr] items-center gap-2 text-xs">
+                      <span className="text-muted-foreground">{monthLabel(m.month)}</span>
+                      <div className="flex h-2 w-full overflow-hidden rounded-full bg-muted" title={`${m.positive} positive · ${m.neutral} neutral · ${m.negative} negative`}>
+                        {t > 0 ? (<>
+                          <div className="h-full bg-success" style={{ width: `${(m.positive / t) * 100}%` }} />
+                          <div className="h-full bg-primary/40" style={{ width: `${(m.neutral / t) * 100}%` }} />
+                          <div className="h-full bg-destructive/70" style={{ width: `${(m.negative / t) * 100}%` }} />
+                        </>) : null}
+                      </div>
+                    </li>
+                  )
+                })}
+              </ul>
+            </div>
+          ) : null}
+        </div>
+        <div>
+          <h4 className="mb-3 text-xs font-medium text-muted-foreground">Top themes</h4>
+          {(stats.topics ?? []).length ? (
+            <ul className="space-y-2.5">
+              {(stats.topics ?? []).slice(0, 6).map((t) => (
+                <li key={t.tag} className="grid grid-cols-[110px_1fr_28px] items-center gap-2 text-xs">
+                  <span className="truncate text-muted-foreground">{t.tag}</span><Bar value={t.n} max={maxTopic} /><span className="text-right tabular-nums text-muted-foreground">{t.n}</span>
+                </li>
+              ))}
+            </ul>
+          ) : <p className="text-sm text-muted-foreground">No themes yet — themes appear once reviews with written feedback come in.</p>}
+        </div>
+      </div>
+    </RvCard>
+  )
+}
+
 export function OverviewTab({ stats, setup, go }: { stats: Stats | null; setup: Setup | null; go: Go }) {
   const { data: board } = useRv<{ items: { id: string; name: string; requests: number; reviews: number; avg: number | null; clicks: number }[] }>('leaderboard?days=90', ['review', 'request', 'staff'])
   if (!stats) return <Loading rows={5} />
@@ -134,6 +205,8 @@ export function OverviewTab({ stats, setup, go }: { stats: Stats | null; setup: 
           </div>
         </div>
       </RvCard>
+
+      <ThemesPanel stats={stats} />
 
       <RvCard icon={Filter} title="Requests to reviews" description="What happened to the review requests sent in the last 90 days"
         actions={<Button size="sm" variant="outline" onClick={() => go('requests')}>See requests<ArrowRight className="size-3.5" /></Button>}>
