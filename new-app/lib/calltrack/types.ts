@@ -79,11 +79,13 @@ export type RuleConditions = { min_duration_s?: number; answered?: boolean; firs
 export type RuleActions = { qualify?: boolean; tag?: string; value_cents?: number }
 export type Tag = { id: string; name: string; color: string }
 export type Blocked = { phone: string; reason: string | null; created_at: string }
-export type AdSetting = { provider: 'google_ads' | 'meta'; enabled: boolean; account_ref: string | null; conversion_action: string | null; dataset_id: string | null; login_customer_id: string | null; value_default_cents: number }
+export type AdSetting = { provider: 'google_ads' | 'meta' | 'ga4' | 'gbp'; enabled: boolean; account_ref: string | null; conversion_action: string | null; dataset_id: string | null; login_customer_id: string | null; value_default_cents: number; dm_client_id: string | null; dm_project_id: string | null; dm_configured: boolean; ga_measurement_id: string | null; ga_configured: boolean; gbp_account_name: string | null; gbp_location_name: string | null }
 export type ConversionUpload = {
-  id: string; call_id: string; caller: string | null; provider: string; kind: string; status: string; attempts: number; error: string | null
+  id: string; call_id: string; form_id: string | null; caller: string | null; form_phone: string | null; form_name: string | null; provider: string; kind: string; status: string; attempts: number; error: string | null
   value_cents: number | null; created_at: string; uploaded_at: string | null; source_label: string | null; campaign: string | null
 }
+export type GbpLocation = { name: string; title: string | null; phone_numbers?: { primaryPhone?: string | null } | null; phoneNumbers?: { primaryPhone?: string | null } | null }
+export type GbpSwap = { location_name: string; account_name: string | null; tracking_number: string | null; real_number: string | null; status: string; updated_at: string }
 export type Settings = Record<string, string | boolean | null | Record<string, string>> & {
   business_profile: { industry?: string; ideal_lead?: string; screen_out?: string }
   live: boolean; tz: string; ai_available: boolean; webhook_url: string; telnyx_configured: boolean

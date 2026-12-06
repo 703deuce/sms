@@ -7,7 +7,7 @@ const SEGMENT = /^[A-Za-z0-9_.:@+-]{1,200}$/
 const ROOTS = new Set([
   'setup', 'stats', 'breakdown', 'settings', 'properties', 'flows', 'sources', 'numbers', 'telnyx',
   'calls', 'callers', 'attribution', 'forms', 'conversions', 'ad-settings', 'ads', 'tags', 'rules',
-  'blocked', 'contacts',
+  'blocked', 'contacts', 'gbp', 'integrations',
 ])
 
 async function proxy(req: Request, ctx: { params: Promise<{ path: string[] }> }) {
