@@ -1,7 +1,7 @@
 'use client'
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { LayoutGrid, Plug, RefreshCw, Search, ShieldCheck, Zap } from 'lucide-react'
+import { CheckCircle2, LayoutGrid, Plug, RefreshCw, Search, ShieldCheck, Zap } from 'lucide-react'
 import { Kpi, KpiGrid } from '@/components/agent-lab/ops/ops-kit'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -335,6 +335,7 @@ export function AgentLabConnections() {
   const [statusLoading, setStatusLoading] = useState(true)
   const [busy, setBusy] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
+  const [connectSuccess, setConnectSuccess] = useState<string | null>(null)
   const [oauthNote, setOauthNote] = useState<string | null>(null)
   const [triggers, setTriggers] = useState<TriggerItem[]>([])
   const [dead, setDead] = useState<DeadEvent[]>([])
@@ -343,6 +344,7 @@ export function AgentLabConnections() {
   const oauthSlug = useRef<string | null>(null)
   const oauthTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const oauthPoll = useRef<ReturnType<typeof setInterval> | null>(null)
+  const verifyRun = useRef(0)
   const lastStatusAt = useRef(0)
 
   const [modalApp, setModalApp] = useState<CatalogApp | null>(null)
@@ -400,14 +402,72 @@ export function AgentLabConnections() {
     }
   }, [])
 
+  // The sign-in flow's own verdict is NOT trusted: a hosted sign-in can report an error after the
+  // account was actually created (Outlook, 2026-12-06: error on screen, account ACTIVE). The only
+  // verdict that counts is the real connection state, so after any connect attempt we poll the
+  // verify endpoint until the app shows up connected, needs a reconnect, or the window runs out —
+  // and only the state check may call a connect failed.
+  const verifyConnection = useCallback(
+    async (app: CatalogApp, opts?: { tries?: number }): Promise<'connected' | 'expired' | 'pending'> => {
+      const run = ++verifyRun.current
+      const tries = opts?.tries ?? 8
+      for (let i = 0; i < tries; i++) {
+        if (verifyRun.current !== run) return 'pending'
+        try {
+          const data = await api<{ connected?: boolean; status?: string | null }>(
+            `/api/agent-lab/connections/verify?toolkit=${encodeURIComponent(app.slug)}`,
+          )
+          if (data.connected) {
+            await refreshStatus({ force: true })
+            if (verifyRun.current === run) {
+              setConnectSuccess(app.name)
+              setActionError(null)
+              clearOauthBanner()
+            }
+            return 'connected'
+          }
+          if (data.status === 'EXPIRED') {
+            await refreshStatus({ force: true })
+            return 'expired'
+          }
+        } catch {
+          // A failed check is not a failed connect; keep looking until the window runs out.
+        }
+        if (i < tries - 1) await new Promise((r) => setTimeout(r, 5000))
+      }
+      return 'pending'
+    },
+    [refreshStatus, clearOauthBanner],
+  )
+
+  const verifyAndNote = useCallback(
+    async (app: CatalogApp) => {
+      setOauthNote(`Checking your ${app.name} connection…`)
+      const result = await verifyConnection(app)
+      if (result === 'pending') {
+        setOauthNote(
+          `${app.name} is still finishing connecting. Give it a moment — if it does not show as Connected shortly, click Connect again.`,
+        )
+      } else if (result === 'expired') {
+        setOauthNote(`${app.name} connected before but needs a fresh sign-in. Click Reconnect on its card.`)
+      }
+    },
+    [verifyConnection],
+  )
+
   useEffect(() => {
     void refreshStatus({ force: true })
     const onFocus = () => {
       void (async () => {
         await refreshStatus({ force: true })
-        // If the popup is still open, keep the banner. If they came back from a
-        // closed tab (or a _blank tab we cannot watch), clear it.
-        if (oauthSlug.current && !oauthPoll.current) clearOauthBanner()
+        // Came back from a sign-in tab we could not watch (the _blank fallback): do not just clear
+        // the banner — verify the real connection state for the app they were connecting.
+        const slug = oauthSlug.current
+        if (slug && !oauthPoll.current) {
+          const app = DATA.apps.find((a) => a.slug === slug)
+          if (app) void verifyAndNote(app)
+          else clearOauthBanner()
+        }
       })()
     }
     const onVis = () => {
@@ -421,7 +481,7 @@ export function AgentLabConnections() {
       if (oauthTimer.current) clearTimeout(oauthTimer.current)
       if (oauthPoll.current) clearInterval(oauthPoll.current)
     }
-  }, [refreshStatus, clearOauthBanner])
+  }, [refreshStatus, clearOauthBanner, verifyAndNote])
 
   useEffect(() => {
     setVisible(PAGE_SIZE)
@@ -565,6 +625,7 @@ export function AgentLabConnections() {
     async (app: CatalogApp) => {
       setConnectHint(null)
       setActionError(null)
+      setConnectSuccess(null)
       clearOauthBanner()
       if (isNoAuth(app)) return
       if (app.connect === 'api_key') {
@@ -633,7 +694,12 @@ export function AgentLabConnections() {
                 clearInterval(oauthPoll.current)
                 oauthPoll.current = null
               }
-              void refreshStatus({ force: true }).finally(() => clearOauthBanner())
+              // The popup closing says nothing about whether the connect worked — the sign-in
+              // screen inside it may even have shown an error for a connection that succeeded.
+              // Verify the real state before saying anything about the outcome.
+              clearOauthBanner()
+              oauthSlug.current = app.slug
+              void verifyAndNote(app)
             }
           }, 700)
         }
@@ -643,12 +709,18 @@ export function AgentLabConnections() {
         )
         oauthTimer.current = setTimeout(() => clearOauthBanner(), OAUTH_BANNER_MS)
       } catch (err) {
-        setActionError(err instanceof Error ? err.message : 'Could not start connect')
+        // Even a failed link request is not proof the app is not connected (it may already be
+        // connected, or a previous attempt may have landed). Check the real state first; only
+        // show the error when the app genuinely is not connected.
+        const result = await verifyConnection(app, { tries: 1 })
+        if (result !== 'connected') {
+          setActionError(err instanceof Error ? err.message : 'Could not start connect')
+        }
       } finally {
         setBusy(null)
       }
     },
-    [clearOauthBanner, isNoAuth, refreshStatus],
+    [clearOauthBanner, isNoAuth, refreshStatus, verifyConnection, verifyAndNote],
   )
 
   // Chat sends https://transovo.ai/app/agent-lab/connections?connect=<app>: API-key apps open the key form right
@@ -669,19 +741,26 @@ export function AgentLabConnections() {
     else if (app.connect !== 'no_auth') setConnectHint(app)
   }, [apps, onConnect])
 
-  // After sign-in Composio sends the browser back here (?connected=<app>). In the small sign-in window: close it, and the page
-  // that opened it refreshes when it closes. In a normal tab (a link sent in chat): refresh the list and say it worked.
+  // After sign-in the browser is sent back here (?connected=<app>). The return URL is NOT a verdict:
+  // the sign-in provider may land here after showing its own error even when the account was created
+  // (Outlook, 2026-12-06), and any status/error parameters on the return URL are ignored on purpose.
+  // In the small sign-in window: close it — the page that opened it verifies the real state when it
+  // closes. In a normal tab (a link sent in chat): verify the real state here and report only that.
   const signInReturned = useRef(false)
   useEffect(() => {
     if (signInReturned.current || typeof window === 'undefined') return
     signInReturned.current = true
     const done = (new URLSearchParams(window.location.search).get('connected') || '').trim().toLowerCase()
     if (!done) return
-    if (window.name === 'agentlab-connect') window.close()
     window.history.replaceState(null, '', window.location.pathname)
-    setOauthNote(`Finishing your ${done} connection…`)
-    void refreshStatus({ force: true }).finally(() => setTimeout(() => setOauthNote(null), 4000))
-  }, [refreshStatus])
+    if (window.name === 'agentlab-connect') {
+      window.close()
+      return
+    }
+    const app = DATA.apps.find((a) => a.slug === done)
+    if (app) void verifyAndNote(app)
+    else void refreshStatus({ force: true })
+  }, [refreshStatus, verifyAndNote])
 
   const onDisconnect = useCallback(
     async (app: CatalogApp) => {
@@ -724,10 +803,22 @@ export function AgentLabConnections() {
         body: JSON.stringify({ toolkit: modalApp.slug, fields }),
       })
       setModalValues({})
+      const app = modalApp
       setModalApp(null)
-      await refreshStatus({ force: true })
+      // A success response is confirmed against the real state too; if it is not visible yet the
+      // list refresh below still runs and no error is shown either way.
+      const result = await verifyConnection(app, { tries: 3 })
+      if (result !== 'connected') await refreshStatus({ force: true })
     } catch (err) {
-      setModalError(err instanceof Error ? err.message : 'Could not connect')
+      // The connect call can come back with an error after the app actually connected. Check the
+      // real connection state before showing that error — if the app is connected, it worked.
+      const result = await verifyConnection(modalApp, { tries: 2 })
+      if (result === 'connected') {
+        setModalValues({})
+        setModalApp(null)
+      } else {
+        setModalError(err instanceof Error ? err.message : 'Could not connect')
+      }
     } finally {
       setModalSubmitting(false)
     }
@@ -785,6 +876,17 @@ export function AgentLabConnections() {
         <p className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
           {actionError}
         </p>
+      ) : null}
+      {connectSuccess ? (
+        <div className="flex items-start justify-between gap-3 rounded-lg border border-emerald-600/30 bg-emerald-500/5 px-3 py-2 text-sm text-emerald-700 dark:text-emerald-400" role="status">
+          <p className="flex items-start gap-2">
+            <CheckCircle2 className="mt-0.5 size-4 shrink-0" />
+            <span>{connectSuccess} is connected — verified just now. Your agent can use it.</span>
+          </p>
+          <button type="button" className="shrink-0 text-xs underline" onClick={() => setConnectSuccess(null)}>
+            Dismiss
+          </button>
+        </div>
       ) : null}
       {connectHint ? (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/50 px-3 py-2 text-sm">

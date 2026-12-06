@@ -4,7 +4,7 @@ import { clientIp, rateLimit, rateLimitedResponse } from '@/lib/server/agent-lab
 export const dynamic = 'force-dynamic'
 
 const TOOLKIT = /^[A-Za-z0-9_-]{1,80}$/
-const ACTIONS = new Set(['connected', 'auth-fields', 'link', 'connect', 'disconnect', 'trigger-pause', 'trigger-retry', 'trigger-auto-do'])
+const ACTIONS = new Set(['connected', 'auth-fields', 'verify', 'link', 'connect', 'disconnect', 'trigger-pause', 'trigger-retry', 'trigger-auto-do'])
 
 function toolkitOf(raw: unknown): string | null {
   const s = String(raw ?? '').trim().toLowerCase()
@@ -13,6 +13,7 @@ function toolkitOf(raw: unknown): string | null {
 
 function limitFor(action: string): number {
   if (action === 'connected') return 30
+  if (action === 'verify') return 30
   if (action === 'auth-fields') return 20
   return 8
 }
@@ -52,6 +53,16 @@ export async function GET(request: Request, ctx: { params: Promise<{ action: str
         await runnerJson(`/connectors/auth-fields?toolkit=${encodeURIComponent(toolkit)}`, { timeoutMs: 30_000 }),
       )
     }
+    if (action === 'verify') {
+      // The real connection state for one app, straight from the connector account list. The connect
+      // flow checks this after a sign-in instead of trusting the sign-in flow's own result, which can
+      // report an error on a connection that actually succeeded.
+      const toolkit = toolkitOf(new URL(request.url).searchParams.get('toolkit'))
+      if (!toolkit) return Response.json({ error: 'Invalid app' }, { status: 400 })
+      return Response.json(
+        await runnerJson(`/connectors/verify?toolkit=${encodeURIComponent(toolkit)}`, { timeoutMs: 45_000 }),
+      )
+    }
     return Response.json({ error: 'Method not allowed' }, { status: 405 })
   } catch (err) {
     return agentLabErrorResponse(err)
@@ -64,7 +75,7 @@ export async function POST(request: Request, ctx: { params: Promise<{ action: st
     if (!ACTIONS.has(action)) return Response.json({ error: 'Not found' }, { status: 404 })
     const blocked = limited(request, action)
     if (blocked) return blocked
-    if (action === 'connected' || action === 'auth-fields') {
+    if (action === 'connected' || action === 'auth-fields' || action === 'verify') {
       return Response.json({ error: 'Method not allowed' }, { status: 405 })
     }
     const body = (await request.json().catch(() => null)) as Record<string, unknown> | null
