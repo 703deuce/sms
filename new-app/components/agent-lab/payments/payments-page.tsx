@@ -229,7 +229,7 @@ export function PaymentsPage() {
                 ))}
               </tbody>
             </table>
-          </div>
+          </TableCard>
         )
       ) : null}
 
