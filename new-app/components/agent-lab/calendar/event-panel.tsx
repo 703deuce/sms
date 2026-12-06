@@ -91,25 +91,21 @@ function EventForm({
       .map((r) => (typeof r === 'number' ? r : (r as { minutes?: number })?.minutes ?? NaN))
       .filter((n) => Number.isFinite(n) && n >= 0)
   }
-  const choiceOf = (mins: number[]): 'default' | 'booking' | '24h' | '1h' | 'both' | 'custom' => {
-    const s = [...mins].sort((a, b) => a - b).join(',')
-    if (s === '') return 'default'
-    if (s === '0') return 'booking'
-    if (s === '1440') return '24h'
-    if (s === '60') return '1h'
-    if (s === '60,1440') return 'both'
-    return 'custom'
+  // Up to three reminders per appointment, each with its own timing (minutes
+  // before the start; 0 = when booked). Empty list = the business default.
+  const REM_PRESETS = [0, 15, 30, 60, 120, 1440, 2880]
+  const presetOf = (m: number) => (REM_PRESETS.includes(m) ? String(m) : 'custom')
+  const slotsOf = (rs?: unknown): number[] => {
+    const mins = minutesOf(rs)
+    return mins.length ? [...new Set(mins)].sort((a, b) => b - a).slice(0, 3) : [1440, 60]
   }
-  const [remChoice, setRemChoice] = useState(choiceOf(minutesOf(appointment.reminders)))
-  const [remCustom, setRemCustom] = useState(minutesOf(appointment.reminders).join(', '))
+  const [remDefault, setRemDefault] = useState(minutesOf(appointment.reminders).length === 0)
+  const [remSlots, setRemSlots] = useState<number[]>(() => slotsOf(appointment.reminders))
   const reminderMinutes = (): number[] => {
-    if (remChoice === 'default') return []
-    if (remChoice === 'booking') return [0]
-    if (remChoice === '24h') return [1440]
-    if (remChoice === '1h') return [60]
-    if (remChoice === 'both') return [1440, 60]
-    return [...new Set(remCustom.split(/[,;\s]+/).map((v) => Number(v.trim())).filter((n) => Number.isFinite(n) && n >= 0))].sort((a, b) => a - b)
+    if (remDefault) return []
+    return [...new Set(remSlots.filter((n) => Number.isFinite(n) && n >= 0))].sort((a, b) => b - a).slice(0, 3)
   }
+  const setSlot = (i: number, m: number) => setRemSlots((prev) => prev.map((v, j) => (j === i ? m : v)))
   const [scope, setScope] = useState<'this' | 'following' | 'all'>(appointment.occurrence ? 'this' : 'all')
   const [busy, setBusy] = useState(false)
   const [confirmCancel, setConfirmCancel] = useState(false)
@@ -128,8 +124,8 @@ function EventForm({
     setContact(contactOf(appointment))
     setDuration(durOf(appointment))
     setNotify(Boolean(appointment.notify))
-    setRemChoice(choiceOf(minutesOf(appointment.reminders)))
-    setRemCustom(minutesOf(appointment.reminders).join(', '))
+    setRemDefault(minutesOf(appointment.reminders).length === 0)
+    setRemSlots(slotsOf(appointment.reminders))
     if (idRef.id !== appointment.id) {
       idRef.id = appointment.id
       setScope(appointment.occurrence ? 'this' : 'all')
@@ -140,6 +136,8 @@ function EventForm({
   const evTz = appointment.tz || tz
   const color = appointment.calendar_color || appointment.type_color || 'var(--primary)'
   const bookedBy = appointment.answers && typeof appointment.answers.guest_name === 'string' ? (appointment.answers.guest_name as string) : null
+  const mirrored = appointment.source === 'google' || appointment.source === 'outlook'
+  const remDisabled = !notify && !mirrored
 
   async function save() {
     setBusy(true)
@@ -278,36 +276,73 @@ function EventForm({
         )}
       </div>
 
-      {contact && (
+      {(contact || mirrored) && (
         <div className="flex flex-col gap-1.5 text-sm">
           <span className="flex items-center gap-1.5 text-meta font-medium text-muted-foreground">
             <CalendarClock className="size-3.5" /> Reminders
           </span>
           <select
-            value={remChoice}
-            onChange={(e) => setRemChoice(e.target.value as 'default' | 'booking' | '24h' | '1h' | 'both' | 'custom')}
-            disabled={!notify}
+            value={remDefault ? 'default' : 'custom'}
+            onChange={(e) => setRemDefault(e.target.value === 'default')}
+            disabled={remDisabled}
             className={inputCls}
             aria-label="Reminder timing"
           >
             <option value="default">Business default (24 hours + 1 hour before)</option>
-            <option value="booking">When booked</option>
-            <option value="24h">24 hours before</option>
-            <option value="1h">1 hour before</option>
-            <option value="both">24 hours and 1 hour before</option>
-            <option value="custom">Custom…</option>
+            <option value="custom">Choose reminders (up to three)…</option>
           </select>
-          {remChoice === 'custom' && (
-            <input
-              value={remCustom}
-              onChange={(e) => setRemCustom(e.target.value)}
-              disabled={!notify}
-              placeholder="Minutes before, e.g. 30, 120"
-              className={inputCls}
-              aria-label="Custom reminder minutes before"
-            />
+          {!remDefault && (
+            <div className="flex flex-col gap-2">
+              {remSlots.map((m, i) => (
+                <div key={i} className="flex items-center gap-2">
+                  <select
+                    value={presetOf(m)}
+                    onChange={(e) => setSlot(i, e.target.value === 'custom' ? 45 : Number(e.target.value))}
+                    disabled={remDisabled}
+                    className={inputCls}
+                    aria-label={`Reminder ${i + 1} timing`}
+                  >
+                    <option value="0">When booked</option>
+                    <option value="15">15 minutes before</option>
+                    <option value="30">30 minutes before</option>
+                    <option value="60">1 hour before</option>
+                    <option value="120">2 hours before</option>
+                    <option value="1440">24 hours before</option>
+                    <option value="2880">2 days before</option>
+                    <option value="custom">Custom minutes…</option>
+                  </select>
+                  {presetOf(m) === 'custom' && (
+                    <input
+                      type="number"
+                      min={1}
+                      max={525600}
+                      value={m}
+                      onChange={(e) => setSlot(i, Number(e.target.value))}
+                      disabled={remDisabled}
+                      className={inputCls}
+                      aria-label={`Reminder ${i + 1} custom minutes before`}
+                    />
+                  )}
+                  {remSlots.length > 1 && (
+                    <button type="button" onClick={() => setRemSlots((prev) => prev.filter((_, j) => j !== i))} disabled={remDisabled} className="shrink-0 text-meta text-muted-foreground hover:text-foreground" aria-label={`Remove reminder ${i + 1}`}>
+                      Remove
+                    </button>
+                  )}
+                </div>
+              ))}
+              {remSlots.length < 3 && (
+                <button type="button" onClick={() => setRemSlots((prev) => [...prev, 60])} disabled={remDisabled} className="self-start text-sm text-primary hover:underline">
+                  Add a reminder
+                </button>
+              )}
+              <span className="text-meta text-muted-foreground">Up to three reminders — each one sends at its own time, down to a minute before.</span>
+            </div>
           )}
-          {!notify && <span className="text-meta text-muted-foreground">Turn on “Send confirmation and reminders” for these to send.</span>}
+          {mirrored ? (
+            <span className="text-meta text-muted-foreground">Mirrored from {appointment.source === 'google' ? 'Google Calendar' : 'Outlook'} — reminders go to the guests on this appointment.</span>
+          ) : (
+            !notify && <span className="text-meta text-muted-foreground">Turn on “Send confirmation and reminders” for these to send.</span>
+          )}
         </div>
       )}
 

@@ -12,7 +12,7 @@ type Payload = { items: Notice[]; tokens: string[]; business?: string; test_mode
 
 const GROUPS: { trigger: string; title: string; blurb: string }[] = [
   { trigger: 'appointment.booked', title: 'Booking confirmation', blurb: 'Sent right after someone books or you add an appointment for a contact.' },
-  { trigger: 'appointment.reminder', title: 'Reminders', blurb: 'Sent before the appointment. Set how long before, in hours.' },
+  { trigger: 'appointment.reminder', title: 'Reminders', blurb: 'Sent before the appointment. Set up to three times, in hours before (e.g. 48, 24, 1).' },
   { trigger: 'appointment.rescheduled', title: 'Rescheduled notice', blurb: 'Sent when an appointment moves to a new time.' },
   { trigger: 'appointment.canceled', title: 'Canceled notice', blurb: 'Sent when an appointment is canceled.' },
 ]
