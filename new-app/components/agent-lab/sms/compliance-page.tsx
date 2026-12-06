@@ -1,10 +1,13 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { BadgeCheck, Building2, Loader2, MessageSquareOff, PhoneCall, ShieldCheck } from 'lucide-react'
+import { BadgeCheck, Building2, LifeBuoy, Loader2, MessageSquareOff, PhoneCall, ShieldCheck } from 'lucide-react'
 import { HeroHeader, StatStrip } from '@/components/app/hero-header'
 import { cn } from '@/lib/utils'
+import { Button } from '@/components/ui/button'
 import { formatPhone, fullTime, smsApi } from './api'
+import { AskTelnyxSheet, type AskSubject } from './ask-telnyx-sheet'
+import { SupportHistory } from './support-history'
 
 function Status({ value }: { value?: string | null }) {
   const v = (value ?? 'unknown').toString()
@@ -33,6 +36,7 @@ function Section({ icon: I, title, hint, children }: { icon: React.ComponentType
 export function CompliancePage() {
   const [d, setD] = useState<any>(null)
   const [err, setErr] = useState<string | null>(null)
+  const [ask, setAsk] = useState<AskSubject | null>(null)
   useEffect(() => { smsApi('compliance').then(setD).catch((e) => setErr(e.message)) }, [])
   const hero = (
     <HeroHeader icon={ShieldCheck} kicker="Compliance" title="Carrier registrations" description="What lets your numbers text: A2P 10DLC brand and campaigns, toll-free verification, and opt-outs. Read only.">
@@ -60,7 +64,12 @@ export function CompliancePage() {
           <div key={b.tcr_brand_id} className="flex flex-wrap items-center gap-3 px-4 py-3 text-[13px]">
             <span className="font-medium">{b.name}</span>
             <span className="text-muted-foreground">TCR {b.tcr_brand_id} · {String(b.entity_type ?? '').replace(/_/g, ' ').toLowerCase()}</span>
-            <span className="ml-auto"><Status value={b.identity_status} /></span>
+            <span className="ml-auto flex items-center gap-2">
+              <Button variant="ghost" size="sm" onClick={() => setAsk({ kind: 'brand', ref: b.tcr_brand_id, label: b.name })}>
+                <LifeBuoy className="size-3.5" />Ask Telnyx
+              </Button>
+              <Status value={b.identity_status} />
+            </span>
           </div>
         ))}
       </Section>
@@ -70,7 +79,12 @@ export function CompliancePage() {
           <div key={c.id} className="grid gap-1 px-4 py-3 text-[13px] sm:grid-cols-[1fr_1.4fr_auto] sm:items-center">
             <span><span className="font-medium">{c.tcr_campaign_id ?? c.id}</span> <span className="text-muted-foreground">· {c.usecase}</span></span>
             <span className="text-muted-foreground">{c.numbers.length ? c.numbers.map(formatPhone).join(', ') : 'No numbers assigned'}</span>
-            <Status value={c.status} />
+            <span className="flex items-center justify-end gap-2">
+              <Button variant="ghost" size="sm" onClick={() => setAsk({ kind: 'campaign', ref: c.tcr_campaign_id ?? c.id, label: c.tcr_campaign_id ?? c.id })}>
+                <LifeBuoy className="size-3.5" />Ask Telnyx
+              </Button>
+              <Status value={c.status} />
+            </span>
           </div>
         ))}
       </Section>
@@ -81,13 +95,20 @@ export function CompliancePage() {
             <span className="font-medium tabular-nums">{t.numbers.map(formatPhone).join(', ')}</span>
             {t.reason && <span className="text-muted-foreground">{t.reason}</span>}
             <span className="text-muted-foreground">{t.updated_at ? `updated ${fullTime(t.updated_at)}` : ''}</span>
-            <span className="ml-auto"><Status value={t.status} /></span>
+            <span className="ml-auto flex items-center gap-2">
+              <Button variant="ghost" size="sm" onClick={() => setAsk({ kind: 'number', ref: t.numbers[0], label: t.numbers.map(formatPhone).join(', ') })}>
+                <LifeBuoy className="size-3.5" />Ask Telnyx
+              </Button>
+              <Status value={t.status} />
+            </span>
           </div>
         ))}
       </Section>
       <Section icon={MessageSquareOff} title="Opt-out handling" hint="How STOP and START are handled.">
         <p className="px-4 py-3 text-[13px]">{d.opt_out.summary}</p>
       </Section>
+      <SupportHistory onOpen={(subject) => setAsk(subject)} />
+      <AskTelnyxSheet open={Boolean(ask)} onOpenChange={(o) => { if (!o) setAsk(null) }} subject={ask} />
     </div>
   )
 }
