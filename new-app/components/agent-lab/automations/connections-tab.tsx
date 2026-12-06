@@ -8,6 +8,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { cn } from '@/lib/utils'
 import { useAgentPanel } from './agent-panel'
 import { auto, useAuto } from './api'
+import { AiKeySection } from './ai-key-card'
 import { appsBySlug, ConnectButton, ConnectedBadge, searchApps, useConnected, type AppRow } from './connect'
 import type { Suggestion } from './types'
 import { APP_ICON, STEP_LABEL } from './ui'
@@ -78,6 +79,8 @@ export function ConnectionsTab() {
           </div>
         )}
       </section>
+
+      <AiKeySection />
 
       <section className="flex flex-col gap-3">
         <div className="flex flex-wrap items-end justify-between gap-3">
