@@ -85,6 +85,7 @@ const ALLOWED_NEW = {
   '/app/video-editor/[projectId]/templates/[clipId]': { file: 'new-app/app/app/video-editor/[projectId]/templates/[clipId]/page.tsx', redirectTo: null },
   '/app/video-editor/[projectId]/text/[clipId]': { file: 'new-app/app/app/video-editor/[projectId]/text/[clipId]/page.tsx', redirectTo: null },
   '/app/youtube-video/edit/[projectId]/[clipId]': { file: 'new-app/app/app/youtube-video/edit/[projectId]/[clipId]/page.tsx', redirectTo: null },
+  '/clips': { file: 'new-app/app/(marketing)/clips/page.tsx', redirectTo: null }, // previous Clips home, kept when / became the platform home (GB-154)
 }
 
 const LEGACY_SLUG_REDIRECTS = {

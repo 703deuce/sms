@@ -2,17 +2,44 @@
 
 import { useRouter } from 'next/navigation'
 import { useEffect, useRef, useState } from 'react'
-import { ArrowUp, Loader2, Sparkles } from 'lucide-react'
+import Link from 'next/link'
+import {
+  ArrowUp,
+  CalendarDays,
+  Eye,
+  FileText,
+  Inbox,
+  Loader2,
+  Mail,
+  MessageSquareText,
+  PhoneCall,
+  Search,
+  Sparkles,
+  Users,
+  Workflow,
+  type LucideIcon,
+} from 'lucide-react'
 import { Page } from '@/components/app/page-primitives'
 import { buttonVariants } from '@/components/ui/button'
 import { chatHref } from '@/lib/agent-lab/ops'
 import { cn } from '@/lib/utils'
 import { AgentList } from '@/components/agent-lab/team/agent-list'
 
-const STARTERS = [
-  'Every weekday at 8am, send me a summary of new emails that need a reply',
-  'Watch my competitors’ pricing pages and tell me when anything changes',
-  'Find 20 local businesses that could use our service and draft intros',
+const STARTERS: { text: string; icon: LucideIcon }[] = [
+  { text: 'Every weekday at 8am, send me a summary of new emails that need a reply', icon: Mail },
+  { text: 'Watch my competitors’ pricing pages and tell me when anything changes', icon: Eye },
+  { text: 'Find 20 local businesses that could use our service and draft intros', icon: Search },
+]
+
+/** Compact shortcuts into the platform (GB-154 redesign: at most seven short tiles, icon first). */
+const SHORTCUTS: { label: string; hint: string; href: string; icon: LucideIcon }[] = [
+  { label: 'Inbox', hint: 'Texts, calls, email', href: '/app/agent-lab/inbox', icon: Inbox },
+  { label: 'SMS', hint: 'Send and reply', href: '/app/agent-lab/sms', icon: MessageSquareText },
+  { label: 'AI Receptionist', hint: 'Answers your line', href: '/app/agent-lab/receptionist', icon: PhoneCall },
+  { label: 'Contacts', hint: 'Your customers', href: '/app/agent-lab/contacts', icon: Users },
+  { label: 'Calendar', hint: 'Bookings', href: '/app/agent-lab/calendar', icon: CalendarDays },
+  { label: 'Invoices', hint: 'Get paid', href: '/app/agent-lab/invoices', icon: FileText },
+  { label: 'Automations', hint: 'Runs on schedule', href: '/app/agent-lab/automations', icon: Workflow },
 ]
 
 function browserTimeZone(): string | undefined {
@@ -64,15 +91,18 @@ function StartChat() {
   }
 
   return (
-    <div className="relative overflow-hidden rounded-2xl border border-border bg-card shadow-sm">
-      <div aria-hidden className="pointer-events-none absolute inset-x-0 -top-24 h-48 bg-primary opacity-[0.10] blur-3xl" />
-      <div className="relative px-4 pt-6 pb-4 sm:px-8 sm:pt-9">
-        <p className="flex items-center gap-2 text-xs font-medium tracking-wide text-muted-foreground uppercase">
-          <Sparkles className="size-3.5 text-primary" />
+    <div className="relative overflow-hidden rounded-xl border border-border bg-card">
+      <div
+        aria-hidden
+        className="pointer-events-none absolute -top-40 -right-32 h-80 w-[36rem] rotate-[-12deg] rounded-full bg-brand-gradient opacity-[0.16] blur-3xl dark:opacity-25"
+      />
+      <div className="relative px-4 pt-7 pb-5 sm:px-10 sm:pt-10 sm:pb-8">
+        <p className="flex items-center gap-2 text-xs font-medium text-primary">
+          <Sparkles className="size-3.5" />
           {greet}
         </p>
-        <h1 className="mt-2 text-2xl font-semibold tracking-tight sm:text-3xl">What should your agent take care of?</h1>
-        <p className="mt-1.5 max-w-2xl text-sm text-muted-foreground">
+        <h1 className="mt-2 text-3xl font-light tracking-[-0.02em] sm:text-[2.5rem] sm:leading-[1.1]">What should your agent take care of?</h1>
+        <p className="mt-2 max-w-2xl text-[15px] text-muted-foreground">
           Ask for something once, or give it a responsibility to keep doing. It works in the background and tells you what it finds.
         </p>
         <form
@@ -115,17 +145,18 @@ function StartChat() {
         </form>
         {error && <p className="mt-2 text-sm text-destructive">{error}</p>}
         <div className="mt-4 flex flex-wrap gap-2">
-          {STARTERS.map((s) => (
+          {STARTERS.map(({ text, icon: Icon }) => (
             <button
-              key={s}
+              key={text}
               type="button"
               onClick={() => {
-                setDraft(s)
+                setDraft(text)
                 ref.current?.focus()
               }}
-              className="max-w-full rounded-full border border-border bg-background/70 px-3 py-1.5 text-left text-xs max-sm:line-clamp-2 max-md:min-h-11 max-sm:py-2 sm:truncate text-muted-foreground transition-colors hover:border-foreground/20 hover:text-foreground"
+              className="flex max-w-full items-center gap-2 rounded-full border border-border bg-background px-3 py-1.5 text-left text-xs text-muted-foreground transition-colors duration-300 hover:border-primary/30 hover:text-foreground max-md:min-h-11 max-sm:py-2"
             >
-              {s}
+              <Icon className="size-3.5 shrink-0 text-primary" aria-hidden />
+              <span className="max-sm:line-clamp-2 sm:truncate">{text}</span>
             </button>
           ))}
         </div>
@@ -140,7 +171,24 @@ export function AgentDashboard() {
     <Page fluid>
       <div className="flex flex-col gap-6">
         <StartChat />
-        <section aria-label="Your agents" className="overflow-hidden rounded-2xl border border-border bg-card shadow-sm">
+        <nav aria-label="Shortcuts" className="grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-7">
+          {SHORTCUTS.map(({ label, hint, href, icon: Icon }) => (
+            <Link
+              key={href}
+              href={href}
+              className="group flex items-center gap-3 rounded-lg border border-border bg-card px-3 py-2.5 transition-[border-color,box-shadow,transform] duration-300 hover:-translate-y-px hover:border-primary/25 hover:shadow-sm"
+            >
+              <span className="grid size-8 shrink-0 place-items-center rounded-md bg-accent text-accent-foreground">
+                <Icon className="size-4" aria-hidden />
+              </span>
+              <span className="min-w-0">
+                <span className="block truncate text-sm font-medium">{label}</span>
+                <span className="block truncate text-xs text-muted-foreground">{hint}</span>
+              </span>
+            </Link>
+          ))}
+        </nav>
+        <section aria-label="Your agents" className="border-t border-border">
           <AgentList large />
         </section>
       </div>

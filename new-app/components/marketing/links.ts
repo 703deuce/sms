@@ -10,6 +10,11 @@ export const hrefs = {
   help: '/app/help',
   aiClipper: '/ai-clipper',
   videoEditor: '/video-editor',
+  clipsHome: '/clips',
+  platform: '/#platform',
+  communication: '/#communication',
+  payments: '/#payments',
+  agent: '/#agent',
 } as const
 
 export const siteOrigin = 'https://transovo.ai'
