@@ -6,8 +6,9 @@ import { Check, ChevronRight, PhoneMissed } from 'lucide-react'
 import { EmptyState } from '@/components/app/page-primitives'
 import { PhoneIncoming } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import { useCt } from '@/lib/calltrack/client'
-import type { BreakdownRow, CallList, Setup, Stats } from '@/lib/calltrack/types'
+import { ct, useCt } from '@/lib/calltrack/client'
+import type { BreakdownRow, CallList, RevenueReport, Setup, Stats } from '@/lib/calltrack/types'
+import { toast } from 'sonner'
 import { callTitle, channelLabel, dur, money, pct, relTime } from '@/lib/calltrack/format'
 import { CtFrame } from './ct-frame'
 import { HeatStrip, TrendChart } from './charts'
@@ -90,6 +91,21 @@ export function OverviewPage() {
   const rows = useCt<{ items: BreakdownRow[] }>(`breakdown?dim=${dim}&${q}`, ['call', 'form'])
   const setup = useCt<Setup>('setup', ['call', 'source', 'number', 'property', 'seen', 'settings'])
   const follow = useCt<CallList>('calls?followup=1&limit=6&origin=tracked', ['call'])
+  const [revDim, setRevDim] = useState<'campaign' | 'source' | 'channel'>('campaign')
+  const [revBusy, setRevBusy] = useState(false)
+  const rev = useCt<RevenueReport>(`revenue?dim=${revDim}&${q}`, ['call', 'revenue'])
+  async function refreshRevenue() {
+    setRevBusy(true)
+    try {
+      await ct(`revenue?${q}`, { method: 'POST', body: {} })
+      await rev.reload()
+      toast.success('Revenue refreshed from billing')
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Could not refresh revenue')
+    } finally {
+      setRevBusy(false)
+    }
+  }
 
   const t = stats.data?.totals
   const p = stats.data?.previous
@@ -205,6 +221,59 @@ export function OverviewPage() {
                   </tbody>
                 </table>
               </div>
+            </section>
+
+            <section aria-labelledby="revenue">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+                <h2 id="revenue" className="text-section-title font-semibold">Revenue by {revDim === 'campaign' ? 'campaign' : revDim === 'source' ? 'source' : 'channel'}</h2>
+                <div className="flex items-center gap-2">
+                  <Segmented label="Group revenue by" value={revDim} onChange={setRevDim} options={[{ value: 'campaign', label: 'Campaign' }, { value: 'source', label: 'Source' }, { value: 'channel', label: 'Channel' }]} />
+                  <button type="button" onClick={() => void refreshRevenue()} disabled={revBusy} className="inline-flex h-9 items-center gap-1.5 rounded-[var(--radius-control)] border border-border px-3 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted disabled:opacity-50">
+                    {revBusy ? 'Refreshing…' : 'Refresh from billing'}
+                  </button>
+                </div>
+              </div>
+              {rev.data ? (
+                <>
+                  <div className="mb-4 grid grid-cols-3 divide-border overflow-hidden rounded-card border border-border bg-card max-md:divide-y md:divide-x">
+                    <Metric label="Quoted" value={money(rev.data.totals.estimate_value_cents)} hint="Estimate totals" />
+                    <Metric label="Paid" value={money(rev.data.totals.paid_value_cents)} hint="Collected on invoices" />
+                    <Metric label="Invoiced" value={money(rev.data.totals.invoiced_value_cents)} hint="Invoice totals" />
+                  </div>
+                  <div className="overflow-x-auto rounded-card border border-border bg-card">
+                    <table className="w-full min-w-[640px] text-sm">
+                      <thead>
+                        <tr className="border-b border-border text-left text-xs font-medium text-muted-foreground">
+                          <th className="px-4 py-2.5">{revDim === 'campaign' ? 'Campaign' : revDim === 'source' ? 'Source' : 'Channel'}</th>
+                          <th className="px-4 py-2.5 text-right">Calls</th>
+                          <th className="px-4 py-2.5 text-right">Qualified</th>
+                          <th className="px-4 py-2.5 text-right">Quoted</th>
+                          <th className="px-4 py-2.5 text-right">Invoiced</th>
+                          <th className="px-4 py-2.5 text-right">Paid</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-border/70">
+                        {(rev.data.items ?? []).length === 0 && (
+                          <tr><td colSpan={6} className="px-4 py-8 text-center text-sm text-muted-foreground">Nothing in this range yet.</td></tr>
+                        )}
+                        {(rev.data.items ?? []).map((r) => (
+                          <tr key={r.key} className="hover:bg-muted/40">
+                            <td className="max-w-64 truncate px-4 py-2.5 font-medium">{revDim === 'source' ? channelLabel(r.key) : r.key}</td>
+                            <td className="px-4 py-2.5 text-right tabular">{r.calls}</td>
+                            <td className="px-4 py-2.5 text-right tabular">{r.qualified}</td>
+                            <td className="px-4 py-2.5 text-right tabular">{r.estimate_value_cents ? money(r.estimate_value_cents) : '–'}</td>
+                            <td className="px-4 py-2.5 text-right tabular">{r.invoiced_value_cents ? money(r.invoiced_value_cents) : '–'}</td>
+                            <td className="px-4 py-2.5 text-right tabular">{r.paid_value_cents ? money(r.paid_value_cents) : '–'}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  <p className="mt-2 text-xs text-muted-foreground">Quoted is the estimate total, paid is what invoices actually collected. Totals come from billing — never guessed. Refresh re-reads every call in this range from billing.</p>
+                </>
+              ) : (
+                <Loading rows={2} />
+              )}
             </section>
 
             <div className="grid grid-cols-[minmax(0,1fr)] gap-8 xl:grid-cols-[minmax(0,1fr)_minmax(0,420px)]">

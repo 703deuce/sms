@@ -236,8 +236,8 @@ export function CallsPage() {
   }, [])
 
   function exportCsv() {
-    const head = ['Time', 'Caller', 'Name', 'Source', 'Campaign', 'Keyword', 'Duration (s)', 'Status', 'Qualified', 'Tags', 'Value']
-    const lines = rows.map((r) => [r.started_at, r.caller, r.contact_name, r.source_label, r.campaign, r.keyword, r.duration_s, r.status, r.qualified, (r.tags ?? []).join('|'), r.value_cents != null ? r.value_cents / 100 : ''].map(csvCell).join(','))
+    const head = ['Time', 'Caller', 'Name', 'Source', 'Campaign', 'Keyword', 'Duration (s)', 'Status', 'Qualified', 'Tags', 'Value', 'Quoted', 'Paid']
+    const lines = rows.map((r) => [r.started_at, r.caller, r.contact_name, r.source_label, r.campaign, r.keyword, r.duration_s, r.status, r.qualified, (r.tags ?? []).join('|'), r.value_cents != null ? r.value_cents / 100 : '', r.estimate_value_cents != null ? r.estimate_value_cents / 100 : '', r.paid_value_cents != null ? r.paid_value_cents / 100 : ''].map(csvCell).join(','))
     const blob = new Blob([[head.join(','), ...lines].join('\n')], { type: 'text/csv' })
     const a = document.createElement('a')
     a.href = URL.createObjectURL(blob)

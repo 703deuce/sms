@@ -7,7 +7,7 @@ import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet'
 import { ct, recordingUrl, useCt } from '@/lib/calltrack/client'
-import type { CallDetail, CallRow, Tag, Touch } from '@/lib/calltrack/types'
+import type { CallDetail, CallRevenue, CallRow, Tag, Touch } from '@/lib/calltrack/types'
 import { LEAD_STATUS, STATUS_LABEL, callTitle, channelLabel, dur, money, phoneFmt, whenFull } from '@/lib/calltrack/format'
 import { gbUrl } from '@/components/agent-lab/ops/gb14'
 import { cn } from '@/lib/utils'
@@ -73,9 +73,10 @@ function Touchline({ label, t, last }: { label: string; t?: Touch; last?: boolea
 }
 
 function TrackedBody({ id, tags, onChanged }: { id: string; tags: Tag[]; onChanged: () => void }) {
-  const { data: c, error, reload, setData } = useCt<CallDetail>(`calls/${id}`, ['call', 'conversion'])
+  const { data: c, error, reload, setData } = useCt<CallDetail>(`calls/${id}`, ['call', 'conversion', 'revenue'])
   const [notes, setNotes] = useState('')
   const [value, setValue] = useState('')
+  const [revBusy, setRevBusy] = useState(false)
   useEffect(() => {
     setNotes(c?.notes ?? '')
     setValue(c?.value_cents != null ? String(c.value_cents / 100) : '')
@@ -164,6 +165,52 @@ function TrackedBody({ id, tags, onChanged }: { id: string; tags: Tag[]; onChang
           <span className="text-xs font-medium text-muted-foreground">Notes</span>
           <textarea value={notes} onChange={(e) => setNotes(e.target.value)} onBlur={() => notes !== (c.notes ?? '') && void patch({ notes }, 'Notes saved')} placeholder="Anything the team should know" className={textareaCls} />
         </label>
+      </Section>
+
+      <Section
+        title="Revenue"
+        aside={
+          <button
+            type="button"
+            disabled={revBusy}
+            onClick={() => {
+              setRevBusy(true)
+              void ct<CallRevenue>(`calls/${id}/revenue/refresh`, { method: 'POST', body: {} })
+                .then((d) => { setData((cur) => (cur ? { ...cur, revenue: d, value_cents: d.value_cents ?? cur.value_cents } : cur)); toast.success('Revenue refreshed from billing'); onChanged() })
+                .catch((e) => toast.error(e instanceof Error ? e.message : 'Could not refresh revenue'))
+                .finally(() => setRevBusy(false))
+            }}
+            className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground disabled:opacity-50 max-md:min-h-11"
+          >
+            <RefreshCw className="size-3.5" /> {revBusy ? 'Refreshing…' : 'Refresh'}
+          </button>
+        }
+      >
+        <dl className="grid grid-cols-3 gap-3 text-sm">
+          <div><dt className="text-xs text-muted-foreground">Quoted</dt><dd className="mt-0.5 font-semibold tabular">{money(c.revenue?.estimate_value_cents ?? null)}</dd></div>
+          <div><dt className="text-xs text-muted-foreground">Invoiced</dt><dd className="mt-0.5 font-semibold tabular">{money(c.revenue?.invoiced_value_cents ?? null)}</dd></div>
+          <div><dt className="text-xs text-muted-foreground">Paid</dt><dd className="mt-0.5 font-semibold tabular">{money(c.revenue?.paid_value_cents ?? null)}</dd></div>
+        </dl>
+        {(c.revenue?.links ?? []).length > 0 ? (
+          <ul className="mt-3 flex flex-col gap-2">
+            {c.revenue!.links.map((l) => (
+              <li key={`${l.kind}-${l.ref_id}`} className="flex items-center gap-3 text-sm">
+                <span className="min-w-0 flex-1 truncate">
+                  {l.kind === 'estimate' ? 'Estimate' : 'Invoice'} {l.number}
+                  <span className="text-muted-foreground"> · {l.status}{l.counted ? '' : ' · not counted'}</span>
+                </span>
+                <span className="shrink-0 tabular">{money(l.total_cents)}</span>
+                {l.kind === 'invoice' && l.paid_cents > 0 && <span className="shrink-0 text-xs text-muted-foreground">paid {money(l.paid_cents)}</span>}
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="mt-3 text-sm text-muted-foreground">No estimate or invoice tied to this caller yet. Quoted and paid values appear here once billing has them — refresh to check now.</p>
+        )}
+        <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
+          Totals come from billing — the estimate total is the quote value, the invoice-paid total is the sales value. Never guessed.
+          {c.revenue?.revenue_updated_at ? ` Last checked ${whenFull(c.revenue.revenue_updated_at)}.` : ' Not checked yet.'}
+        </p>
       </Section>
 
       <Section
@@ -374,7 +421,7 @@ export function CallSheet({ row, tags, onClose, onChanged }: { row: CallRow | nu
                 {row.first_time_caller && <Chip tone="primary">First-time caller</Chip>}
                 {row.voicemail && <Chip><Voicemail className="size-3" />Voicemail</Chip>}
                 {row.has_recording && <Chip><Mic className="size-3" />Recorded</Chip>}
-                {row.value_cents ? <Chip tone="success">{money(row.value_cents)}</Chip> : null}
+                {row.paid_value_cents ? <Chip tone="success">Paid {money(row.paid_value_cents)}</Chip> : row.value_cents ? <Chip tone="success">{money(row.value_cents)}</Chip> : null}
               </div>
             </div>
             {row.origin === 'tracked' ? <TrackedBody id={row.id} tags={tags} onChanged={onChanged} /> : <OtherBody row={row} />}

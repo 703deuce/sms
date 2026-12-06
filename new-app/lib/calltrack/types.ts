@@ -3,7 +3,13 @@ export type Channel = 'google_ads' | 'gbp' | 'meta' | 'organic' | 'referral' | '
 export type Totals = {
   calls: number; answered: number; missed: number; voicemail: number; qualified: number; qualified_rate: number
   first_time: number; unique_callers: number; avg_duration_s: number; answer_rate: number; forms: number; value_cents: number
+  estimate_value_cents: number; paid_value_cents: number
 }
+export type RevenueLink = { kind: string; ref_id: string; number: string | null; title: string | null; status: string; total_cents: number; paid_cents: number; counted: boolean; updated_at: string | null }
+export type CallRevenue = { estimate_value_cents: number; invoiced_value_cents: number; paid_value_cents: number; value_cents: number | null; revenue_source: string; revenue_updated_at: string | null; links: RevenueLink[] }
+export type RevenueRow = { key: string; calls: number; qualified: number; estimate_value_cents: number; invoiced_value_cents: number; paid_value_cents: number; value_cents: number }
+export type RevenueTotals = { calls: number; qualified: number; estimate_value_cents: number; invoiced_value_cents: number; paid_value_cents: number; value_cents: number }
+export type RevenueReport = { dim: string; range: { from: string; to: string }; totals: RevenueTotals; qualified_totals: RevenueTotals; items: RevenueRow[] }
 export type Stats = {
   totals: Totals
   previous: Totals
@@ -11,7 +17,7 @@ export type Stats = {
   heat: number[][]
   range: { from: string; to: string; tz: string }
 }
-export type BreakdownRow = { key: string; calls: number; first_time: number; qualified: number; answered: number; avg_duration_s: number; value_cents: number }
+export type BreakdownRow = { key: string; calls: number; first_time: number; qualified: number; answered: number; avg_duration_s: number; value_cents: number; estimate_value_cents: number; paid_value_cents: number; invoiced_value_cents: number }
 export type Setup = {
   calls: number; forms: number; installed: number; live: boolean; numbers: number; properties: number; routed: number; sources: number
   telnyx_app: string | null; telnyx_configured: boolean
@@ -29,6 +35,8 @@ export type CallRow = {
   first_time_caller?: boolean; qualified?: boolean | null; qualified_by?: string | null; lead_status?: string | null
   lead_score?: number | null; lead_band?: string | null; sentiment?: string | null
   tags?: string[]; value_cents?: number | null
+  estimate_value_cents?: number | null; paid_value_cents?: number | null; invoiced_value_cents?: number | null
+  revenue_source?: string | null; revenue_updated_at?: string | null
   has_recording?: boolean; voicemail?: boolean; blocked?: boolean; has_gclid?: boolean
   conversions?: Conversion[]; attributed_by?: string | null; forwarded_to?: string | null
   // receptionist rows
@@ -47,6 +55,7 @@ export type CallDetail = CallRow & {
   forms?: FormLead[]
   caller_calls?: number; flow_name?: string | null; summary_by?: string | null; analyzed_at?: string | null; hangup_cause?: string | null
   gclid?: string | null; fbclid?: string | null; referrer?: string | null
+  revenue?: CallRevenue | null
 }
 export type FormLead = {
   id: string; created_at: string; name: string | null; email: string | null; phone: string | null; message: string | null
