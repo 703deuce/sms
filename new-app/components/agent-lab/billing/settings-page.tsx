@@ -1,5 +1,6 @@
 "use client"
 
+import Link from "next/link"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { PageHeader, Panel } from "@/components/app/page-primitives"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
@@ -32,7 +33,17 @@ const SAVE_TABS: string[] = ["business", "templates", "documents", "collections"
 
 type Block = { id: string; name: string; kind: string; title?: string | null; body: string }
 type SavedTemplate = { id: string; name: string; description?: string | null; uses: number; line_count: number; section_count: number }
-type Processor = { pay_live: boolean; payments_service_configured: boolean; left_for_payments_build: string[]; methods: Record<string, boolean> }
+type Processor = {
+  pay_live: boolean
+  payments_service_configured: boolean
+  methods?: Record<string, boolean>
+  /** the business's own Stripe account as the Payments service reports it: active, pending, not_connected, unknown */
+  stripe_status?: string
+  stripe_connected?: boolean
+  online_payments?: boolean
+  email?: { provider?: string; from?: string; dry_run?: boolean }
+  sms?: { dry_run?: boolean | null }
+}
 
 function Field({ label, hint, children, className }: { label: string; hint?: string; children: React.ReactNode; className?: string }) {
   return (
@@ -393,31 +404,26 @@ export function SettingsPage() {
 
         <TabsContent value="delivery" className="flex flex-col gap-4">
           <div className="grid gap-4 lg:grid-cols-2">
-            <Panel title="Email" description="Estimates, invoices, receipts, and reminders go out through Telnyx Email.">
+            <Panel title="Email" description="Estimates, invoices, receipts, and reminders go out by email with the PDF attached.">
               <dl className="grid gap-4 text-sm">
-                <div><dt className="text-meta text-muted-foreground">Mode</dt><dd className="mt-1">Dry run. Emails are recorded, not sent, until the sending domain is verified.</dd></div>
-                <div><dt className="text-meta text-muted-foreground">Sending domain</dt><dd className="mt-1">mail.transovo.ai (DNS records pending)</dd></div>
+                <div><dt className="text-meta text-muted-foreground">Mode</dt><dd className="mt-1">{!processor ? "Checking" : processor.email?.dry_run ? "Preview only. Emails are recorded, not sent." : "Live. Emails go to the customer when you press send."}</dd></div>
+                {processor?.email?.from ? <div><dt className="text-meta text-muted-foreground">Sent from</dt><dd className="mt-1">{processor.email.from}</dd></div> : null}
               </dl>
             </Panel>
             <Panel title="Text messages" description="Sent through Transovo SMS with a short link to the document.">
               <dl className="grid gap-4 text-sm">
                 <div><dt className="text-meta text-muted-foreground">Link format</dt><dd className="mt-1">transovo.ai/i/ followed by 8 characters</dd></div>
-                <div><dt className="text-meta text-muted-foreground">Mode</dt><dd className="mt-1">Nothing is sent to a customer without your go-ahead.</dd></div>
+                <div><dt className="text-meta text-muted-foreground">Mode</dt><dd className="mt-1">{!processor ? "Checking" : processor.sms?.dry_run === true ? "Preview only. Texts are recorded, not sent." : processor.sms?.dry_run === false ? "Live. Texts go to the customer when you press send. Customers who opted out are skipped." : "Could not reach the texting service just now."}</dd></div>
               </dl>
             </Panel>
           </div>
           <Panel title="Card and bank payments" description="Customers pay into their own Stripe or Square account through Composio. Transovo never holds the money.">
             <dl className="grid gap-4 text-sm lg:grid-cols-3">
-              <div><dt className="text-meta text-muted-foreground">Mode</dt><dd className="mt-1">{processor?.pay_live ? "Live" : "Off. The Pay button explains that online payment is not switched on yet."}</dd></div>
+              <div><dt className="text-meta text-muted-foreground">Online payments</dt><dd className="mt-1">{!processor ? "Checking" : processor.online_payments ? "On. Customers can pay from the invoice page." : "Off. The Pay button tells customers online payment is not set up yet. Cash, checks, and Zelle can still be recorded."}</dd></div>
               <div><dt className="text-meta text-muted-foreground">Methods supported</dt><dd className="mt-1">Card, bank account, Apple Pay, Google Pay</dd></div>
-              <div><dt className="text-meta text-muted-foreground">Payments service</dt><dd className="mt-1">{processor?.payments_service_configured ? "Connected" : "Not connected yet"}</dd></div>
+              <div><dt className="text-meta text-muted-foreground">Your Stripe account</dt><dd className="mt-1">{!processor ? "Checking" : processor.stripe_connected ? "Connected" : processor.stripe_status === "pending" ? "Started, waiting on Stripe to finish setup" : processor.stripe_status === "unknown" ? "Could not check just now" : "Not connected"}</dd></div>
             </dl>
-            {processor?.left_for_payments_build?.length ? (
-              <div className="mt-5 border-t border-border pt-4">
-                <div className="text-sm font-medium">Left for the Payments build</div>
-                <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm text-muted-foreground">{processor.left_for_payments_build.map((x) => <li key={x}>{x}</li>)}</ol>
-              </div>
-            ) : null}
+            {processor && !processor.stripe_connected ? <p className="mt-4 text-sm"><Link className="text-primary underline-offset-4 hover:underline" href="/app/agent-lab/payments/settings">Connect Stripe in Payments settings</Link></p> : null}
           </Panel>
           <p className="text-meta text-muted-foreground">Templates available: {TEMPLATES.map((t) => t.name).join(", ")}.</p>
         </TabsContent>

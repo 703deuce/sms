@@ -47,8 +47,13 @@ export function PaymentsSettingsPage() {
 
   const load = useCallback(async () => {
     try {
-      const [st, me, pi] = await Promise.all([pay<Settings>("settings"), pay<Merchant>("merchant"), pay<Info>("processor")])
-      setS(st); setM(me); setInfo(pi); setErr(null)
+      // each part loads on its own so one slow or failed call never blanks the whole page
+      const [st, me, pi] = await Promise.allSettled([pay<Settings>("settings"), pay<Merchant>("merchant"), pay<Info>("processor")])
+      if (st.status === "fulfilled") setS(st.value ?? {})
+      if (me.status === "fulfilled") setM(me.value)
+      if (pi.status === "fulfilled") setInfo(pi.value)
+      const bad = [st, me].find((x) => x.status === "rejected") as PromiseRejectedResult | undefined
+      setErr(bad ? (bad.reason instanceof Error ? bad.reason.message : "Could not load part of the settings. Try again in a moment.") : null)
     } catch (e) { setErr(e instanceof Error ? e.message : "Could not load settings") }
   }, [])
   useEffect(() => { void load() }, [load])
@@ -99,18 +104,18 @@ export function PaymentsSettingsPage() {
               <dl className="grid grid-cols-2 gap-3 text-sm">
                 <div><dt className="text-meta text-muted-foreground">Card payments</dt><dd>{m.charges_enabled ? "On" : "Not enabled in Stripe yet"}</dd></div>
                 <div><dt className="text-meta text-muted-foreground">Payouts to your bank</dt><dd>{m.payouts_enabled ? "On" : "Not enabled in Stripe yet"}</dd></div>
-                <div><dt className="text-meta text-muted-foreground">Live updates</dt><dd>{m.trigger_state === "subscribed" ? "Receiving" : m.trigger_state === "planned" ? "Ready, starts when payments go live" : m.trigger_state.replace(/_/g, " ")}</dd></div>
+                <div><dt className="text-meta text-muted-foreground">Live updates</dt><dd>{m.trigger_state === "subscribed" ? "Receiving" : m.trigger_state === "planned" ? "Ready, starts when payments go live" : (m.trigger_state ?? "not set up").replace(/_/g, " ")}</dd></div>
                 <div><dt className="text-meta text-muted-foreground">Mode</dt><dd>{m.pay_live ? "Taking real payments" : "Preview, nothing is charged"}</dd></div>
               </dl>
             ) : null}
             {m.last_error ? <p className="text-sm text-destructive">{m.last_error}</p> : null}
-            <p className="text-meta text-muted-foreground">{m.processors.find((p) => p.id === "square")?.note} Card readers and Tap to Pay need Stripe's own app or hardware, which is not driven from here.</p>
+            <p className="text-meta text-muted-foreground">{m.processors?.find((p) => p.id === "square")?.note} Card readers and Tap to Pay need Stripe's own app or hardware, which is not driven from here.</p>
             {connected ? <button type="button" className="inline-flex h-11 items-center text-meta text-muted-foreground underline-offset-2 transition-colors hover:text-destructive hover:underline sm:h-8" onClick={() => { if (window.confirm("Disconnect Stripe? Online payments stop until you connect it again.")) void act("disconnect", "merchant/disconnect", { confirm: true }) }}>Disconnect Stripe</button> : null}
           </>
         )}
       </Group>
 
-      <Group icon={MessageSquareText} title="Text to pay" description="The texts customers get. Texts stay in preview until you approve sending.">
+      <Group icon={MessageSquareText} title="Text to pay" description="The texts customers get when you send a payment link or a receipt. They go out for real.">
         <Field label="Payment request text" hint="Use {{name}}, {{business}}, {{amount}}, {{description}} and {{link}}.">{text("sms_template")}</Field>
         <Field label="Save a card text">{text("save_card_sms", { rows: 2 })}</Field>
         <Field label="Receipt text">{text("receipt_sms", { rows: 2 })}</Field>
@@ -135,7 +140,7 @@ export function PaymentsSettingsPage() {
         <Toggle label="Import past Stripe payments" hint="Brings in payments made before you connected, so reports are complete" checked={s.import_history === "1"} onChange={(v) => void save({ import_history: v ? "1" : "0" })} />
       </Group>
 
-      {info ? (
+      {info?.left_to_prove_in_test_mode?.length ? (
         <Group icon={ShieldCheck} title="Before going live" description="Checked in Stripe's test mode first, never with real money.">
           <ol className="list-decimal space-y-2 pl-5 text-sm text-muted-foreground">
             {info.left_to_prove_in_test_mode.map((line, i) => <li key={i}>{line.replace(/^\d+\.\s*/, "")}</li>)}

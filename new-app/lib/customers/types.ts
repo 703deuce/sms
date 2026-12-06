@@ -129,6 +129,10 @@ export type TimelineItem = {
   conversation_id?: string
   /** activity payload, e.g. an email's subject/body/status or a logged call's outcome */
   data?: Record<string, unknown> | null
+  /** estimate and invoice events link to the document */
+  href?: string | null
+  /** bus event type, e.g. invoice.paid */
+  event?: string
 }
 
 export type ContactDetail = {

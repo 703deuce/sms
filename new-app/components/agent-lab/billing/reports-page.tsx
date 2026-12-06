@@ -166,7 +166,7 @@ export function InvoiceReports() {
                 <option value="">Choose a customer</option>{contacts.map((c) => <option key={c.id} value={c.id}>{c.name || c.phone}</option>)}
               </select>
               <Button variant="outline" className="h-11" disabled={!contactId} onClick={() => window.open(`/api/agent-lab/billing/statements/${contactId}/pdf`, "_blank")}>Open PDF</Button>
-              <Button className="h-11" disabled={!contactId} onClick={async () => { try { const r = await billing<{ status: string }>(`statements/${contactId}/send`, { method: "POST", body: {} }); toast.success(`Statement ${r.status} (dry run until approved)`) } catch (e) { toast.error(e instanceof Error ? e.message : "Could not send") } }}>Email it</Button>
+              <Button className="h-11" disabled={!contactId} onClick={async () => { try { const r = await billing<{ status: string }>(`statements/${contactId}/send`, { method: "POST", body: {} }); if (r.status === "sent") toast.success("Statement emailed to the customer"); else if (r.status === "dry_run") toast.success("Statement recorded as a preview (not sent)"); else toast.error(`Statement ${r.status.replace(/_/g, " ")}`) } catch (e) { toast.error(e instanceof Error ? e.message : "Could not send") } }}>Email it</Button>
             </div>
           </Panel>
         </TabsContent>

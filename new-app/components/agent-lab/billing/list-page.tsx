@@ -20,6 +20,7 @@ const EST_TABS = [
   { id: "draft", label: "Draft" },
   { id: "sent", label: "Sent" },
   { id: "accepted", label: "Accepted" },
+  { id: "declined", label: "Declined" },
   { id: "expired", label: "Expired" },
 ]
 const INV_TABS = [
@@ -28,6 +29,7 @@ const INV_TABS = [
   { id: "open", label: "Open" },
   { id: "paid", label: "Paid" },
   { id: "past_due", label: "Past due" },
+  { id: "void", label: "Void" },
 ]
 
 export function ListPage({ kind }: { kind: Kind }) {
@@ -122,8 +124,9 @@ export function ListPage({ kind }: { kind: Kind }) {
       {items === null ? (
         <div className="skeleton-shimmer h-64 rounded-[var(--radius-panel)]" />
       ) : items.length === 0 ? (
-        <Empty icon={isEst ? FileText : Receipt} title={isEst ? "No estimates yet" : "No invoices yet"}
-          description={isEst ? "Create an estimate, send it, and the customer can approve it from their phone." : "Create an invoice from an accepted estimate, or start one from scratch."}
+        <Empty icon={isEst ? FileText : Receipt}
+          title={q ? `Nothing matches "${q}"` : view === "all" ? (isEst ? "No estimates yet" : "No invoices yet") : `No ${(tabs.find((t) => t.id === view)?.label ?? view).toLowerCase()} ${isEst ? "estimates" : "invoices"}`}
+          description={q || view !== "all" ? "Try another tab or clear the search." : isEst ? "Create an estimate, send it, and the customer can approve it from their phone." : "Create an invoice from an accepted estimate, or start one from scratch."}
           action={<Button render={<Link href={`${href}/new`} />}>New {isEst ? "estimate" : "invoice"}</Button>} />
       ) : (
         <div className="overflow-x-auto">

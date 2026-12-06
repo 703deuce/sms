@@ -191,7 +191,7 @@ export function PublicView({ kind, token, initial }: { kind: Kind; token: string
   async function refreshInvoice() {
     const r = await fetch(base)
     const d = await r.json().catch(() => null)
-    if (d?.invoice) { setDoc(d.invoice); setLines(d.invoice.lines) }
+    if (d?.invoice) { setDoc((x) => ({ ...x, ...d.invoice, branding: d.invoice.branding ?? x.branding })); setLines(d.invoice.lines) }
   }
 
   async function startPay() {
@@ -298,7 +298,8 @@ export function PublicView({ kind, token, initial }: { kind: Kind; token: string
               setBusy(true); setErr(null)
               try {
                 const r = await post("accept", { name, chosen_option_group: chosen, signature_svg: sigMode === "draw" ? sigSvg : undefined, selected: lines.filter((l) => l.optional && l.selected).map((l) => l.id) })
-                setDoc(r.estimate); setLines(r.estimate.lines ?? lines)
+                // keep the business name, logo and colors: the accept response is the document, not the page
+                setDoc((x) => ({ ...x, ...r.estimate, branding: r.estimate.branding ?? x.branding })); setLines(r.estimate.lines ?? lines)
                 if (r.deposit_invoice?.url) setDepositUrl(r.deposit_invoice.url)
                 setDone(true); setOpen(null)
               } catch (e) { setErr(e instanceof Error ? e.message : "Could not accept") } finally { setBusy(false) }

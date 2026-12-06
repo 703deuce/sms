@@ -17,12 +17,13 @@ function relay(res: Response, extra: string[] = []) {
   return new Response(res.body, { status: res.status, headers })
 }
 
-export async function GET(_req: Request, ctx: Ctx) {
+export async function GET(req: Request, ctx: Ctx) {
   const { kind, token, action = [] } = await ctx.params
   // brand assets, uploaded files and the email open pixel share this catch-all: /brand/logo, /file/{id}, /o/{token}.gif
   if (kind === "brand") return relay(await billingPublicFetch(`/v1/public/brand/${encodeURIComponent(token)}`))
   if (kind === "file") return relay(await billingPublicFetch(`/v1/public/files/${encodeURIComponent(token)}`))
-  if (kind === "o") return relay(await billingPublicFetch(`/v1/public/o/${encodeURIComponent(token)}`))
+  // the open pixel needs the mail client's user agent so scanner prefetches are not counted as opens
+  if (kind === "o") return relay(await billingPublicFetch(`/v1/public/o/${encodeURIComponent(token)}`, { headers: { "x-client-ua": req.headers.get("user-agent") ?? "" } }))
   const k = mapKind(kind)
   const op = action[0]
   let suffix = ""
