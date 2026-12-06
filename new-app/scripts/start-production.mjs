@@ -61,6 +61,22 @@ async function startServer() {
   });
 
   startMotionStudioAutoSweep();
+  // CR3 (test pass Dec 6 2026): this wrapper is PID 1 in the Coolify container, so a deploy SIGTERM lands here,
+  // not on the Next server. Forward it so the server can end its open SSE streams cleanly first (see
+  // instrumentation.ts) instead of being SIGKILLed mid-chunk. The child's exit handler below then ends this
+  // process with the same signal.
+  let signalForwarded = false;
+  for (const sig of ["SIGTERM", "SIGINT"]) {
+    process.on(sig, () => {
+      if (signalForwarded) return;
+      signalForwarded = true;
+      try {
+        child.kill(sig);
+      } catch {
+        /* child already gone; its exit handler ends this process */
+      }
+    });
+  }
   child.on("exit", (code, signal) => {
     if (signal) {
       process.kill(process.pid, signal);

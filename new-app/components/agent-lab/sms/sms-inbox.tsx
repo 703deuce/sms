@@ -410,6 +410,8 @@ function Thread({
   const [pending, setPending] = useState<string | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const seenSuggestion = useRef<number>(0)
+  const suggestingRef = useRef(false)
+  useEffect(() => { suggestingRef.current = suggesting }, [suggesting])
   useEffect(() => setTpls(templates), [templates])
   const [body, setBody] = useState('')
   const [mode, setMode] = useState<'reply' | 'note'>('reply')
@@ -461,9 +463,33 @@ function Thread({
   async function suggestReply() {
     if (suggesting) return
     setSuggesting(true)
+    suggestingRef.current = true
     try {
+      // Remember where the agent's event log is now, queue the run, then wait for ITS suggestion on this thread. One click fills the
+      // box: polling does not depend on the live stream, which may be reconnecting (a missed event used to mean a second click).
+      let after = 0
+      try { after = (await smsApi<{ items: { seq: number }[] }>('agent/events?limit=1')).items?.[0]?.seq ?? 0 } catch {}
       await smsApi(`conversations/${c.id}/suggest_reply`, { method: 'POST', body: {} })
       flash('The agent is drafting a reply…')
+      const until = Date.now() + 120_000
+      while (suggestingRef.current && Date.now() < until) {
+        await new Promise((r) => setTimeout(r, 2000))
+        if (!suggestingRef.current) return // the live stream delivered it first
+        let items: { seq: number; kind: string; data?: { conversation_id?: string; body?: string } }[] = []
+        try { items = (await smsApi<{ items: typeof items }>(`agent/events?after=${after}&limit=50`)).items ?? [] } catch { continue }
+        const hit = items.filter((e) => e.kind === 'reply_suggestion' && e.data?.conversation_id && convIds.includes(e.data.conversation_id) && e.data.body).sort((x, y) => y.seq - x.seq)[0]
+        if (hit?.data?.body) {
+          suggestingRef.current = false
+          seenSuggestion.current = Date.now()
+          setSuggesting(false)
+          setMode('reply')
+          if (!body.trim()) {
+            setBody(hit.data.body)
+            flash('Suggested reply added. Edit it, then send.')
+          } else setPending(hit.data.body)
+          return
+        }
+      }
     } catch (e) {
       setSuggesting(false)
       flash(e instanceof Error ? e.message : 'Could not ask the agent')

@@ -1,5 +1,6 @@
 'use client'
 
+import { contactLabel } from '@/lib/customers/format'
 import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
@@ -66,7 +67,10 @@ export function NewContactDrawer({ open, onClose, onCreated }: { open: boolean; 
   async function submit(e: React.FormEvent) {
     e.preventDefault()
     if (!f.first_name.trim() && !f.last_name.trim()) return s.setError('Add a first or last name.')
-    if (!phoneOk) return s.setError('Enter a 10-digit phone number. Texts and calls use it.')
+    const emailOk = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(f.email.trim())
+    if (!f.phone.trim() && !emailOk) return s.setError('Add a phone number or an email address.')
+    if (f.phone.trim() && !phoneOk) return s.setError('That phone number is not valid. Use 10 digits, or leave it blank and add an email.')
+    if (f.email.trim() && !emailOk) return s.setError('That email address is not valid.')
     const r = await s.run(() =>
       crm<{ contact: Contact; existing: boolean; matched_on?: string }>('contacts', {
         method: 'POST',
@@ -97,11 +101,11 @@ export function NewContactDrawer({ open, onClose, onCreated }: { open: boolean; 
           <input id="nc-last" className={inputCls} value={f.last_name} onChange={set('last_name')} autoComplete="off" />
         </div>
         <div className="col-span-2">
-          <FieldLabel htmlFor="nc-phone" hint="Required">Mobile phone</FieldLabel>
+          <FieldLabel htmlFor="nc-phone" hint="Phone or email">Mobile phone</FieldLabel>
           <input id="nc-phone" className={inputCls} value={f.phone} onChange={set('phone')} inputMode="tel" placeholder="(571) 555-0142" aria-invalid={!!f.phone && !phoneOk} />
         </div>
         <div className="col-span-2">
-          <FieldLabel htmlFor="nc-email">Email</FieldLabel>
+          <FieldLabel htmlFor="nc-email" hint="Phone or email">Email</FieldLabel>
           <input id="nc-email" type="email" className={inputCls} value={f.email} onChange={set('email')} />
         </div>
         <div>
@@ -263,7 +267,7 @@ export function NewDealDrawer({
               <option value="">No contact</option>
               {contacts.map((c) => (
                 <option key={c.id} value={c.id}>
-                  {c.name ?? c.phone}
+                  {contactLabel(c)}
                   {c.company_name ? `, ${c.company_name}` : ''}
                 </option>
               ))}
@@ -364,7 +368,7 @@ export function NewTaskDrawer({
               <option value="">No contact</option>
               {contacts.map((c) => (
                 <option key={c.id} value={c.id}>
-                  {c.name ?? c.phone}
+                  {contactLabel(c)}
                 </option>
               ))}
             </select>

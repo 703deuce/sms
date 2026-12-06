@@ -6,7 +6,7 @@ import { toast } from 'sonner'
 import { ListChecks, MessageSquareText, Plus, Search, X } from 'lucide-react'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { crm, useCrm } from '@/lib/customers/client'
-import { prettyPhone, relTime } from '@/lib/customers/format'
+import { prettyPhone, relTime, contactLabel } from '@/lib/customers/format'
 import type { Contact, ContactList } from '@/lib/customers/types'
 import { cn } from '@/lib/utils'
 import { Avatar, CrmFrame, Drawer, Empty, ErrorLine, FieldLabel, inputCls, LifecyclePill, RowsSkeleton } from './ui'
@@ -188,7 +188,7 @@ function ListDrawer({ id, onClose }: { id: string | null; onClose: () => void })
           {found.map((c) => (
             <li key={c.id} className="flex items-center gap-3 px-3 py-2">
               <Avatar name={c.name} seed={c.id} size={26} />
-              <span className="min-w-0 flex-1 truncate text-sm">{c.name ?? prettyPhone(c.phone)}</span>
+              <span className="min-w-0 flex-1 truncate text-sm">{contactLabel(c)}</span>
               {inList.has(c.id) ? (
                 <span className="text-meta text-muted-foreground">In list</span>
               ) : (
@@ -208,10 +208,10 @@ function ListDrawer({ id, onClose }: { id: string | null; onClose: () => void })
           <li key={m.id} className="group flex h-12 items-center gap-3">
             <Avatar name={m.name} seed={m.id} size={28} />
             <Link href={`/app/agent-lab/contacts/${m.id}`} className="min-w-0 flex-1 truncate text-sm font-medium hover:text-primary">
-              {m.name ?? prettyPhone(m.phone)}
+              {contactLabel(m)}
             </Link>
             {m.opted_out ? <span className="text-meta text-destructive">Opted out</span> : <LifecyclePill value={m.lifecycle} />}
-            <button type="button" onClick={() => void change(m.id, false)} aria-label={`Remove ${m.name ?? m.phone}`} className={cn(buttonVariants({ variant: 'ghost', size: 'icon-xs' }), 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100 max-md:opacity-100')}>
+            <button type="button" onClick={() => void change(m.id, false)} aria-label={`Remove ${contactLabel(m)}`} className={cn(buttonVariants({ variant: 'ghost', size: 'icon-xs' }), 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100 max-md:opacity-100')}>
               <X />
             </button>
           </li>

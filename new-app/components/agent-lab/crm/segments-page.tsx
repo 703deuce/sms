@@ -6,7 +6,7 @@ import { toast } from 'sonner'
 import { Filter, Loader2, Plus, Trash2 } from 'lucide-react'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { crm, useCrm } from '@/lib/customers/client'
-import { LIFECYCLE_LABEL, prettyPhone } from '@/lib/customers/format'
+import { LIFECYCLE_LABEL, prettyPhone, contactLabel } from '@/lib/customers/format'
 import type { Contact, ContactList, Field, Pipeline, Segment, SegmentFilter, SegmentRule } from '@/lib/customers/types'
 import { cn } from '@/lib/utils'
 import { AudienceTable } from './lists-page'
@@ -250,7 +250,7 @@ function SegmentBuilder({ segment, onClose }: { segment: Segment | 'new' | null;
           {preview?.sample.map((c) => (
             <li key={c.id} className="flex h-11 items-center gap-3 text-sm">
               <Avatar name={c.name} seed={c.id} size={24} />
-              <span className="min-w-0 flex-1 truncate">{c.name ?? prettyPhone(c.phone)}</span>
+              <span className="min-w-0 flex-1 truncate">{contactLabel(c)}</span>
               <span className="text-meta text-muted-foreground">{prettyPhone(c.phone)}</span>
             </li>
           ))}

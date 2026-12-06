@@ -12,7 +12,7 @@ import { Mail, Merge, MessageSquareText, PhoneOutgoing, Search, Send } from 'luc
 import { Button } from '@/components/ui/button'
 import { segments, smsApi } from '@/components/agent-lab/sms/api'
 import { crm } from '@/lib/customers/client'
-import { prettyPhone, relTime } from '@/lib/customers/format'
+import { prettyPhone, relTime, contactLabel } from '@/lib/customers/format'
 import type { Contact } from '@/lib/customers/types'
 import { cn } from '@/lib/utils'
 import { Avatar, Drawer, FieldLabel, inputCls } from './ui'
@@ -38,11 +38,12 @@ export function TextDrawer({ contact, open, onClose }: { contact: Contact; open:
   async function send(e?: React.FormEvent) {
     e?.preventDefault()
     if (!body.trim() || busy) return
+    if (!contact.phone) return setErr('This contact has no phone number.')
     setBusy(true)
     setErr(null)
     try {
       await smsApi('messages', { body: { to: contact.phone, body: body.trim(), author: 'owner' } })
-      toast.success(`Text sent to ${contact.name ?? prettyPhone(contact.phone)}`)
+      toast.success(`Text sent to ${contactLabel(contact)}`)
       setBody('')
       onClose()
     } catch (x) {
@@ -71,7 +72,7 @@ export function TextDrawer({ contact, open, onClose }: { contact: Contact; open:
       }
     >
       <Hero icon={MessageSquareText} tone="bg-gradient-to-br from-[#1652f0] to-[#38bdf8]">
-        <p className="font-medium">{contact.name ?? prettyPhone(contact.phone)}</p>
+        <p className="font-medium">{contactLabel(contact)}</p>
         <p className="text-muted-foreground tabular-nums">{prettyPhone(contact.phone)}</p>
       </Hero>
       {contact.opted_out ? <p className="mb-3 text-sm text-destructive">This person opted out of texts. Texting them is blocked.</p> : null}
@@ -138,7 +139,7 @@ export function EmailDrawer({ contact, open, onClose }: { contact: Contact; open
       }
     >
       <Hero icon={Mail} tone="bg-gradient-to-br from-[#0f3fc4] to-[#2dd4bf]">
-        <p className="font-medium">{contact.name ?? prettyPhone(contact.phone)}</p>
+        <p className="font-medium">{contactLabel(contact)}</p>
         <p className="text-muted-foreground">{contact.email ?? 'No email address yet'}</p>
       </Hero>
       {!contact.email ? <p className="mb-3 text-sm text-muted-foreground">Add an email address in Details first.</p> : null}
@@ -212,8 +213,8 @@ export function LogCallDrawer({ contact, open, onClose }: { contact: Contact; op
       }
     >
       <Hero icon={PhoneOutgoing} tone="bg-gradient-to-br from-[#0e8a5f] to-[#2dd4bf]">
-        <p className="font-medium">{contact.name ?? prettyPhone(contact.phone)}</p>
-        <a href={`tel:${contact.phone}`} className="text-muted-foreground tabular-nums hover:text-primary">{prettyPhone(contact.phone)}</a>
+        <p className="font-medium">{contactLabel(contact)}</p>
+        {contact.phone ? <a href={`tel:${contact.phone}`} className="text-muted-foreground tabular-nums hover:text-primary">{prettyPhone(contact.phone)}</a> : <span className="text-muted-foreground">{contact.email ?? 'No phone number'}</span>}
       </Hero>
       <form id="crm-call" onSubmit={save} className="space-y-4">
         <div className="grid grid-cols-2 gap-3">
@@ -278,7 +279,7 @@ export function MergeDrawer({ contact, open, onClose, onMerged }: { contact: Con
     setBusy(true)
     try {
       await crm(`contacts/${contact.id}/merge`, { method: 'POST', body: { from: pick.id } })
-      toast.success(`Merged ${pick.name ?? prettyPhone(pick.phone)} into ${contact.name ?? prettyPhone(contact.phone)}`)
+      toast.success(`Merged ${contactLabel(pick)} into ${contactLabel(contact)}`)
       onClose()
       onMerged?.()
     } catch (x) {
@@ -296,7 +297,7 @@ export function MergeDrawer({ contact, open, onClose, onMerged }: { contact: Con
       >
         <Avatar name={c.name} seed={c.id} size={28} />
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-sm font-medium">{c.name ?? prettyPhone(c.phone)}</span>
+          <span className="block truncate text-sm font-medium">{contactLabel(c)}</span>
           <span className="block truncate text-meta text-muted-foreground">
             {prettyPhone(c.phone)}
             {c.email ? ` · ${c.email}` : ''} · active {relTime(c.last_activity_at)}
@@ -310,14 +311,14 @@ export function MergeDrawer({ contact, open, onClose, onMerged }: { contact: Con
       open={open}
       onClose={onClose}
       title="Merge a duplicate"
-      description={`Keeps ${contact.name ?? prettyPhone(contact.phone)}. The duplicate's tags, blank details, deals, tasks, notes, lists and texts move here, then it is archived.`}
+      description={`Keeps ${contactLabel(contact)}. The duplicate's tags, blank details, deals, tasks, notes, lists and texts move here, then it is archived.`}
       width={520}
       footer={
         <>
           <Button variant="ghost" onClick={onClose}>Cancel</Button>
           <Button onClick={() => void merge()} disabled={!pick || busy}>
             <Merge className="size-4" />
-            {busy ? 'Merging…' : pick ? `Merge ${pick.name ?? prettyPhone(pick.phone)} in` : 'Pick a duplicate'}
+            {busy ? 'Merging…' : pick ? `Merge ${contactLabel(pick)} in` : 'Pick a duplicate'}
           </Button>
         </>
       }

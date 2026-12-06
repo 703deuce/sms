@@ -9,7 +9,7 @@ import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMe
 import { ImportDrawer } from './contacts-import'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { crm, useCrm } from '@/lib/customers/client'
-import { LIFECYCLE_LABEL, money, prettyPhone, relTime } from '@/lib/customers/format'
+import { LIFECYCLE_LABEL, money, prettyPhone, relTime, contactLabel } from '@/lib/customers/format'
 import type { Contact, ContactList } from '@/lib/customers/types'
 import { NewContactDrawer } from './forms'
 import { AgentMark, Avatar, CrmFrame, Empty, ErrorLine, inputCls, LifecyclePill, RowsSkeleton, Segmented, Stat, StatRow, Tag } from './ui'
@@ -366,7 +366,7 @@ export function ContactsPage() {
                   <td className="border-b border-border px-2 py-3">
                     <input
                       type="checkbox"
-                      aria-label={`Select ${c.name ?? c.phone}`}
+                      aria-label={`Select ${contactLabel(c)}`}
                       checked={sel.has(c.id)}
                       onChange={() => {
                         const n = new Set(sel)
@@ -381,7 +381,7 @@ export function ContactsPage() {
                     <Link href={`/app/agent-lab/contacts/${c.id}`} className="flex min-w-0 items-center gap-3 outline-none">
                       <Avatar name={c.name} seed={c.id} />
                       <span className="min-w-0">
-                        <span className="block truncate font-medium text-foreground group-hover:text-primary">{c.name ?? prettyPhone(c.phone)}</span>
+                        <span className="block truncate font-medium text-foreground group-hover:text-primary">{contactLabel(c)}</span>
                         <span className="block truncate text-[12.5px] text-muted-foreground">
                           {[c.title, c.company_name].filter(Boolean).join(' at ') || c.email || '—'}
                         </span>

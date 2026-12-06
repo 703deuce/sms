@@ -5,9 +5,39 @@
  * Never throws; never changes how the error is handled (Next still logs and responds as before).
  */
 import { emitTrace, TRACE_HEADER } from './lib/trace/core'
+import { endAllSseStreams } from './lib/server/sse-relay'
 
 export function register(): void {
   // nothing to set up; rows go to stdout
+  // CR3 (test pass Dec 6 2026): a container swap used to kill open SSE streams mid-chunk, and Traefik then reset
+  // the HTTP/2 stream (ERR_HTTP2_PROTOCOL_ERROR). sse-relay keeps a registry so a shutting-down server can end
+  // each stream cleanly first; this is the caller. The wrapper (scripts/start-production.mjs) forwards SIGTERM to
+  // this process. Ending the streams is synchronous; the signal is then re-raised so the server exits as usual.
+  // Never throws.
+  try {
+    if (typeof process !== 'undefined' && typeof process.on === 'function') {
+      let shuttingDown = false
+      for (const sig of ['SIGTERM', 'SIGINT'] as const) {
+        process.on(sig, () => {
+          if (shuttingDown) return
+          shuttingDown = true
+          try {
+            endAllSseStreams()
+          } catch {
+            /* ending streams must never block shutdown */
+          }
+          try {
+            process.removeAllListeners(sig)
+            process.kill(process.pid, sig)
+          } catch {
+            /* fall through; the platform will kill the process */
+          }
+        })
+      }
+    }
+  } catch {
+    /* instrumentation must never break startup */
+  }
 }
 
 type ReqInfo = { path?: string; method?: string; headers?: Record<string, string | string[] | undefined> }
