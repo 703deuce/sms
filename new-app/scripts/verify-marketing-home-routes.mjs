@@ -86,7 +86,17 @@ const ALLOWED_NEW = {
   '/app/video-editor/[projectId]/text/[clipId]': { file: 'new-app/app/app/video-editor/[projectId]/text/[clipId]/page.tsx', redirectTo: null },
   '/app/youtube-video/edit/[projectId]/[clipId]': { file: 'new-app/app/app/youtube-video/edit/[projectId]/[clipId]/page.tsx', redirectTo: null },
   '/clips': { file: 'new-app/app/(marketing)/clips/page.tsx', redirectTo: null }, // previous Clips home, kept when / became the platform home (GB-154)
+  '/app/agent-lab/estimates': { file: 'new-app/app/app/agent-lab/estimates/page.tsx', redirectTo: null },
+  '/app/agent-lab/invoices': { file: 'new-app/app/app/agent-lab/invoices/page.tsx', redirectTo: null },
+  '/app/agent-lab/estimates/new': { file: 'new-app/app/app/agent-lab/estimates/new/page.tsx', redirectTo: null },
+  '/app/agent-lab/estimates/[id]': { file: 'new-app/app/app/agent-lab/estimates/[id]/page.tsx', redirectTo: null },
+  '/app/agent-lab/invoices/new': { file: 'new-app/app/app/agent-lab/invoices/new/page.tsx', redirectTo: null },
+  '/app/agent-lab/invoices/[id]': { file: 'new-app/app/app/agent-lab/invoices/[id]/page.tsx', redirectTo: null },
+  '/app/agent-lab/invoices/settings': { file: 'new-app/app/app/agent-lab/invoices/settings/page.tsx', redirectTo: null },
+  '/e/[token]': { file: 'new-app/app/e/[token]/page.tsx', redirectTo: null },
+  '/i/[token]': { file: 'new-app/app/i/[token]/page.tsx', redirectTo: null },
 }
+
 
 const LEGACY_SLUG_REDIRECTS = {
   '/ai-clips': '/ai-clipper',
