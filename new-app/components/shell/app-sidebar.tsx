@@ -59,6 +59,7 @@ import {
 import { Collapsible, CollapsibleContent } from '@/components/ui/collapsible'
 import { cn } from '@/lib/utils'
 import { LogoMark } from '@/components/brand/logo-mark'
+import { Wordmark } from '@/components/brand/wordmark'
 import { DriveWorkspaceSwitcher } from '@/components/drive/drive-workspace-switcher'
 import { ClipsProjectsNav } from '@/components/shell/clips-projects-nav'
 import { SidebarCreateMenu } from '@/components/shell/sidebar-create-menu'
@@ -394,8 +395,12 @@ export function AppSidebar({
   return (
     <Sidebar collapsible={collapsible} className="border-r border-sidebar-border" data-testid="app-sidebar" data-collapsible-mode={collapsible}>
       <SidebarHeader className="gap-2 p-2">
+        {/* Brand (Tony t2751u): "Transovo AI" wordmark when open, the "T" monogram when collapsed to icons. */}
+        <a href="/app" aria-label="Transovo AI home" className="flex h-8 items-center rounded-md px-2 outline-none focus-visible:ring-3 focus-visible:ring-ring/50 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0">
+          <Wordmark className="text-[1.15rem] group-data-[collapsible=icon]:hidden" />
+          <LogoMark className="hidden size-7 shrink-0 group-data-[collapsible=icon]:grid" />
+        </a>
         <div data-nav-id="workspace-switcher" className="flex items-center gap-2 max-md:[&_button]:min-h-11">
-          <LogoMark className="size-7 shrink-0" />
           <div className="min-w-0 flex-1 group-data-[collapsible=icon]:hidden">
             <DriveWorkspaceSwitcher />
           </div>

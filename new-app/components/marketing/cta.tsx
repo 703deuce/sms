@@ -19,7 +19,7 @@ export function PrimaryCta({
       href={href}
       className={cn(
         base,
-        'h-11 bg-primary text-primary-foreground shadow-sm hover:bg-[#3d26d9] hover:shadow-md',
+        'h-11 bg-primary text-primary-foreground shadow-sm hover:bg-[#0f3fc4] hover:shadow-md',
         className,
       )}
     >
