@@ -34,6 +34,21 @@ export async function billing<T = unknown>(path: string, init?: { method?: strin
   return data as T
 }
 
+/** Upload raw image bytes (logo, cover, or a line photo). The service sniffs the type. */
+export async function billingUpload(kind: "logo" | "cover" | "photo", file: File): Promise<{ id: string; url: string }> {
+  const r = await fetch(`${BASE}/uploads?kind=${kind}&filename=${encodeURIComponent(file.name)}`, { method: "POST", body: await file.arrayBuffer(), cache: "no-store" })
+  const data = await r.json().catch(() => ({}))
+  if (!r.ok) throw new BillingError(typeof data?.error === "string" ? data.error : `Upload failed (${r.status})`, r.status)
+  return data
+}
+
+/** HTML or plain text bodies (the email preview). */
+export async function billingText(path: string, body: unknown): Promise<string> {
+  const r = await fetch(`${BASE}/${path.replace(/^\//, "")}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), cache: "no-store" })
+  if (!r.ok) throw new BillingError(`Request failed (${r.status})`, r.status)
+  return r.text()
+}
+
 type Listener = (type: string, data: unknown) => void
 const listeners = new Set<Listener>()
 let source: EventSource | null = null

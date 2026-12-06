@@ -1,5 +1,6 @@
 import type { Metadata } from 'next'
+import { PublicChrome } from '@/components/agent-lab/billing/public-chrome'
 export const metadata: Metadata = { title: 'Estimate', robots: { index: false, follow: false } }
 export default function Layout({ children }: { children: React.ReactNode }) {
-  return <div className="min-h-dvh bg-background text-foreground">{children}</div>
+  return <PublicChrome>{children}</PublicChrome>
 }

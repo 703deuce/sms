@@ -96,7 +96,8 @@ export function ListPage({ kind }: { kind: Kind }) {
         description={isEst ? "Send a quote the customer can approve, then turn it into an invoice." : "Collect what's owed, record payments, and keep a clear history."}
         actions={
           <div className="flex items-center gap-2">
-            {!isEst ? <Button variant="outline" size="sm" render={<Link href="/app/agent-lab/invoices/settings" />}>Settings</Button> : null}
+            <Button variant="outline" size="sm" className="max-md:h-11" render={<Link href={`${href}/reports`} />}>{isEst ? "Insights" : "Reports"}</Button>
+            <Button variant="outline" size="sm" className="max-md:h-11" render={<Link href="/app/agent-lab/invoices/settings" />}>Settings</Button>
             <Button size="sm" className="max-md:h-11" render={<Link href={`${href}/new`} />}>
               <Plus className="size-4" /> New {isEst ? "estimate" : "invoice"}
             </Button>
