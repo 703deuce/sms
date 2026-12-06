@@ -1,14 +1,19 @@
 import { MessageSquareText } from 'lucide-react'
-import { PlannedPage } from '@/components/agent-lab/ops/planned-page'
+import { Page, PageHeader } from '@/components/app/page-primitives'
+import { SmsInbox } from '@/components/agent-lab/sms/sms-inbox'
 
 export const metadata = { title: 'SMS' }
 
-export default function Page() {
+export default function Page_() {
   return (
-    <PlannedPage
-      icon={MessageSquareText}
-      title="SMS"
-      description="Send texts and campaigns to your customers, with opt-outs and compliance handled for you."
-    />
+    <Page fluid>
+      <PageHeader
+        icon={MessageSquareText}
+        title="SMS"
+        description="Text with customers. Replies, delivery receipts and opt-outs arrive live, and the agent can answer for you."
+        breadcrumbs={[{ label: 'Agent Lab', href: '/app/agent-lab' }, { label: 'SMS' }]}
+      />
+      <SmsInbox />
+    </Page>
   )
 }

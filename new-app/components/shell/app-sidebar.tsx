@@ -153,6 +153,7 @@ const ICONS: Record<SidebarNavIcon, LucideIcon> = {
   sms: MessageSquareText,
   receptionist: Headset,
   phoneNumbers: Hash,
+  compliance: ShieldCheck,
   contacts: Contact,
   reviews: Star,
   estimates: FileText,

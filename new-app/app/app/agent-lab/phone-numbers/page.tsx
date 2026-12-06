@@ -1,14 +1,19 @@
 import { Hash } from 'lucide-react'
-import { PlannedPage } from '@/components/agent-lab/ops/planned-page'
+import { Page, PageHeader } from '@/components/app/page-primitives'
+import { NumbersPage } from '@/components/agent-lab/sms/numbers-page'
 
 export const metadata = { title: 'Phone numbers' }
 
-export default function Page() {
+export default function Page_() {
   return (
-    <PlannedPage
-      icon={Hash}
-      title="Phone numbers"
-      description="Get and manage the numbers your business texts and calls from, including registration and compliance."
-    />
+    <Page fluid>
+      <PageHeader
+        icon={Hash}
+        title="Phone numbers"
+        description="Every number on your account, what it is used for, and whether it can send texts (and why not)."
+        breadcrumbs={[{ label: 'Agent Lab', href: '/app/agent-lab' }, { label: 'Phone numbers' }]}
+      />
+      <NumbersPage />
+    </Page>
   )
 }

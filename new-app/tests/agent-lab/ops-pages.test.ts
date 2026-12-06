@@ -107,12 +107,12 @@ describe('agent lab work pages', () => {
     expect(AGENT_NAV.map((i) => i.label)).toEqual([
       'Dashboard', 'Agent',
       'Chat', 'Needs you', 'Activity', 'Responsibilities', 'Assignments', 'Goals', 'Team', 'Business brain', 'Rules', 'Improvements', 'Permissions', 'Skills', 'Computer', 'Vault',
-      'Inbox', 'SMS', 'AI Receptionist', 'Calls', 'Phone numbers',
+      'Inbox', 'SMS', 'AI Receptionist', 'Calls', 'Automations', 'Phone numbers', 'Compliance',
       'Contacts', 'Calendar', 'Reviews',
-      'Estimates', 'Invoices', 'Payments', 'Automations',
+      'Estimates', 'Invoices', 'Payments',
       'Builder', 'Connections',
     ])
-    expect(AGENT_NAV.filter((i) => i.planned).map((i) => i.id)).toEqual(['inbox', 'sms', 'receptionist', 'phone-numbers', 'contacts', 'reviews', 'estimates', 'invoices', 'payments', 'automations'])
+    expect(AGENT_NAV.filter((i) => i.planned).map((i) => i.id)).toEqual(['inbox', 'receptionist', 'contacts', 'reviews', 'estimates', 'invoices', 'payments'])
     if (VIDEO_NAV_HIDDEN) {
       for (const v of ['clips', 'editor', 'motion-studio', 'streamer', 'templates']) expect(ids).not.toContain(v)
     }
@@ -122,6 +122,8 @@ describe('agent lab work pages', () => {
     expect(activeAgentNavId('/app/agent-lab')).toBe('agent-chat')
     expect(activeAgentNavId('/app/agent-lab/inbox')).toBe('inbox')
     expect(activeAgentNavId('/app/agent-lab/automations')).toBe('automations')
+    expect(activeAgentNavId('/app/agent-lab/compliance')).toBe('compliance')
+    expect(activeAgentNavId('/app/agent-lab/phone-numbers')).toBe('phone-numbers')
     expect(activeAgentNavId('/app/agent-lab/connections')).toBe('agent-connections')
     expect(activeAgentNavId('/app/agent-lab/needs-you/')).toBe('agent-needs-you')
     expect(activeAgentNavId('/app/clips')).toBeNull()
