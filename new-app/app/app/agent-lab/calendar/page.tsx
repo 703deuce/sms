@@ -1,4 +1,4 @@
-import { CalendarPage } from '@/components/agent-lab/ops/work-pages'
+import { CalendarPage } from '@/components/agent-lab/calendar/calendar-page'
 
 export const metadata = { title: 'Calendar' }
 export const dynamic = 'force-dynamic'
