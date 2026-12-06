@@ -10,7 +10,7 @@ export type Step = {
 
 export type Trigger = { type: string; [k: string]: any }
 
-export type Stats = { runs: number; active: number; completed: number; stopped: number; failed: number; last_run_at: string | null; sent: number }
+export type Stats = { runs: number; active: number; completed: number; stopped: number; failed: number; last_run_at: string | null; next_run_at: string | null; sent: number }
 
 export type Issue = { step_id: string; level: 'error' | 'warning'; message: string }
 
@@ -19,6 +19,7 @@ export type Automation = {
   name: string
   description: string
   kind: 'automation' | 'drip'
+  job: string
   status: 'draft' | 'active' | 'paused' | 'archived'
   version: number
   published_version: number
@@ -115,5 +116,5 @@ export type Catalog = {
   [k: string]: any
 }
 
-export type Template = { slug: string; name: string; outcome: string; category: string; channels: string[]; summary: string; steps: number; in_use: number }
+export type Template = { slug: string; name: string; outcome: string; category: string; job: string; channels: string[]; summary: string; steps: number; in_use: number }
 export type Suggestion = { id: string; kind: string; title: string; outcome: string; summary: string; category: string; channels: string[]; requires?: string[]; ready?: boolean; prompt?: string; slug?: string }

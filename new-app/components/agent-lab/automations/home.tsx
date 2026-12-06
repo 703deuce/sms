@@ -3,7 +3,7 @@
 import Link from 'next/link'
 import { Suspense, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import { ArrowUp, Bot, ChevronRight, Droplets, Plug, Plus, Search, Sparkles, Workflow, Zap } from 'lucide-react'
+import { Activity, ArrowUp, Bot, CalendarDays, ChevronRight, Droplets, Plug, Plus, Receipt, RotateCcw, Search, Sparkles, Star, Users, Workflow, Zap } from 'lucide-react'
 import { StatStrip } from '@/components/app/hero-header'
 import { HeroSurface } from '@/components/app/hero-header'
 import { EmptyState, Page } from '@/components/app/page-primitives'
@@ -17,8 +17,8 @@ import { auto, useAuto } from './api'
 import { ConnectionsTab, SuggestionsTab } from './connections-tab'
 import { AutoTabs, useActiveTab } from './frame'
 import { RunDrawer, RunsTable } from './runs'
-import type { Automation } from './types'
-import { ago, Segmented, STEP_ICON, StatusPill } from './ui'
+import type { Automation, Template } from './types'
+import { ago, Segmented, STEP_ICON, StatusPill, when } from './ui'
 import { useCatalog } from './use-catalog'
 
 export const NEW_CONTEXT = 'The owner is on the Automations page and wants a new automation. Build it as a draft with the automations tool, show the plain-English summary, run a dry-run test, and ask before turning it on.'
@@ -38,13 +38,13 @@ function Body() {
   const tab = useActiveTab()
   const list = useAuto<{ items: Automation[] }>('automations', ['automation.updated'])
   const items = list.data?.items ?? []
-  const counts = { automations: items.filter((a) => a.kind !== 'drip').length, drips: items.filter((a) => a.kind === 'drip').length }
+  const counts = { automations: items.length, drips: items.filter((a) => a.kind === 'drip').length }
   return (
     <Page fluid className="gap-6 pb-16">
       <Hero />
       <div className="flex flex-col gap-6">
         <AutoTabs counts={counts} />
-        {tab === 'automations' && <AutomationList items={items.filter((a) => a.kind !== 'drip')} loading={list.loading && !list.data} error={list.error} kind="automation" />}
+        {tab === 'automations' && <AutomationList items={items} loading={list.loading && !list.data} error={list.error} kind="automation" />}
         {tab === 'drips' && <AutomationList items={items.filter((a) => a.kind === 'drip')} loading={list.loading && !list.data} error={list.error} kind="drip" />}
         {tab === 'runs' && <Runs />}
         {tab === 'connections' && <ConnectionsTab />}
@@ -138,16 +138,28 @@ const STATUS_FILTER = [
   { value: 'draft', label: 'Drafts' },
 ] as const
 
+/** The business jobs the page is organized by (approved design). `agent` is the scheduled, contact-less agent work. */
+const JOBS = [
+  { value: 'leads', label: 'Leads', icon: Users, blurb: 'Catch every new lead fast and follow up until they answer.' },
+  { value: 'bookings', label: 'Bookings', icon: CalendarDays, blurb: 'Confirm bookings and remind people before they come.' },
+  { value: 'reviews', label: 'Reviews', icon: Star, blurb: 'Ask happy customers for a review at the right moment.' },
+  { value: 'payments', label: 'Payments', icon: Receipt, blurb: 'Remind people before an invoice is due, on the day, and after.' },
+  { value: 'followup', label: 'Follow-up', icon: RotateCcw, blurb: 'Win back no-shows, estimates and customers you have not heard from.' },
+  { value: 'agent', label: 'Agent jobs', icon: Bot, blurb: "Your agent's recurring jobs — checks, research and reports." },
+] as const
+
 function AutomationList({ items, loading, error, kind }: { items: Automation[]; loading: boolean; error: string | null; kind: 'automation' | 'drip' }) {
   const panel = useAgentPanel()
   const [q, setQ] = useState('')
   const [f, setF] = useState<(typeof STATUS_FILTER)[number]['value']>('all')
+  const tpl = useAuto<{ items: Template[] }>('templates', ['automation.updated'])
+  const templates = tpl.data?.items ?? []
   const shown = useMemo(() => items.filter((a) => (f === 'all' || a.status === f) && (!q || `${a.name} ${a.summary}`.toLowerCase().includes(q.toLowerCase()))), [items, q, f])
-  const groups = useMemo(() => {
-    const live = shown.filter((a) => a.status === 'active')
-    const off = shown.filter((a) => a.status !== 'active')
-    return [{ title: 'Live', list: live }, { title: 'Paused and drafts', list: off }].filter((g) => g.list.length)
-  }, [shown])
+  const byJob = useMemo(() => JOBS.map((j) => ({
+    ...j,
+    list: shown.filter((a) => (a.job ?? 'followup') === j.value),
+    templates: templates.filter((t) => t.job === j.value),
+  })).filter((g) => g.list.length || g.templates.length), [shown, templates])
   const newOne = () => panel.ask({ title: kind === 'drip' ? 'New drip sequence' : 'New automation', context: NEW_CONTEXT + (kind === 'drip' ? ' It should be a drip sequence (kind drip): message steps with waits, a send window, and stop-on-reply.' : ''), prompt: kind === 'drip' ? 'Build a drip sequence: ' : undefined })
   const toggle = async (a: Automation) => {
     try {
@@ -187,16 +199,74 @@ function AutomationList({ items, loading, error, kind }: { items: Automation[]; 
       ) : shown.length === 0 ? (
         <p className="py-10 text-center text-sm text-muted-foreground">Nothing matches.</p>
       ) : (
-        groups.map((g) => (
-          <section key={g.title} className="flex flex-col gap-2">
-            <h2 className="flex items-center gap-2 text-[13px] font-semibold text-muted-foreground">{g.title}<span className="rounded bg-muted px-1.5 text-[11px] tabular-nums">{g.list.length}</span></h2>
-            <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
-              {g.list.map((a) => <Row key={a.id} a={a} onToggle={() => void toggle(a)} drip={kind === 'drip'} />)}
-            </ul>
-          </section>
-        ))
+        <>
+          <WhatHappened />
+          {byJob.map((g) => (
+            <section key={g.value} className="flex flex-col gap-2">
+              <h2 className="flex items-center gap-2 text-[13px] font-semibold text-muted-foreground"><g.icon className="size-4" />{g.label}<span className="rounded bg-muted px-1.5 text-[11px] tabular-nums">{g.list.length}</span></h2>
+              <p className="-mt-1 text-[13px] text-muted-foreground">{g.blurb}</p>
+              {g.list.length > 0 ? (
+                <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
+                  {g.list.map((a) => <Row key={a.id} a={a} onToggle={() => void toggle(a)} drip={a.kind === 'drip'} />)}
+                </ul>
+              ) : (
+                <p className="text-[13px] text-muted-foreground">Nothing automated in this job yet — start from a playbook below or ask your agent.</p>
+              )}
+              {g.templates.length > 0 && (
+                <div className="flex flex-col gap-1.5">
+                  <h3 className="text-[12px] font-semibold text-muted-foreground">Playbooks</h3>
+                  <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
+                    {g.templates.map((t) => <TemplateRow key={t.slug} t={t} />)}
+                  </ul>
+                </div>
+              )}
+            </section>
+          ))}
+        </>
       )}
     </div>
+  )
+}
+
+/** What happened lately, across all automations — the most recent runs. */
+function WhatHappened() {
+  const [open, setOpen] = useState<string | null>(null)
+  return (
+    <section className="flex flex-col gap-2">
+      <h2 className="flex items-center gap-2 text-[13px] font-semibold text-muted-foreground"><Activity className="size-4" />What happened</h2>
+      <RunsTable compact onOpen={(r) => setOpen(r.id)} />
+      <RunDrawer runId={open} onClose={() => setOpen(null)} />
+    </section>
+  )
+}
+
+/** One ready-made playbook for a job. "Use template" creates it as a draft; the list refreshes live. */
+function TemplateRow({ t }: { t: Template }) {
+  const [busy, setBusy] = useState(false)
+  const useIt = async () => {
+    setBusy(true)
+    try {
+      await auto(`templates/${t.slug}/use`, { method: 'POST', body: {} })
+      toast.success(`“${t.name}” created as a draft.`)
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Could not use this playbook')
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <li className="flex items-center gap-3 px-4 py-3 max-md:flex-wrap">
+      <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground"><Workflow className="size-4" /></span>
+      <span className="min-w-0 flex-1">
+        <span className="flex flex-wrap items-center gap-2">
+          <span className="truncate text-sm font-semibold">{t.name}</span>
+          {t.in_use > 0 && <span className="rounded bg-muted px-1.5 text-[11px] font-semibold text-muted-foreground">In use</span>}
+        </span>
+        <span className="mt-0.5 line-clamp-2 block text-[13px] text-muted-foreground">{t.outcome}</span>
+        <span className="mt-1 block text-meta text-muted-foreground">{t.channels.join(' · ')} · {t.steps} {t.steps === 1 ? 'step' : 'steps'}</span>
+      </span>
+      <Button variant="outline" size="sm" onClick={() => void useIt()} disabled={busy} className="shrink-0 max-md:h-11">{busy ? 'Adding…' : 'Use template'}</Button>
+    </li>
   )
 }
 
@@ -221,6 +291,7 @@ function Row({ a, onToggle, drip }: { a: Automation; onToggle: () => void; drip:
         <div className="text-right text-meta text-muted-foreground tabular-nums">
           <p><span className="text-[13px] font-medium text-foreground">{a.stats.runs.toLocaleString()}</span> runs</p>
           <p>{a.stats.last_run_at ? `Last ${ago(a.stats.last_run_at).toLowerCase()}` : 'Not run yet'}</p>
+          {a.stats.next_run_at && <p>Next {when(a.stats.next_run_at)}</p>}
         </div>
         <Switch checked={a.status === 'active'} onCheckedChange={onToggle} aria-label={a.status === 'active' ? 'Pause' : 'Turn on'} />
         <ChevronRight className="size-4 text-muted-foreground max-md:hidden" />
