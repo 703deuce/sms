@@ -112,7 +112,7 @@ describe('agent lab work pages', () => {
       'Estimates', 'Invoices', 'Payments',
       'Builder', 'Connections',
     ])
-    expect(AGENT_NAV.filter((i) => i.planned).map((i) => i.id)).toEqual(['reviews', 'payments'])
+    expect(AGENT_NAV.filter((i) => i.planned).map((i) => i.id)).toEqual([])
     if (VIDEO_NAV_HIDDEN) {
       for (const v of ['clips', 'editor', 'motion-studio', 'streamer', 'templates']) expect(ids).not.toContain(v)
     }

@@ -1,14 +1,12 @@
-import { Star } from 'lucide-react'
-import { PlannedPage } from '@/components/agent-lab/ops/planned-page'
+import { Suspense } from 'react'
+import { ReviewsApp } from '@/components/agent-lab/reviews/reviews-app'
 
 export const metadata = { title: 'Reviews' }
 
 export default function Page() {
   return (
-    <PlannedPage
-      icon={Star}
-      title="Reviews"
-      description="Ask customers for reviews after a job and keep track of the replies and ratings that come in."
-    />
+    <Suspense>
+      <ReviewsApp />
+    </Suspense>
   )
 }

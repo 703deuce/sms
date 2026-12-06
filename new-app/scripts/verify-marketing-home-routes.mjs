@@ -101,6 +101,8 @@ const ALLOWED_NEW = {
   '/app/agent-lab/payments/reports': { file: 'new-app/app/app/agent-lab/payments/reports/page.tsx', redirectTo: null },
   '/app/agent-lab/payments/settings': { file: 'new-app/app/app/agent-lab/payments/settings/page.tsx', redirectTo: null },
   '/pay/[token]': { file: 'new-app/app/pay/[token]/page.tsx', redirectTo: null },
+  '/r/[code]': { file: 'new-app/app/r/[code]/page.tsx', redirectTo: null },
+  '/r/b/[slug]': { file: 'new-app/app/r/b/[slug]/page.tsx', redirectTo: null },
   '/app/agent-lab/receptionist/calls': { file: 'new-app/app/app/agent-lab/receptionist/calls/page.tsx', redirectTo: null },
   '/app/agent-lab/receptionist/follow-up': { file: 'new-app/app/app/agent-lab/receptionist/follow-up/page.tsx', redirectTo: null },
   '/app/agent-lab/receptionist/greeting': { file: 'new-app/app/app/agent-lab/receptionist/greeting/page.tsx', redirectTo: null },
