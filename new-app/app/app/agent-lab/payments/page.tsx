@@ -8,7 +8,7 @@ export default function Page() {
     <PlannedPage
       icon={CreditCard}
       title="Payments"
-      description="Send invoices and take payments from customers, and see what has been paid and what is due."
+      description="Take payments from customers by card or link and see the money that has come in."
     />
   )
 }

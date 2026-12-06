@@ -15,7 +15,7 @@ export type SidebarNavIcon =
   | 'agentChat' | 'agentNeeds' | 'agentResponsibilities' | 'agentActivity' | 'agentCalendar' | 'agentCalls'
   | 'agentAssignments' | 'agentPermissions' | 'agentConnections' | 'agentComputer' | 'agentFiles' | 'agentHome' | 'agentMemory'
   | 'agentGoals' | 'agentTeam' | 'agentBrain' | 'agentVault' | 'agentSkills' | 'agentRules' | 'agentImprovements' | 'agentBuilder'
-  | 'inbox' | 'sms' | 'receptionist' | 'phoneNumbers' | 'contacts' | 'reviews' | 'payments' | 'automations'
+  | 'inbox' | 'sms' | 'receptionist' | 'phoneNumbers' | 'contacts' | 'reviews' | 'estimates' | 'invoices' | 'payments' | 'automations'
 export type SidebarNavItem = {
   id: string
   label: string
@@ -157,6 +157,8 @@ export const PLATFORM_NAV: SidebarNavItem[] = [
   { id: 'contacts', label: 'Contacts', href: '/app/agent-lab/contacts', icon: 'contacts', group: 'customers', planned: true },
   { id: 'agent-calendar', label: 'Calendar', href: '/app/agent-lab/calendar', icon: 'agentCalendar', group: 'customers' },
   { id: 'reviews', label: 'Reviews', href: '/app/agent-lab/reviews', icon: 'reviews', group: 'customers', planned: true },
+  { id: 'estimates', label: 'Estimates', href: '/app/agent-lab/estimates', icon: 'estimates', group: 'business', planned: true },
+  { id: 'invoices', label: 'Invoices', href: '/app/agent-lab/invoices', icon: 'invoices', group: 'business', planned: true },
   { id: 'payments', label: 'Payments', href: '/app/agent-lab/payments', icon: 'payments', group: 'business', planned: true },
   { id: 'automations', label: 'Automations', href: '/app/agent-lab/automations', icon: 'automations', group: 'business', planned: true },
   // Tony t2378u/t2380u: the website / app builder (chat + live preview), on the same Agent Lab plumbing.

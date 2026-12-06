@@ -9,6 +9,8 @@ import {
   Brain,
   ChevronRight,
   Contact,
+  FileText,
+  Receipt,
   CreditCard,
   Hash,
   Headset,
@@ -152,6 +154,8 @@ const ICONS: Record<SidebarNavIcon, LucideIcon> = {
   phoneNumbers: Hash,
   contacts: Contact,
   reviews: Star,
+  estimates: FileText,
+  invoices: Receipt,
   payments: CreditCard,
   automations: Workflow,
 }
