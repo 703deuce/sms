@@ -12,6 +12,11 @@ export type Line = {
   selected?: boolean
   option_group?: string | null
   catalog_item_id?: string | null
+  cost_cents?: number | null
+  kind?: string | null
+  photo_id?: string | null
+  photo_url?: string | null
+  qty_editable?: boolean
 }
 
 export type Contact = { id: string; name?: string | null; email?: string | null; phone: string; opted_out?: boolean }
@@ -24,9 +29,26 @@ export type Branding = {
   business_phone?: string
   business_address?: string
   accent?: string
+  accent_custom?: boolean
   logo?: boolean | null
+  logo_tone?: "dark" | "light"
+  cover?: boolean
   footer?: string
+  template?: string
+  font_heading?: string
+  font_body?: string
+  font_heading_custom?: boolean
+  font_body_custom?: boolean
+  financing_text?: string
+  financing_url?: string
+  tips_enabled?: boolean
+  tip_options?: number[]
 }
+
+export type Section = { id: string; kind: "cover" | "intro" | "scope" | "pricing" | "terms" | "signature" | "text" | "notes"; title: string; sub?: string; body?: string }
+export type Tracking = { views: number; last_viewed_at?: string | null; total_seconds: number; sessions: number; sections: { section_id: string; seconds: number; views: number; title?: string }[] }
+export type Comment = { id: string; author_kind: "customer" | "business"; author_name?: string | null; body: string; section_id?: string | null; resolved: boolean; created_at: string }
+export type Installment = { id: string; position: number; due_date: string; amount_cents: number; paid_cents: number; status: string }
 
 export type Estimate = {
   id: string
@@ -63,9 +85,25 @@ export type Estimate = {
   contact?: Contact
   timeline?: TimelineEv[]
   branding?: Branding
+  template_id?: string | null
+  sections?: Section[]
+  revision?: number
+  approval_status?: string
+  approved_by?: string | null
+  financing_on?: boolean
+  duplicated_from?: string | null
+  deposit_invoice_id?: string | null
+  cost_cents?: number
+  cost_known?: boolean
+  profit_cents?: number
+  margin_bp?: number
+  tracking?: Tracking
+  comments_count?: number
+  revisions_count?: number
+  signature_svg?: string | null
 }
 
-export type Payment = { id: string; amount_cents: number; method: string; provider: string; provider_ref?: string | null; status: string; paid_at: string; note?: string | null; created_by: string }
+export type Payment = { tip_cents?: number; receipt_sent_at?: string | null; id: string; amount_cents: number; method: string; provider: string; provider_ref?: string | null; status: string; paid_at: string; note?: string | null; created_by: string }
 
 export type Invoice = {
   id: string
@@ -104,6 +142,20 @@ export type Invoice = {
   timeline?: TimelineEv[]
   branding?: Branding
   pay_live?: boolean
+  test_pay?: boolean
+  template_id?: string | null
+  short_code?: string | null
+  short_url?: string | null
+  send_at?: string | null
+  send_channels?: string[]
+  autopay?: boolean
+  late_fee_applied_at?: string | null
+  tips_enabled?: boolean
+  reminders_paused?: boolean
+  is_deposit?: boolean
+  installments?: Installment[]
+  tip_total_cents?: number
+  milestones?: { sent?: string | null; delivered?: string | null; opened?: string | null; viewed?: string | null; paid?: string | null; scheduled_for?: string | null }
 }
 
 export type Stats = {
