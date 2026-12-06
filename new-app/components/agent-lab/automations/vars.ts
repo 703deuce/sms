@@ -9,9 +9,48 @@ export function flatten(steps: Step[], out: Step[] = []): Step[] {
     const paths = (s.config?.paths ?? []) as { steps?: Step[] }[]
     for (const p of paths) flatten(p.steps ?? [], out)
     if (s.config?.else?.steps) flatten(s.config.else.steps, out)
+    const exits = (s.config?.exits ?? []) as { steps?: Step[] }[]
+    for (const x of exits) flatten(x.steps ?? [], out)
     if (s.fallback?.steps) flatten(s.fallback.steps, out)
   }
   return out
+}
+
+/** Where a step lives: the exact list that contains it, so the editor can reorder or move it. */
+export type Container =
+  | { kind: 'root' }
+  | { kind: 'path'; owner: Step; index: number }
+  | { kind: 'else'; owner: Step }
+  | { kind: 'fallback'; owner: Step }
+  | { kind: 'exit'; owner: Step; index: number }
+
+export function locate(steps: Step[], id: string): { list: Step[]; index: number; container: Container } | null {
+  const walk = (list: Step[], container: Container): { list: Step[]; index: number; container: Container } | null => {
+    const i = list.findIndex((s) => s.id === id)
+    if (i >= 0) return { list, index: i, container }
+    for (const s of list) {
+      const paths = (s.config?.paths ?? []) as { steps?: Step[] }[]
+      for (let p = 0; p < paths.length; p++) {
+        const hit = walk(paths[p].steps ?? [], { kind: 'path', owner: s, index: p })
+        if (hit) return hit
+      }
+      if (s.config?.else?.steps) {
+        const hit = walk(s.config.else.steps, { kind: 'else', owner: s })
+        if (hit) return hit
+      }
+      const exits = (s.config?.exits ?? []) as { steps?: Step[] }[]
+      for (let x = 0; x < exits.length; x++) {
+        const hit = walk(exits[x].steps ?? [], { kind: 'exit', owner: s, index: x })
+        if (hit) return hit
+      }
+      if (s.fallback?.steps) {
+        const hit = walk(s.fallback.steps, { kind: 'fallback', owner: s })
+        if (hit) return hit
+      }
+    }
+    return null
+  }
+  return walk(steps, { kind: 'root' })
 }
 
 /** Everything a field on `nodeId` may reference: the contact, the trigger's data, earlier steps and saved values. */
@@ -37,9 +76,10 @@ export function availableVars(cat: Catalog | null, trigger: Trigger | undefined,
   for (const s of before) {
     if (s.type === 'loop') out.push({ tag: 'item', label: 'Current item in the loop', group: 'Loop' })
     const name = s.name || s.type
-    if (['app_action', 'webhook', 'ai', 'formatter', 'set_variable', 'agent'].includes(s.type)) out.push({ tag: `steps.${s.id}.output`, label: `Result of “${name}”`, group: 'Earlier steps' })
+    if (['app_action', 'webhook', 'ai', 'formatter', 'set_variable', 'agent', 'lookup', 'storage', 'digest', 'code', 'collect', 'book'].includes(s.type)) out.push({ tag: `steps.${s.id}.output`, label: `Result of “${name}”`, group: 'Earlier steps' })
     const sv = s.config?.save_as
     if (sv) out.push({ tag: `vars.${sv}`, label: `Saved: ${sv}`, group: 'Saved values' })
+    if (s.type === 'collect') for (const f of (s.config?.fields ?? []) as { field?: string }[]) if (f.field) out.push({ tag: `vars.${f.field}`, label: `Collected: ${f.field}`, group: 'Saved values' })
     if (s.type === 'set_variable' && s.config?.name) out.push({ tag: `vars.${s.config.name}`, label: `Saved: ${s.config.name}`, group: 'Saved values' })
   }
   const seen = new Set<string>()

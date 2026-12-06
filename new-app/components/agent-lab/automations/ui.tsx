@@ -1,15 +1,22 @@
 'use client'
 
 import {
-  Bell, Bot, CalendarPlus, CircleStop, Clock, Filter, GitFork, Kanban, Mail, MessageSquare, Plug, Repeat, Sparkles, Split, SquareCheck, Tag, UserPen,
+  Bell, Bot, CalendarPlus, CircleStop, Clock, Code2, Database, Filter, Flag, GitFork, Kanban, Layers, Mail, MessageSquare, MessagesSquare, Milestone,
+  Plug, Repeat, Route, ScanSearch, Sparkles, Split, SquareCheck, Tag, UserCheck, UserPen, UserPlus,
   Variable, StickyNote, WandSparkles, Webhook, Workflow, Zap, Phone, Radar, Receipt, Users, CalendarDays, Globe, type LucideIcon,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
 export const STEP_ICON: Record<string, LucideIcon> = {
-  trigger: Zap, sms: MessageSquare, email: Mail, wait: Clock, branch: GitFork, split: Split, filter: Filter, tag: Tag, update_contact: UserPen,
-  task: SquareCheck, note: StickyNote, deal_stage: Kanban, notify: Bell, agent: Bot, book: CalendarPlus, webhook: Webhook, app_action: Plug, enroll: Workflow,
+  trigger: Zap, sms: MessageSquare, email: Mail, wait: Clock, branch: GitFork, router: Route, split: Split, filter: Filter, tag: Tag, update_contact: UserPen,
+  task: SquareCheck, note: StickyNote, deal_stage: Kanban, deal_create: Kanban, crm_upsert: UserPlus, notify: Bell, agent: Bot, book: CalendarPlus, webhook: Webhook, app_action: Plug, enroll: Workflow,
   end: CircleStop, set_variable: Variable, formatter: WandSparkles, ai: Sparkles, loop: Repeat,
+  goal: Flag, goto: Milestone, approve: UserCheck, lookup: ScanSearch, storage: Database, digest: Layers, code: Code2, collect: MessagesSquare,
+}
+
+/** Icon for any step type, including catalog types added after this page shipped. */
+export function stepIcon(type: string): LucideIcon {
+  return STEP_ICON[type] ?? Workflow
 }
 
 export const APP_ICON: Record<string, LucideIcon> = {
@@ -17,9 +24,15 @@ export const APP_ICON: Record<string, LucideIcon> = {
 }
 
 export const STEP_LABEL: Record<string, string> = {
-  trigger: 'Starts when', sms: 'Text', email: 'Email', wait: 'Wait', branch: 'If / else', split: 'Split test', filter: 'Only continue if', tag: 'Tag', update_contact: 'Update contact',
-  task: 'Task', note: 'CRM note', deal_stage: 'Deal stage', notify: 'Notify me', agent: 'Agent task', book: 'Book a time', webhook: 'Webhook', app_action: 'App action', enroll: 'Start another',
+  trigger: 'Starts when', sms: 'Text', email: 'Email', wait: 'Wait', branch: 'If / else', router: 'Run every match', split: 'Split test', filter: 'Only continue if', tag: 'Tag', update_contact: 'Update contact',
+  task: 'Task', note: 'CRM note', deal_stage: 'Deal stage', deal_create: 'New deal', crm_upsert: 'Add or update contact', notify: 'Notify me', agent: 'Agent task', book: 'Book a time', webhook: 'Webhook', app_action: 'App action', enroll: 'Start another',
   end: 'End', set_variable: 'Save a value', formatter: 'Format', ai: 'AI step', loop: 'For each',
+  goal: 'Goal', goto: 'Go to step', approve: 'Ask a person', lookup: 'Look up', storage: 'Remember across runs', digest: 'Collect into a digest', code: 'Run code', collect: 'Ask and collect',
+}
+
+/** Label for any step type: the built-in name, else a humanized catalog type. */
+export function stepLabel(type: string): string {
+  return STEP_LABEL[type] ?? type.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase())
 }
 
 export function ago(iso?: string | null): string {

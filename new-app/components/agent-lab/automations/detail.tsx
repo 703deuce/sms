@@ -17,12 +17,12 @@ import { PublishDialog } from './diff-dialog'
 import { FlowCanvas, type InsertSpec, type NodeStat } from './graph'
 import { NodePanel, type NodeActions } from './node-panel'
 import { Picker, type Pick } from './picker'
-import { RunDrawer, RunSteps, RunsTable, stepStates } from './runs'
+import { ApprovalBar, RunDrawer, RunSteps, RunsTable, stepStates } from './runs'
 import type { Automation, GraphData, Run, Step } from './types'
 import { SettingsPanel, TriggerPanel } from './trigger-panel'
-import { StatusPill, STEP_LABEL, ago } from './ui'
+import { StatusPill, stepLabel, ago } from './ui'
 import { useCatalog } from './use-catalog'
-import { availableVars, flatten } from './vars'
+import { availableVars, flatten, locate } from './vars'
 
 type Sel = { kind: 'trigger' } | { kind: 'step'; id: string; path?: number | string | null } | { kind: 'settings' } | null
 type View = { run: Run; mode: 'test' | 'replay' } | null
@@ -47,7 +47,7 @@ function Inner({ id }: { id: string }) {
   const au = a.data?.automation
   const [sel, setSel] = useState<Sel>(null)
   const [view, setView] = useState<View>(null)
-  const [picker, setPicker] = useState<{ mode: 'step'; spec: InsertSpec } | { mode: 'trigger' } | null>(null)
+  const [picker, setPicker] = useState<{ mode: 'step'; spec: InsertSpec; exitOf?: { node: string; idx: number } } | { mode: 'trigger' } | null>(null)
   const [publishOpen, setPublishOpen] = useState(false)
   const [confirm, setConfirm] = useState<string | null>(null)
   const [testing, setTesting] = useState(false)
@@ -64,8 +64,9 @@ function Inner({ id }: { id: string }) {
   // must not wipe the full automation the page already holds, or the next
   // render dereferences a missing field and the page crashes.
   const apply = useCallback((r: { automation?: Automation }) => {
-    if (!r.automation) return
-    a.setData((prev) => (prev?.automation ? { automation: { ...prev.automation, ...r.automation } } : { automation: r.automation }))
+    const ra = r.automation
+    if (!ra) return
+    a.setData((prev) => (prev?.automation ? { automation: { ...prev.automation, ...ra } } : { automation: ra }))
   }, [a])
   const call = useCallback(
     async <T,>(path: string, method = 'POST', body: unknown = {}): Promise<T> => {
@@ -95,10 +96,40 @@ function Inner({ id }: { id: string }) {
   const ask = panel.ask
 
   const add = (spec: InsertSpec) => setPicker({ mode: 'step', spec })
+
+  // Whole-definition writes for the places the node endpoints don't address
+  // yet (a wait's outcome exits). Same store, same draft: PATCH /automations
+  // accepts the full steps array, and the service normalizes it on save.
+  const patchSteps = useCallback(
+    async (next: Step[]) => {
+      await call('', 'PATCH', { steps: next })
+    },
+    [call],
+  )
+  const insertIntoExit = useCallback(
+    async (waitId: string, exitIdx: number, p: Extract<Pick, { kind: 'step' }>) => {
+      const next = structuredClone(steps) as Step[]
+      const w = flatten(next).find((s) => s.id === waitId)
+      if (!w) return
+      const exits = (w.config.exits ?? []) as { key: string; steps?: Step[] }[]
+      if (!exits[exitIdx]) return
+      const defaults = cat?.steps.find((s) => s.type === p.type)?.defaults ?? {}
+      const nid = `s_${Math.random().toString(36).slice(2, 10)}`
+      exits[exitIdx].steps = [...(exits[exitIdx].steps ?? []), { id: nid, type: p.type, name: p.name, config: { ...structuredClone(defaults), ...(p.config ?? {}) } } as Step]
+      w.config.exits = exits
+      await patchSteps(next).catch(() => undefined)
+    },
+    [steps, cat, patchSteps],
+  )
+
   const onPick = async (p: Pick) => {
     if (p.kind === 'trigger') {
       await call('', 'PATCH', { trigger: p.trigger }).catch(() => undefined)
       setSel({ kind: 'trigger' })
+      return
+    }
+    if (picker?.mode === 'step' && picker.exitOf) {
+      await insertIntoExit(picker.exitOf.node, picker.exitOf.idx, p)
       return
     }
     const spec = picker && picker.mode === 'step' ? picker.spec : {}
@@ -115,12 +146,59 @@ function Inner({ id }: { id: string }) {
     duplicate: async (nid) => {
       const s = findStep(nid)
       if (!s) return
-      const r = await call<{ node_id: string }>('nodes', 'POST', { type: s.type, config: Object.fromEntries(Object.entries(s.config).filter(([k]) => k !== 'paths' && k !== 'else')), name: s.name ? `${s.name} (copy)` : undefined, after: nid }).catch(() => null)
+      const r = await call<{ node_id: string }>('nodes', 'POST', { type: s.type, config: Object.fromEntries(Object.entries(s.config).filter(([k]) => k !== 'paths' && k !== 'else' && k !== 'exits')), name: s.name ? `${s.name} (copy)` : undefined, after: nid }).catch(() => null)
       if (r?.node_id) setSel({ kind: 'step', id: r.node_id })
     },
-    ask: (s) => ask({ title: 'Change this step', label: `Step: ${(s.name || STEP_LABEL[s.type] || s.type).slice(0, 60)}`, context: askCtx(`Step ${s.id} (${s.type}).`), prompt: 'Change this step so that ', placeholder: 'Say what should be different…' }),
+    ask: (s) => ask({ title: 'Change this step', label: `Step: ${(s.name || stepLabel(s.type)).slice(0, 60)}`, context: askCtx(`Step ${s.id} (${s.type}).`), prompt: 'Change this step so that ', placeholder: 'Say what should be different…' }),
     addInside: (nid, path) => add({ into: { node: nid, path } }),
     addAfter: (nid) => add({ after: nid }),
+    move: (nid, dir) => {
+      const loc = locate(steps, nid)
+      if (!loc) return
+      const { list, index, container } = loc
+      if (container.kind === 'exit') {
+        // The move endpoint doesn't address wait exits yet: reorder by writing the def.
+        const j = dir === 'up' ? index - 1 : index + 1
+        if (j < 0 || j >= list.length) return
+        const next = structuredClone(steps) as Step[]
+        const l2 = locate(next, nid)
+        if (!l2) return
+        const [it] = l2.list.splice(l2.index, 1)
+        l2.list.splice(j, 0, it)
+        void patchSteps(next).catch(() => undefined)
+        return
+      }
+      if (dir === 'down') {
+        const next = list[index + 1]
+        if (next) void call(`nodes/${nid}/move`, 'POST', { after: next.id }).catch(() => undefined)
+        return
+      }
+      if (index === 0) return
+      if (index > 1) {
+        void call(`nodes/${nid}/move`, 'POST', { after: list[index - 2].id }).catch(() => undefined)
+        return
+      }
+      // Moving to the front of its list: root, a path, Otherwise, or the fallback.
+      const into =
+        container.kind === 'path' ? { node: container.owner.id, path: container.index }
+        : container.kind === 'else' ? { node: container.owner.id, path: 'else' as const }
+        : container.kind === 'fallback' ? { node: container.owner.id, path: 'fallback' as const }
+        : undefined
+      void call(`nodes/${nid}/move`, 'POST', into ? { first: true, into } : { first: true }).catch(() => undefined)
+    },
+    canMove: (nid) => {
+      const loc = locate(steps, nid)
+      if (!loc) return { up: false, down: false }
+      return { up: loc.index > 0, down: loc.index < loc.list.length - 1 }
+    },
+    addInsideExit: (nid, exitIdx) => setPicker({ mode: 'step', spec: {}, exitOf: { node: nid, idx: exitIdx } }),
+    removeStep: (nid) => {
+      const next = structuredClone(steps) as Step[]
+      const loc = locate(next, nid)
+      if (!loc) return
+      loc.list.splice(loc.index, 1)
+      void patchSteps(next).catch(() => undefined)
+    },
   }
 
   const graphActions = {
@@ -274,6 +352,8 @@ function Inner({ id }: { id: string }) {
           <Button size="sm" variant="ghost" onClick={() => setView(null)} className="max-md:h-11"><X className="size-3.5" />{view.mode === 'test' ? 'Clear test' : 'Back to the editor'}</Button>
         </div>
       )}
+
+      {view && tab === 'flow' && view.run.status === 'waiting' && <ApprovalBar run={view.run} onDone={() => setView(null)} />}
 
       {tab === 'flow' ? (
         <div className="relative">

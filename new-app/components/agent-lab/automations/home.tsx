@@ -3,7 +3,7 @@
 import Link from 'next/link'
 import { Suspense, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import { Activity, ArrowUp, Bot, CalendarDays, ChevronRight, Droplets, Plug, Plus, Receipt, RotateCcw, Search, Sparkles, Star, Users, Workflow, Zap } from 'lucide-react'
+import { Activity, ArrowUp, Bot, CalendarDays, ChevronRight, Droplets, Plug, Plus, Receipt, RotateCcw, Search, Shapes, Sparkles, Star, Users, Workflow, Zap } from 'lucide-react'
 import { StatStrip } from '@/components/app/hero-header'
 import { HeroSurface } from '@/components/app/hero-header'
 import { EmptyState, Page } from '@/components/app/page-primitives'
@@ -146,6 +146,7 @@ const JOBS = [
   { value: 'payments', label: 'Payments', icon: Receipt, blurb: 'Remind people before an invoice is due, on the day, and after.' },
   { value: 'followup', label: 'Follow-up', icon: RotateCcw, blurb: 'Win back no-shows, estimates and customers you have not heard from.' },
   { value: 'agent', label: 'Agent jobs', icon: Bot, blurb: "Your agent's recurring jobs — checks, research and reports." },
+  { value: 'custom', label: 'Custom', icon: Shapes, blurb: 'Anything that does not fit one job — automations you shaped yourself.' },
 ] as const
 
 function AutomationList({ items, loading, error, kind }: { items: Automation[]; loading: boolean; error: string | null; kind: 'automation' | 'drip' }) {
@@ -155,9 +156,11 @@ function AutomationList({ items, loading, error, kind }: { items: Automation[]; 
   const tpl = useAuto<{ items: Template[] }>('templates', ['automation.updated'])
   const templates = tpl.data?.items ?? []
   const shown = useMemo(() => items.filter((a) => (f === 'all' || a.status === f) && (!q || `${a.name} ${a.summary}`.toLowerCase().includes(q.toLowerCase()))), [items, q, f])
+  const knownJobs = new Set<string>(JOBS.map((j) => j.value))
   const byJob = useMemo(() => JOBS.map((j) => ({
     ...j,
-    list: shown.filter((a) => (a.job ?? 'followup') === j.value),
+    // Anything whose job is not one of the named jobs lands in Custom rather than disappearing.
+    list: shown.filter((a) => (j.value === 'custom' ? !knownJobs.has(a.job ?? '') || a.job === 'custom' : (a.job ?? 'followup') === j.value)),
     templates: templates.filter((t) => t.job === j.value),
   })).filter((g) => g.list.length || g.templates.length), [shown, templates])
   const newOne = () => panel.ask({ title: kind === 'drip' ? 'New drip sequence' : 'New automation', context: NEW_CONTEXT + (kind === 'drip' ? ' It should be a drip sequence (kind drip): message steps with waits, a send window, and stop-on-reply.' : ''), prompt: kind === 'drip' ? 'Build a drip sequence: ' : undefined })

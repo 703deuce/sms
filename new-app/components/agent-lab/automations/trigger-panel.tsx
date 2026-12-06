@@ -164,7 +164,7 @@ export function TriggerPanel({ autoDef, label, cat, vars, onPatch, onChange, onA
 }
 
 export function SettingsPanel({ autoDef, cat, vars, onPatch, onClose }: { autoDef: Automation; cat: Catalog | null; vars: VarOpt[]; onPatch: (p: Record<string, unknown>) => Promise<unknown>; onClose: () => void }) {
-  const init = { reentry: autoDef.reentry, reentry_days: autoDef.reentry_days, freq_hours: autoDef.freq_hours, quiet: autoDef.quiet ?? {}, exit: autoDef.exit ?? [], description: autoDef.description ?? '' }
+  const init = { reentry: autoDef.reentry, reentry_days: autoDef.reentry_days, freq_hours: autoDef.freq_hours, quiet: autoDef.quiet ?? {}, exit: autoDef.exit ?? [], description: autoDef.description ?? '', stop_on_response: autoDef.stop_on_response ?? false, concurrency: autoDef.concurrency ?? 'allow' }
   const { val, update, state, flush } = useAutosave(init, (v) => onPatch(v))
   const exits = cat?.exit_events ?? []
   return (
@@ -179,6 +179,20 @@ export function SettingsPanel({ autoDef, cat, vars, onPatch, onClose }: { autoDe
         <Block title="Can the same person enter again?">
           <select value={val.reentry} onChange={(e) => update({ ...val, reentry: e.target.value as Automation['reentry'] })} className={inputCls}>{(cat?.reentry ?? []).map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}</select>
           {val.reentry === 'after_days' && <div className="flex items-center gap-2 text-sm">After <input type="number" min={1} value={val.reentry_days} onChange={(e) => update({ ...val, reentry_days: Number(e.target.value) })} className={cn(inputCls, 'w-20')} /> days</div>}
+          <label className="flex items-start gap-3 rounded-lg border border-border p-3">
+            <Switch checked={val.concurrency === 'one_per_contact'} onCheckedChange={(c) => update({ ...val, concurrency: c ? 'one_per_contact' : 'allow' })} />
+            <span>
+              <span className="block text-sm font-medium">One run at a time per person</span>
+              <span className="block text-meta text-muted-foreground">If they start this again while a run is still going, the new start is skipped instead of piling up.</span>
+            </span>
+          </label>
+          <label className="flex items-start gap-3 rounded-lg border border-border p-3">
+            <Switch checked={!!val.stop_on_response} onCheckedChange={(c) => update({ ...val, stop_on_response: c })} />
+            <span>
+              <span className="block text-sm font-medium">Stop when they reply</span>
+              <span className="block text-meta text-muted-foreground">Any reply from the person ends their run right away, whatever step it is on. The classic for follow-up sequences.</span>
+            </span>
+          </label>
         </Block>
         <Block title="Quiet hours" hint="Texts wait until the window ends. Leave empty to send any time.">
           <div className="grid grid-cols-2 gap-3">

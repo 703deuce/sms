@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
-import { Activity, ChevronDown, Loader2, Network, Play, RotateCcw, SkipForward, Square } from 'lucide-react'
+import { Activity, Check, ChevronDown, Loader2, Network, Play, RotateCcw, SkipForward, Square, UserCheck, X } from 'lucide-react'
 import { EmptyState } from '@/components/app/page-primitives'
 import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet'
@@ -19,6 +19,57 @@ const FILTERS = [
   { value: 'failed', label: 'Failed' },
   { value: 'stopped', label: 'Stopped' },
 ] as const
+
+/** A run paused at an "Ask a person" step: the service marks the wait as an approval. */
+export function isApprovalWait(r: Run): boolean {
+  if (r.status !== 'waiting') return false
+  const w = (r.waiting_for ?? {}) as Record<string, unknown>
+  return w.kind === 'approval' || w.type === 'approval' || w.step_type === 'approve' || w.wait === 'approval'
+}
+
+/**
+ * Approve / reject a run that is waiting on a person. Posts to the run's
+ * approve|reject action (the automations service proxies it to the engine);
+ * the run then continues down the matching outcome path.
+ */
+export function ApprovalBar({ run, onDone }: { run: Run; onDone?: () => void }) {
+  const [busy, setBusy] = useState<'approve' | 'reject' | null>(null)
+  const [msg, setMsg] = useState<string | null>(null)
+  if (!isApprovalWait(run)) return null
+  const w = (run.waiting_for ?? {}) as Record<string, unknown>
+  const title = typeof w.title === 'string' && w.title ? w.title : 'This run is waiting for a person'
+  const message = typeof w.message === 'string' ? w.message : null
+  const act = async (a: 'approve' | 'reject') => {
+    setBusy(a)
+    setMsg(null)
+    try {
+      await auto(`runs/${run.id}/${a}`, { method: 'POST', body: {} })
+      setMsg(a === 'approve' ? 'Approved — the run is continuing.' : 'Rejected — the run is continuing down the rejected path.')
+      onDone?.()
+    } catch (e) {
+      setMsg(e instanceof Error ? e.message : 'That did not go through. Try again.')
+    } finally {
+      setBusy(null)
+    }
+  }
+  return (
+    <div className="flex flex-col gap-3 rounded-xl border border-primary/25 bg-accent/50 px-4 py-3.5">
+      <div className="flex items-start gap-3">
+        <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-primary text-primary-foreground"><UserCheck className="size-4.5" /></span>
+        <div className="min-w-0 flex-1">
+          <p className="text-sm font-semibold">{title}</p>
+          {message && <p className="mt-0.5 text-[13px] text-muted-foreground">{message}</p>}
+          <p className="mt-0.5 text-meta text-muted-foreground">Waiting on {contactLabel(run)} · since {when(run.created_at)}</p>
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button size="sm" onClick={() => void act('approve')} disabled={!!busy} className="max-md:h-11">{busy === 'approve' ? <Loader2 className="size-3.5 animate-spin" /> : <Check className="size-3.5" />}Approve</Button>
+        <Button size="sm" variant="outline" onClick={() => void act('reject')} disabled={!!busy} className="max-md:h-11">{busy === 'reject' ? <Loader2 className="size-3.5 animate-spin" /> : <X className="size-3.5" />}Reject</Button>
+        {msg && <span className="text-sm text-muted-foreground" aria-live="polite">{msg}</span>}
+      </div>
+    </div>
+  )
+}
 
 export function contactLabel(r: Run): string {
   if (r.contact?.name) return r.contact.name
@@ -181,7 +232,8 @@ export function RunDrawer({ runId, onClose, onShowOnGraph }: { runId: string | n
           )}
           {run?.last_error && <p className="rounded-lg bg-destructive/10 p-3 text-sm text-destructive">{run.last_error}</p>}
           {run?.stop_reason && <p className="rounded-lg bg-muted p-3 text-sm text-muted-foreground">Stopped: {run.stop_reason}</p>}
-          {run?.status === 'waiting' && run.next_run_at && <p className="rounded-lg bg-muted p-3 text-sm text-muted-foreground">Waiting until {when(run.next_run_at)}.</p>}
+          {run?.status === 'waiting' && run.next_run_at && !isApprovalWait(run) && <p className="rounded-lg bg-muted p-3 text-sm text-muted-foreground">Waiting until {when(run.next_run_at)}.</p>}
+          {run && isApprovalWait(run) && <ApprovalBar run={run} onDone={() => void reload()} />}
           {run && (
             <div className="flex flex-wrap gap-2">
               {onShowOnGraph && <Button size="sm" variant="outline" onClick={() => onShowOnGraph(run)} className="max-md:h-11"><Network className="size-3.5" />Show on the flow</Button>}

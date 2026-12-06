@@ -1,9 +1,25 @@
+/** Per-step error handling. The service historically stored a bare string
+ * ('stop' | 'continue' | 'fallback'); the full-engine format is an object with
+ * an optional fallback path index and retry policy. Readers must accept both. */
+export type OnError = 'stop' | 'continue' | 'fallback' | { mode: 'stop' | 'continue' | 'fallback'; path?: number; retry?: { attempts?: number; backoff_s?: number } }
+
+export function onErrorMode(e: Step['on_error']): 'stop' | 'continue' | 'fallback' {
+  if (!e) return 'stop'
+  return typeof e === 'string' ? e : e.mode ?? 'stop'
+}
+export function onErrorRetry(e: Step['on_error']): { attempts?: number; backoff_s?: number } {
+  return typeof e === 'object' && e ? e.retry ?? {} : {}
+}
+
+/** One named outcome of a wait (until_event / until_condition): steps that run when the run leaves the wait this way. */
+export type WaitExit = { key: string; steps?: Step[] }
+
 export type Step = {
   id: string
   type: string
   name?: string
   enabled?: boolean
-  on_error?: 'stop' | 'continue' | 'fallback'
+  on_error?: OnError
   config: Record<string, any>
   fallback?: { steps: Step[] }
 }
@@ -31,6 +47,11 @@ export type Automation = {
   reentry_days: number
   quiet: { start?: string; end?: string; tz?: string }
   freq_hours: number
+  /** Full-engine run controls (service stores them on the def; older defs may not carry them yet). */
+  stop_on_response?: boolean
+  concurrency?: 'one_per_contact' | 'allow' | string
+  from_number?: string
+  error_notify?: boolean
   summary: string
   stats: Stats
   step_count: number
@@ -98,7 +119,8 @@ export type Run = {
 }
 
 export type TriggerDef = { type: string; label: string; group: string; description: string; record?: string | null; variables?: { key: string; label: string }[] }
-export type StepDef = { type: string; label: string; group: string; icon: string; description: string; fields: { key: string; label: string; kind: string; options?: { value: string; label: string }[] }[]; defaults: Record<string, any>; outward: boolean }
+export type FieldDef = { key: string; label: string; kind: string; options?: ({ value: string; label: string } | string)[]; required?: boolean; placeholder?: string; help?: string; description?: string }
+export type StepDef = { type: string; label: string; group: string; icon: string; description: string; fields: FieldDef[]; defaults: Record<string, any>; outward: boolean }
 export type BuiltinApp = { id: string; label: string; icon: string; blurb: string; triggers: string[]; actions: string[] }
 export type Example = { kind: 'builtin' | 'app' | 'agent'; label: string; prompt: string }
 

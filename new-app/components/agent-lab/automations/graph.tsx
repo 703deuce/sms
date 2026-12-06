@@ -10,7 +10,7 @@ import { createContext, memo, useContext, useEffect, useMemo, useRef, useState }
 import { AlertTriangle, Maximize, Plus, Sparkles } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import type { GEdge, GNode, GraphData, Issue } from './types'
-import { STEP_ICON, STEP_LABEL } from './ui'
+import { STEP_ICON, stepLabel } from './ui'
 
 export type InsertSpec = { after?: string; first?: boolean; into?: { node: string; path: number | 'else' | 'fallback' } }
 export type NodeStat = { reached?: number; failed?: number }
@@ -72,7 +72,7 @@ const StepNode = memo(function StepNode({ data }: NodeProps<Node<StepData>>) {
         </span>
         <div className="min-w-0 flex-1">
           <p className="flex items-center gap-1.5 text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
-            {trigger ? 'Starts when' : STEP_LABEL[node.type] ?? node.type}
+            {trigger ? 'Starts when' : stepLabel(node.type)}
             {!node.enabled && <span className="rounded bg-muted px-1 normal-case">Off</span>}
             {node.on_error === 'continue' && <span className="rounded bg-muted px-1 normal-case">Keeps going on error</span>}
           </p>
@@ -193,6 +193,12 @@ function pathLabels(n: GNode): { label: string; path: number | 'else' }[] {
   const out: { label: string; path: number | 'else' }[] = []
   const paths = (n.config?.paths ?? []) as { name?: string; weight?: number }[]
   if (n.type === 'loop') return [{ label: 'For each item', path: 0 }]
+  if (n.type === 'goal') return paths.length ? [{ label: paths[0].name ?? 'When the goal happens', path: 0 }] : []
+  if (n.type === 'approve') {
+    const names = ['Approved', 'Rejected']
+    paths.forEach((p, i) => out.push({ label: p.name ?? names[i] ?? `Outcome ${i + 1}`, path: i }))
+    return out
+  }
   paths.forEach((p, i) => out.push({ label: n.type === 'split' && typeof p.weight === 'number' ? `${p.name ?? 'Path'} (${p.weight}%)` : p.name ?? 'Path', path: i }))
   if (n.type === 'branch') out.push({ label: 'Otherwise', path: 'else' })
   return out
