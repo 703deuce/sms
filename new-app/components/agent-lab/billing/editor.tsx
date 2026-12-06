@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { PageHeader } from "@/components/app/page-primitives"
@@ -52,7 +52,14 @@ export function Editor({ kind, id }: { kind: Kind; id?: string }) {
   const [payMethod, setPayMethod] = useState("check")
   const [payNote, setPayNote] = useState("")
   const [sendOpen, setSendOpen] = useState(false)
+  const [tplOpen, setTplOpen] = useState(false)
+  const [tplName, setTplName] = useState("")
+  const [voidArmed, setVoidArmed] = useState(false)
   const [taxRates, setTaxRates] = useState<TaxRate[]>([])
+  // guards the stale-fetch clobber below: a fetch started for one id must not
+  // overwrite the document of another id if navigation beat it back.
+  const idRef = useRef<string | undefined>(id)
+  idRef.current = id
   // the open tab lives in the URL (?tab=track) so a reload or a live refresh keeps you where you were
   const [tab, setTabState] = useState("details")
   useEffect(() => { const t = new URLSearchParams(window.location.search).get("tab"); if (t) setTabState(t) }, [])
@@ -77,8 +84,13 @@ export function Editor({ kind, id }: { kind: Kind; id?: string }) {
       setBranding(tp.branding)
       setTaxRates(tr.items ?? [])
       if (id) {
-        if (isEst) setDoc((await billing<{ estimate: Estimate }>(`estimates/${id}`)).estimate as Doc)
-        else setDoc((await billing<{ invoice: Invoice }>(`invoices/${id}`)).invoice as Doc)
+        const fresh = isEst
+          ? (await billing<{ estimate: Estimate }>(`estimates/${id}`)).estimate as Doc
+          : (await billing<{ invoice: Invoice }>(`invoices/${id}`)).invoice as Doc
+        // the user may have navigated to another document while this fetch was
+        // in flight — a stale response must not overwrite the new document.
+        if (idRef.current !== id) return
+        setDoc(fresh)
       }
       setErr(null)
     } catch (e) {
@@ -87,13 +99,21 @@ export function Editor({ kind, id }: { kind: Kind; id?: string }) {
   }, [id, isEst])
 
   useEffect(() => { void load() }, [load])
+  // A new id must never render the previous document: client-side navigation
+  // between /estimates/[id] (or /invoices/[id]) pages reuses this component, so
+  // without this the old estimate's header buttons, customer and totals show on
+  // the new page until the fresh fetch lands. Reset to the skeleton instead.
+  useEffect(() => { if (id) { setDoc(null); setVoidArmed(false) } }, [id])
+  const [startLoading, setStartLoading] = useState(false)
   useEffect(() => {
     if (id || !isEst) return
-    void Promise.all([billing<{ items: Estimate[] }>("estimates?view=all"), billing<{ templates: SavedTemplate[] }>("estimate-templates")]).then(([p, s]) => { setPast(p.items.slice(0, 30)); setSaved(s.templates) }).catch(() => {})
+    setStartLoading(true)
+    void Promise.all([billing<{ items: Estimate[] }>("estimates?view=all"), billing<{ templates: SavedTemplate[] }>("estimate-templates")]).then(([p, s]) => { setPast(p.items.slice(0, 30)); setSaved(s.templates) }).catch(() => {}).finally(() => setStartLoading(false))
   }, [id, isEst])
-  // E6: "Save as template" happens on an open estimate's Activity tab, not on this /new page.
-  // It fires this event when a template is saved, so the picker here refetches instead of
-  // keeping the list it loaded on mount.
+  // E6: "Save as template" lives in the header on an open estimate (and in the
+  // Activity tab's Reuse card, which opens the same dialog). It fires this event
+  // when a template is saved, so the picker here refetches instead of keeping
+  // the list it loaded on mount.
   useEffect(() => {
     if (id || !isEst) return
     const onSaved = () => { void billing<{ templates: SavedTemplate[] }>("estimate-templates").then((s) => setSaved(s.templates)).catch(() => {}) }
@@ -183,6 +203,42 @@ export function Editor({ kind, id }: { kind: Kind; id?: string }) {
     } finally { setBusy(false) }
   }
 
+  // E6: save the open estimate as a reusable template, named in-app (never a
+  // native prompt — those are auto-dismissed by browsers and test runs, so the
+  // save silently never happened). The template picker on a new estimate
+  // refetches on the billing:templates-changed event below.
+  const openSaveTemplate = () => {
+    if (!doc) return
+    setTplName(doc.title?.trim() || `${doc.number} template`)
+    setTplOpen(true)
+  }
+  async function saveTemplate() {
+    if (!doc?.id) return
+    const name = tplName.trim() || `${doc.number} template`
+    setBusy(true)
+    try {
+      const r = await billing<{ template?: { id: string; name: string } }>(`estimates/${doc.id}/save-as-template`, { method: "POST", body: { name } })
+      if (!r.template?.id) throw new Error("The template was not saved — please try again")
+      window.dispatchEvent(new Event("billing:templates-changed"))
+      toast.success(`Saved the template "${r.template.name || name}"`, { description: "Pick it under Start from a saved template on a new estimate." })
+      setTplOpen(false)
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not save template")
+    } finally { setBusy(false) }
+  }
+
+  async function duplicateEstimate() {
+    if (!doc?.id) return
+    setBusy(true)
+    try {
+      const r = await billing<{ estimate: Estimate }>(`estimates/${doc.id}/duplicate`, { method: "POST", body: {} })
+      toast.success("Duplicated")
+      router.push(`${listHref}/${r.estimate.id}`)
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not duplicate")
+    } finally { setBusy(false) }
+  }
+
   const contact = useMemo(() => contacts.find((c) => c.id === doc?.contact_id) || doc?.contact, [contacts, doc])
   // keep the document's money in step while typing; the saved numbers come back from the service on save.
   // The preview is always recomputed from the lines, even on a locked document: the stored subtotal on
@@ -231,10 +287,25 @@ export function Editor({ kind, id }: { kind: Kind; id?: string }) {
                 <Button variant="outline" size="sm" className="h-11 sm:h-9" onClick={() => { void navigator.clipboard.writeText((invDoc.short_url || doc.public_url) ?? ""); toast.success("Link copied") }}>
                   <Link2 className="size-4" /> Copy link
                 </Button>
-                {isEst && doc.status === "accepted" ? <Button size="sm" className="h-11 sm:h-9" disabled={busy} onClick={() => act(`estimates/${doc.id}/convert`, {}, "Converted")}>Convert to invoice</Button> : null}
-                {!isEst ? <Button variant="outline" size="sm" className="h-11 sm:h-9" disabled={busy} onClick={() => act(`invoices/${doc.id}/duplicate`)}>Duplicate</Button> : null}
-                {!isEst && doc.status !== "paid" && doc.status !== "void" ? <Button variant="outline" size="sm" className="h-11 sm:h-9" disabled={busy} onClick={() => { if (confirm("Void this invoice? It cannot be deleted.")) void act(`invoices/${doc.id}/void`, {}, "Voided") }}>Void</Button> : null}
-                {canSend ? <Button size="sm" className="h-11 sm:h-9" disabled={busy} onClick={async () => { if (!locked && !(await save())) return; setSendOpen(true) }}>{doc.sent_at ? "Send again" : "Send"}</Button> : null}
+                {/* The header shows the same action set on every load: actions that do
+                    not apply to this status render disabled with the reason, instead of
+                    mounting/unmounting by status — buttons must never "disappear"
+                    between visits to the same document. */}
+                {isEst ? <Button variant="outline" size="sm" className="h-11 sm:h-9" disabled={busy} onClick={openSaveTemplate}>Save as template</Button> : null}
+                {isEst ? <Button variant="outline" size="sm" className="h-11 sm:h-9" disabled={busy} onClick={() => void duplicateEstimate()}>Duplicate</Button> : <Button variant="outline" size="sm" className="h-11 sm:h-9" disabled={busy} onClick={() => act(`invoices/${doc.id}/duplicate`)}>Duplicate</Button>}
+                {isEst ? <Button size="sm" className="h-11 sm:h-9" disabled={busy || doc.status !== "accepted"} title={doc.status === "accepted" ? undefined : doc.status === "converted" ? "Already converted — see the invoice." : "Only accepted estimates can be converted."} onClick={() => act(`estimates/${doc.id}/convert`, {}, "Converted")}>Convert to invoice</Button> : null}
+                {!isEst ? (
+                  voidArmed ? (
+                    <>
+                      <Button variant="outline" size="sm" className="h-11 sm:h-9" disabled={busy} onClick={async () => { setVoidArmed(false); await act(`invoices/${doc.id}/void`, {}, "Voided") }}>Void this invoice?</Button>
+                      <Button variant="ghost" size="sm" className="h-11 sm:h-9" onClick={() => setVoidArmed(false)}>Cancel</Button>
+                    </>
+                  ) : (
+                    <Button variant="outline" size="sm" className="h-11 sm:h-9" disabled={busy || doc.status === "paid" || doc.status === "void"} title={doc.status === "paid" ? "A paid invoice can't be voided — record a refund instead." : doc.status === "void" ? "This invoice is already void." : "Void this invoice. It stays on record."} onClick={() => setVoidArmed(true)}>Void</Button>
+                  )
+                ) : null}
+                <Button variant="outline" size="sm" className="h-11 sm:h-9" disabled={busy || doc.status === "archived"} title={doc.status === "archived" ? "Already archived." : undefined} onClick={() => act(`${isEst ? "estimates" : "invoices"}/${doc.id}/archive`, {}, "Archived")}>Archive</Button>
+                <Button size="sm" className="h-11 sm:h-9" disabled={busy || !canSend} title={canSend ? undefined : isEst ? "This estimate can't be sent in its current state." : "This invoice can't be sent in its current state."} onClick={async () => { if (!locked && !(await save())) return; setSendOpen(true) }}>{doc.sent_at ? "Send again" : "Send"}</Button>
               </>
             ) : (
               <Button size="sm" className="h-11 sm:h-9" disabled={busy} onClick={() => void save()}>Save draft</Button>
@@ -255,18 +326,24 @@ export function Editor({ kind, id }: { kind: Kind; id?: string }) {
         </div>
       ) : null}
 
-      {!id && isEst && (saved.length > 0 || pastEstimates.length > 0) ? (
+      {!id && isEst ? (
         <div className="mb-6 grid gap-3 rounded-[var(--radius-card)] border border-border p-4 sm:grid-cols-2">
-          <label className="text-sm">Start from a saved template
-            <select className={`${inputCls} mt-1 h-11`} defaultValue="" onChange={async (e) => { if (!e.target.value) return; const r = await billing<{ estimate: Estimate }>(`estimate-templates/${e.target.value}/use`, { method: "POST", body: {} }).catch((x: Error) => { toast.error(x.message); return null }); if (r?.estimate) router.replace(`${listHref}/${r.estimate.id}`) }}>
-              <option value="">Choose a template</option>{saved.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-            </select>
-          </label>
-          <label className="text-sm">Or copy a past estimate
-            <select className={`${inputCls} mt-1 h-11`} defaultValue="" onChange={async (e) => { if (!e.target.value) return; const r = await billing<{ estimate: Estimate }>(`estimates/${e.target.value}/duplicate`, { method: "POST", body: {} }).catch((x: Error) => { toast.error(x.message); return null }); if (r?.estimate) router.replace(`${listHref}/${r.estimate.id}`) }}>
-              <option value="">Choose an estimate</option>{pastEstimates.map((p) => <option key={p.id} value={p.id}>{p.number}, {p.title || p.contact?.name || "Untitled"}</option>)}
-            </select>
-          </label>
+          {startLoading ? (
+            <p className="text-sm text-muted-foreground sm:col-span-2">Loading templates…</p>
+          ) : (
+            <>
+              <label className="text-sm">Start from a saved template
+                <select className={`${inputCls} mt-1 h-11`} defaultValue="" disabled={saved.length === 0} onChange={async (e) => { if (!e.target.value) return; const r = await billing<{ estimate: Estimate }>(`estimate-templates/${e.target.value}/use`, { method: "POST", body: {} }).catch((x: Error) => { toast.error(x.message); return null }); if (r?.estimate) router.replace(`${listHref}/${r.estimate.id}`) }}>
+                  <option value="">{saved.length === 0 ? "No saved templates yet — save one from an open estimate" : "Choose a template"}</option>{saved.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                </select>
+              </label>
+              <label className="text-sm">Or copy a past estimate
+                <select className={`${inputCls} mt-1 h-11`} defaultValue="" disabled={pastEstimates.length === 0} onChange={async (e) => { if (!e.target.value) return; const r = await billing<{ estimate: Estimate }>(`estimates/${e.target.value}/duplicate`, { method: "POST", body: {} }).catch((x: Error) => { toast.error(x.message); return null }); if (r?.estimate) router.replace(`${listHref}/${r.estimate.id}`) }}>
+                  <option value="">{pastEstimates.length === 0 ? "No past estimates yet" : "Choose an estimate"}</option>{pastEstimates.map((p) => <option key={p.id} value={p.id}>{p.number}, {p.title || p.contact?.name || "Untitled"}</option>)}
+                </select>
+              </label>
+            </>
+          )}
         </div>
       ) : null}
 
@@ -368,7 +445,7 @@ export function Editor({ kind, id }: { kind: Kind; id?: string }) {
 
             {doc.id ? (
               <TabsContent value="track">
-                {isEst ? <EstimateInsights doc={estDoc} onDoc={(e) => setDoc(e as Doc)} /> : <InvoiceJourney doc={invDoc} onDoc={(i) => setDoc(i as Doc)} onPay={() => setPayOpen(true)} />}
+                {isEst ? <EstimateInsights doc={estDoc} onDoc={(e) => setDoc(e as Doc)} onSaveTemplate={openSaveTemplate} /> : <InvoiceJourney doc={invDoc} onDoc={(i) => setDoc(i as Doc)} onPay={() => setPayOpen(true)} />}
               </TabsContent>
             ) : null}
 
@@ -390,12 +467,6 @@ export function Editor({ kind, id }: { kind: Kind; id?: string }) {
 
           <div className="mt-6 flex flex-wrap gap-2">
             <Button type="button" className="h-11" disabled={busy || locked} onClick={() => void save()}>{busy ? "Saving" : "Save"}</Button>
-            {doc.id && isEst && doc.status !== "converted" && doc.status !== "archived" ? (
-              <Button type="button" variant="ghost" className="h-11" disabled={busy} onClick={() => act(`estimates/${doc.id}/archive`, {}, "Archived")}>Archive</Button>
-            ) : null}
-            {doc.id && !isEst && doc.status !== "paid" && doc.status !== "void" && doc.status !== "archived" ? (
-              <Button type="button" variant="ghost" className="h-11" disabled={busy} onClick={() => act(`invoices/${doc.id}/archive`, {}, "Archived")}>Archive</Button>
-            ) : null}
           </div>
         </div>
 
@@ -433,6 +504,18 @@ export function Editor({ kind, id }: { kind: Kind; id?: string }) {
               }
             }}>Save payment</Button>
             <p className="text-meta text-muted-foreground">Payments customers make online through your own Stripe or Square account appear here by themselves once Payments is connected. Use this for cash, checks, and Zelle.</p>
+          </div>
+        </SheetContent>
+      </Sheet>
+      <Sheet open={tplOpen} onOpenChange={setTplOpen}>
+        <SheetContent>
+          <SheetHeader><SheetTitle>Save as template</SheetTitle></SheetHeader>
+          <div className="space-y-3 p-4">
+            <label className="block text-sm">Template name
+              <Input className="mt-1 h-11" value={tplName} onChange={(e) => setTplName(e.target.value)} placeholder={`${doc.number} template`} aria-label="Template name" />
+            </label>
+            <p className="text-meta text-muted-foreground">The lines, sections and design of this estimate are saved. Pick it under “Start from a saved template” on a new estimate.</p>
+            <Button className="h-11" disabled={busy || !tplName.trim()} onClick={() => void saveTemplate()}>Save template</Button>
           </div>
         </SheetContent>
       </Sheet>
