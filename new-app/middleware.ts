@@ -15,6 +15,27 @@ function screenwritingBlocked(pathname: string): boolean {
   )
 }
 
+
+function sitesBusiness(request: NextRequest): string | null {
+  const header = request.headers.get('x-transovo-business')
+  if (header && /^[a-z0-9-]{2,64}$/i.test(header)) return header.toLowerCase()
+  const host = (request.headers.get('host') || '').split(':')[0].toLowerCase()
+  const m = host.match(/^([a-z0-9-]+)\.sites\.transovo\.ai$/)
+  return m?.[1] ?? null
+}
+
+/** On https://<business>.sites.transovo.ai/book/<slug>, rewrite to /book/<business>/<slug>. */
+function bookingRewrite(request: NextRequest, forwarded: Headers | null): NextResponse | null {
+  const business = sitesBusiness(request)
+  if (!business) return null
+  const { pathname } = request.nextUrl
+  const m = pathname.match(/^\/book\/([A-Za-z0-9_-]+)$/)
+  if (!m || m[1] === 'manage') return null
+  const url = request.nextUrl.clone()
+  url.pathname = `/book/${business}/${m[1]}`
+  return forwarded ? NextResponse.rewrite(url, { request: { headers: forwarded } }) : NextResponse.rewrite(url)
+}
+
 export function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl
 
@@ -33,16 +54,14 @@ export function middleware(request: NextRequest) {
   const tracing = !traceOff()
   const isApi = pathname.startsWith('/api/')
   let requestId: string | null = null
-  let response: NextResponse
+  let forwarded: Headers | null = null
   if (tracing) {
     requestId = validRequestId(request.headers.get(TRACE_HEADER)) || newRequestId('r')
-    const forwarded = new Headers(request.headers)
+    forwarded = new Headers(request.headers)
     forwarded.set(TRACE_HEADER, requestId)
-    response = NextResponse.next({ request: { headers: forwarded } })
-    response.headers.set(TRACE_HEADER, requestId)
-  } else {
-    response = NextResponse.next()
   }
+  let response: NextResponse = bookingRewrite(request, forwarded) ?? (forwarded ? NextResponse.next({ request: { headers: forwarded } }) : NextResponse.next())
+  if (tracing && requestId) response.headers.set(TRACE_HEADER, requestId)
 
   const isDocument =
     !pathname.startsWith('/_next/static') &&
@@ -58,6 +77,10 @@ export function middleware(request: NextRequest) {
 
   if (pathname.startsWith('/_next/static/')) {
     response.headers.set('Cache-Control', 'public, max-age=31536000, immutable')
+  }
+
+  if (pathname.startsWith('/book/') && request.nextUrl.searchParams.get('embed') === '1') {
+    response.headers.set('Content-Security-Policy', 'frame-ancestors *')
   }
 
   if (tracing && requestId && (isApi || isDocument) && pathname !== '/api/health') {
