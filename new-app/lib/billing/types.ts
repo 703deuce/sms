@@ -166,6 +166,22 @@ export type Invoice = {
 /** One channel result from a send, remind or receipt call. status "sent" means it really went out. */
 export type Delivery = { channel: "sms" | "email"; status: string; to?: string; error?: string | null; dry_run?: boolean }
 
+/** A repeating invoice schedule: the service generates a fresh invoice from the template each run. */
+export type RecurringSchedule = {
+  id: string
+  template_invoice_id: string
+  template_number?: string | null
+  contact_name?: string | null
+  interval: "day" | "week" | "month" | "year"
+  every_n: number
+  next_run_at: string
+  auto_send: boolean
+  end_at?: string | null
+  status: "active" | "paused" | "cancelled" | "ended"
+  occurrences: number
+  max_occurrences?: number | null
+}
+
 export type Stats = {
   outstanding_cents: number
   past_due_cents: number

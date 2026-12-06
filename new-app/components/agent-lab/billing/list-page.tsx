@@ -6,11 +6,11 @@ import { useRouter } from "next/navigation"
 import { PageHeader } from "@/components/app/page-primitives"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { FileText, Plus, Receipt } from "lucide-react"
+import { FileText, Plus, Receipt, Repeat } from "lucide-react"
 import { billing, useBillingLive } from "@/lib/billing/client"
-import type { Estimate, Invoice, Stats } from "@/lib/billing/types"
+import type { Estimate, Invoice, RecurringSchedule, Stats } from "@/lib/billing/types"
 import { money, relativeTime, shortDate } from "@/lib/billing/format"
-import { AgentMark, BillingPage, Empty, ErrorLine, StatBand, StatusPill } from "./ui"
+import { AgentMark, BillingPage, Empty, ErrorLine, StatBand, StatusPill, inputCls } from "./ui"
 
 type Kind = "estimate" | "invoice"
 type Row = Estimate | Invoice
@@ -32,6 +32,7 @@ const INV_TABS = [
   { id: "past_due", label: "Past due" },
   { id: "void", label: "Void" },
   { id: "archived", label: "Archived" },
+  { id: "recurring", label: "Recurring" },
 ]
 
 export function ListPage({ kind }: { kind: Kind }) {
@@ -42,12 +43,29 @@ export function ListPage({ kind }: { kind: Kind }) {
   const [stats, setStats] = useState<Stats | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [focus, setFocus] = useState(0)
+  const [schedules, setSchedules] = useState<RecurringSchedule[] | null>(null)
+  const [showRecForm, setShowRecForm] = useState(false)
+  const [recTemplates, setRecTemplates] = useState<Invoice[] | null>(null)
+  const [recBusy, setRecBusy] = useState(false)
+  const [recForm, setRecForm] = useState({ invoice: "", interval: "month", every: "1", next: "", autoSend: false, endAfter: "", endOn: "" })
   const isEst = kind === "estimate"
+  const isRecurring = !isEst && view === "recurring"
   const tabs = isEst ? EST_TABS : INV_TABS
   const href = isEst ? "/app/agent-lab/estimates" : "/app/agent-lab/invoices"
 
   const load = async () => {
     try {
+      if (isRecurring) {
+        const [list, s] = await Promise.all([
+          billing<{ items: RecurringSchedule[] }>("recurring"),
+          billing<Stats>("stats"),
+        ])
+        setSchedules(list.items)
+        setItems([])
+        setStats(s)
+        setErr(null)
+        return
+      }
       const [list, s] = await Promise.all([
         billing<{ items: Row[] }>(`${isEst ? "estimates" : "invoices"}?view=${encodeURIComponent(view)}&q=${encodeURIComponent(q)}`),
         billing<Stats>("stats"),
@@ -59,6 +77,58 @@ export function ListPage({ kind }: { kind: Kind }) {
       setErr(e instanceof Error ? e.message : "Could not load")
     }
   }
+
+  const openRecForm = async () => {
+    const d = new Date(Date.now() + 24 * 60 * 60 * 1000)
+    d.setMinutes(0, 0, 0)
+    const pad = (n: number) => String(n).padStart(2, "0")
+    setRecForm((f) => ({ ...f, next: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}` }))
+    setShowRecForm(true)
+    try {
+      const list = await billing<{ items: Invoice[] }>("invoices?view=open")
+      setRecTemplates(list.items)
+    } catch { setRecTemplates([]) }
+  }
+
+  const createSchedule = async () => {
+    if (!recForm.invoice || recBusy) return
+    setRecBusy(true)
+    try {
+      const body: Record<string, unknown> = {
+        template_invoice_id: recForm.invoice,
+        interval: recForm.interval,
+        every_n: Math.max(1, parseInt(recForm.every || "1", 10)),
+        auto_send: recForm.autoSend,
+      }
+      if (recForm.next) body.next_run_at = new Date(recForm.next).toISOString()
+      if (recForm.endAfter) body.max_occurrences = Math.max(1, parseInt(recForm.endAfter, 10))
+      if (recForm.endOn) body.end_at = new Date(`${recForm.endOn}T23:59:59`).toISOString()
+      await billing("recurring", { method: "POST", body })
+      setShowRecForm(false)
+      setRecForm({ invoice: "", interval: "month", every: "1", next: "", autoSend: false, endAfter: "", endOn: "" })
+      await load()
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Could not create schedule")
+    } finally {
+      setRecBusy(false)
+    }
+  }
+
+  const setScheduleStatus = async (id: string, status: string) => {
+    if (status === "cancelled" && !confirm("Cancel this schedule? No more invoices will be generated from it.")) return
+    try {
+      await billing(`recurring/${id}`, { method: "PATCH", body: { status } })
+      await load()
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Could not update schedule")
+    }
+  }
+
+  const shownSchedules = useMemo(() => {
+    const needle = q.trim().toLowerCase()
+    if (!needle) return schedules ?? []
+    return (schedules ?? []).filter((s) => `${s.template_number ?? ""} ${s.contact_name ?? ""}`.toLowerCase().includes(needle))
+  }, [schedules, q])
 
   useEffect(() => { void load() }, [view, q, kind])
   useBillingLive(() => { void load() })
@@ -123,7 +193,113 @@ export function ListPage({ kind }: { kind: Kind }) {
         <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search name, number, or title" className="h-11 max-w-xs sm:h-9" />
       </div>
 
-      {items === null ? (
+      {isRecurring ? (
+        <>
+          <div className="mb-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <p className="text-sm text-muted-foreground">Bill the same customer on a schedule — a fresh invoice is generated from the template invoice each time, with the same lines and totals.</p>
+            <Button size="sm" className="max-md:h-11" onClick={() => void openRecForm()}>
+              <Plus className="size-4" /> New schedule
+            </Button>
+          </div>
+          {showRecForm ? (
+            <div className="mb-4 rounded-[var(--radius-panel)] border border-border p-4">
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                <label className="block text-sm">
+                  <span className="mb-1 block text-muted-foreground">Template invoice</span>
+                  <select className={inputCls} value={recForm.invoice} onChange={(e) => setRecForm((f) => ({ ...f, invoice: e.target.value }))}>
+                    <option value="">{recTemplates === null ? "Loading…" : "Choose an open invoice"}</option>
+                    {(recTemplates ?? []).map((inv) => (
+                      <option key={inv.id} value={inv.id}>{inv.number} — {inv.contact?.name || inv.contact?.phone || ""} · {money(inv.total_cents, inv.currency)}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="block text-sm">
+                  <span className="mb-1 block text-muted-foreground">Repeats every</span>
+                  <span className="flex gap-2">
+                    <input type="number" min={1} className={inputCls} value={recForm.every} onChange={(e) => setRecForm((f) => ({ ...f, every: e.target.value }))} />
+                    <select className={inputCls} value={recForm.interval} onChange={(e) => setRecForm((f) => ({ ...f, interval: e.target.value }))}>
+                      <option value="day">day(s)</option>
+                      <option value="week">week(s)</option>
+                      <option value="month">month(s)</option>
+                      <option value="year">year(s)</option>
+                    </select>
+                  </span>
+                </label>
+                <label className="block text-sm">
+                  <span className="mb-1 block text-muted-foreground">First invoice</span>
+                  <input type="datetime-local" className={inputCls} value={recForm.next} onChange={(e) => setRecForm((f) => ({ ...f, next: e.target.value }))} />
+                </label>
+                <label className="block text-sm">
+                  <span className="mb-1 block text-muted-foreground">End after (invoices, optional)</span>
+                  <input type="number" min={1} placeholder="Never" className={inputCls} value={recForm.endAfter} onChange={(e) => setRecForm((f) => ({ ...f, endAfter: e.target.value }))} />
+                </label>
+                <label className="block text-sm">
+                  <span className="mb-1 block text-muted-foreground">End on (optional)</span>
+                  <input type="date" className={inputCls} value={recForm.endOn} onChange={(e) => setRecForm((f) => ({ ...f, endOn: e.target.value }))} />
+                </label>
+                <label className="flex items-end gap-2 pb-1 text-sm">
+                  <input type="checkbox" checked={recForm.autoSend} onChange={(e) => setRecForm((f) => ({ ...f, autoSend: e.target.checked }))} />
+                  Send each invoice automatically (email + text)
+                </label>
+              </div>
+              <div className="mt-3 flex gap-2">
+                <Button size="sm" disabled={!recForm.invoice || recBusy} onClick={() => void createSchedule()}>Create schedule</Button>
+                <Button size="sm" variant="outline" onClick={() => setShowRecForm(false)}>Cancel</Button>
+              </div>
+            </div>
+          ) : null}
+          {schedules === null ? (
+            <div className="skeleton-shimmer h-64 rounded-[var(--radius-panel)]" />
+          ) : shownSchedules.length === 0 ? (
+            <Empty icon={Repeat}
+              title={q ? `Nothing matches "${q}"` : "No recurring schedules yet"}
+              description={q ? "Try another search." : "Pick an open invoice as the template and choose how often it repeats."}
+              action={<Button onClick={() => void openRecForm()}>New schedule</Button>} />
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[640px] text-sm">
+                <thead className="sticky top-0 bg-background text-left text-meta text-muted-foreground">
+                  <tr className="border-b border-border">
+                    <th className="h-11 pr-6 font-medium">Template</th>
+                    <th className="pr-6 font-medium">Customer</th>
+                    <th className="pr-6 font-medium">Repeats</th>
+                    <th className="pr-6 font-medium">Next invoice</th>
+                    <th className="pr-6 font-medium">Sent</th>
+                    <th className="pr-6 font-medium">Auto-send</th>
+                    <th className="pr-6 font-medium">Status</th>
+                    <th className="font-medium" />
+                  </tr>
+                </thead>
+                <tbody>
+                  {shownSchedules.map((s) => (
+                    <tr key={s.id} className="h-12 border-b border-border">
+                      <td className="pr-6 tabular-nums font-medium">
+                        <Link className="hover:underline" href={`/app/agent-lab/invoices/${s.template_invoice_id}`}>{s.template_number ?? "—"}</Link>
+                      </td>
+                      <td className="pr-6">{s.contact_name ?? "—"}</td>
+                      <td className="pr-6 text-muted-foreground">Every {s.every_n} {s.interval}{s.every_n > 1 ? "s" : ""}</td>
+                      <td className="pr-6">{shortDate(s.next_run_at)}</td>
+                      <td className="pr-6 tabular-nums">{s.occurrences}{s.max_occurrences ? ` / ${s.max_occurrences}` : ""}</td>
+                      <td className="pr-6 text-muted-foreground">{s.auto_send ? "On" : "Off"}</td>
+                      <td className="pr-6"><StatusPill status={s.status} /></td>
+                      <td className="whitespace-nowrap text-right">
+                        {s.status === "active" ? (
+                          <Button variant="ghost" size="sm" onClick={() => void setScheduleStatus(s.id, "paused")}>Pause</Button>
+                        ) : s.status === "paused" ? (
+                          <Button variant="ghost" size="sm" onClick={() => void setScheduleStatus(s.id, "active")}>Resume</Button>
+                        ) : null}
+                        {s.status === "active" || s.status === "paused" ? (
+                          <Button variant="ghost" size="sm" onClick={() => void setScheduleStatus(s.id, "cancelled")}>Cancel</Button>
+                        ) : null}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      ) : items === null ? (
         <div className="skeleton-shimmer h-64 rounded-[var(--radius-panel)]" />
       ) : items.length === 0 ? (
         <Empty icon={isEst ? FileText : Receipt}
