@@ -95,6 +95,10 @@ const ALLOWED_NEW = {
   '/app/agent-lab/invoices/settings': { file: 'new-app/app/app/agent-lab/invoices/settings/page.tsx', redirectTo: null },
   '/e/[token]': { file: 'new-app/app/e/[token]/page.tsx', redirectTo: null },
   '/i/[token]': { file: 'new-app/app/i/[token]/page.tsx', redirectTo: null },
+  '/app/agent-lab/receptionist/calls': { file: 'new-app/app/app/agent-lab/receptionist/calls/page.tsx', redirectTo: null },
+  '/app/agent-lab/receptionist/follow-up': { file: 'new-app/app/app/agent-lab/receptionist/follow-up/page.tsx', redirectTo: null },
+  '/app/agent-lab/receptionist/greeting': { file: 'new-app/app/app/agent-lab/receptionist/greeting/page.tsx', redirectTo: null },
+  '/app/agent-lab/receptionist/knowledge': { file: 'new-app/app/app/agent-lab/receptionist/knowledge/page.tsx', redirectTo: null },
 }
 
 
