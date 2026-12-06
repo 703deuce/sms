@@ -86,6 +86,10 @@ const ALLOWED_NEW = {
   '/app/video-editor/[projectId]/text/[clipId]': { file: 'new-app/app/app/video-editor/[projectId]/text/[clipId]/page.tsx', redirectTo: null },
   '/app/youtube-video/edit/[projectId]/[clipId]': { file: 'new-app/app/app/youtube-video/edit/[projectId]/[clipId]/page.tsx', redirectTo: null },
   '/clips': { file: 'new-app/app/(marketing)/clips/page.tsx', redirectTo: null }, // previous Clips home, kept when / became the platform home (GB-154)
+  '/app/agent-lab/receptionist/calls': { file: 'new-app/app/app/agent-lab/receptionist/calls/page.tsx', redirectTo: null },
+  '/app/agent-lab/receptionist/follow-up': { file: 'new-app/app/app/agent-lab/receptionist/follow-up/page.tsx', redirectTo: null },
+  '/app/agent-lab/receptionist/greeting': { file: 'new-app/app/app/agent-lab/receptionist/greeting/page.tsx', redirectTo: null },
+  '/app/agent-lab/receptionist/knowledge': { file: 'new-app/app/app/agent-lab/receptionist/knowledge/page.tsx', redirectTo: null },
 }
 
 const LEGACY_SLUG_REDIRECTS = {
