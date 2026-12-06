@@ -1,12 +1,23 @@
 'use client'
 
 import Link from 'next/link'
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { usePathname, useSearchParams } from 'next/navigation'
 import {
   Activity,
   Bot,
   Brain,
+  ChevronRight,
+  Contact,
+  FileText,
+  Receipt,
+  CreditCard,
+  Hash,
+  Headset,
+  MessagesSquare,
+  MessageSquareText,
+  Star,
+  Workflow,
   BookOpen,
   BriefcaseBusiness,
   CalendarDays,
@@ -17,6 +28,7 @@ import {
   Film,
   FlaskConical,
   GraduationCap,
+  HelpCircle,
   History,
   Folder,
   KeyRound,
@@ -44,6 +56,8 @@ import {
   Hammer,
   type LucideIcon,
 } from 'lucide-react'
+import { Collapsible, CollapsibleContent } from '@/components/ui/collapsible'
+import { cn } from '@/lib/utils'
 import { LogoMark } from '@/components/brand/logo-mark'
 import { DriveWorkspaceSwitcher } from '@/components/drive/drive-workspace-switcher'
 import { ClipsProjectsNav } from '@/components/shell/clips-projects-nav'
@@ -56,6 +70,9 @@ import { isScriptEditorEnabled } from '@/lib/features/script-editor'
 import { isT2vFeatureEnabled } from '@/lib/features/t2v'
 import { useRecordingEnabled, useSoloRecordingEnabled } from '@/lib/recording/use-recording-enabled'
 import {
+  AGENT_PAGES,
+  AGENT_PARENT,
+  NAV_GROUP_LABELS,
   VIDEO_NAV_HIDDEN,
   activeAgentNavId,
   activeSidebarId,
@@ -75,6 +92,9 @@ import {
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
+  SidebarMenuSub,
+  SidebarMenuSubButton,
+  SidebarMenuSubItem,
   SidebarRail,
   SidebarSeparator,
   useSidebar,
@@ -128,6 +148,16 @@ const ICONS: Record<SidebarNavIcon, LucideIcon> = {
   agentRules: ScrollText,
   agentImprovements: History,
   agentBuilder: Hammer,
+  inbox: MessagesSquare,
+  sms: MessageSquareText,
+  receptionist: Headset,
+  phoneNumbers: Hash,
+  contacts: Contact,
+  reviews: Star,
+  estimates: FileText,
+  invoices: Receipt,
+  payments: CreditCard,
+  automations: Workflow,
 }
 
 const navButtonClass =
@@ -162,8 +192,85 @@ function NavItemRow({ item, active }: { item: SidebarNavItem; active: boolean })
       >
         <Icon className="size-5" />
         <span>{item.label}</span>
+        {item.planned && <SoonTag />}
       </SidebarMenuButton>
     </SidebarMenuItem>
+  )
+}
+
+/** Small "Soon" tag on menu items whose page is still a placeholder. Hidden when the menu is collapsed to icons. */
+function SoonTag() {
+  return (
+    <span
+      data-nav-soon
+      className="ml-auto rounded-sm bg-sidebar-accent px-1.5 py-0.5 text-[10px] font-medium uppercase leading-none tracking-wide text-muted-foreground group-data-[collapsible=icon]:hidden"
+    >
+      Soon
+    </span>
+  )
+}
+
+/**
+ * The Agent dropdown: one row that opens and closes the agent's pages (Chat first, then small sub-headings).
+ * Opens by itself when the current page is one of them.
+ */
+function AgentDropdown({ activeId, hrefFor }: { activeId: string | null; hrefFor: (href: string) => string }) {
+  const Icon = ICONS[AGENT_PARENT.icon]
+  const { isMobile, setOpenMobile } = useSidebar()
+  const inside = activeId !== null && AGENT_PAGES.some((i) => i.id === activeId)
+  const [open, setOpen] = useState(inside)
+  useEffect(() => {
+    if (inside) setOpen(true)
+  }, [inside])
+  const closeOnPhone = () => {
+    if (isMobile) setOpenMobile(false)
+  }
+  let lastSection: string | undefined
+  return (
+    <Collapsible open={open} onOpenChange={setOpen} className="group/agent">
+      <SidebarMenuItem>
+        <SidebarMenuButton
+          tooltip={AGENT_PARENT.label}
+          isActive={inside && !open}
+          data-nav-id={AGENT_PARENT.id}
+          aria-expanded={open}
+          aria-controls="agent-nav-pages"
+          className={navButtonClass}
+          onClick={() => setOpen((v) => !v)}
+        >
+          <Icon className="size-5" />
+          <span>{AGENT_PARENT.label}</span>
+          <ChevronRight className={cn('ml-auto size-4 shrink-0 transition-transform group-data-[collapsible=icon]:hidden', open && 'rotate-90')} />
+        </SidebarMenuButton>
+        <CollapsibleContent id="agent-nav-pages">
+          <SidebarMenuSub>
+            {AGENT_PAGES.map((i) => {
+              const SubIcon = ICONS[i.icon]
+              const heading = i.section && i.section !== lastSection ? i.section : null
+              lastSection = i.section
+              return (
+                <SidebarMenuSubItem key={i.id}>
+                  {heading && (
+                    <p data-nav-subheading className="px-2 pb-0.5 pt-2 text-[10px] font-semibold uppercase tracking-wider text-sidebar-muted">
+                      {heading}
+                    </p>
+                  )}
+                  <SidebarMenuSubButton
+                    isActive={activeId === i.id}
+                    aria-current={activeId === i.id ? 'page' : undefined}
+                    data-nav-id={i.id}
+                    render={<Link href={hrefFor(i.href)} title={i.label} onClick={closeOnPhone} />}
+                  >
+                    <SubIcon className="size-3.5" />
+                    <span>{i.label}</span>
+                  </SidebarMenuSubButton>
+                </SidebarMenuSubItem>
+              )
+            })}
+          </SidebarMenuSub>
+        </CollapsibleContent>
+      </SidebarMenuItem>
+    </Collapsible>
   )
 }
 
@@ -212,7 +319,7 @@ export function AppSidebar({
   const pathname = usePathname()
   const searchParams = useSearchParams()
   const { testMode } = useClipsWorkspace()
-  const { isMobile } = useSidebar()
+  const { isMobile, setOpenMobile } = useSidebar()
   const recordingEnabledClient = useRecordingEnabled()
   const soloRecordingEnabled = useSoloRecordingEnabled()
   const recordingEnabled = recordingNavEnabled || recordingEnabledClient
@@ -248,13 +355,29 @@ export function AppSidebar({
   const activeId = activeSidebarId(pathname ?? '', searchParams)
   const activeAgentId = activeAgentNavId(pathname ?? '')
   const group = (g: SidebarNavGroup) => items.filter((i) => i.group === g)
+  const footerSettings = group('footer').find((i) => i.id === 'settings')
+  const footerLearn = group('footer').find((i) => i.id === 'learn')
 
   const footerBody = (
     <>
       <SidebarMenu data-nav-group="footer">
-        {group('footer').map((i) => (
-          <NavItemRow key={i.id} item={i} active={activeId === i.id} />
-        ))}
+        {footerSettings && <NavItemRow item={footerSettings} active={activeId === footerSettings.id} />}
+        {footerLearn && (
+          <SidebarMenuItem>
+            <SidebarMenuButton
+              size="sm"
+              tooltip={footerLearn.label}
+              isActive={activeId === footerLearn.id}
+              aria-current={activeId === footerLearn.id ? 'page' : undefined}
+              data-nav-id={footerLearn.id}
+              className="h-7 max-md:h-9 gap-2 rounded-md px-2.5 text-xs text-sidebar-foreground/60 hover:bg-sidebar-accent hover:text-sidebar-foreground"
+              render={<Link href={footerLearn.href} title={footerLearn.label} onClick={() => isMobile && setOpenMobile(false)} />}
+            >
+              <HelpCircle className="size-4" />
+              <span>{footerLearn.label}</span>
+            </SidebarMenuButton>
+          </SidebarMenuItem>
+        )}
       </SidebarMenu>
       {testMode && (
         <div className="rounded-lg border border-warning/30 bg-warning/10 p-3 text-xs group-data-[collapsible=icon]:hidden">
@@ -287,22 +410,27 @@ export function AppSidebar({
             <SidebarSeparator className="mx-3 w-auto" />
           </>
         ) : null}
-        <SidebarGroup data-nav-group="agent">
-          <SidebarGroupLabel>Agent</SidebarGroupLabel>
+        <SidebarGroup data-nav-group="top">
           <SidebarMenu>
-            {group('agent').map((i) => (
-              <NavItemRow key={i.id} item={i} active={activeAgentId === i.id} />
-            ))}
+            {group('top').map((i) =>
+              i.id === AGENT_PARENT.id ? (
+                <AgentDropdown key={i.id} activeId={activeAgentId} hrefFor={keepChat} />
+              ) : (
+                <NavItemRow key={i.id} item={i} active={activeAgentId === i.id} />
+              ),
+            )}
           </SidebarMenu>
         </SidebarGroup>
-        <SidebarSeparator className="mx-3 w-auto" />
-        <SidebarGroup data-nav-group="agentSetup">
-          <SidebarMenu>
-            {group('agentSetup').map((i) => (
-              <NavItemRow key={i.id} item={i} active={activeAgentId === i.id} />
-            ))}
-          </SidebarMenu>
-        </SidebarGroup>
+        {(['communication', 'customers', 'business', 'build'] as const).map((g) => (
+          <SidebarGroup key={g} data-nav-group={g}>
+            <SidebarGroupLabel>{NAV_GROUP_LABELS[g]}</SidebarGroupLabel>
+            <SidebarMenu>
+              {group(g).map((i) => (
+                <NavItemRow key={i.id} item={i} active={activeAgentId === i.id} />
+              ))}
+            </SidebarMenu>
+          </SidebarGroup>
+        ))}
         {!VIDEO_NAV_HIDDEN && (
           <SidebarGroup data-nav-group="home">
             <SidebarMenu>
