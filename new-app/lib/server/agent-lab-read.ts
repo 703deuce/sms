@@ -55,3 +55,64 @@ export function sessionLog(id: string, types: readonly string[], opts: { custome
   if (opts.stripStream) qs.set('strip', 'stream')
   return agentRead<SessionLogRead>(`/v1/chats/${encodeURIComponent(id)}/events?${qs}`, 15_000)
 }
+
+/**
+ * Live feed of one chat's new session-log records (Rust read service, Server-Sent Events, pushed on file change).
+ * Returns the open stream's reader, or null when the feed is off, the service is down or does not know the chat: the caller
+ * then uses the chat host's live connection as before. `afterMs` = the newest event time the page already holds.
+ */
+export async function openLiveFeed(id: string, afterMs: number, types: readonly string[], signal: AbortSignal): Promise<ReadableStreamDefaultReader<Uint8Array> | null> {
+  if (process.env.AGENT_READ_LIVE_DISABLED === '1') return null
+  const base = readBase()
+  const token = process.env.AGENT_LAB_TOKEN?.trim()
+  if (!base || !token) return null
+  const qs = new URLSearchParams({ after: String(Math.max(0, Math.floor(afterMs))), types: types.join(','), users: 'customer', strip: 'stream', replay_type: 'plugin:agentlab/builder', replay_kinds: 'verify,plan' })
+  const connect = new AbortController()
+  const onAbort = () => connect.abort()
+  signal.addEventListener('abort', onAbort)
+  const timer = setTimeout(() => connect.abort(), 5_000)
+  try {
+    const res = await fetch(`${base}/v1/chats/${encodeURIComponent(id)}/live?${qs}`, { headers: { 'X-Session-API-Key': token, Accept: 'text/event-stream' }, cache: 'no-store', signal: connect.signal })
+    clearTimeout(timer)
+    if (!res.ok || !res.body) {
+      await res.body?.cancel().catch(() => {})
+      return null
+    }
+    // from here on only the caller's signal ends the stream
+    signal.removeEventListener('abort', onAbort)
+    signal.addEventListener('abort', () => connect.abort(), { once: true })
+    return res.body.getReader()
+  } catch {
+    clearTimeout(timer)
+    signal.removeEventListener('abort', onAbort)
+    return null
+  }
+}
+
+/** The feed's SSE frames as { event, data } (data already parsed). */
+export async function* feedFrames(reader: ReadableStreamDefaultReader<Uint8Array>): AsyncGenerator<{ event: string; data: any }> {
+  const dec = new TextDecoder()
+  let buf = ''
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) return
+    buf += dec.decode(value, { stream: true })
+    let at: number
+    while ((at = buf.indexOf('\n\n')) >= 0) {
+      const raw = buf.slice(0, at)
+      buf = buf.slice(at + 2)
+      let event = 'message'
+      let data = ''
+      for (const line of raw.split('\n')) {
+        if (line.startsWith('event:')) event = line.slice(6).trim()
+        else if (line.startsWith('data:')) data += line.slice(5).trim()
+      }
+      if (!data) continue
+      try {
+        yield { event, data: JSON.parse(data) }
+      } catch {
+        /* a malformed frame is skipped */
+      }
+    }
+  }
+}
