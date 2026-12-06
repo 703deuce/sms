@@ -53,10 +53,14 @@ function toAgentRow(c: Call): CallRow {
 }
 
 function LeadCell({ c }: { c: CallRow }) {
-  if (c.origin !== 'tracked') return <span className="text-muted-foreground">–</span>
+  if (c.origin === 'agent') return <span className="text-muted-foreground">–</span>
   if (c.qualified === true) return <Chip tone="success">Qualified{c.lead_band ? ` · ${c.lead_band}` : ''}</Chip>
   if (c.qualified === false) return <Chip>{(c.tags ?? []).includes('Spam') ? 'Spam' : 'Not a lead'}</Chip>
-  return c.lead_band ? <Chip>{c.lead_band}</Chip> : <span className="text-muted-foreground">–</span>
+  if (c.lead_band) return <Chip>{c.lead_band}{c.lead_score != null ? ` · ${c.lead_score}` : ''}</Chip>
+  // Unscored is a state, never a 0: receptionist calls the model could not score
+  // (no caller speech) and calls not scored yet both read UNSCORED with the reason.
+  if (c.origin === 'receptionist') return <Chip title={c.unscored_reason ?? undefined}>UNSCORED</Chip>
+  return <span className="text-muted-foreground">–</span>
 }
 
 function SourceCell({ c }: { c: CallRow }) {

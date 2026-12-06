@@ -59,6 +59,9 @@ export type CallRow = {
   // receptionist rows
   outcome?: string; message?: string | null; needs_you?: boolean; after_hours?: boolean; handled_note?: string | null
   tracked_call_id?: string | null; transcript_raw?: unknown; intent?: string | null; urgency?: string | null
+  // receptionist scoring: lead_score/lead_band/qualified above are filled from the
+  // score record; when there is no score, unscored_reason says why (never a 0).
+  unscored_reason?: string | null; analyzed_at?: string | null
 }
 export type CallList = { items: CallRow[]; total: number; tracked_total: number; range: { from: string; to: string } }
 export type Segment = { at: string; text: string; track: 'inbound' | 'outbound' | string }

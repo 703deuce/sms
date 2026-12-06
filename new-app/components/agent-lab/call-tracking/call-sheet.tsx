@@ -453,11 +453,12 @@ function TrackedBody({ id, tags, onChanged }: { id: string; tags: Tag[]; onChang
   )
 }
 
-type Plain = { segments?: { text: string; track: string }[]; transcript?: string | null; message?: string | null; summary?: string | null; outcome?: string; goal?: string | null; status?: string | null }
+type Plain = { segments?: { text: string; track: string }[]; transcript?: string | null; message?: string | null; summary?: string | null; outcome?: string; goal?: string | null; status?: string | null; lead_score?: number | null; lead_band?: string | null; qualified?: boolean | null; qualified_by?: string | null; sentiment?: string | null; unscored_reason?: string | null; score_detail?: CallDetail['score_detail'] }
 
-function OtherBody({ row }: { row: CallRow }) {
+function OtherBody({ row, onChanged }: { row: CallRow; onChanged?: () => void }) {
   const [d, setD] = useState<Plain | null>(null)
   const [err, setErr] = useState<string | null>(null)
+  const [scoring, setScoring] = useState(false)
   useEffect(() => {
     let off = false
     setD(null)
@@ -472,9 +473,47 @@ function OtherBody({ row }: { row: CallRow }) {
     }
   }, [row.id, row.origin])
   const full = { ...row, ...(d ?? {}) } as CallRow & Plain
+  async function scoreNow() {
+    setScoring(true)
+    try {
+      const r = await ct<{ unscored?: boolean; reason?: string }>(`calls/${row.id}/analyze`, { method: 'POST' })
+      if (r?.unscored) toast.message(r.reason ?? 'This call stays UNSCORED')
+      else toast.success('Call scored')
+      const j = await fetch(`/api/agent-lab/ct/calls/${encodeURIComponent(row.id)}`, { cache: 'no-store' }).then(async (x) => ((await x.json().catch(() => ({}))) as Plain))
+      setD(j)
+      onChanged?.()
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Could not score this call')
+    } finally {
+      setScoring(false)
+    }
+  }
   return (
     <div>
       {full.has_recording && row.origin === 'receptionist' && <div className="px-5 pb-4"><CallPlayer src={recordingUrl(row.id)} duration={row.duration_s} /></div>}
+      {row.origin === 'receptionist' && (
+        <Section
+          title="Lead score"
+          aside={
+            <button type="button" disabled={scoring} onClick={() => void scoreNow()} className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground max-md:min-h-11 disabled:opacity-50">
+              <RefreshCw className="size-3.5" /> {full.lead_score != null ? 'Re-score' : 'Score this call'}
+            </button>
+          }
+        >
+          {full.lead_score != null && full.score_detail ? (
+            <div className="rounded-lg bg-muted/40 p-3">
+              <div className="flex items-baseline justify-between">
+                <span className="text-xs font-medium text-muted-foreground">Lead score{full.qualified === true ? ' · Qualified' : full.qualified === false ? ' · Not a lead' : ''}</span>
+                <span className="text-sm font-semibold tabular">{full.score_detail.total}<span className="font-normal text-muted-foreground"> · {full.score_detail.band}</span></span>
+              </div>
+              <ScoreBars d={full.score_detail} />
+              {full.sentiment && <p className="mt-2 text-xs text-muted-foreground">Sentiment: {full.sentiment}</p>}
+            </div>
+          ) : (
+            <p className="text-sm text-muted-foreground"><span className="font-medium text-foreground">UNSCORED</span>{full.unscored_reason ? ` — ${full.unscored_reason}` : ''}</p>
+          )}
+        </Section>
+      )}
       {(full.message || full.summary || full.goal) && (
         <Section title={row.origin === 'agent' ? 'What it was for' : 'Summary'}>
           {full.goal && <p className="mb-2 text-sm"><span className="text-muted-foreground">Goal · </span>{full.goal}</p>}
@@ -530,7 +569,7 @@ export function CallSheet({ row, tags, onClose, onChanged }: { row: CallRow | nu
                 {row.paid_value_cents ? <Chip tone="success">Paid {money(row.paid_value_cents)}</Chip> : row.value_cents ? <Chip tone="success">{money(row.value_cents)}</Chip> : null}
               </div>
             </div>
-            {row.origin === 'tracked' ? <TrackedBody id={row.id} tags={tags} onChanged={onChanged} /> : <OtherBody row={row} />}
+            {row.origin === 'tracked' ? <TrackedBody id={row.id} tags={tags} onChanged={onChanged} /> : <OtherBody row={row} onChanged={onChanged} />}
             <div className="mt-auto border-t border-border/70 px-5 py-3">
               <Button variant="ghost" size="sm" onClick={onClose}>Close</Button>
             </div>
