@@ -19,6 +19,8 @@ import { RequestPaymentButton } from '@/components/agent-lab/payments/request-sh
 import { TaskRow } from './task-row'
 import { inTab, NoteComposer, Timeline, type TimelineFilter } from './timeline'
 import { Avatar, CrmPage, Empty, ErrorLine, LifecyclePill, Segmented, Tag } from './ui'
+import { ExternalPanel, ScorePanel } from './score-panel'
+import { SequencePicker } from './sequence-picker'
 
 type Tab = TimelineFilter
 
@@ -147,6 +149,7 @@ export function ContactRecord({ id }: { id: string }) {
             <CheckSquare className="size-4" />
             Add task
           </Button>
+          <SequencePicker contactId={c.id} contactName={c.name} onEnrolled={reload} />
           <RequestPaymentButton size="default" contact={{ id: c.id, name: c.name, phone: c.phone, email: c.email }} label="Request payment" />
           <Button variant="ghost" size="icon" aria-label="Merge a duplicate" title="Merge a duplicate" onClick={() => setAct('merge')}>
             <Merge className="size-4" />
@@ -280,7 +283,8 @@ export function ContactRecord({ id }: { id: string }) {
 
         {/* Right rail: related records */}
         <aside className="min-w-0 lg:col-span-2 xl:col-span-1">
-          <div className="flex items-center justify-between">
+          <ScorePanel contact={c} onScored={reload} />
+          <div className="mt-8 flex items-center justify-between">
             <SectionTitle>Deals</SectionTitle>
             <button type="button" onClick={() => setDealOpen(true)} className="text-muted-foreground hover:text-primary" aria-label="Add deal">
               <Plus className="size-4" />
@@ -342,6 +346,7 @@ export function ContactRecord({ id }: { id: string }) {
             </p>
             <p className="mt-2 text-[12px] text-muted-foreground">Last activity {relTime(c.last_activity_at)}</p>
           </div>
+          <ExternalPanel contact={c} />
         </aside>
       </div>
 

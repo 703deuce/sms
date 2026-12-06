@@ -15,6 +15,8 @@ import { EditableRow } from './editable'
 import { NewDealDrawer, NewTaskDrawer } from './forms'
 import { TaskRow } from './task-row'
 import { NoteComposer } from './timeline'
+import { ScoreBadge } from './score'
+import { SequencePicker } from './sequence-picker'
 import { Avatar, CrmFrame, Drawer, Empty, ErrorLine, inputCls, Segmented, Stat, StatRow } from './ui'
 
 type Stats = { pipeline_cents: number; weighted_cents: number; won_month_cents: number; open_deals: number }
@@ -278,7 +280,10 @@ function Board({ pipeline, deals, onOpen, onNew, onMoved }: { pipeline: Pipeline
                         <span className="truncate">{d.company_name ?? d.contact_name ?? 'No contact'}</span>
                       </div>
                       <div className="mt-2.5 flex items-center justify-between">
-                        <span className={cn('text-[13.5px] font-semibold tabular-nums', s.kind === 'lost' ? 'text-muted-foreground line-through' : 'text-foreground')}>{money(d.amount_cents)}</span>
+                        <span className="flex items-center gap-2">
+                          <span className={cn('text-[13.5px] font-semibold tabular-nums', s.kind === 'lost' ? 'text-muted-foreground line-through' : 'text-foreground')}>{money(d.amount_cents)}</span>
+                          {d.contact_score !== null && d.contact_score !== undefined ? <ScoreBadge score={d.contact_score} band={d.contact_score_band} /> : null}
+                        </span>
                         {s.kind === 'open' ? (
                           <span className={cn('inline-flex items-center gap-1 text-[11.5px] tabular-nums', rotting ? 'font-medium text-destructive' : 'text-muted-foreground')} title={rotting ? `No movement for ${days} days` : `${days} days in stage`}>
                             <Timer className="size-3" />
@@ -368,7 +373,31 @@ function DealDrawer({ id, pipeline, onClose }: { id: string | null; pipeline: Pi
             />
             {d.company_name ? <EditableRow label="Company" value={d.company_name} readOnly display={<Link href={`/app/agent-lab/companies/${d.company_id}`} className="text-primary hover:underline">{d.company_name}</Link>} /> : null}
             <EditableRow label="Probability" value={`${d.probability ?? 0}%`} readOnly />
+            {d.contact_id ? (
+              <EditableRow
+                label="Lead score"
+                value={d.contact_score !== null && d.contact_score !== undefined ? String(d.contact_score) : ''}
+                readOnly
+                display={
+                  d.contact_score !== null && d.contact_score !== undefined ? (
+                    <span className="inline-flex items-center gap-2">
+                      <ScoreBadge score={d.contact_score} band={d.contact_score_band} />
+                      {d.contact_scored_at ? <span className="text-[12px] text-muted-foreground">scored {relTime(d.contact_scored_at)}</span> : null}
+                    </span>
+                  ) : (
+                    <Link href={`/app/agent-lab/contacts/${d.contact_id}`} className="text-primary hover:underline">
+                      Score this lead
+                    </Link>
+                  )
+                }
+              />
+            ) : null}
           </dl>
+          {d.contact_id ? (
+            <div className="mt-4">
+              <SequencePicker contactId={d.contact_id} dealId={d.id} contactName={d.contact_name} />
+            </div>
+          ) : null}
           <div className="mt-6 flex items-center justify-between border-t border-border pt-5">
             <h3 className="text-section-title font-semibold">Tasks</h3>
             <button type="button" onClick={() => setTaskOpen(true)} aria-label="Add task" className="text-muted-foreground hover:text-primary">

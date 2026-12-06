@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { Bot, Building2, CheckSquare, Filter, KanbanSquare, ListChecks, SlidersHorizontal, Users, type LucideIcon } from 'lucide-react'
+import { BarChart3, Bot, Building2, CheckSquare, Filter, KanbanSquare, ListChecks, Repeat, SlidersHorizontal, Users, type LucideIcon } from 'lucide-react'
 import { EmptyState, Page, PageHeader } from '@/components/app/page-primitives'
 import { buttonVariants } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet'
@@ -23,6 +23,8 @@ const TABS: { href: string; label: string; icon: LucideIcon }[] = [
   { href: '/app/agent-lab/companies', label: 'Companies', icon: Building2 },
   { href: '/app/agent-lab/deals', label: 'Deals', icon: KanbanSquare },
   { href: '/app/agent-lab/tasks', label: 'Tasks', icon: CheckSquare },
+  { href: '/app/agent-lab/reports', label: 'Reports', icon: BarChart3 },
+  { href: '/app/agent-lab/sequences', label: 'Sequences', icon: Repeat },
 ]
 
 /** The shared app page shell (grid-fade wash, fluid container), same as the dashboard. */
