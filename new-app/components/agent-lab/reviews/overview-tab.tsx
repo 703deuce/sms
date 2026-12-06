@@ -1,13 +1,14 @@
 'use client'
 
 import { useEffect, useId, useRef, useState } from 'react'
-import { ArrowRight, CheckCircle2, Circle, Filter, Globe, LineChart, MessageSquareText, Tags, Trophy } from 'lucide-react'
+import { ArrowRight, CheckCircle2, Circle, Filter, Gauge, Globe, LineChart, MessageSquareText, Scale, Search, Tags, Trophy } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { useRv } from '@/lib/reviews/client'
+import { rv, useRv } from '@/lib/reviews/client'
+import { toast } from 'sonner'
 import { cn } from '@/lib/utils'
 import { Loading } from '../call-tracking/ct-ui'
 import { RvCard, SourceMark, Stars, ago, sourceLabel } from './rv-ui'
-import type { Setup, Stats } from './types'
+import type { Benchmarks, Competitor, NpsSummary, Setup, Stats } from './types'
 
 type Go = (t: 'overview' | 'inbox' | 'requests' | 'landing' | 'widgets' | 'settings', extra?: Record<string, string>) => void
 
@@ -152,6 +153,154 @@ function ThemesPanel({ stats }: { stats: Stats }) {
   )
 }
 
+function CompetitorsPanel() {
+  const { data, error, reload } = useRv<Benchmarks>('competitors', ['competitor'])
+  const [q, setQ] = useState('')
+  const [results, setResults] = useState<Competitor[] | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+  const search = async () => {
+    if (!q.trim()) return
+    setBusy(true)
+    setErr(null)
+    setResults(null)
+    try {
+      const r = await rv<{ items: Competitor[] }>('competitors/search', { method: 'POST', body: { query: q.trim() } })
+      setResults(r.items)
+    } catch (e) { setErr(e instanceof Error ? e.message : 'Search failed') } finally { setBusy(false) }
+  }
+  const add = async (c: Competitor) => {
+    setBusy(true)
+    try {
+      await rv('competitors', { method: 'POST', body: { place_id: c.place_id, name: c.name, address: c.address, maps_url: c.maps_url, rating: c.rating, review_count: c.review_count } })
+      setResults((rs) => (rs ?? []).filter((x) => x.place_id !== c.place_id))
+      await reload()
+      toast.success(`${c.name} is being tracked`)
+    } catch (e) { toast.error(e instanceof Error ? e.message : 'Could not add') } finally { setBusy(false) }
+  }
+  const refresh = async (id: string) => {
+    try { await rv(`competitors/${id}/refresh`, { method: 'POST', body: {} }); await reload(); toast.success('Refreshed from Google Maps') }
+    catch (e) { toast.error(e instanceof Error ? e.message : 'Could not refresh') }
+  }
+  const remove = async (id: string, name: string) => {
+    try { await rv(`competitors/${id}`, { method: 'PATCH', body: { archived: true } }); await reload(); toast.success(`${name} removed`) }
+    catch (e) { toast.error(e instanceof Error ? e.message : 'Could not remove') }
+  }
+  const rows = data ? [{ id: '__ours__', name: 'You', rating: data.ours.avg, review_count: data.ours.n, velocity: data.ours.velocity, ours: true }, ...data.items.map((c) => ({ ...c, ours: false }))] : []
+  const maxCount = Math.max(1, ...rows.map((r) => r.review_count ?? 0))
+  return (
+    <RvCard icon={Scale} title="How you compare" description="Your rating, review count and reviews per month against nearby competitors, from Google Maps">
+      {error ? <p className="text-sm text-destructive">{error}</p> : !data ? <p className="text-sm text-muted-foreground">Loading…</p> : (
+        <>
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[560px] text-sm">
+              <thead><tr className="border-b border-border text-left text-xs text-muted-foreground"><th className="py-2.5 pr-3 font-medium">Business</th><th className="py-2.5 pr-3 font-medium">Rating</th><th className="py-2.5 pr-3 font-medium">Reviews</th><th className="py-2.5 font-medium">Reviews / month</th><th /></tr></thead>
+              <tbody className="divide-y divide-border">
+                {rows.map((r) => (
+                  <tr key={r.id} className={cn(r.ours && 'bg-accent/40')}>
+                    <td className="py-3 pr-3"><span className="font-medium">{r.name}</span>{r.ours ? <span className="ml-2 rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary">You</span> : null}{!r.ours && r.address ? <div className="text-xs text-muted-foreground">{r.address}</div> : null}</td>
+                    <td className="py-3 pr-3"><span className="flex items-center gap-2"><Stars value={r.rating} size="xs" /><span className="tabular-nums">{r.rating?.toFixed(1) ?? '—'}</span></span></td>
+                    <td className="py-3 pr-3"><span className="flex items-center gap-2 tabular-nums">{r.review_count ?? '—'}<span className="hidden w-20 sm:block"><Bar value={r.review_count ?? 0} max={maxCount} /></span></span></td>
+                    <td className="py-3 tabular-nums">{r.velocity != null ? r.velocity.toFixed(1) : '—'}</td>
+                    <td className="py-3 text-right">{!r.ours ? <span className="flex justify-end gap-1"><Button size="sm" variant="ghost" onClick={() => refresh(r.id)}>Refresh</Button><Button size="sm" variant="ghost" onClick={() => remove(r.id, r.name)}>Remove</Button></span> : null}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="mt-3 text-xs text-muted-foreground">Reviews per month comes from snapshots over time — a new competitor shows “—” until two snapshots are a day apart. Snapshots refresh daily.</p>
+        </>
+      )}
+      <div className="mt-5 border-t border-border pt-5">
+        <h4 className="mb-2 text-xs font-medium text-muted-foreground">Find competitors to track</h4>
+        <div className="flex flex-wrap gap-2">
+          <div className="relative min-w-56 flex-1"><Search className="absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
+            <input value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') void search() }} placeholder="e.g. junk removal near Woodbridge VA" aria-label="Search for competitors" className="h-10 w-full rounded-lg border border-border bg-card pr-3 pl-9 text-sm outline-none placeholder:text-muted-foreground focus:border-primary focus:ring-2 focus:ring-ring/30" />
+          </div>
+          <Button onClick={() => void search()} disabled={busy || !q.trim()}>{busy ? 'Searching…' : 'Search'}</Button>
+        </div>
+        {err ? <p role="alert" className="mt-3 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-sm">{err}</p> : null}
+        {results ? (
+          results.length ? (
+            <ul className="mt-3 divide-y divide-border rounded-lg border border-border">
+              {results.map((c) => (
+                <li key={c.place_id ?? c.name} className="flex items-center gap-3 px-3 py-2.5 text-sm">
+                  <span className="min-w-0 flex-1"><span className="font-medium">{c.name}</span><span className="ml-2 text-xs text-muted-foreground">{c.rating?.toFixed(1) ?? '—'}★ · {c.review_count ?? '—'} reviews{c.address ? ` · ${c.address}` : ''}</span></span>
+                  <Button size="sm" variant="outline" disabled={busy} onClick={() => void add(c)}>Track</Button>
+                </li>
+              ))}
+            </ul>
+          ) : <p className="mt-3 text-sm text-muted-foreground">No places found — try different words.</p>
+        ) : null}
+      </div>
+    </RvCard>
+  )
+}
+
+function NpsPanel() {
+  const { data, error } = useRv<NpsSummary>('nps', ['nps'])
+  const monthLabel = (m: string) => new Date(`${m}-15`).toLocaleDateString(undefined, { month: 'short' })
+  if (error) {
+    return (
+      <RvCard icon={Gauge} title="How likely customers are to recommend you" description="Net Promoter Score, from your NPS surveys">
+        <p className="text-sm text-destructive">{error}</p>
+      </RvCard>
+    )
+  }
+  if (!data) {
+    return (
+      <RvCard icon={Gauge} title="How likely customers are to recommend you" description="Net Promoter Score, from your NPS surveys">
+        <p className="text-sm text-muted-foreground">Loading…</p>
+      </RvCard>
+    )
+  }
+  const total = Math.max(1, data.n)
+  const months = (data.trend ?? []).slice(-6)
+  return (
+    <RvCard icon={Gauge} title="How likely customers are to recommend you" description="Net Promoter Score, from your NPS surveys — promoters minus detractors, out of 100">
+      {data.n === 0 ? <p className="text-sm text-muted-foreground">No NPS answers yet. Send an NPS survey from the Requests tab and the score shows up here.</p> : (
+        <div className="grid gap-8 md:grid-cols-2">
+          <div>
+            <div className="flex items-baseline gap-3">
+              <span className={cn('text-5xl font-light tracking-[-0.03em] tabular-nums', data.nps >= 50 ? 'text-success' : data.nps < 0 ? 'text-destructive' : '')}>{data.nps}</span>
+              <div><p className="text-sm font-medium">Net Promoter Score</p><p className="mt-1 text-xs text-muted-foreground">{data.n} answers</p></div>
+            </div>
+            <ul className="mt-5 space-y-2.5">
+              {([
+                { label: 'Promoters (9–10)', n: data.promoters, cls: 'bg-success' },
+                { label: 'Passives (7–8)', n: data.passives, cls: undefined },
+                { label: 'Detractors (0–6)', n: data.detractors, cls: 'bg-destructive/70' },
+              ] as const).map((r) => (
+                <li key={r.label} className="grid grid-cols-[128px_1fr_28px] items-center gap-2 text-xs">
+                  <span className="text-muted-foreground">{r.label}</span><Bar value={r.n} max={total} className={r.cls} /><span className="text-right tabular-nums text-muted-foreground">{r.n}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+          <div>
+            <h4 className="mb-3 text-xs font-medium text-muted-foreground">Score by month</h4>
+            {months.length ? (
+              <ul className="space-y-2.5">
+                {months.map((m) => (
+                  <li key={m.month} className="grid grid-cols-[44px_1fr_36px] items-center gap-2 text-xs">
+                    <span className="text-muted-foreground">{monthLabel(m.month)}</span>
+                    <div className="relative h-2 w-full overflow-hidden rounded-full bg-muted">
+                      <div className="absolute top-0 left-1/2 h-full w-px bg-border" />
+                      <div className={cn('absolute top-0 h-full rounded-full', m.nps >= 0 ? 'bg-success' : 'bg-destructive/70')} style={m.nps >= 0 ? { left: '50%', width: `${(m.nps / 100) * 50}%` } : { right: '50%', width: `${(-m.nps / 100) * 50}%` }} />
+                    </div>
+                    <span className="text-right tabular-nums text-muted-foreground">{m.nps}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : <p className="text-sm text-muted-foreground">Monthly scores appear once answers come in.</p>}
+            <p className="mt-4 text-xs text-muted-foreground">Detractors get the private-feedback form first, so you can call them back before they go public. Promoters are asked to share a review.</p>
+          </div>
+        </div>
+      )}
+    </RvCard>
+  )
+}
+
 export function OverviewTab({ stats, setup, go }: { stats: Stats | null; setup: Setup | null; go: Go }) {
   const { data: board } = useRv<{ items: { id: string; name: string; requests: number; reviews: number; avg: number | null; clicks: number }[] }>('leaderboard?days=90', ['review', 'request', 'staff'])
   if (!stats) return <Loading rows={5} />
@@ -207,6 +356,10 @@ export function OverviewTab({ stats, setup, go }: { stats: Stats | null; setup: 
       </RvCard>
 
       <ThemesPanel stats={stats} />
+
+      <CompetitorsPanel />
+
+      <NpsPanel />
 
       <RvCard icon={Filter} title="Requests to reviews" description="What happened to the review requests sent in the last 90 days"
         actions={<Button size="sm" variant="outline" onClick={() => go('requests')}>See requests<ArrowRight className="size-3.5" /></Button>}>

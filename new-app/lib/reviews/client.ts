@@ -50,7 +50,7 @@ type Listener = (type: string, data: unknown) => void
 const listeners = new Set<Listener>()
 let source: EventSource | null = null
 let retry: ReturnType<typeof setTimeout> | null = null
-const LIVE_TYPES = ['review', 'request', 'feedback', 'site', 'campaign', 'staff', 'share', 'settings', 'bus', 'ready']
+const LIVE_TYPES = ['review', 'request', 'feedback', 'site', 'campaign', 'staff', 'share', 'settings', 'bus', 'ready', 'competitor', 'nps']
 
 function connect() {
   if (source || typeof window === 'undefined') return

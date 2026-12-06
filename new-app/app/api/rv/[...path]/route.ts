@@ -4,11 +4,11 @@ export const dynamic = 'force-dynamic'
 
 /**
  * Public review endpoints (no login): the review landing page, the public reviews page and website widgets.
- * GET page/<code> | business/<slug> | widget/<key> | qr/<code> (SVG);  POST rate | click | feedback | review.  Widgets are readable cross-origin.
+ * GET page/<code> | business/<slug> | widget/<key> | qr/<code> (SVG);  POST rate | click | feedback | review | nps.  Widgets are readable cross-origin.
  */
 const SEG = /^[A-Za-z0-9_-]{1,64}$/
 const GETS = new Set(['page', 'business', 'widget', 'qr'])
-const POSTS = new Set(['rate', 'click', 'feedback', 'review'])
+const POSTS = new Set(['rate', 'click', 'feedback', 'review', 'nps'])
 const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'GET, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type' }
 
 export async function GET(req: Request, ctx: { params: Promise<{ path: string[] }> }) {

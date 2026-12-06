@@ -17,6 +17,7 @@ const TRIGGER_LABEL: Record<string, string> = { 'invoice.paid': 'When an invoice
 function statusPill(r: Req) {
   if (r.reviewed_at) return <Pill tone="success">Reviewed</Pill>
   if (r.feedback_id) return <Pill tone="warning">Private feedback</Pill>
+  if (r.nps_score != null) return <Pill tone={r.nps_score >= 9 ? 'success' : r.nps_score <= 6 ? 'danger' : undefined}>NPS {r.nps_score}</Pill>
   if (r.clicked_at) return <Pill tone="primary">Went to site</Pill>
   if (r.stopped_at) return <Pill>Stopped</Pill>
   if (r.opened_at) return <Pill tone="primary">Opened</Pill>
@@ -30,6 +31,7 @@ function statusPill(r: Req) {
 function Composer() {
   const [q, setQ] = useState('')
   const [picked, setPicked] = useState<Contact[]>([])
+  const [survey, setSurvey] = useState<'review' | 'nps'>('review')
   const [channel, setChannel] = useState<'sms' | 'email'>('sms')
   const [staff, setStaff] = useState('')
   const [busy, setBusy] = useState(false)
@@ -38,12 +40,12 @@ function Composer() {
   const [preview, setPreview] = useState<{ subject: string | null; body: string } | null>(null)
   useEffect(() => {
     let live = true
-    void rv<{ subject: string | null; body: string }>('requests/preview', { method: 'POST', body: { channel, name: picked[0]?.name ?? 'Jordan Smith' } }).then((p) => live && setPreview(p)).catch(() => null)
+    void rv<{ subject: string | null; body: string }>('requests/preview', { method: 'POST', body: { channel, name: picked[0]?.name ?? 'Jordan Smith', template_id: survey === 'nps' ? (channel === 'email' ? 'tp_nps_email' : 'tp_nps_sms') : undefined } }).then((p) => live && setPreview(p)).catch(() => null)
     return () => { live = false }
-  }, [channel, picked])
+  }, [channel, picked, survey])
   const toggle = (c: Contact) => setPicked((p) => (p.some((x) => x.id === c.id) ? p.filter((x) => x.id !== c.id) : [...p, c]))
   return (
-    <RvCard icon={Send} title="Ask for reviews" description="Pick one customer or many. They get your review page link and gentle follow-ups until they review.">
+    <RvCard icon={Send} title={survey === 'nps' ? 'Ask how likely they are to recommend you' : 'Ask for reviews'} description={survey === 'nps' ? 'Pick one customer or many. They get a 0-to-10 question; promoters are asked to share a review, detractors get the private-feedback form first.' : 'Pick one customer or many. They get your review page link and gentle follow-ups until they review.'}>
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_380px]">
         <div className="min-w-0">
           <div className="relative"><Search className="absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search customers by name, phone or email" className={cn(inputCls, 'pl-9')} aria-label="Search customers" /></div>
@@ -67,6 +69,7 @@ function Composer() {
             {data && !data.items.length ? <li className="p-4 text-sm text-muted-foreground">No customers found.</li> : null}
           </ul>
           <div className="mt-4 flex flex-wrap items-center gap-3">
+            <Segmented label="What to send" value={survey} onChange={setSurvey} options={[{ value: 'review', label: 'Review request' }, { value: 'nps', label: 'NPS survey' }]} />
             <Segmented label="Channel" value={channel} onChange={setChannel} options={[{ value: 'sms', label: 'Text first' }, { value: 'email', label: 'Email first' }]} />
             {team?.items.length ? (
               <select value={staff} onChange={(e) => setStaff(e.target.value)} className={cn(inputCls, 'h-9 w-auto')} aria-label="Team member">
@@ -81,17 +84,17 @@ function Composer() {
             {channel === 'email' && preview?.subject ? <p className="mb-2 font-semibold">{preview.subject}</p> : null}
             <p className="whitespace-pre-wrap">{preview?.body ?? '…'}</p>
           </div>
-          <p className="mt-3 text-xs text-muted-foreground">Follow-ups: email after 2 days, a last text 3 days later. They stop as soon as the customer reviews, sends feedback or opts out. Quiet hours 9 pm – 9 am.</p>
+          <p className="mt-3 text-xs text-muted-foreground">{survey === 'nps' ? 'Follow-up: email after 2 days. Stops as soon as they answer.' : 'Follow-ups: email after 2 days, a last text 3 days later. They stop as soon as the customer reviews, sends feedback or opts out.'} Quiet hours 9 pm – 9 am.</p>
           <div className="mt-auto pt-4">
             <Button className="w-full max-md:h-11" disabled={!picked.length || busy} onClick={async () => {
               setBusy(true)
               try {
-                const r = await rv<{ created: unknown[]; skipped: { name: string | null; skipped: string }[] }>('requests', { method: 'POST', body: { contact_ids: picked.map((p) => p.id), channel, staff_id: staff || undefined } })
-                toast.success(`${r.created.length} request${r.created.length === 1 ? '' : 's'} on the way${r.skipped.length ? `, ${r.skipped.length} skipped (${r.skipped[0].skipped})` : ''}`)
+                const r = await rv<{ created: unknown[]; skipped: { name: string | null; skipped: string }[] }>('requests', { method: 'POST', body: { contact_ids: picked.map((p) => p.id), channel, staff_id: staff || undefined, campaign_id: survey === 'nps' ? 'cp_nps' : undefined } })
+                toast.success(`${r.created.length} ${survey === 'nps' ? 'survey' : 'request'}${r.created.length === 1 ? '' : 's'} on the way${r.skipped.length ? `, ${r.skipped.length} skipped (${r.skipped[0].skipped})` : ''}`)
                 setPicked([])
               } catch (e) { toast.error(e instanceof Error ? e.message : 'Could not send') } finally { setBusy(false) }
             }}>
-              <Send className="size-4" />{picked.length > 1 ? `Ask ${picked.length} customers` : 'Ask for a review'}
+              <Send className="size-4" />{survey === 'nps' ? (picked.length > 1 ? `Send to ${picked.length} customers` : 'Send NPS survey') : (picked.length > 1 ? `Ask ${picked.length} customers` : 'Ask for a review')}
             </Button>
           </div>
         </div>
@@ -157,7 +160,7 @@ function Campaigns() {
                 <div className="flex flex-wrap items-center gap-4 px-5 py-4 sm:px-6">
                   <Toggle checked={c.active} onChange={(v) => save(c.id, { active: v })} label={`Turn ${c.name} on or off`} />
                   <button type="button" onClick={() => setOpen(isOpen ? null : c.id)} className="min-w-0 flex-1 text-left">
-                    <div className="text-sm font-medium">{TRIGGER_LABEL[c.trigger] ?? c.name}</div>
+                    <div className="text-sm font-medium">{c.kind === 'nps' ? 'NPS survey' : TRIGGER_LABEL[c.trigger] ?? c.name}</div>
                     <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
                       {c.trigger !== 'manual' ? <span>{c.delay_hours ? `${c.delay_hours >= 24 ? `${c.delay_hours / 24} day` : `${c.delay_hours} hour`}${c.delay_hours === 1 || c.delay_hours === 24 ? '' : 's'} later` : 'Right away'} ·</span> : null}
                       {c.steps.map((s, i) => <span key={i} className="inline-flex items-center gap-1">{s.channel === 'sms' ? <MessageSquare className="size-3" /> : <Mail className="size-3" />}{i < c.steps.length - 1 ? '→' : ''}</span>)}
