@@ -1,0 +1,354 @@
+'use client'
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useSearchParams } from 'next/navigation'
+import { Button } from '@/components/ui/button'
+import { cn } from '@/lib/utils'
+import { inputCls } from './cal-frame'
+
+type Branding = { business_name?: string; business_slug?: string; accent?: string; logo_url?: string; tz?: string }
+type Question = { id?: string; label: string; type?: string; required?: boolean; options?: string[] }
+type BookingType = {
+  id: string
+  slug: string
+  title: string
+  description?: string | null
+  duration_min: number
+  location_kind: string
+  questions?: Question[]
+  requires_confirmation?: boolean
+}
+type Slot = { start: string; end: string }
+
+async function bookApi<T>(path: string, init?: { method?: string; body?: unknown }): Promise<T> {
+  const r = await fetch(`/api/book/${path.replace(/^\//, '')}`, {
+    method: init?.method ?? 'GET',
+    headers: init?.body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
+    body: init?.body !== undefined ? JSON.stringify(init.body) : undefined,
+    cache: 'no-store',
+  })
+  const data = await r.json().catch(() => null)
+  if (!r.ok) throw new Error((data && data.error) || `Request failed (${r.status})`)
+  return data as T
+}
+
+function monthMatrix(year: number, month: number) {
+  const first = new Date(Date.UTC(year, month, 1))
+  const start = (first.getUTCDay() + 6) % 7
+  const days = new Date(Date.UTC(year, month + 1, 0)).getUTCDate()
+  const cells: (number | null)[] = [...Array(start).fill(null), ...Array.from({ length: days }, (_, i) => i + 1)]
+  while (cells.length % 7) cells.push(null)
+  return cells
+}
+
+function ymd(d: Date) {
+  return d.toISOString().slice(0, 10)
+}
+
+function monthOf(d: Date, tz: string) {
+  const map: Record<string, string> = {}
+  for (const p of new Intl.DateTimeFormat('en-US', { timeZone: tz, year: 'numeric', month: 'numeric' }).formatToParts(d)) {
+    if (p.type !== 'literal') map[p.type] = p.value
+  }
+  return { y: Number(map.year), m: Number(map.month) - 1 }
+}
+
+function hm(iso: string, tz: string) {
+  return new Intl.DateTimeFormat('en-US', { timeZone: tz, hour: 'numeric', minute: '2-digit' }).format(new Date(iso))
+}
+
+function pretty(iso: string, tz: string) {
+  return new Intl.DateTimeFormat('en-US', { timeZone: tz, weekday: 'long', month: 'long', day: 'numeric' }).format(new Date(iso))
+}
+
+export function PublicBookPage({ business, slug }: { business: string; slug: string }) {
+  const params = useSearchParams()
+  const embed = params.get('embed') === '1'
+  const root = useRef<HTMLDivElement>(null)
+  const [info, setInfo] = useState<{ type: BookingType; branding: Branding } | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [cursor, setCursor] = useState(() => monthOf(new Date(), 'America/New_York'))
+  const [day, setDay] = useState<string | null>(null)
+  const [slots, setSlots] = useState<Slot[]>([])
+  const [slot, setSlot] = useState<Slot | null>(null)
+  const [form, setForm] = useState({ name: '', email: '', phone: '' })
+  const [answers, setAnswers] = useState<Record<string, string>>({})
+  const [done, setDone] = useState<{ title: string; start_at: string; tz: string; meet_url?: string | null; manage_token?: string; status?: string } | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    bookApi<{ type: BookingType; branding: Branding }>(`public/${business}/${slug}`)
+      .then(setInfo)
+      .catch((e) => setError(e instanceof Error ? e.message : 'This booking page is not available'))
+  }, [business, slug])
+
+  const tz = info?.branding.tz || 'America/New_York'
+  useEffect(() => {
+    if (!info) return
+    setCursor(monthOf(new Date(), info.branding.tz || 'America/New_York'))
+  }, [info])
+  const loadSlots = useCallback(async (date: string) => {
+    const from = `${date}T00:00:00.000Z`
+    const to = new Date(`${date}T00:00:00.000Z`)
+    to.setUTCDate(to.getUTCDate() + 1)
+    const r = await bookApi<{ items: Slot[]; tz: string }>(`public/${business}/${slug}/slots?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to.toISOString())}`)
+    setSlots(r.items ?? [])
+  }, [business, slug])
+
+  useEffect(() => {
+    if (day) void loadSlots(day).catch((e) => setError(e instanceof Error ? e.message : 'Could not load times'))
+  }, [day, loadSlots])
+
+  useEffect(() => {
+    if (!embed) return
+    const post = () => {
+      const h = root.current?.scrollHeight ?? document.body.scrollHeight
+      window.parent?.postMessage({ type: 'transovo:book:height', height: h }, '*')
+    }
+    post()
+    const ro = new ResizeObserver(post)
+    if (root.current) ro.observe(root.current)
+    return () => ro.disconnect()
+  }, [embed, info, slot, done, slots, day])
+
+  const cells = useMemo(() => monthMatrix(cursor.y, cursor.m), [cursor])
+  const title = new Date(Date.UTC(cursor.y, cursor.m, 1)).toLocaleString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' })
+  const accent = info?.branding.accent
+
+  async function submit() {
+    if (!slot) return
+    setBusy(true)
+    setError(null)
+    try {
+      const booked = await bookApi<typeof done & { id: string }>(`public/${business}/${slug}/book`, {
+        method: 'POST',
+        body: { name: form.name, email: form.email, phone: form.phone, start_at: slot.start, answers },
+      })
+      setDone(booked)
+      if (embed) window.parent?.postMessage({ type: 'transovo:book:booked', appointment: { start_at: booked.start_at, status: booked.status } }, '*')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not book that time')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (error && !info) {
+    return (
+      <div className="mx-auto max-w-lg px-6 py-16 text-center">
+        <p className="text-sm text-muted-foreground">{error}</p>
+      </div>
+    )
+  }
+  if (!info) {
+    return <div className="mx-auto max-w-3xl p-8"><div className="skeleton-shimmer h-72 rounded-[var(--radius-card)]" /></div>
+  }
+
+  const t = info.type
+  const b = info.branding
+
+  return (
+    <div ref={root} className={cn('min-h-full bg-background text-foreground', !embed && 'min-h-svh')}>
+      {!embed && <div className="h-1.5 bg-brand-gradient" />}
+      <div className={cn('mx-auto grid max-w-5xl gap-8 px-6 py-10 lg:grid-cols-[280px_1fr]', embed && 'py-6')}>
+        <aside>
+          {b.logo_url && <img src={b.logo_url} alt="" className="mb-4 h-10 w-auto" />}
+          <p className="text-meta text-muted-foreground">{b.business_name || 'Transovo'}</p>
+          <h1 className="mt-1 text-page-title tracking-tight">{t.title}</h1>
+          <p className="mt-2 text-sm text-muted-foreground">
+            {t.duration_min} minutes · {t.location_kind.replaceAll('_', ' ')}
+          </p>
+          {t.description && <p className="mt-4 text-sm leading-relaxed">{t.description}</p>}
+        </aside>
+        <div>
+          {done ? (
+            <div className="rounded-[var(--radius-card)] border border-border p-8">
+              <p className="text-section-title">{done.status === 'pending' ? 'Requested' : 'Booked'}</p>
+              <h2 className="mt-2 text-page-title tracking-tight">{done.title}</h2>
+              <p className="mt-2 text-sm">{pretty(done.start_at, done.tz || tz)} · {hm(done.start_at, done.tz || tz)}</p>
+              {done.meet_url && <a className="mt-3 inline-block text-sm text-primary" href={done.meet_url}>Join video call</a>}
+              {done.status === 'pending' && <p className="mt-3 text-sm text-muted-foreground">This time needs confirmation. You will hear from us shortly.</p>}
+              {done.manage_token && (
+                <a className="mt-4 inline-block text-sm text-primary" href={`/book/manage/${done.manage_token}`}>
+                  Manage this booking
+                </a>
+              )}
+            </div>
+          ) : slot ? (
+            <form
+              className="flex max-w-md flex-col gap-4"
+              onSubmit={(e) => {
+                e.preventDefault()
+                void submit()
+              }}
+            >
+              <button type="button" className="self-start text-sm text-primary" onClick={() => setSlot(null)}>
+                ← {pretty(slot.start, tz)} · {hm(slot.start, tz)}
+              </button>
+              <label className="flex flex-col gap-1.5 text-sm">
+                <span className="text-meta font-medium text-muted-foreground">Name</span>
+                <input required className={inputCls} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+              </label>
+              <label className="flex flex-col gap-1.5 text-sm">
+                <span className="text-meta font-medium text-muted-foreground">Phone</span>
+                <input required type="tel" className={inputCls} value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} />
+              </label>
+              <label className="flex flex-col gap-1.5 text-sm">
+                <span className="text-meta font-medium text-muted-foreground">Email</span>
+                <input type="email" className={inputCls} value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
+              </label>
+              {(t.questions ?? []).map((q, i) => {
+                const key = q.id || q.label
+                return (
+                  <label key={i} className="flex flex-col gap-1.5 text-sm">
+                    <span className="text-meta font-medium text-muted-foreground">{q.label}{q.required ? ' *' : ''}</span>
+                    {q.type === 'textarea' ? (
+                      <textarea required={q.required} className={cn(inputCls, 'h-auto py-2')} rows={3} value={answers[key] ?? ''} onChange={(e) => setAnswers({ ...answers, [key]: e.target.value })} />
+                    ) : q.type === 'select' ? (
+                      <select required={q.required} className={inputCls} value={answers[key] ?? ''} onChange={(e) => setAnswers({ ...answers, [key]: e.target.value })}>
+                        <option value="">Select</option>
+                        {(q.options ?? []).map((o) => <option key={o}>{o}</option>)}
+                      </select>
+                    ) : q.type === 'checkbox' ? (
+                      <input type="checkbox" checked={answers[key] === 'yes'} onChange={(e) => setAnswers({ ...answers, [key]: e.target.checked ? 'yes' : 'no' })} />
+                    ) : (
+                      <input required={q.required} className={inputCls} value={answers[key] ?? ''} onChange={(e) => setAnswers({ ...answers, [key]: e.target.value })} />
+                    )}
+                  </label>
+                )
+              })}
+              {error && <p className="text-sm text-destructive">{error}</p>}
+              <Button type="submit" disabled={busy} style={accent ? { background: accent } : undefined}>
+                {busy ? 'Booking…' : t.requires_confirmation ? 'Request time' : 'Confirm booking'}
+              </Button>
+            </form>
+          ) : (
+            <div className="grid gap-8 md:grid-cols-[1fr_200px]">
+              <div>
+                <div className="mb-3 flex items-center justify-between">
+                  <h2 className="text-section-title">{title}</h2>
+                  <div className="flex gap-1">
+                    <button type="button" className="grid size-9 place-items-center rounded-[var(--radius-control)] hover:bg-muted" onClick={() => setCursor((c) => c.m === 0 ? { y: c.y - 1, m: 11 } : { y: c.y, m: c.m - 1 })} aria-label="Previous month">‹</button>
+                    <button type="button" className="grid size-9 place-items-center rounded-[var(--radius-control)] hover:bg-muted" onClick={() => setCursor((c) => c.m === 11 ? { y: c.y + 1, m: 0 } : { y: c.y, m: c.m + 1 })} aria-label="Next month">›</button>
+                  </div>
+                </div>
+                <div className="grid grid-cols-7 gap-1 text-center text-xs text-muted-foreground">
+                  {['M','T','W','T','F','S','S'].map((d, i) => <div key={i} className="py-1">{d}</div>)}
+                  {cells.map((n, i) => {
+                    const date = n ? ymd(new Date(Date.UTC(cursor.y, cursor.m, n))) : ''
+                    const on = day === date
+                    return (
+                      <button
+                        key={i}
+                        type="button"
+                        disabled={!n}
+                        onClick={() => n && (setDay(date), setSlot(null))}
+                        className={cn('grid size-10 place-items-center rounded-full text-sm', n && 'hover:bg-muted', on && 'bg-primary text-primary-foreground')}
+                        style={on && accent ? { background: accent, color: '#fff' } : undefined}
+                      >
+                        {n ?? ''}
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+              <div>
+                <h2 className="text-section-title">{day ? pretty(`${day}T12:00:00Z`, tz) : 'Pick a day'}</h2>
+                <div className="mt-3 flex flex-col gap-1.5">
+                  {!day && <p className="text-sm text-muted-foreground">Choose a day to see open times.</p>}
+                  {day && slots.length === 0 && <p className="text-sm text-muted-foreground">No times on this day.</p>}
+                  {slots.map((s) => (
+                    <button
+                      key={s.start}
+                      type="button"
+                      onClick={() => setSlot(s)}
+                      className="rounded-[var(--radius-control)] border border-border px-3 py-2.5 text-left text-sm hover:border-primary max-md:min-h-11"
+                    >
+                      {hm(s.start, tz)}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+export function ManageBookingPage({ token }: { token: string }) {
+  const [info, setInfo] = useState<{
+    title: string; start_at: string; end_at: string; tz: string; status: string; meet_url?: string | null
+    type_title?: string; branding?: Branding; type?: BookingType; duration_min?: number
+  } | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [mode, setMode] = useState<'view' | 'reschedule'>('view')
+  const [day, setDay] = useState<string | null>(null)
+  const [slots, setSlots] = useState<Slot[]>([])
+  const [busy, setBusy] = useState(false)
+  const business = info?.branding?.business_slug || 'transovo'
+  const slug = info?.type?.slug
+
+  useEffect(() => {
+    bookApi<typeof info>(`public/manage/${token}`).then(setInfo).catch((e) => setError(e instanceof Error ? e.message : 'This link is not valid'))
+  }, [token])
+
+  useEffect(() => {
+    if (!day || !slug) return
+    const from = `${day}T00:00:00.000Z`
+    const to = new Date(`${day}T00:00:00.000Z`)
+    to.setUTCDate(to.getUTCDate() + 1)
+    bookApi<{ items: Slot[] }>(`public/${business}/${slug}/slots?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to.toISOString())}`)
+      .then((r) => setSlots(r.items ?? []))
+      .catch((e) => setError(e instanceof Error ? e.message : 'Could not load times'))
+  }, [day, slug, business])
+
+  async function act(action: 'cancel' | 'reschedule', at?: string) {
+    setBusy(true)
+    setError(null)
+    try {
+      const next = await bookApi<typeof info>(`public/manage/${token}`, { method: 'POST', body: { action, at } })
+      setInfo(next)
+      setMode('view')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not update this booking')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (error && !info) return <div className="mx-auto max-w-lg px-6 py-16 text-center text-sm text-muted-foreground">{error}</div>
+  if (!info) return <div className="mx-auto max-w-lg p-8"><div className="skeleton-shimmer h-40 rounded-[var(--radius-card)]" /></div>
+  const tz = info.tz || 'America/New_York'
+  const canceled = info.status === 'canceled'
+  return (
+    <div className="min-h-svh bg-background text-foreground">
+      <div className="h-1.5 bg-brand-gradient" />
+      <div className="mx-auto max-w-lg px-6 py-12">
+        <p className="text-meta text-muted-foreground">{info.branding?.business_name || 'Transovo'}</p>
+        <h1 className="mt-1 text-page-title tracking-tight">{info.title}</h1>
+        <p className="mt-2 text-sm">{canceled ? 'Canceled' : `${pretty(info.start_at, tz)} · ${hm(info.start_at, tz)}`}</p>
+        {info.meet_url && !canceled && <a className="mt-3 inline-block text-sm text-primary" href={info.meet_url}>Join video call</a>}
+        {error && <p className="mt-3 text-sm text-destructive">{error}</p>}
+        {!canceled && mode === 'view' && (
+          <div className="mt-8 flex gap-2">
+            <Button variant="outline" disabled={busy} onClick={() => setMode('reschedule')}>Reschedule</Button>
+            <Button variant="outline" disabled={busy} onClick={() => void act('cancel')}>Cancel</Button>
+          </div>
+        )}
+        {!canceled && mode === 'reschedule' && (
+          <div className="mt-8 flex flex-col gap-3">
+            <button type="button" className="self-start text-sm text-primary" onClick={() => setMode('view')}>← Back</button>
+            <input type="date" className={inputCls} onChange={(e) => setDay(e.target.value)} />
+            {slots.map((s) => (
+              <button key={s.start} type="button" disabled={busy} onClick={() => void act('reschedule', s.start)} className="rounded-[var(--radius-control)] border border-border px-3 py-2.5 text-left text-sm hover:border-primary">
+                {hm(s.start, tz)}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
