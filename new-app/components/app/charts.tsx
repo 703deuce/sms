@@ -76,11 +76,11 @@ export function Funnel({ stages }: { stages: { stage: string; value: number; not
               <span className="truncate text-xs text-muted-foreground">{s.note}</span>
             </span>
             <span className="h-7 overflow-hidden rounded-md bg-muted">
-              <span className="block h-full rounded-md bg-primary" style={{ width: `${(s.value / max) * 100}%`, opacity: 1 - i * 0.11 }} />
+              <span className="block h-full rounded-md bg-primary" style={{ width: `${max > 0 ? (s.value / max) * 100 : 0}%`, opacity: 1 - i * 0.11 }} />
             </span>
             <span className="flex flex-col items-end">
               <span className="text-sm font-semibold tabular">{s.value}</span>
-              {prev !== null && <span className="text-[11px] text-muted-foreground tabular">{Math.round((s.value / prev) * 100)}% of prev</span>}
+              {prev !== null && <span className="text-[11px] text-muted-foreground tabular">{prev > 0 ? `${Math.round((s.value / prev) * 100)}% of prev` : '–'}</span>}
             </span>
           </li>
         )

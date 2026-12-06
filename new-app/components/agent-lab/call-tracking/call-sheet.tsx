@@ -509,6 +509,14 @@ function OtherBody({ row, onChanged }: { row: CallRow; onChanged?: () => void })
               <ScoreBars d={full.score_detail} />
               {full.sentiment && <p className="mt-2 text-xs text-muted-foreground">Sentiment: {full.sentiment}</p>}
             </div>
+          ) : full.lead_score != null ? (
+            <div className="rounded-lg bg-muted/40 p-3">
+              <div className="flex items-baseline justify-between">
+                <span className="text-xs font-medium text-muted-foreground">Lead score{full.qualified === true ? ' · Qualified' : full.qualified === false ? ' · Not a lead' : ''}</span>
+                <span className="text-sm font-semibold tabular">{full.lead_score}{full.lead_band ? <span className="font-normal text-muted-foreground"> · {full.lead_band}</span> : null}</span>
+              </div>
+              {full.sentiment && <p className="mt-2 text-xs text-muted-foreground">Sentiment: {full.sentiment}</p>}
+            </div>
           ) : (
             <p className="text-sm text-muted-foreground"><span className="font-medium text-foreground">UNSCORED</span>{full.unscored_reason ? ` — ${full.unscored_reason}` : ''}</p>
           )}
@@ -519,7 +527,11 @@ function OtherBody({ row, onChanged }: { row: CallRow; onChanged?: () => void })
           {full.goal && <p className="mb-2 text-sm"><span className="text-muted-foreground">Goal · </span>{full.goal}</p>}
           {full.message && <blockquote className="mb-2 rounded-lg border border-border bg-muted/30 px-3 py-2 text-sm whitespace-pre-wrap">{full.message}</blockquote>}
           {full.summary && <p className="text-sm leading-relaxed">{full.summary}</p>}
-          <p className="mt-2 text-xs text-muted-foreground">Lead score · <span className="font-semibold text-foreground">UNSCORED</span>{row.origin === 'receptionist' ? ' — receptionist calls aren’t scored.' : ' — no score recorded for this call.'}</p>
+          <p className="mt-2 text-xs text-muted-foreground">Lead score · {full.lead_score != null ? (
+            <><span className="font-semibold text-foreground">{full.score_detail?.total ?? full.lead_score}</span>{(full.score_detail?.band ?? full.lead_band) ? ` · ${full.score_detail?.band ?? full.lead_band}` : ''}{full.qualified === true ? ' · Qualified' : full.qualified === false ? ' · Not a lead' : ''}</>
+          ) : (
+            <><span className="font-semibold text-foreground">UNSCORED</span>{row.origin === 'receptionist' ? (full.unscored_reason ? ` — ${full.unscored_reason}` : ' — not scored yet.') : ' — no score recorded for this call.'}</>
+          )}</p>
           {row.origin === 'receptionist' && full.tracked_call_id && (
             <Link href={`?call=${full.tracked_call_id}`} className="mt-3 inline-flex items-center gap-1.5 text-sm text-primary">See how this caller found you <ExternalLink className="size-3.5" /></Link>
           )}

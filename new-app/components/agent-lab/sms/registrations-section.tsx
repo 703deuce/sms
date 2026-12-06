@@ -80,10 +80,16 @@ export function RegistrationsSection() {
       await load()
     } catch (e) { setErr(e instanceof Error ? e.message : 'Submission failed') } finally { setBusy(false) }
   }
-  const resubmit = async (id: string) => {
+  const fixResubmit = async (r: Reg) => {
     setBusy(true); setErr(null); setMsg(null)
-    try { await smsApi(`registrations/${id}/resubmit`, { body: {} }); setMsg('Back to draft — fix the fields named in the rejection reason, save, then submit again.'); await load() }
-    catch (e) { setErr(e instanceof Error ? e.message : 'Could not reset') } finally { setBusy(false) }
+    try {
+      // A row still in 'rejected' state resets to draft first; a row already
+      // reset by an earlier click (draft, reason still on it) goes straight to
+      // the editor — the reset endpoint only accepts the 'rejected' state.
+      if (r.status === 'rejected') { await smsApi(`registrations/${r.id}/resubmit`, { body: {} }); await load() }
+      startEdit(r)
+      setMsg('Fix the fields named in the rejection reason, save your changes, then check & mark ready and submit again.')
+    } catch (e) { setErr(e instanceof Error ? e.message : 'Could not reset') } finally { setBusy(false) }
   }
   const startEdit = (r: Reg) => { setEditing(r.id); setKind(r.kind as 'a2p' | 'tollfree'); setPayload(r.payload ?? {}); setMsg(null); setErr(null) }
 
@@ -129,20 +135,27 @@ export function RegistrationsSection() {
 
       {regs && regs.length > 0 && (
         <div className="divide-y divide-border border-t border-border">
-          {regs.map((r) => (
+          {regs.map((r) => {
+            // Rejection state is split across fields: a Telnyx rejection sets
+            // status='rejected', and the resubmit reset moves status back to
+            // 'draft' while deliberately keeping rejection_reason (it names
+            // what to fix). Either way this row is a rejected registration.
+            const rejected = r.status === 'rejected' || (!!r.rejection_reason && r.status === 'draft')
+            return (
             <div key={r.id} className="flex flex-wrap items-center gap-3 px-4 py-3 text-[13px]">
               <span className="font-medium">{r.kind === 'a2p' ? 'A2P 10DLC' : 'Toll-free verification'}</span>
               <span className="text-muted-foreground">{r.payload.business_legal_name || r.payload.business_name || 'Untitled draft'} · updated {fullTime(r.updated_at)}</span>
-              <span className={cn('inline-flex h-5 items-center rounded px-1.5 text-[11px] font-semibold uppercase tracking-wide', r.status === 'approved' ? 'bg-success/10 text-success' : r.status === 'rejected' ? 'bg-destructive/10 text-destructive' : 'bg-warning/15 text-warning-foreground')}>{r.status.replace(/_/g, ' ')}</span>
+              <span className={cn('inline-flex h-5 items-center rounded px-1.5 text-[11px] font-semibold uppercase tracking-wide', r.status === 'approved' ? 'bg-success/10 text-success' : rejected ? 'bg-destructive/10 text-destructive' : 'bg-warning/15 text-warning-foreground')}>{r.status.replace(/_/g, ' ')}</span>
               {r.rejection_reason && <span className="w-full text-[12.5px] text-destructive">{r.rejection_reason}</span>}
               <span className="ml-auto flex gap-2">
                 <Button variant="ghost" size="sm" onClick={() => startEdit(r)}>Edit</Button>
-                {r.status !== 'ready_to_submit' && r.status !== 'approved' && <Button variant="outline" size="sm" onClick={() => submit(r.id)} disabled={busy}>Mark ready</Button>}
+                {!rejected && r.status !== 'ready_to_submit' && r.status !== 'approved' && <Button variant="outline" size="sm" onClick={() => submit(r.id)} disabled={busy}>Mark ready</Button>}
                 {(r.status === 'ready_to_submit' || r.status === 'submitted_dry') && <Button variant="outline" size="sm" onClick={() => submitTelnyx(r.id)} disabled={busy}>Submit to Telnyx</Button>}
-                {r.status === 'rejected' && <Button variant="outline" size="sm" onClick={() => resubmit(r.id)} disabled={busy}>Fix &amp; resubmit</Button>}
+                {rejected && <Button variant="outline" size="sm" onClick={() => fixResubmit(r)} disabled={busy}>Fix &amp; resubmit</Button>}
               </span>
             </div>
-          ))}
+            )
+          })}
         </div>
       )}
     </section>
