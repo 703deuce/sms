@@ -39,19 +39,22 @@ export const TONE_BAR: Record<Tone, string> = {
   muted: 'border-l-muted-foreground/40',
 }
 
-/** Row of KPI tiles: 2 across on phones, up to 4 (or `cols`) on desktop. */
+/**
+ * Statistic row in the reference study's style (style frame 2): big light numbers over short labels, ruled, no boxes.
+ * Same markup as StatStrip so it sits inside the AgentHero; still works standalone (it brings its own top rule).
+ */
 export function KpiGrid({ children, cols = 4 }: { children: React.ReactNode; cols?: 3 | 4 | 5 }) {
   return (
-    <div
+    <dl
       className={cn(
-        'grid grid-cols-2 gap-3 md:gap-4',
+        'grid grid-cols-2 border-t border-border max-lg:[&>*:nth-child(n+3)]:mt-2 lg:[&>*+*]:border-l lg:[&>*+*]:border-border lg:[&>*+*]:pl-6',
         cols === 3 && 'lg:grid-cols-3',
         cols === 4 && 'lg:grid-cols-4',
         cols === 5 && 'lg:grid-cols-5',
       )}
     >
       {children}
-    </div>
+    </dl>
   )
 }
 
@@ -59,7 +62,6 @@ export function Kpi({
   label,
   value,
   sub,
-  icon: Icon,
   tone = 'neutral',
   spark,
   href,
@@ -68,6 +70,7 @@ export function Kpi({
   label: string
   value: React.ReactNode
   sub?: React.ReactNode
+  /** Kept for callers; the strip shows no per-stat icons (one icon per page, in the hero). */
   icon?: LucideIcon
   tone?: Tone
   spark?: number[]
@@ -75,32 +78,34 @@ export function Kpi({
   loading?: boolean
 }) {
   const body = (
-    <div className="group relative flex h-full flex-col overflow-hidden rounded-card border border-border bg-card p-4 shadow-xs transition-colors hover:border-foreground/15">
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-xs font-medium text-muted-foreground">{label}</span>
-        {Icon && (
-          <span className={cn('grid size-7 place-items-center rounded-lg bg-secondary', TONE_TEXT[tone])}>
-            <Icon className="size-3.5" />
-          </span>
+    <div className="group flex h-full min-w-0 flex-col gap-1 pt-5 pr-4">
+      <dd
+        className={cn(
+          'order-1 text-[2rem] leading-none font-light tracking-[-0.03em] tabular-nums',
+          tone === 'warning' || tone === 'danger' || tone === 'success' ? TONE_TEXT[tone] : 'text-foreground',
         )}
-      </div>
-      <div className={cn('mt-2 text-[1.75rem] font-semibold leading-none tracking-tight tabular-nums', tone !== 'neutral' && TONE_TEXT[tone])}>
-        {loading ? <span className="inline-block h-7 w-12 animate-pulse rounded bg-secondary" /> : value}
-      </div>
-      {sub ? <div className="mt-1.5 text-xs text-muted-foreground max-sm:line-clamp-2 sm:truncate">{sub}</div> : null}
+      >
+        {loading ? <span className="inline-block h-8 w-14 animate-pulse rounded bg-secondary" /> : value}
+      </dd>
+      <dt className="order-2 text-[13px] text-muted-foreground">{label}</dt>
+      {sub ? <dd className="order-3 truncate text-xs text-muted-foreground/90">{sub}</dd> : null}
       {spark && spark.length > 1 ? (
-        <div className="-mx-1 mt-2">
-          <Sparkline values={spark} />
-        </div>
+        <dd className="order-4 mt-1 max-w-40">
+          <Sparkline values={spark} className="h-6" />
+        </dd>
       ) : null}
     </div>
   )
-  return href ? (
-    <Link href={href} className="block h-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-card">
-      {body}
-    </Link>
-  ) : (
-    body
+  return (
+    <div className="min-w-0">
+      {href ? (
+        <Link href={href} className="block h-full rounded-md transition-colors hover:[&_dd:first-child]:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          {body}
+        </Link>
+      ) : (
+        body
+      )}
+    </div>
   )
 }
 
@@ -216,14 +221,14 @@ export function Panel({
   bodyClassName?: string
 }) {
   return (
-    <section className={cn('flex min-w-0 flex-col rounded-card border border-border bg-card shadow-xs', className)}>
+    <section className={cn('flex min-w-0 flex-col rounded-card border border-border bg-card', className)}>
       {(title || action) && (
-        <header className="flex items-center justify-between gap-3 border-b border-border px-4 py-3">
-          <h2 className="text-sm font-semibold">{title}</h2>
+        <header className="flex min-h-14 items-center justify-between gap-3 border-b border-border px-5 py-3 sm:px-6">
+          <h2 className="text-section-title font-semibold">{title}</h2>
           {action}
         </header>
       )}
-      <div className={cn('min-w-0 p-4', bodyClassName)}>{children}</div>
+      <div className={cn('min-w-0 px-5 py-5 sm:px-6', bodyClassName)}>{children}</div>
     </section>
   )
 }
@@ -259,7 +264,7 @@ export function Segmented<T extends string>({
   onChange: (v: T) => void
 }) {
   return (
-    <div className="inline-flex flex-wrap items-center gap-0.5 rounded-lg border border-border bg-secondary/40 p-0.5" role="tablist">
+    <div className="inline-flex flex-wrap items-center gap-0.5 rounded-lg border border-border bg-surface-raised p-0.5" role="tablist">
       {options.map((o) => (
         <button
           key={o.value}
@@ -268,7 +273,7 @@ export function Segmented<T extends string>({
           aria-selected={value === o.value}
           onClick={() => onChange(o.value)}
           className={cn(
-            'flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
+            'flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[13px] font-medium transition-colors duration-300 max-md:min-h-10',
             value === o.value ? 'bg-background text-foreground shadow-xs ring-1 ring-border' : 'text-muted-foreground hover:text-foreground',
           )}
         >
@@ -302,13 +307,14 @@ export function Drawer({
 }) {
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side="right" className="w-full gap-0 p-0 data-[side=right]:w-full data-[side=right]:sm:max-w-xl">
-        <SheetHeader className="border-b border-border p-5 pr-12">
-          <SheetTitle className="text-base">{title}</SheetTitle>
-          {description ? <SheetDescription>{description}</SheetDescription> : null}
+      <SheetContent side="right" className="w-full gap-0 p-0 shadow-lg data-[side=right]:w-full data-[side=right]:sm:max-w-2xl">
+        <SheetHeader className="relative overflow-hidden border-b border-border px-6 pt-7 pb-6 pr-14">
+          <div aria-hidden className="pointer-events-none absolute -top-24 -right-24 h-56 w-96 rotate-[-12deg] rounded-full bg-brand-gradient opacity-[0.22] blur-3xl" />
+          <SheetTitle className="relative text-xl font-light tracking-[-0.02em]">{title}</SheetTitle>
+          {description ? <SheetDescription className="relative max-w-lg text-sm leading-relaxed">{description}</SheetDescription> : null}
         </SheetHeader>
-        <div className="min-h-0 flex-1 overflow-y-auto p-5">{children}</div>
-        {footer ? <div className="flex flex-wrap gap-2 border-t border-border p-4">{footer}</div> : null}
+        <div className="min-h-0 flex-1 overflow-y-auto px-6 py-6">{children}</div>
+        {footer ? <div className="flex flex-wrap gap-2 border-t border-border bg-surface-raised px-6 py-4">{footer}</div> : null}
       </SheetContent>
     </Sheet>
   )

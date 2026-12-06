@@ -4,7 +4,8 @@ import Link from 'next/link'
 import { AgentScopeSwitcher } from './agent-scope'
 import { useState } from 'react'
 import { Bell, CheckCheck, MessageSquare, type LucideIcon } from 'lucide-react'
-import { Page, PageHeader } from '@/components/app/page-primitives'
+import { Page } from '@/components/app/page-primitives'
+import { AgentHero, GradientIcon } from './agent-hero'
 import { StatusBadge } from '@/components/app/status'
 import { buttonVariants } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
@@ -74,7 +75,10 @@ export function ChatButton({ label = 'Chat with your agent' }: { label?: string 
   )
 }
 
-/** Frame for every Agent Lab work page: header with icon, notifications and the chat button. */
+/**
+ * Frame for every Agent Lab work page (Agent restyle, Dec 6 2026): the AgentHero (Harbor band, gradient icon, display title,
+ * ruled stats, section tabs) then the page body with the dashboard's 32px section rhythm.
+ */
 export function OpsPage({
   icon,
   title,
@@ -82,6 +86,9 @@ export function OpsPage({
   actions,
   children,
   agentScoped,
+  stats,
+  tabs,
+  kicker,
 }: {
   icon: LucideIcon
   title: string
@@ -90,23 +97,30 @@ export function OpsPage({
   children: React.ReactNode
   /** Show the agent switcher in the header (pages whose data is per agent). */
   agentScoped?: boolean
+  /** KpiGrid shown as the hero's ruled statistic strip. */
+  stats?: React.ReactNode
+  /** HeroTabs shown at the foot of the hero. */
+  tabs?: React.ReactNode
+  kicker?: React.ReactNode
 }) {
   return (
     <Page fluid>
-      <PageHeader
+      <AgentHero
         icon={icon}
+        kicker={kicker ?? 'Agent'}
         title={title}
         description={description}
-        breadcrumbs={[{ label: 'Agent Lab', href: '/app/agent-lab' }, { label: title }]}
+        stats={stats}
+        tabs={tabs}
         actions={
-          <div className="flex flex-wrap items-center gap-2">
+          <>
             {agentScoped && <AgentScopeSwitcher />}
             {actions}
             <ChatButton />
-          </div>
+          </>
         }
       />
-      <div className="flex flex-col gap-6">{children}</div>
+      <div className="flex flex-col gap-8">{children}</div>
     </Page>
   )
 }
@@ -119,7 +133,7 @@ export function OpsCard({ className, children }: { className?: string; children:
   return (
     <div
       className={cn(
-        'rounded-card border border-border bg-card p-4 shadow-xs transition-colors hover:border-foreground/15',
+        'rounded-card border border-border bg-card p-5 transition-[border-color,box-shadow] duration-300 hover:border-primary/20',
         className,
       )}
     >
@@ -131,10 +145,10 @@ export function OpsCard({ className, children }: { className?: string; children:
 export function SectionHeading({ title, count, action }: { title: string; count?: number; action?: React.ReactNode }) {
   return (
     <div className="flex items-center justify-between gap-3">
-      <h2 className="flex items-center gap-2 text-sm font-semibold">
+      <h2 className="flex items-center gap-2 text-section-title font-semibold">
         {title}
         {typeof count === 'number' && (
-          <span className="rounded-md bg-secondary px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground tabular-nums">{count}</span>
+          <span className="rounded-md bg-accent px-1.5 py-0.5 text-[11px] font-medium text-accent-foreground tabular-nums">{count}</span>
         )}
       </h2>
       {action}
@@ -155,10 +169,8 @@ export function OpsEmpty({
   action?: React.ReactNode
 }) {
   return (
-    <div className="flex flex-col items-center rounded-card border border-dashed border-border bg-card/50 px-6 py-14 text-center">
-      <div className="grid size-11 place-items-center rounded-xl bg-primary/10 text-primary">
-        <Icon className="size-5" />
-      </div>
+    <div className="flex flex-col items-center rounded-card border border-border bg-card px-6 py-16 text-center">
+      <GradientIcon icon={Icon} size="lg" />
       <h3 className="mt-4 text-sm font-semibold">{title}</h3>
       <p className="mx-auto mt-1 max-w-md text-sm text-muted-foreground">{description}</p>
       {action ? <div className="mt-5 flex flex-wrap justify-center gap-2">{action}</div> : null}
@@ -183,7 +195,7 @@ export function OpsLoading({ rows = 3 }: { rows?: number }) {
   return (
     <div className="flex flex-col gap-3">
       {Array.from({ length: rows }, (_, i) => (
-        <Skeleton key={i} className="h-20 rounded-card" />
+        <Skeleton key={i} className="h-16 rounded-card" />
       ))}
     </div>
   )

@@ -75,13 +75,14 @@ export function RulesPage() {
       icon={ScrollText}
       title="Rules"
       description='Standing rules every agent follows, in every chat and on the phone: "always reply in Spanish", "never ask me to confirm drafts, just send them for review". Tell any agent "from now on..." and it saves the rule here. A newer rule on the same topic replaces the older one.'
-    >
-      <KpiGrid cols={3}>
+      stats={
+        <KpiGrid cols={3}>
         <Kpi label="Active rules" value={rules.data ? items.length : '—'} icon={ScrollText} />
         <Kpi label="Phone line" value={rules.data ? items.filter((r) => r.channel !== 'chat').length : '—'} />
         <Kpi label="Last changed" value={items.length ? when(Math.max(...items.map((r) => r.updated_at))) : '—'} />
       </KpiGrid>
-
+      }
+    >
       <p className="text-xs text-muted-foreground">
         {rules.data?.locked_note ?? 'Rules never change the built-in money, payment, refund and safety approvals.'}
       </p>
