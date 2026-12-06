@@ -159,6 +159,12 @@ export function SuggestionsTab() {
   return (
     <div className="flex flex-col gap-8">
       <p className="max-w-2xl text-sm text-muted-foreground">Starting points chosen for the apps you have connected. Press one and your agent sets it up, shows you the steps, and tests it before anything goes live.</p>
+      {s.error && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive" role="alert">
+          <span>Couldn’t load suggestions: {s.error}</span>
+          <Button variant="outline" size="sm" onClick={() => void s.reload()} className="max-md:h-11">Try again</Button>
+        </div>
+      )}
       {groups.map(([title, list]) => (
         <section key={title} className="flex flex-col gap-3">
           <h2 className="text-[13px] font-semibold text-muted-foreground">{title}</h2>
@@ -185,7 +191,7 @@ export function SuggestionsTab() {
           </div>
         </section>
       ))}
-      {!groups.length && <p className="py-10 text-center text-sm text-muted-foreground">You already have everything suggested. Ask your agent for something new.</p>}
+      {!groups.length && !s.error && <p className="py-10 text-center text-sm text-muted-foreground">You already have everything suggested. Ask your agent for something new.</p>}
     </div>
   )
 }

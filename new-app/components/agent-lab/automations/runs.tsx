@@ -128,11 +128,21 @@ export function RunSteps({ run, onPick, picked }: { run: Run; onPick?: (id: stri
 }
 
 export function RunDrawer({ runId, onClose, onShowOnGraph }: { runId: string | null; onClose: () => void; onShowOnGraph?: (r: Run) => void }) {
-  const { data, loading, reload } = useAuto<{ run: Run }>(runId ? `runs/${runId}` : null, ['run.updated', 'run.step'])
+  const { data, loading, error, reload } = useAuto<{ run: Run }>(runId ? `runs/${runId}` : null, ['run.updated', 'run.step'])
   const [busy, setBusy] = useState<string | null>(null)
   const [msg, setMsg] = useState<string | null>(null)
   const run = data?.run
   useEffect(() => setMsg(null), [runId])
+  // A hung GET used to spin on "Loading…" forever with no error and no way
+  // out. After 15 s with no run and no error, say so and offer a retry.
+  const [slow, setSlow] = useState(false)
+  useEffect(() => {
+    setSlow(false)
+    if (!runId) return
+    const t = setTimeout(() => setSlow(true), 15_000)
+    return () => clearTimeout(t)
+  }, [runId])
+  const timedOut = slow && loading && !run && !error
   const act = useCallback(async (a: string) => {
     if (!runId) return
     setBusy(a)
@@ -153,10 +163,22 @@ export function RunDrawer({ runId, onClose, onShowOnGraph }: { runId: string | n
       <SheetContent side="right" className="w-full gap-0 overflow-y-auto p-0 sm:max-w-lg">
         <div className="border-b border-border px-5 py-4">
           <SheetTitle className="flex items-center gap-2 text-base">{run ? contactLabel(run) : 'Run'}{run && <StatusPill status={run.status} />}{run?.is_test && <span className="rounded bg-muted px-1.5 text-[11px] font-semibold text-muted-foreground">Test</span>}</SheetTitle>
-          <SheetDescription className="mt-1">{run ? `${run.automation_name} · started ${when(run.created_at)}` : 'Loading…'}</SheetDescription>
+          <SheetDescription className="mt-1">{run ? `${run.automation_name} · started ${when(run.created_at)}` : error ? error : 'Loading…'}</SheetDescription>
         </div>
         <div className="flex flex-col gap-4 px-5 py-4">
-          {loading && !run && <div className="flex flex-col gap-2">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-12 rounded-lg" />)}</div>}
+          {loading && !run && !error && <div className="flex flex-col gap-2">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-12 rounded-lg" />)}</div>}
+          {error && (
+            <div className="flex flex-col items-start gap-3 rounded-lg border border-destructive/30 bg-destructive/10 p-3">
+              <p className="text-sm text-destructive">Couldn’t load this run: {error}</p>
+              <Button size="sm" variant="outline" onClick={() => void reload()} className="max-md:h-11">Try again</Button>
+            </div>
+          )}
+          {timedOut && (
+            <div className="flex flex-col items-start gap-3 rounded-lg border border-warning/30 bg-warning/10 p-3">
+              <p className="text-sm text-warning-foreground">This run is taking a while to load. The request may have stalled.</p>
+              <Button size="sm" variant="outline" onClick={() => void reload()} className="max-md:h-11">Try again</Button>
+            </div>
+          )}
           {run?.last_error && <p className="rounded-lg bg-destructive/10 p-3 text-sm text-destructive">{run.last_error}</p>}
           {run?.stop_reason && <p className="rounded-lg bg-muted p-3 text-sm text-muted-foreground">Stopped: {run.stop_reason}</p>}
           {run?.status === 'waiting' && run.next_run_at && <p className="rounded-lg bg-muted p-3 text-sm text-muted-foreground">Waiting until {when(run.next_run_at)}.</p>}

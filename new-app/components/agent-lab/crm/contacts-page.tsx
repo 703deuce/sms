@@ -4,7 +4,7 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import { ArrowDown, ArrowUp, ArrowUpDown, Bot, ChevronLeft, ChevronRight, Columns3, Download, ListPlus, Plus, Search, Tags, Upload, UserPlus, Users, X } from 'lucide-react'
+import { Archive, ArrowDown, ArrowUp, ArrowUpDown, Bot, ChevronLeft, ChevronRight, Columns3, Download, ListPlus, Plus, Search, Tags, Upload, UserPlus, Users, X } from 'lucide-react'
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuGroup, DropdownMenuLabel, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { ImportDrawer } from './contacts-import'
 import { Button, buttonVariants } from '@/components/ui/button'
@@ -136,6 +136,16 @@ export function ContactsPage() {
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Could not update tags')
     }
+  }
+
+  async function bulkArchive() {
+    const ids = [...sel]
+    const results = await Promise.all(ids.map((id) => crm(`contacts/${id}/archive`, { method: 'POST', body: { archived: true } }).then(() => true).catch(() => false)))
+    const ok = results.filter(Boolean).length
+    if (ok) toast.success(`Archived ${ok} contact${ok === 1 ? '' : 's'}`)
+    if (ok < ids.length) toast.error(`Could not archive ${ids.length - ok} contact${ids.length - ok === 1 ? '' : 's'}`)
+    setSel(new Set())
+    void reload()
   }
 
   async function createListWithSelected() {
@@ -308,6 +318,11 @@ export function ContactsPage() {
             <button type="submit" disabled={!tagText.trim()} className="rounded-md px-2 py-1 font-medium hover:bg-white/10 disabled:opacity-40">Add tag</button>
             <button type="button" disabled={!tagText.trim()} onClick={() => void bulkTag('remove')} className="rounded-md px-2 py-1 font-medium hover:bg-white/10 disabled:opacity-40">Remove tag</button>
           </form>
+          <span className="mx-2 h-4 w-px bg-white/20" />
+          <button type="button" onClick={() => void bulkArchive()} className="flex items-center gap-1 rounded-md px-2 py-1 font-medium hover:bg-white/10">
+            <Archive className="size-3.5" />
+            Archive
+          </button>
           <button type="button" onClick={() => setSel(new Set())} className="ml-auto rounded-md px-2 py-1 text-white/70 hover:bg-white/10">
             Clear
           </button>

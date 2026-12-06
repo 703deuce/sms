@@ -5,6 +5,7 @@ import { useState } from 'react'
 import { toast } from 'sonner'
 import { Archive, ArchiveRestore, Bot, Building2, CheckSquare, ChevronDown, ChevronRight, CircleDollarSign, Mail, Merge, MessageSquareText, Phone, PhoneOutgoing, Plus, UserX } from 'lucide-react'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import { EmailDrawer, LogCallDrawer, MergeDrawer, TextDrawer } from './contact-actions'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { crm, useCrm } from '@/lib/customers/client'
@@ -30,6 +31,7 @@ export function ContactRecord({ id }: { id: string }) {
   const [dealOpen, setDealOpen] = useState(false)
   const [taskOpen, setTaskOpen] = useState(false)
   const [act, setAct] = useState<null | 'text' | 'email' | 'call' | 'merge'>(null)
+  const [archiveOpen, setArchiveOpen] = useState(false)
 
   if (loading && !data) {
     return (
@@ -73,6 +75,15 @@ export function ContactRecord({ id }: { id: string }) {
     email: data.timeline.filter((t) => inTab(t, 'email')).length,
   }
   const pipeline = pipes.data?.items[0] ?? null
+  const doArchive = async () => {
+    try {
+      await crm(`contacts/${c.id}/archive`, { method: 'POST', body: { archived: !c.archived_at } })
+      toast.success(c.archived_at ? 'Contact restored' : 'Contact archived')
+      reload()
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Could not update this contact')
+    }
+  }
 
   return (
     <CrmPage>
@@ -145,10 +156,9 @@ export function ContactRecord({ id }: { id: string }) {
             size="icon"
             aria-label={c.archived_at ? 'Restore contact' : 'Archive contact'}
             title={c.archived_at ? 'Restore' : 'Archive'}
-            onClick={async () => {
-              if (!c.archived_at && !window.confirm(`Archive ${c.name ?? 'this contact'}? Their texts and history are kept, and you can restore them any time.`)) return
-              await crm(`contacts/${c.id}/archive`, { method: 'POST', body: { archived: !c.archived_at } })
-              toast.success(c.archived_at ? 'Contact restored' : 'Contact archived')
+            onClick={() => {
+              if (c.archived_at) void doArchive()
+              else setArchiveOpen(true)
             }}
           >
             {c.archived_at ? <ArchiveRestore className="size-4" /> : <Archive className="size-4" />}
@@ -341,6 +351,18 @@ export function ContactRecord({ id }: { id: string }) {
       <EmailDrawer contact={c} open={act === 'email'} onClose={() => setAct(null)} />
       <LogCallDrawer contact={c} open={act === 'call'} onClose={() => setAct(null)} />
       <MergeDrawer contact={c} open={act === 'merge'} onClose={() => setAct(null)} onMerged={reload} />
+      <AlertDialog open={archiveOpen} onOpenChange={(o) => !o && setArchiveOpen(false)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Archive {c.name ?? 'this contact'}?</AlertDialogTitle>
+            <AlertDialogDescription>Their texts and history are kept, and you can restore them any time.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep it</AlertDialogCancel>
+            <AlertDialogAction onClick={() => { setArchiveOpen(false); void doArchive() }}>Archive</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </CrmPage>
   )
 }

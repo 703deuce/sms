@@ -118,13 +118,13 @@ function Schedule({ t, set }: { t: Trigger; set: (p: Trigger) => void }) {
 export function TriggerPanel({ autoDef, label, cat, vars, onPatch, onChange, onAsk, onClose }: {
   autoDef: Automation; label?: string; cat: Catalog | null; vars: VarOpt[]; onPatch: (p: Record<string, unknown>) => Promise<unknown>; onChange: () => void; onAsk: () => void; onClose: () => void
 }) {
-  const { val: t, update, state } = useAutosave<Trigger>(autoDef.trigger, (v) => onPatch({ trigger: v }))
+  const { val: t, update, state, flush } = useAutosave<Trigger>(autoDef.trigger, (v) => onPatch({ trigger: v }))
   const def = cat?.triggers.find((x) => x.type === t.type)
   const filterFields = ((def as unknown as { data_fields?: { key: string; label: string }[] })?.data_fields ?? []).map((f) => ({ tag: f.key, label: f.label }))
   const canFilter = !['manual', 'schedule', 'app_event', 'webhook.received'].includes(t.type)
   const set = (p: Trigger) => update(p)
   return (
-    <div className="flex h-full flex-col bg-card" data-testid="trigger-panel">
+    <div className="flex h-full flex-col bg-card" data-testid="trigger-panel" onBlur={() => flush()}>
       <div className="flex items-center gap-3 border-b border-border px-5 py-3.5">
         <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-primary text-primary-foreground"><Zap className="size-4.5" /></span>
         <div className="min-w-0 flex-1">
@@ -165,10 +165,10 @@ export function TriggerPanel({ autoDef, label, cat, vars, onPatch, onChange, onA
 
 export function SettingsPanel({ autoDef, cat, vars, onPatch, onClose }: { autoDef: Automation; cat: Catalog | null; vars: VarOpt[]; onPatch: (p: Record<string, unknown>) => Promise<unknown>; onClose: () => void }) {
   const init = { reentry: autoDef.reentry, reentry_days: autoDef.reentry_days, freq_hours: autoDef.freq_hours, quiet: autoDef.quiet ?? {}, exit: autoDef.exit ?? [], description: autoDef.description ?? '' }
-  const { val, update, state } = useAutosave(init, (v) => onPatch(v))
+  const { val, update, state, flush } = useAutosave(init, (v) => onPatch(v))
   const exits = cat?.exit_events ?? []
   return (
-    <div className="flex h-full flex-col bg-card" data-testid="settings-panel">
+    <div className="flex h-full flex-col bg-card" data-testid="settings-panel" onBlur={() => flush()}>
       <div className="flex items-center gap-3 border-b border-border px-5 py-3.5">
         <div className="min-w-0 flex-1"><p className="text-sm font-semibold">Settings</p><p className="text-meta text-muted-foreground">Who can enter, when it may send, when it stops.</p></div>
         <SaveState state={state} />

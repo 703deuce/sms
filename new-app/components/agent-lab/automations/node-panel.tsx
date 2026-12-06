@@ -150,9 +150,9 @@ function PathsEditor({ ep, actions }: { ep: EP; actions: NodeActions }) {
 }
 
 function PathCard({ p, i, split, vars, cat, stepId, actions }: { p: { name: string; condition?: Condition; weight?: number; steps?: Step[] }; i: number; split: boolean; vars: VarOpt[]; cat: Catalog | null; stepId: string; actions: NodeActions }) {
-  const { val, update, state } = useAutosave({ name: p.name, condition: p.condition, weight: p.weight }, (v) => actions.patchPath(stepId, i, v))
+  const { val, update, state, flush } = useAutosave({ name: p.name, condition: p.condition, weight: p.weight }, (v) => actions.patchPath(stepId, i, v))
   return (
-    <div className="flex flex-col gap-3 rounded-lg border border-border p-3" id={`path-${i}`}>
+    <div className="flex flex-col gap-3 rounded-lg border border-border p-3" id={`path-${i}`} onBlur={() => flush()}>
       <div className="flex items-center gap-2">
         <input value={val.name} onChange={(e) => update({ ...val, name: e.target.value })} className={cn(inputCls, 'flex-1 font-medium')} aria-label="Name" />
         {split && (
@@ -241,7 +241,7 @@ export function NodePanel({ step, autoDef, cat, vars, runs, actions, onClose, fo
   step: Step; autoDef: Automation; cat: Catalog | null; vars: VarOpt[]; runs: StepRun[]; actions: NodeActions; onClose: () => void; focusPath?: number | string | null
 }) {
   const clean = (c: Cfg) => Object.fromEntries(Object.entries(c).filter(([k]) => k !== 'paths' && k !== 'else'))
-  const { val, update, state } = useAutosave<Cfg>(clean(step.config), async (v) => {
+  const { val, update, state, flush } = useAutosave<Cfg>(clean(step.config), async (v) => {
     const base = clean(step.config)
     const patch: Cfg = {}
     for (const k of new Set([...Object.keys(base), ...Object.keys(v)])) if (JSON.stringify(base[k]) !== JSON.stringify(v[k])) patch[k] = v[k] === undefined ? null : v[k]
@@ -271,7 +271,7 @@ export function NodePanel({ step, autoDef, cat, vars, runs, actions, onClose, fo
     }
   })()
   return (
-    <div className="flex h-full flex-col bg-card" data-testid="node-panel">
+    <div className="flex h-full flex-col bg-card" data-testid="node-panel" onBlur={() => { flush(); name.flush() }}>
       <div className="flex items-center gap-3 border-b border-border px-5 py-3.5">
         <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-accent text-accent-foreground">{Icon && <Icon className="size-4.5" />}</span>
         <div className="min-w-0 flex-1">

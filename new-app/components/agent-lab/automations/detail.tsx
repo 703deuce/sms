@@ -60,7 +60,13 @@ function Inner({ id }: { id: string }) {
     auto<{ run: Run }>(`runs/${runParam}`).then((d) => setView({ run: d.run, mode: 'replay' })).catch(() => undefined)
   }, [runParam])
 
-  const apply = useCallback((r: { automation?: Automation }) => r.automation && a.setData({ automation: r.automation }), [a])
+  // Merge, never replace: a short pause/activate response (no stats, no trigger)
+  // must not wipe the full automation the page already holds, or the next
+  // render dereferences a missing field and the page crashes.
+  const apply = useCallback((r: { automation?: Automation }) => {
+    if (!r.automation) return
+    a.setData((prev) => (prev?.automation ? { automation: { ...prev.automation, ...r.automation } } : { automation: r.automation }))
+  }, [a])
   const call = useCallback(
     async <T,>(path: string, method = 'POST', body: unknown = {}): Promise<T> => {
       try {
@@ -157,7 +163,7 @@ function Inner({ id }: { id: string }) {
     )
   }
 
-  const neverPublished = au.version < 1
+  const neverPublished = (au.version ?? 0) < 1
   const live = au.status === 'active'
   const showReplay = view?.mode === 'replay'
   const graph = showReplay && view?.run.graph ? view.run.graph : g.data.graph
@@ -170,6 +176,27 @@ function Inner({ id }: { id: string }) {
     if (live) await call('pause').catch(() => undefined)
     else if (await call('activate').then(() => true).catch(() => false)) toast.success(neverPublished ? 'Published and turned on.' : 'Turned on.')
   }
+
+  // The node/settings panel is one element rendered in BOTH tabs: it used to
+  // live inside the Flow branch only, so from the Runs tab the Settings
+  // button set state and nothing appeared. Settings wins over the run-replay
+  // view when explicitly opened — replay never swallows it.
+  const sidePanel = sel ? (
+    <div className="max-md:fixed max-md:inset-x-0 max-md:bottom-0 max-md:top-14 max-md:z-40 md:absolute md:inset-y-3 md:right-3 md:w-[26rem] md:overflow-hidden md:rounded-xl md:border md:border-border md:shadow-lg">
+      {sel.kind === 'settings' ? (
+        <SettingsPanel autoDef={au} cat={cat} vars={vars} onPatch={(p) => call('', 'PATCH', p)} onClose={() => setSel(null)} />
+      ) : showReplay ? (
+        <div className="flex h-full flex-col bg-card">
+          <div className="flex items-center justify-between border-b border-border px-5 py-3.5"><p className="text-sm font-semibold">Run steps</p><button type="button" aria-label="Close" onClick={() => setSel(null)} className="grid size-8 place-items-center rounded-md text-muted-foreground hover:bg-muted max-md:size-11"><X className="size-4" /></button></div>
+          <div className="flex-1 overflow-y-auto px-4 py-3">{view && <RunSteps run={view.run} picked={sel.kind === 'step' ? sel.id : 'trigger'} />}</div>
+        </div>
+      ) : sel.kind === 'trigger' ? (
+        <TriggerPanel autoDef={au} label={g.data.graph.nodes.find((n) => n.id === 'trigger')?.label} cat={cat} vars={vars} onPatch={(p) => call('', 'PATCH', p)} onChange={() => setPicker({ mode: 'trigger' })} onAsk={() => ask({ title: 'Change what starts this', context: askCtx('The trigger.'), prompt: 'Change what starts this: ' })} onClose={() => setSel(null)} />
+      ) : selStep ? (
+        <NodePanel key={selStep.id} step={selStep as Step} autoDef={au} cat={cat} vars={vars} runs={selRuns} actions={actions} focusPath={sel.path} onClose={() => setSel(null)} />
+      ) : null}
+    </div>
+  ) : null
 
   return (
     <Page fluid className="gap-5 pb-16">
@@ -187,17 +214,17 @@ function Inner({ id }: { id: string }) {
             </div>
             <p className="mt-2 line-clamp-2 max-w-3xl text-[15px] text-muted-foreground">{g.data.summary}</p>
             <p className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-meta text-muted-foreground tabular-nums">
-              <span>{au.stats.runs.toLocaleString()} runs</span>
-              <span>{au.stats.active} in progress</span>
-              {au.stats.failed > 0 && <span className="text-destructive">{au.stats.failed} failed</span>}
-              <span>Last run {ago(au.stats.last_run_at)}</span>
+              <span>{(au.stats?.runs ?? 0).toLocaleString()} runs</span>
+              <span>{au.stats?.active ?? 0} in progress</span>
+              {(au.stats?.failed ?? 0) > 0 && <span className="text-destructive">{au.stats?.failed} failed</span>}
+              <span>Last run {ago(au.stats?.last_run_at)}</span>
               {au.created_by === 'agent' && <span>Built by your agent</span>}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <Button variant="outline" onClick={() => ask({ title: 'Your agent', context: askCtx('Whole automation.'), prompt: undefined })} className="max-md:h-11"><Sparkles className="size-4 text-primary" />Ask agent</Button>
             <Button variant="outline" onClick={() => void runTest()} disabled={testing} className="max-md:h-11">{testing ? <Loader2 className="size-4 animate-spin" /> : <FlaskConical className="size-4" />}Test</Button>
-            <Button variant="outline" size="icon" aria-label="Settings" onClick={() => setSel({ kind: 'settings' })} className="max-md:size-11"><Settings2 className="size-4" /></Button>
+            <Button variant="outline" size="icon" aria-label="Settings" onClick={() => { panel.close(); setSel({ kind: 'settings' }) }} className="max-md:size-11"><Settings2 className="size-4" /></Button>
             <DropdownMenu>
               <DropdownMenuTrigger render={<Button variant="outline" size="icon" aria-label="More" className="max-md:size-11" />}><MoreHorizontal className="size-4" /></DropdownMenuTrigger>
               <DropdownMenuContent align="end">
@@ -266,25 +293,13 @@ function Inner({ id }: { id: string }) {
               <p className="mt-1 text-meta text-muted-foreground">Press the + under the trigger, or tell your agent what you want and it builds the steps.</p>
             </div>
           )}
-          {sel && (
-            <div className="max-md:fixed max-md:inset-x-0 max-md:bottom-0 max-md:top-14 max-md:z-40 md:absolute md:inset-y-3 md:right-3 md:w-[26rem] md:overflow-hidden md:rounded-xl md:border md:border-border md:shadow-lg">
-              {showReplay ? (
-                <div className="flex h-full flex-col bg-card">
-                  <div className="flex items-center justify-between border-b border-border px-5 py-3.5"><p className="text-sm font-semibold">Run steps</p><button type="button" aria-label="Close" onClick={() => setSel(null)} className="grid size-8 place-items-center rounded-md text-muted-foreground hover:bg-muted max-md:size-11"><X className="size-4" /></button></div>
-                  <div className="flex-1 overflow-y-auto px-4 py-3">{view && <RunSteps run={view.run} picked={sel.kind === 'step' ? sel.id : 'trigger'} />}</div>
-                </div>
-              ) : sel.kind === 'trigger' ? (
-                <TriggerPanel autoDef={au} label={g.data.graph.nodes.find((n) => n.id === 'trigger')?.label} cat={cat} vars={vars} onPatch={(p) => call('', 'PATCH', p)} onChange={() => setPicker({ mode: 'trigger' })} onAsk={() => ask({ title: 'Change what starts this', context: askCtx('The trigger.'), prompt: 'Change what starts this: ' })} onClose={() => setSel(null)} />
-              ) : sel.kind === 'settings' ? (
-                <SettingsPanel autoDef={au} cat={cat} vars={vars} onPatch={(p) => call('', 'PATCH', p)} onClose={() => setSel(null)} />
-              ) : selStep ? (
-                <NodePanel key={selStep.id} step={selStep as Step} autoDef={au} cat={cat} vars={vars} runs={selRuns} actions={actions} focusPath={sel.path} onClose={() => setSel(null)} />
-              ) : null}
-            </div>
-          )}
+          {sidePanel}
         </div>
       ) : (
-        <RunsTable automationId={id} onOpen={(r) => setDrawer(r.id)} compact />
+        <div className="relative">
+          <RunsTable automationId={id} onOpen={(r) => setDrawer(r.id)} compact />
+          {sidePanel}
+        </div>
       )}
 
       <Picker
@@ -295,7 +310,7 @@ function Inner({ id }: { id: string }) {
         onPick={(p) => void onPick(p)}
         onAsk={(q) => ask({ title: 'Your agent', context: askCtx('Adding a step.'), prompt: q ? `Add a step that does this: ${q}` : 'Add a step that ' })}
       />
-      <PublishDialog open={publishOpen} onOpenChange={setPublishOpen} id={id} version={au.published_version || au.version} onPublish={async (note) => { await call('publish', 'POST', { note }); toast.success('Published.') }} />
+      <PublishDialog open={publishOpen} onOpenChange={setPublishOpen} id={id} version={au.published_version || au.version || 0} onPublish={async (note) => { await call('publish', 'POST', { note }); toast.success('Published.') }} />
       <RunDrawer runId={drawer} onClose={() => setDrawer(null)} onShowOnGraph={(r) => { setDrawer(null); setTab('flow'); setView({ run: r, mode: 'replay' }); auto<{ run: Run }>(`runs/${r.id}`).then((d) => setView({ run: d.run, mode: 'replay' })).catch(() => undefined) }} />
       <AlertDialog open={!!confirm} onOpenChange={(o) => !o && setConfirm(null)}>
         <AlertDialogContent>

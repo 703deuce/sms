@@ -12,11 +12,15 @@ export function useAutosave<T>(initial: T, save: (v: T) => Promise<unknown>, del
   const [state, setState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle')
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const dirty = useRef(false)
+  const latest = useRef<T>(initial)
   const saveRef = useRef(save)
   saveRef.current = save
   const sig = JSON.stringify(initial)
   useEffect(() => {
-    if (!dirty.current) setVal(initial)
+    if (!dirty.current) {
+      setVal(initial)
+      latest.current = initial
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sig])
   const flush = async (v: T) => {
@@ -33,13 +37,33 @@ export function useAutosave<T>(initial: T, save: (v: T) => Promise<unknown>, del
     setVal((p) => {
       const v = typeof next === 'function' ? (next as (p: T) => T)(p) : next
       dirty.current = true
+      latest.current = v
       if (timer.current) clearTimeout(timer.current)
       timer.current = setTimeout(() => void flush(v), delay)
       return v
     })
   }
-  useEffect(() => () => void (timer.current && clearTimeout(timer.current)), [])
-  return { val, update, state }
+  // Flush a pending edit now instead of waiting out the debounce: used on blur
+  // (a field left before the timer fires) and on unmount (the panel closed
+  // before the timer fires). Without this the edit is silently discarded.
+  const flushPending = () => {
+    if (!dirty.current) return
+    if (timer.current) {
+      clearTimeout(timer.current)
+      timer.current = null
+    }
+    void flush(latest.current)
+  }
+  useEffect(
+    () => () => {
+      if (timer.current) clearTimeout(timer.current)
+      // Unmount: the component is gone, so send the latest value straight to
+      // the save (no state updates — just start the request before we go).
+      if (dirty.current) void saveRef.current(latest.current)
+    },
+    [],
+  )
+  return { val, update, state, flush: flushPending, onBlur: flushPending }
 }
 
 export function SaveState({ state }: { state: 'idle' | 'saving' | 'saved' | 'error' }) {

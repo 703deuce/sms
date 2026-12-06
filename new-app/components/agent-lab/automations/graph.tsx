@@ -7,7 +7,7 @@ import {
   type Edge, type EdgeProps, type Node, type NodeProps,
 } from '@xyflow/react'
 import { createContext, memo, useContext, useEffect, useMemo, useRef, useState } from 'react'
-import { AlertTriangle, Plus, Sparkles } from 'lucide-react'
+import { AlertTriangle, Maximize, Plus, Sparkles } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import type { GEdge, GNode, GraphData, Issue } from './types'
 import { STEP_ICON, STEP_LABEL } from './ui'
@@ -276,14 +276,16 @@ export function buildFlow(g: GraphData, opts: { stats?: Record<string, NodeStat>
 }
 
 /** Fit the flow to the canvas, but never shrink a tall flow below readable size: it opens at the top instead. */
-function Fit({ sig, size }: { sig: string; size: string }) {
+function Fit({ sig, size, tick }: { sig: string; size: string; tick: number }) {
   const rfApi = useReactFlow()
   const rf = useRef(rfApi)
   rf.current = rfApi
   const last = useRef('')
   useEffect(() => {
     if (size === '0x0') return
-    const key = `${sig}|${size}`
+    // `tick` is the app-owned Fit View trigger: bumping it re-runs the same
+    // bounds math after a manual zoom, which the one-shot sig|size key never did.
+    const key = `${sig}|${size}|${tick}`
     if (last.current === key) return
     last.current = key
     const t = setTimeout(() => {
@@ -303,7 +305,7 @@ function Fit({ sig, size }: { sig: string; size: string }) {
       void rf.current.setViewport({ x: vx, y: vy, zoom: z }, { duration: 250 })
     }, 80)
     return () => clearTimeout(t)
-  }, [sig, size])
+  }, [sig, size, tick])
   return null
 }
 
@@ -315,6 +317,7 @@ export function FlowCanvas({ graph, stats, issues, states, selected, readonly, a
   const value = useMemo(() => ({ ...actions, readonly: !!readonly }), [actions, readonly])
   const box = useRef<HTMLDivElement>(null)
   const [size, setSize] = useState('0x0')
+  const [fitTick, setFitTick] = useState(0)
   useEffect(() => {
     const el = box.current
     if (!el) return
@@ -341,9 +344,22 @@ export function FlowCanvas({ graph, stats, issues, states, selected, readonly, a
           >
             <Background variant={BackgroundVariant.Dots} gap={20} size={1} color="var(--color-border)" />
             <Controls showInteractive={false} position="bottom-left" />
-            <Fit sig={sig} size={size} />
+            <Fit sig={sig} size={size} tick={fitTick} />
           </ReactFlow>
         </ReactFlowProvider>
+        {/* App-owned Fit View: the single fit path. Bumping fitTick re-runs the
+            same bounds math as the automatic Fit, so zoom-in then Fit restores
+            the flow instead of leaving it zoomed. */}
+        <button
+          type="button"
+          onClick={() => setFitTick((t) => t + 1)}
+          aria-label="Fit view"
+          title="Fit view"
+          className="absolute top-3 right-3 z-10 flex items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 py-1.5 text-[12.5px] font-medium text-muted-foreground shadow-xs transition-colors hover:border-primary/40 hover:text-foreground max-md:min-h-9"
+        >
+          <Maximize className="size-3.5" />
+          Fit view
+        </button>
       </div>
     </Ctx.Provider>
   )
