@@ -20,8 +20,7 @@ type QueuedRun = { conversation_id?: string | null; source?: string | null; pare
  * conversation (POST below answers as soon as the run is queued). The agent server's list cannot show it yet, so History
  * missed every new chat. The runner's own run list knows it from the first second: add those, newest first.
  */
-async function startingChats(known: Set<string>) {
-  const runs = await runnerJson<{ items: QueuedRun[] }>('/runs', { timeoutMs: 4_000 }).catch(() => null)
+function startingChats(known: Set<string>, runs: { items: QueuedRun[] } | null) {
   return (runs?.items ?? [])
     .filter((r) => r.source === 'user' && !r.parent_conversation_id && r.conversation_id && (r.status === 'queued' || r.status === 'starting'))
     .filter((r) => !known.has(String(r.conversation_id).replace(/-/g, '').toLowerCase()))
@@ -36,7 +35,12 @@ async function startingChats(known: Set<string>) {
 
 export async function GET() {
   try {
-    const page = await agentLabJson<{ items: ConvInfo[] }>('/api/conversations/search?limit=100&sort_order=CREATED_AT_DESC')
+    // Dec 6 2026: the three sources are read in parallel (they were one after another: ~210 + 85 + 220 ms).
+    const [page, runs, harnessList] = await Promise.all([
+      agentLabJson<{ items: ConvInfo[] }>('/api/conversations/search?limit=100&sort_order=CREATED_AT_DESC'),
+      runnerJson<{ items: QueuedRun[] }>('/runs', { timeoutMs: 4_000 }).catch(() => null),
+      harnessChats().catch(() => []),
+    ])
     const listed = page.items
       .filter((c) => String(c.tags?.source ?? '') !== 'runner-helper')
       .map((c) => ({
@@ -46,9 +50,9 @@ export async function GET() {
         createdAt: c.created_at ?? null,
         updatedAt: c.updated_at ?? null,
       }))
-    const starting = await startingChats(new Set(page.items.map((c) => c.id.replace(/-/g, '').toLowerCase())))
+    const starting = startingChats(new Set(page.items.map((c) => c.id.replace(/-/g, '').toLowerCase())), runs)
     // Chats on the stock harness (since Dec 4 2026), newest first, then the older chats.
-    const harness = (await harnessChats().catch(() => []))
+    const harness = harnessList
       // Builder projects (chats started on the Builder page, with a profile) are listed on the Builder page, not in this chat history.
       .filter((c) => !c.profile)
       // Titles and state come from each chat's own session log (the harness's own title events), read by the launcher.
