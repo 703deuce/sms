@@ -62,7 +62,18 @@
     else html += (showHead ? head(d).replace('%NAV%', '') : '') + '<div class="' + (kind === 'grid' ? 'grid' : 'list') + '">' + d.reviews.map(card).join('') + '</div>' + foot(d)
     root.innerHTML = html + '</div>'
     var row = root.querySelector('.row'), nav = root.querySelectorAll('.nav button')
-    if (row && nav.length) { nav[0].onclick = function () { row.scrollBy({ left: -320, behavior: 'smooth' }) }; nav[1].onclick = function () { row.scrollBy({ left: 320, behavior: 'smooth' }) } }
+    if (row && nav.length) {
+      // Index-based navigation: scrollBy alone never moves when there is only one
+      // card in view, and never disables at the ends.
+      var cards = row.querySelectorAll('.card'), idx = 0
+      var go = function (i) {
+        idx = Math.max(0, Math.min(cards.length - 1, i))
+        row.scrollTo({ left: idx * 314, behavior: 'smooth' })
+        nav[0].disabled = idx === 0; nav[1].disabled = idx >= cards.length - 1
+        nav[0].style.opacity = idx === 0 ? '0.4' : '1'; nav[1].style.opacity = idx >= cards.length - 1 ? '0.4' : '1'
+      }
+      nav[0].onclick = function () { go(idx - 1) }; nav[1].onclick = function () { go(idx + 1) }; go(0)
+    }
     var fb = root.querySelector('.float .badge'), panel = root.querySelector('.panel')
     if (fb && panel) {
       var toggle = function () { panel.hidden = !panel.hidden; fb.setAttribute('aria-expanded', String(!panel.hidden)) }
@@ -75,6 +86,8 @@
     var host = document.createElement('div'); host.className = 'transovo-reviews'
     s.parentNode.insertBefore(host, s.nextSibling)
     var v = s.getAttribute('data-v')
-    fetch(origin + '/api/rv/widget/' + key + (v ? '?v=' + encodeURIComponent(v) : '')).then(function (r) { return r.ok ? r.json() : null }).then(function (d) { if (d) render(host, d) }).catch(function () {})
+    // Previews from the Widgets tab carry data-preview="1" and must not count as real views.
+    var preview = s.getAttribute('data-preview') === '1'
+    fetch(origin + '/api/rv/widget/' + key + (preview ? '?preview=1' : (v ? '?v=' + encodeURIComponent(v) : ''))).then(function (r) { return r.ok ? r.json() : null }).then(function (d) { if (d) render(host, d) }).catch(function () {})
   })
 })()

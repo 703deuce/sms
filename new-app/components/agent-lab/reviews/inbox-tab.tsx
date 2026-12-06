@@ -10,10 +10,10 @@ import { rv, useRv } from '@/lib/reviews/client'
 import { cn } from '@/lib/utils'
 import { Field, Loading, Segmented, inputCls, textareaCls } from '../call-tracking/ct-ui'
 import { Pill, RvCard, SourceMark, Stars, ago, sourceLabel, when } from './rv-ui'
-import type { Review } from './types'
+import type { Review, Site } from './types'
 
 type Detail = { review: Review; contact: { id: string; name: string | null; phone: string; email: string | null } | null; request: { id: string; status: string; created_at: string; staff_id: string | null } | null; shares: { id: string; network: string; status: string; text: string }[]; other_reviews: { id: string; source: string; rating: number | null; posted_at: string }[] }
-type Filter = 'all' | 'unreplied' | 'negative' | 'flagged'
+type Filter = 'all' | 'unreplied' | 'negative' | 'flagged' | 'archived'
 
 export function InboxTab() {
   const router = useRouter()
@@ -24,7 +24,7 @@ export function InboxTab() {
   const [source, setSource] = useState('')
   const [q, setQ] = useState('')
   const [addOpen, setAddOpen] = useState(false)
-  const qs = new URLSearchParams({ limit: '300', ...(filter === 'unreplied' ? { replied: 'no' } : {}), ...(filter === 'negative' ? { max_rating: '3' } : {}), ...(filter === 'flagged' ? { flagged: '1' } : {}), ...(source ? { source } : {}), ...(q ? { q } : {}) })
+  const qs = new URLSearchParams({ limit: '300', ...(filter === 'unreplied' ? { replied: 'no' } : {}), ...(filter === 'negative' ? { max_rating: '3' } : {}), ...(filter === 'flagged' ? { flagged: '1' } : {}), ...(filter === 'archived' ? { archived: '1' } : {}), ...(source ? { source } : {}), ...(q ? { q } : {}) })
   const { data, loading } = useRv<{ items: Review[]; counts: { unreplied: number | null; negative: number | null; flagged: number | null; total: number } }>(`reviews?${qs}`, ['review'])
   const select = (id: string | null) => {
     const n = new URLSearchParams(params?.toString())
@@ -36,7 +36,11 @@ export function InboxTab() {
     if (!sel && items.length && typeof window !== 'undefined' && window.innerWidth >= 1024) select(items[0].id)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [items.length])
-  const sources = Array.from(new Set(items.map((r) => r.source)))
+  // Site filter options come from the connected sites, not from the reviews on this page —
+  // otherwise "Google" only appears once a Google review already exists.
+  const { data: sitesData } = useRv<{ items: Site[] }>('sites', ['site'])
+  const sources = Array.from(new Set((sitesData?.items ?? []).map((s) => s.kind))).filter((k) => k !== 'custom')
+  if (!sources.length) items.forEach((r) => { if (!sources.includes(r.source)) sources.push(r.source) })
   return (
     <RvCard icon={Inbox} title="Reviews inbox" description="Every review from Google, Facebook, Yelp, your own page and more" flush
       actions={<Button size="sm" variant="outline" onClick={() => setAddOpen(true)}><Plus className="size-4" />Add a review</Button>}>
@@ -45,7 +49,7 @@ export function InboxTab() {
           <div className="space-y-3 border-b border-border p-4">
             <div className="relative"><Search className="absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search reviews" className={cn(inputCls, 'h-9 pl-9')} aria-label="Search reviews" /></div>
             <div className="flex flex-wrap items-center gap-2">
-              <Segmented label="Filter" value={filter} onChange={setFilter} options={[{ value: 'all', label: 'All' }, { value: 'unreplied', label: `To reply${data?.counts.unreplied ? ` ${data.counts.unreplied}` : ''}` }, { value: 'negative', label: '1-3★' }, { value: 'flagged', label: 'Flagged' }]} />
+              <Segmented label="Filter" value={filter} onChange={setFilter} options={[{ value: 'all', label: 'All' }, { value: 'unreplied', label: `To reply${data?.counts.unreplied ? ` ${data.counts.unreplied}` : ''}` }, { value: 'negative', label: '1-3★' }, { value: 'flagged', label: 'Flagged' }, { value: 'archived', label: 'Archived' }]} />
               {sources.length > 1 || source ? (
                 <select value={source} onChange={(e) => setSource(e.target.value)} className={cn(inputCls, 'h-8 w-auto py-0 text-xs')} aria-label="Site">
                   <option value="">All sites</option>{sources.concat(source && !sources.includes(source) ? [source] : []).map((s) => <option key={s} value={s}>{sourceLabel(s)}</option>)}
@@ -137,7 +141,11 @@ function ReviewDetail({ id, onBack }: { id: string; onBack: () => void }) {
           <Button variant="outline" size="sm" className="w-full justify-start" onClick={() => act('share', async () => { await rv(`reviews/${id}/share`, { method: 'POST', body: { network: 'facebook' } }); toast.success('Social post draft created') })}><Share2 className="size-4" />Share to Facebook</Button>
           <Button variant="outline" size="sm" className="w-full justify-start" onClick={() => act('feature', () => rv(`reviews/${id}`, { method: 'PATCH', body: { featured: !r.featured } }))}><Star className="size-4" />{r.featured ? 'Unfeature in widgets' : 'Feature in widgets'}</Button>
           <Button variant="outline" size="sm" className="w-full justify-start" onClick={() => act('flag', () => rv(`reviews/${id}`, { method: 'PATCH', body: { flagged: !r.flagged, flag_reason: r.flagged ? null : 'Looks fake or breaks the site rules' } }))}><Flag className="size-4" />{r.flagged ? 'Unflag' : 'Flag as suspicious'}</Button>
-          <Button variant="ghost" size="sm" className="w-full justify-start text-muted-foreground" onClick={() => act('archive', async () => { await rv(`reviews/${id}`, { method: 'PATCH', body: { archived: true } }); onBack() })}><Archive className="size-4" />Archive</Button>
+          {r.archived_at ? (
+            <Button variant="outline" size="sm" className="w-full justify-start" onClick={() => act('restore', async () => { await rv(`reviews/${id}`, { method: 'PATCH', body: { archived: false } }); onBack() })}><Archive className="size-4" />Restore to inbox</Button>
+          ) : (
+            <Button variant="ghost" size="sm" className="w-full justify-start text-muted-foreground" onClick={() => act('archive', async () => { await rv(`reviews/${id}`, { method: 'PATCH', body: { archived: true } }); onBack() })}><Archive className="size-4" />Archive</Button>
+          )}
         </section>
         {data.shares.length ? (
           <section><h4 className="mb-2 text-xs font-medium text-muted-foreground">Social posts</h4><ul className="space-y-1.5 text-xs">{data.shares.map((s) => <li key={s.id} className="flex justify-between"><span className="capitalize">{s.network}</span><Pill>{s.status}</Pill></li>)}</ul></section>

@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback } from 'react'
+import { useCallback, useEffect } from 'react'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { ChartNoAxesColumn, Cog, Inbox, LayoutTemplate, Send, Sparkles, Star, Code2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -29,7 +29,13 @@ export function ReviewsApp() {
     router.replace(q.size ? `${path}?${q}` : path, { scroll: false })
   }, [path, router])
   const { data: stats } = useRv<Stats>('stats?days=90', ['review', 'request', 'feedback', 'bus'])
-  const { data: setup } = useRv<Setup>('setup', ['settings', 'site', 'campaign', 'staff'])
+  const { data: setup, reload: reloadSetup } = useRv<Setup>('setup', ['settings', 'site', 'campaign', 'staff'])
+  // The setup checklist is computed server-side from live settings, but this page can stay
+  // mounted in a long-lived tab (e.g. since before a DB cutover), so the checklist it
+  // fetched at mount can be stale. Re-read it every time Overview opens.
+  useEffect(() => {
+    if (tab === 'overview') void reloadSetup()
+  }, [tab, reloadSetup])
   const unreplied = stats?.replies.unreplied ?? 0
   const tabs: HeroTab<TabKey>[] = [
     { value: 'overview', label: 'Overview', icon: ChartNoAxesColumn },

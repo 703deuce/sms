@@ -49,6 +49,7 @@ function GoogleCard({ sites, reloadSites }: { sites: Site[]; reloadSites: () => 
             <div className="mt-1 text-xs text-muted-foreground">{g.last_polled_at ? `Last checked ${ago(g.last_polled_at)}` : 'Not checked yet'}{g.last_error ? <span className="text-destructive"> · {g.last_error}</span> : null}</div></div>
           <Button size="sm" variant="outline" disabled={busy === 'sync'} onClick={() => sync(g.id)}>{busy === 'sync' ? <Loader2 className="size-4 animate-spin" /> : <RefreshCw className="size-4" />}Check now</Button>
           <Button size="sm" variant="ghost" onClick={load}>Change</Button>
+          <Button size="sm" variant="ghost" className="text-muted-foreground" onClick={async () => { if (!window.confirm('Unlink this Google listing? Reviews already in the inbox stay, but no new Google reviews will come in.')) return; try { await rv(`sites/${g.id}`, { method: 'PATCH', body: { external_ref: null, monitor: false } }); reloadSites(); toast.success('Google listing unlinked') } catch (e) { toast.error(e instanceof Error ? e.message : 'Could not unlink') } }}>Unlink</Button>
         </div>
       ) : (
         <div className="flex flex-wrap items-center gap-3"><p className="flex-1 text-sm text-muted-foreground">Pick which of your Google listings this is. We read reviews from it and post your replies.</p>
@@ -88,7 +89,7 @@ export function SettingsTab() {
   const hours = Array.from({ length: 24 }, (_, h) => h)
   const hl = (h: number) => `${h % 12 || 12} ${h < 12 ? 'am' : 'pm'}`
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex flex-col gap-6 pb-24">
       <RvCard icon={Send} title="Sending" description="How requests go out right now">
         <div className="grid gap-3 sm:grid-cols-3">
           {[{ label: 'Texts', on: data.sms_live }, { label: 'Emails', on: data.email_live }, { label: 'Google replies', on: data.live }].map((x) => (

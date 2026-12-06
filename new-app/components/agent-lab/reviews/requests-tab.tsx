@@ -132,8 +132,14 @@ function Campaigns() {
   const { data: tpl } = useRv<{ items: Template[] }>('templates', [])
   const [open, setOpen] = useState<string | null>(null)
   const [draft, setDraft] = useState<Record<string, Step[]>>({})
+  // The "hours after the event" value is a controlled draft: a failed save keeps the
+  // attempted value visible with the error toast, instead of silently reverting.
+  const [delayDraft, setDelayDraft] = useState<Record<string, number>>({})
   const save = async (id: string, body: Record<string, unknown>) => {
     try { await rv(`campaigns/${id}`, { method: 'PATCH', body }); await reload(); toast.success('Saved') } catch (e) { toast.error(e instanceof Error ? e.message : 'Could not save') }
+  }
+  const saveDelay = async (id: string, v: number) => {
+    try { await rv(`campaigns/${id}`, { method: 'PATCH', body: { delay_hours: v } }); setDelayDraft(({ [id]: _, ...rest }) => rest); await reload(); toast.success('Saved') } catch (e) { toast.error(e instanceof Error ? e.message : 'Could not save') }
   }
   return (
     <RvCard icon={Workflow} title="Automatic requests" description="Ask at the moment customers are happiest. Each one runs its own follow-up sequence." flush>
@@ -160,7 +166,7 @@ function Campaigns() {
                   <div className="border-t border-border bg-surface-raised px-5 py-5 sm:px-6">
                     {c.trigger !== 'manual' ? (
                       <label className="mb-4 flex flex-wrap items-center gap-2 text-sm">Start
-                        <input type="number" min={0} max={720} defaultValue={c.delay_hours} onBlur={(e) => save(c.id, { delay_hours: Number(e.target.value) || 0 })} className={cn(inputCls, 'h-8 w-20')} aria-label="Hours after the event" />
+                        <input type="number" min={0} max={720} value={delayDraft[c.id] ?? c.delay_hours} onChange={(e) => setDelayDraft({ ...delayDraft, [c.id]: Number(e.target.value) || 0 })} onBlur={() => saveDelay(c.id, delayDraft[c.id] ?? c.delay_hours)} className={cn(inputCls, 'h-8 w-20')} aria-label="Hours after the event" />
                         hours after the event</label>
                     ) : null}
                     <StepsEditor steps={steps} templates={tpl.items} onChange={(s) => setDraft({ ...draft, [c.id]: s })} />

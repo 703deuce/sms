@@ -11,27 +11,38 @@ export class RvError extends Error {
 }
 
 export async function rv<T = unknown>(path: string, init?: { method?: string; body?: unknown }): Promise<T> {
-  const r = await fetch(`${BASE}/${path.replace(/^\//, '')}`, {
-    method: init?.method ?? 'GET',
-    headers: init?.body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
-    body: init?.body !== undefined ? JSON.stringify(init.body) : undefined,
-    cache: 'no-store',
-  })
-  const text = await r.text()
-  let data: unknown = null
-  try {
-    data = text ? JSON.parse(text) : null
-  } catch {
-    data = null
+  const method = init?.method ?? 'GET'
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const r = await fetch(`${BASE}/${path.replace(/^\//, '')}`, {
+      method,
+      headers: init?.body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
+      body: init?.body !== undefined ? JSON.stringify(init.body) : undefined,
+      cache: 'no-store',
+    })
+    const text = await r.text()
+    let data: unknown = null
+    try {
+      data = text ? JSON.parse(text) : null
+    } catch {
+      data = null
+    }
+    if (!r.ok) {
+      const msg =
+        data && typeof data === 'object' && 'error' in data && typeof (data as { error: unknown }).error === 'string'
+          ? (data as { error: string }).error
+          : `Request failed (${r.status})`
+      // Transient gateway failures (Coolify/Traefik 502/503/504 while the service or a deploy
+      // is settling) get one retry for safe methods — a create is never retried, so a
+      // retry can never double-create.
+      if (attempt === 0 && (r.status === 502 || r.status === 503 || r.status === 504) && method !== 'POST') {
+        await new Promise((res) => setTimeout(res, 750))
+        continue
+      }
+      throw new RvError(msg, r.status)
+    }
+    return data as T
   }
-  if (!r.ok) {
-    const msg =
-      data && typeof data === 'object' && 'error' in data && typeof (data as { error: unknown }).error === 'string'
-        ? (data as { error: string }).error
-        : `Request failed (${r.status})`
-    throw new RvError(msg, r.status)
-  }
-  return data as T
+  throw new RvError('Request failed', 0)
 }
 
 

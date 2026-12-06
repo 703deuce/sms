@@ -21,7 +21,7 @@ const KINDS: { value: string; label: string; hint: string; icon: LucideIcon }[] 
 const SOURCES = ['google', 'facebook', 'yelp', 'first_party']
 
 function Preview({ w, origin, version }: { w: Widget; origin: string; version: number }) {
-  const doc = `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0;padding:24px;font-family:system-ui;background:${w.config.theme === 'dark' ? '#0b1726' : '#f6f8fb'};min-height:100vh;box-sizing:border-box}</style></head><body><script src="${origin}/rw.js" data-widget="${w.public_key}" data-v="${version}" async></script></body></html>`
+  const doc = `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0;padding:24px;font-family:system-ui;background:${w.config.theme === 'dark' ? '#0b1726' : '#f6f8fb'};min-height:100vh;box-sizing:border-box}</style></head><body><script src="${origin}/rw.js" data-widget="${w.public_key}" data-v="${version}" data-preview="1" async></script></body></html>`
   return <iframe title="Widget preview" srcDoc={doc} className="h-[440px] w-full rounded-xl border border-border bg-surface-raised" sandbox="allow-scripts allow-same-origin allow-popups" />
 }
 
@@ -78,7 +78,7 @@ export function WidgetsTab() {
                   <div className="mt-2 flex flex-wrap gap-1.5">
                     {SOURCES.map((s) => {
                       const on = !(cfg.sources?.length) || cfg.sources.includes(s)
-                      return <button key={s} type="button" onClick={() => { const cur = cfg.sources?.length ? cfg.sources : SOURCES; const next = on ? cur.filter((x) => x !== s) : [...cur, s]; setCfg({ sources: next.length === SOURCES.length ? [] : next }) }} className={cn('inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs', on ? 'border-primary/40 bg-accent/60' : 'border-border text-muted-foreground')}><SourceMark source={s} className="size-4 text-[9px]" />{sourceLabel(s)}</button>
+                      return <button key={s} type="button" aria-pressed={on} onClick={() => { const cur = cfg.sources?.length ? cfg.sources : SOURCES; const next = on ? cur.filter((x) => x !== s) : [...cur, s]; setCfg({ sources: next.length === SOURCES.length ? [] : next }) }} className={cn('inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs', on ? 'border-primary/40 bg-accent/60' : 'border-border text-muted-foreground')}><SourceMark source={s} className="size-4 text-[9px]" />{sourceLabel(s)}</button>
                     })}
                   </div>
                 </div>

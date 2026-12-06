@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useMemo, useState } from 'react'
-import { ArrowDown, ArrowUp, Download, ExternalLink, Globe, LayoutTemplate, Link2, Nfc, Plus, QrCode, ShieldCheck, Users } from 'lucide-react'
+import { ArrowDown, ArrowUp, Download, ExternalLink, Globe, LayoutTemplate, Link2, Nfc, Plus, QrCode, ShieldCheck, Trash2, Users } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { rv, useRv } from '@/lib/reviews/client'
@@ -88,6 +88,7 @@ function SitesCard({ sites, reload }: { sites: Site[]; reload: () => void }) {
               <Button size="icon" variant="ghost" aria-label="Move up" disabled={i === 0} onClick={() => { const p = ordered[i - 1]; void patch(s.id, { position: p.position }); void patch(p.id, { position: s.position }) }}><ArrowUp className="size-4" /></Button>
               <Button size="icon" variant="ghost" aria-label="Move down" disabled={i === ordered.length - 1} onClick={() => { const n = ordered[i + 1]; void patch(s.id, { position: n.position }); void patch(n.id, { position: s.position }) }}><ArrowDown className="size-4" /></Button>
               <Toggle checked={s.enabled && s.show_on_landing} onChange={(v) => patch(s.id, { enabled: v || s.enabled, show_on_landing: v })} label={`Show ${s.name} on the review page`} />
+              <Button size="icon" variant="ghost" aria-label={`Remove ${s.name}`} onClick={() => { if (window.confirm(`Remove ${s.name} from your review page? Its reviews stay in the inbox.`)) void patch(s.id, { archived: true }) }}><Trash2 className="size-4" /></Button>
             </div>
             {!s.review_url && s.enabled ? <span className="w-full pl-11 text-xs text-warning">Add the link so customers can reach this site.</span> : null}
           </li>
@@ -97,7 +98,7 @@ function SitesCard({ sites, reload }: { sites: Site[]; reload: () => void }) {
   )
 }
 
-function QrTile({ title, sub, url, code }: { title: string; sub?: string; url: string; code: string }) {
+function QrTile({ title, sub, url, code, onRemove }: { title: string; sub?: string; url: string; code: string; onRemove?: () => void }) {
   return (
     <div className="flex flex-col rounded-xl border border-border bg-card p-4 shadow-xs">
       <div className="relative overflow-hidden rounded-lg bg-brand-gradient p-3">
@@ -109,6 +110,7 @@ function QrTile({ title, sub, url, code }: { title: string; sub?: string; url: s
       <div className="mt-3 flex items-center gap-1.5">
         <CopyButton text={url} label="Copy link" />
         <a href={`/api/rv/qr/${code}`} download={`review-qr-${code}.svg`} className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border px-2.5 text-xs font-medium hover:bg-muted"><Download className="size-3.5" />QR</a>
+        {onRemove ? <button type="button" onClick={onRemove} aria-label={`Remove ${title}`} className="ml-auto inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-destructive"><Trash2 className="size-3.5" />Remove</button> : null}
       </div>
     </div>
   )
@@ -130,7 +132,7 @@ function CardsCard({ base, slug }: { base: string; slug: string }) {
           {slug ? <QrTile title="Business QR" sub="For signs, receipts and invoices" url={`${base}/r/${slug}`} code={slug} /> : (
             <div className="grid place-items-center rounded-xl border border-dashed border-border p-6 text-center text-sm text-muted-foreground"><Link2 className="mb-2 size-5" />Set a page address in Settings to get your business QR.</div>
           )}
-          {data.items.filter((s) => s.active).map((s) => <QrTile key={s.id} title={s.name} sub="Personal review card" url={s.card_url} code={s.code} />)}
+          {data.items.filter((s) => s.active).map((s) => <QrTile key={s.id} title={s.name} sub="Personal review card" url={s.card_url} code={s.code} onRemove={() => { if (window.confirm(`Remove ${s.name}'s review card? Their reviews stay in the inbox.`)) void (async () => { try { await rv(`staff/${s.id}`, { method: 'PATCH', body: { archived: true } }); reload() } catch (e) { toast.error(e instanceof Error ? e.message : 'Could not remove it') } })() }} />)}
         </div>
       )}
     </RvCard>
