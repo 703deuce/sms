@@ -2,13 +2,12 @@
 
 import Link from 'next/link'
 import { useEffect, useState } from 'react'
-import { AlertTriangle, ArrowUpRight, Bot, ChevronDown, Hash, Headphones, LifeBuoy, Radar, CheckCircle2, Loader2, MessageSquare, Phone, Search, Server, Star, XCircle } from 'lucide-react'
+import { AlertTriangle, ArrowUpRight, Bot, ChevronDown, Hash, Headphones, Radar, CheckCircle2, Loader2, MessageSquare, Phone, Search, Server, Star, XCircle } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { HeroHeader, StatStrip } from '@/components/app/hero-header'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { cn } from '@/lib/utils'
 import { formatPhone, smsApi } from './api'
-import { AskTelnyxSheet, type AskSubject } from './ask-telnyx-sheet'
 
 type Row = {
   phone_number: string; type: string; status: string
@@ -43,7 +42,6 @@ export function NumbersPage() {
   const [kind, setKind] = useState<'local' | 'toll_free'>('local')
   const [avail, setAvail] = useState<any[] | null>(null)
   const [searching, setSearching] = useState(false)
-  const [ask, setAsk] = useState<AskSubject | null>(null)
 
   const load = () =>
     smsApi<{ items: Row[]; default_from: string | null }>('numbers')
@@ -97,7 +95,7 @@ export function NumbersPage() {
 
       <section className="overflow-hidden rounded-card border border-border bg-card" aria-label="Your numbers">
         <div className="grid grid-cols-[1.2fr_1.1fr_2fr_auto] gap-4 border-b border-border bg-muted/60 px-4 py-2 text-[11.5px] font-medium text-muted-foreground max-lg:hidden">
-          <span>Number</span><span>Used for</span><span>Texting</span><span className="w-48 text-right">Actions</span>
+          <span>Number</span><span>Used for</span><span>Texting</span><span className="w-40 text-right">Assign</span>
         </div>
         {rows === null && <div className="flex items-center gap-2 px-4 py-8 text-[13px] text-muted-foreground"><Loader2 className="size-4 animate-spin" />Reading numbers from Telnyx…</div>}
         {rows?.map((r) => (
@@ -127,10 +125,7 @@ export function NumbersPage() {
                 {r.caution && <p className="mt-0.5 flex items-start gap-1 text-warning-foreground"><AlertTriangle className="mt-0.5 size-3 shrink-0" />{r.caution}</p>}
               </div>
             </div>
-            <div className="flex w-48 items-start justify-end gap-1.5">
-              <Button variant="ghost" size="sm" data-testid="ask-telnyx" onClick={() => setAsk({ kind: 'number', ref: r.phone_number, label: formatPhone(r.phone_number) })}>
-                <LifeBuoy className="size-3.5" />Ask Telnyx
-              </Button>
+            <div className="flex w-40 items-start justify-end gap-1.5">
               {def === r.phone_number && (
                 <span className="inline-flex h-7 items-center gap-1 rounded-md bg-primary/10 px-2 text-[12px] font-medium text-primary" title="Default SMS sender"><Star className="size-3 fill-current" />Default</span>
               )}
@@ -200,8 +195,6 @@ export function NumbersPage() {
           </div>
         )}
       </section>
-
-      <AskTelnyxSheet open={Boolean(ask)} onOpenChange={(o) => { if (!o) setAsk(null) }} subject={ask} />
     </div>
   )
 }

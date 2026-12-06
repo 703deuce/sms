@@ -1,9 +1,10 @@
 import 'server-only'
 
 /**
- * Transovo support: server-side bridge to the Rust `transovo-support` service on the agent server
- * (:8095, reachable from this host only). The service token is the existing AGENT_LAB_TOKEN;
- * it never reaches the browser. The Telnyx key never leaves the agent server.
+ * Server-side bridge to the Rust `transovo-support` service on the agent server
+ * (:8095, reachable from this host only). Used by the Transovo agent, not by a
+ * customer UI. The service token is the existing AGENT_LAB_TOKEN; it never
+ * reaches the browser. The Telnyx key never leaves the agent server.
  */
 export function supportBase(): string | null {
   const explicit = process.env.SUPPORT_SVC_URL?.trim().replace(/\/+$/, '')

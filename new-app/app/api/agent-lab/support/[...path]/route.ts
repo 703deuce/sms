@@ -2,7 +2,7 @@ import { supportFetch } from '@/lib/server/support'
 
 export const dynamic = 'force-dynamic'
 
-/** /api/agent-lab/support/<path> -> transovo-support /v1/<path>. Same access model as the other /api/agent-lab proxies. */
+/** Agent/backend proxy: /api/agent-lab/support/<path> -> transovo-support /v1/<path>. Same access model as other /api/agent-lab proxies. Not a customer-facing UI; customers never talk to the upstream support agent. */
 const SEGMENT = /^[A-Za-z0-9_.+-]{1,120}$/
 const ROOTS = new Set(['ask', 'threads', 'settings', 'agent'])
 
