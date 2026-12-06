@@ -155,6 +155,7 @@ const ICONS: Record<SidebarNavIcon, LucideIcon> = {
   sms: MessageSquareText,
   receptionist: Headset,
   phoneNumbers: Hash,
+  compliance: ShieldCheck,
   contacts: Contact,
   deals: KanbanSquare,
   crmTasks: ListTodo,
