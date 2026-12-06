@@ -12,15 +12,15 @@ const geistSans = Geist({ subsets: ['latin'], variable: '--font-geist-sans', dis
 const geistMono = Geist_Mono({ subsets: ['latin'], variable: '--font-geist-mono', display: 'swap' })
 
 export const metadata: Metadata = {
-  title: { default: 'Transovo Clips', template: '%s · Transovo Clips' },
-  description: 'Turn long videos into short clips, edit by transcript, and export ready-to-post videos.',
+  title: { default: 'Transovo', template: '%s · Transovo' },
+  description: 'The business platform your AI agent runs: phone, SMS, AI receptionist, inbox, CRM, calendar, invoices and payments.',
   icons: { icon: [{ url: '/icon.svg', type: 'image/svg+xml' }] },
 }
 
 export const viewport: Viewport = {
   themeColor: [
-    { media: '(prefers-color-scheme: dark)', color: '#0d0e14' },
-    { media: '(prefers-color-scheme: light)', color: '#f7f7fa' },
+    { media: '(prefers-color-scheme: dark)', color: '#ffffff' },
+    { media: '(prefers-color-scheme: light)', color: '#ffffff' },
   ],
 }
 
@@ -32,7 +32,17 @@ export default function RootLayout({
   return (
     <html lang="en" suppressHydrationWarning className={`${geistSans.variable} ${geistMono.variable}`}>
       <body className="bg-background font-sans text-foreground antialiased">
-        <ThemeProvider attribute="class" defaultTheme="dark" enableSystem={false} disableTransitionOnChange>
+        {/*
+          Light is the default since Dec 5 2026 (GB-154, Stripe-study redesign). The storage key changed so browsers
+          that saved the old dark default start light; the theme menu still offers Dark.
+        */}
+        <ThemeProvider
+          attribute="class"
+          defaultTheme="light"
+          enableSystem={false}
+          storageKey="transovo-theme-v2"
+          disableTransitionOnChange
+        >
           <TooltipProvider>
             <ChunkLoadRecovery />
             {process.env.TRACE_OFF !== '1' && <TraceBridge />}

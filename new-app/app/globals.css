@@ -67,7 +67,7 @@
   --color-background: var(--background);
   --color-panel: var(--panel);
 
-  --radius-card: 0.75rem;
+  --radius-card: 0.625rem;
   --radius-panel: 0.5rem;
   --radius-control: 0.375rem;
   --text-page-title: 1.375rem;
@@ -84,11 +84,11 @@
   --radius-xl: calc(var(--radius) + 4px);
   --radius-2xl: calc(var(--radius) + 8px);
 
-  --shadow-xs: 0 1px 2px 0 oklch(0 0 0 / 0.06);
-  --shadow-sm: 0 1px 3px 0 oklch(0 0 0 / 0.1), 0 1px 2px -1px oklch(0 0 0 / 0.1);
-  --shadow-md: 0 4px 12px -2px oklch(0 0 0 / 0.18), 0 2px 4px -2px oklch(0 0 0 / 0.12);
-  --shadow-lg: 0 12px 32px -8px oklch(0 0 0 / 0.35);
-  --shadow-glow: 0 0 0 1px oklch(0.66 0.24 300 / 0.35), 0 8px 28px -6px oklch(0.66 0.24 300 / 0.45);
+  --shadow-xs: 0 1px 2px 0 rgb(50 50 93 / 0.06);
+  --shadow-sm: 0 2px 5px 0 rgb(50 50 93 / 0.08), 0 1px 1.5px 0 rgb(0 0 0 / 0.05);
+  --shadow-md: 0 15px 35px 0 rgb(50 50 93 / 0.1), 0 5px 15px 0 rgb(0 0 0 / 0.06);
+  --shadow-lg: 0 30px 60px -12px rgb(50 50 93 / 0.25), 0 18px 36px -18px rgb(0 0 0 / 0.3);
+  --shadow-glow: 0 0 0 1px rgb(83 58 253 / 0.25), 0 8px 24px -6px rgb(83 58 253 / 0.35);
 
   --animate-shimmer: shimmer 1.6s linear infinite;
   --animate-ken-burns: ken-burns 14s ease-in-out infinite alternate;
@@ -111,55 +111,56 @@
 }
 
 :root {
+  /*
+   * Light theme (default since Dec 5 2026, GB-154): taken from the Stripe study
+   * (shared-tools/reference-sites/sites/stripe-com-4920be93, measure.json): white ground, deep navy ink
+   * #061b31, slate body text #50617a, one violet accent #533afd, pale blue-grey rules #e5edf5, 4-8px radii and
+   * soft navy-tinted shadows. Dark stays available as a secondary theme (.dark below, unchanged).
+   */
   color-scheme: light;
-  --radius: 0.75rem;
-  --panel: oklch(0.96 0.003 285);
+  --radius: 0.5rem;
+  --panel: #f6f9fc;
   /* Motion Studio poster frames: simulated media, always dark like video in both themes. */
   --ms-poster-bg: oklch(0.15 0.014 280);
   --ms-poster-bg-2: oklch(0.24 0.03 285);
   --ms-poster-ink: oklch(0.97 0.005 280);
-  --background: oklch(0.985 0.002 280);
-  --foreground: oklch(0.2 0.02 280);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.2 0.02 280);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.2 0.02 280);
-  --surface-raised: oklch(0.975 0.004 280);
-  --surface-overlay: oklch(1 0 0);
-  --primary: oklch(0.55 0.24 295);
-  --primary-foreground: oklch(0.99 0 0);
-  --secondary: oklch(0.96 0.006 280);
-  --secondary-foreground: oklch(0.25 0.02 280);
-  --muted: oklch(0.965 0.005 280);
-  --muted-foreground: oklch(0.4 0.022 280);
-  --accent: oklch(0.95 0.03 295);
-  --accent-foreground: oklch(0.35 0.15 295);
-  --destructive: oklch(0.58 0.22 25);
-  --success: oklch(0.48 0.16 155);
-  --success-foreground: oklch(0.99 0 0);
-  --warning: oklch(0.62 0.14 70);
-  --warning-foreground: oklch(0.28 0.06 70);
-  --info: oklch(0.48 0.14 235);
-  --border: oklch(0.92 0.006 280);
-  --input: oklch(0.9 0.008 280);
-  --ring: oklch(0.55 0.24 295 / 0.55);
-  --brand: oklch(0.6 0.25 300);
-  --brand-foreground: oklch(0.99 0 0);
-  --brand-gradient: linear-gradient(
-    135deg,
-    oklch(0.58 0.25 290) 0%,
-    oklch(0.63 0.26 340) 55%,
-    oklch(0.78 0.17 60) 100%
-  );
-  --sidebar: oklch(0.975 0.004 280);
-  --sidebar-foreground: oklch(0.3 0.02 280);
-  --sidebar-primary: oklch(0.55 0.24 295);
-  --sidebar-primary-foreground: oklch(0.99 0 0);
-  --sidebar-accent: oklch(0.94 0.02 295);
-  --sidebar-accent-foreground: oklch(0.3 0.12 295);
-  --sidebar-border: oklch(0.92 0.006 280);
-  --sidebar-ring: oklch(0.55 0.24 295 / 0.55);
-  --sidebar-muted: oklch(0.55 0.02 280);
+  --background: #ffffff;
+  --foreground: #061b31;
+  --card: #ffffff;
+  --card-foreground: #061b31;
+  --popover: #ffffff;
+  --popover-foreground: #061b31;
+  --surface-raised: #f8fafd;
+  --surface-overlay: #ffffff;
+  --primary: #533afd;
+  --primary-foreground: #ffffff;
+  --secondary: #f2f5fa;
+  --secondary-foreground: #0a2540;
+  --muted: #f6f9fc;
+  --muted-foreground: #50617a;
+  --accent: #f1efff;
+  --accent-foreground: #3d26d9;
+  --destructive: #df1b41;
+  --success: #0e8a5f;
+  --success-foreground: #ffffff;
+  --warning: #b35c00;
+  --warning-foreground: #5c2e00;
+  --info: #0570de;
+  --border: #e5edf5;
+  --input: #d5dfea;
+  --ring: rgb(83 58 253 / 0.45);
+  --brand: #533afd;
+  --brand-foreground: #ffffff;
+  --brand-gradient: linear-gradient(120deg, #533afd 0%, #9b6bff 35%, #f44bcc 68%, #ff9a3d 100%);
+  --sidebar: #f8fafd;
+  --sidebar-foreground: #273951;
+  --sidebar-primary: #533afd;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #eceffd;
+  --sidebar-accent-foreground: #3d26d9;
+  --sidebar-border: #e5edf5;
+  --sidebar-ring: rgb(83 58 253 / 0.45);
+  --sidebar-muted: #7d8ba4;
   --lane-caption: oklch(0.72 0.16 75);
   --lane-broll: oklch(0.66 0.13 210);
   --lane-music: oklch(0.64 0.15 160);
@@ -174,11 +175,14 @@
   --speaker-4: oklch(0.62 0.17 150);
   --speaker-5: oklch(0.62 0.2 350);
   --speaker-6: oklch(0.64 0.16 30);
-  --chart-1: oklch(0.55 0.24 295);
-  --chart-2: oklch(0.66 0.13 210);
-  --chart-3: oklch(0.64 0.15 160);
-  --chart-4: oklch(0.72 0.16 75);
-  --chart-5: oklch(0.64 0.2 350);
+  --chart-1: #533afd;
+  --chart-2: #0570de;
+  --chart-3: #0e8a5f;
+  --chart-4: #ff9a3d;
+  --chart-5: #f44bcc;
+  /* Stripe-measured motion: 0.3s ease-out-quart for hovers, 0.8s ease-out-quart reveals. */
+  --ease-out-soft: cubic-bezier(0.25, 1, 0.5, 1);
+  --ease-reveal: cubic-bezier(0.165, 0.84, 0.44, 1);
 }
 
 .dark {
@@ -266,7 +270,14 @@
   h1,
   h2,
   h3 {
-    letter-spacing: -0.015em;
+    letter-spacing: -0.02em;
+  }
+  /* Stripe-measured hover feel on every interactive element. */
+  a,
+  button,
+  [role='menuitem'],
+  [data-sidebar='menu-button'] {
+    transition-timing-function: var(--ease-out-soft, cubic-bezier(0.25, 1, 0.5, 1));
   }
 }
 

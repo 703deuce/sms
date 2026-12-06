@@ -6,9 +6,12 @@ import { cn } from '../../lib/utils'
 export function MarketingLogo({
   href = hrefs.home,
   className,
+  sub,
 }: {
   href?: string
   className?: string
+  /** Optional small label under the wordmark (e.g. "Clips" on the Clips pages). */
+  sub?: string
 }) {
   return (
     <Link
@@ -18,7 +21,7 @@ export function MarketingLogo({
         className,
       )}
     >
-      <span className="grid size-8 shrink-0 place-items-center overflow-hidden rounded-[0.55rem] bg-foreground text-background shadow-xs ring-1 ring-inset ring-white/15">
+      <span className="grid size-8 shrink-0 place-items-center overflow-hidden rounded-[0.55rem] bg-primary text-primary-foreground shadow-sm ring-1 ring-inset ring-white/15">
         <svg viewBox="0 0 180 180" className="size-[1.35rem]" aria-hidden>
           <g style={{ transform: 'scale(0.95)', transformOrigin: 'center' }}>
             <path
@@ -34,9 +37,9 @@ export function MarketingLogo({
       </span>
       <span className="flex flex-col leading-none">
         <span className="text-[0.95rem] font-semibold tracking-tight text-foreground">Transovo</span>
-        <span className="mt-0.5 font-mono text-[0.65rem] uppercase tracking-[0.14em] text-muted-foreground">
-          Clips
-        </span>
+        {sub ? (
+          <span className="mt-0.5 font-mono text-[0.65rem] uppercase tracking-[0.14em] text-muted-foreground">{sub}</span>
+        ) : null}
       </span>
     </Link>
   )
