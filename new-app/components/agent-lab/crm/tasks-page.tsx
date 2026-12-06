@@ -20,6 +20,7 @@ function endOfToday() {
 export function TasksPage() {
   const [who, setWho] = useState<Who>('all')
   const [showDone, setShowDone] = useState(false)
+  const [when, setWhen] = useState<'all' | 'overdue' | 'today' | 'upcoming'>('all')
   const [open, setOpen] = useState(false)
   const { data, error, loading, reload } = useCrm<{ items: Task[] }>(`tasks?filter=${showDone ? 'all' : 'open'}`, ['task', 'contact', 'deal'])
 
@@ -65,6 +66,17 @@ export function TasksPage() {
             { value: 'agent', label: 'My agent' },
           ]}
         />
+        <Segmented
+          label="Due"
+          value={when}
+          onChange={setWhen}
+          options={[
+            { value: 'all', label: 'Any time' },
+            { value: 'overdue', label: 'Overdue', count: groups.overdue.length },
+            { value: 'today', label: 'Today', count: groups.today.length },
+            { value: 'upcoming', label: 'Upcoming', count: groups.upcoming.length },
+          ]}
+        />
         <label className="ml-auto flex cursor-pointer items-center gap-2 text-[13px] text-muted-foreground">
           <input type="checkbox" checked={showDone} onChange={(e) => setShowDone(e.target.checked)} className="size-3.5 accent-primary" />
           Show completed
@@ -93,11 +105,11 @@ export function TasksPage() {
               Nothing open. Nice work.
             </p>
           ) : null}
-          <Group title="Overdue" tone="text-destructive" items={groups.overdue} />
-          <Group title="Today" items={groups.today} />
-          <Group title="Upcoming" items={groups.upcoming} />
-          <Group title="No due date" items={groups.someday} />
-          {showDone ? <Group title="Completed" items={groups.done} /> : null}
+          {when === 'all' || when === 'overdue' ? <Group title="Overdue" tone="text-destructive" items={groups.overdue} /> : null}
+          {when === 'all' || when === 'today' ? <Group title="Today" items={groups.today} /> : null}
+          {when === 'all' || when === 'upcoming' ? <Group title="Upcoming" items={groups.upcoming} /> : null}
+          {when === 'all' ? <Group title="No due date" items={groups.someday} /> : null}
+          {showDone && when === 'all' ? <Group title="Completed" items={groups.done} /> : null}
         </div>
       )}
       <NewTaskDrawer open={open} onClose={() => setOpen(false)} />

@@ -4,7 +4,7 @@ export const dynamic = 'force-dynamic'
 
 /** /api/agent-lab/crm/<path> -> transovo-crm /v1/<path>. Same access model as the other /api/agent-lab proxies. */
 const SEGMENT = /^[A-Za-z0-9_.+-]{1,120}$/
-const ROOTS = new Set(['stats', 'contacts', 'companies', 'pipelines', 'deals', 'tasks', 'notes', 'fields', 'search', 'bus', 'lists', 'segments', 'audiences'])
+const ROOTS = new Set(['stats', 'contacts', 'companies', 'pipelines', 'deals', 'tasks', 'notes', 'fields', 'search', 'bus', 'lists', 'segments', 'audiences', 'stages', 'settings', 'activities'])
 
 async function proxy(req: Request, ctx: { params: Promise<{ path: string[] }> }) {
   const { path } = await ctx.params
@@ -14,7 +14,10 @@ async function proxy(req: Request, ctx: { params: Promise<{ path: string[] }> })
   const search = new URL(req.url).search
   const body = req.method === 'GET' || req.method === 'HEAD' ? undefined : await req.text()
   const r = await crmFetch(`/v1/${path.map(encodeURIComponent).join('/')}${search}`, { method: req.method, body: body || undefined, timeoutMs: 30_000 })
-  return new Response(r.body, { status: r.status, headers: { 'Content-Type': r.headers.get('Content-Type') ?? 'application/json' } })
+  const headers: Record<string, string> = { 'Content-Type': r.headers.get('Content-Type') ?? 'application/json' }
+  const cd = r.headers.get('Content-Disposition')
+  if (cd) headers['Content-Disposition'] = cd
+  return new Response(r.body, { status: r.status, headers })
 }
 
 export const GET = proxy

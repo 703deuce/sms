@@ -127,6 +127,8 @@ export type TimelineItem = {
   duration_s?: number | null
   our_number?: string | null
   conversation_id?: string
+  /** activity payload, e.g. an email's subject/body/status or a logged call's outcome */
+  data?: Record<string, unknown> | null
 }
 
 export type ContactDetail = {
