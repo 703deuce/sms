@@ -324,6 +324,7 @@ export function CalendarPage() {
             <select aria-label="Filter by type" value={fType} onChange={(e) => setFType(e.target.value)} className={cn(inputCls, 'h-9 w-auto min-w-36')}>
               <option value="">All types</option>
               <option value="__none">Plain events</option>
+              {types.loading && !types.data && <option value="" disabled>Loading types…</option>}
               {(types.data?.items ?? []).map((t) => (
                 <option key={t.id} value={t.id}>
                   {t.title}
@@ -1017,11 +1018,13 @@ function QuickCreate({
   const left = Math.min(draft.x, typeof window === 'undefined' ? draft.x : window.innerWidth - 360)
   const top = Math.min(draft.y, typeof window === 'undefined' ? draft.y : window.innerHeight - 600)
   return (
-    <div className="fixed inset-0 z-40" onMouseDown={onClose}>
+    // Same as Modal in cal-dialogs: close only on a click that lands on the
+    // overlay itself. mousedown closed the dialog when a day was picked in the
+    // native date-picker popup, losing the typed form.
+    <div className="fixed inset-0 z-40" onClick={(e) => { if (e.target === e.currentTarget) onClose() }}>
       <div
         className="absolute w-[340px] rounded-[var(--radius-panel)] border border-border bg-background p-4 shadow-lg"
         style={{ left, top }}
-        onMouseDown={(e) => e.stopPropagation()}
         role="dialog"
         aria-label="New event"
       >

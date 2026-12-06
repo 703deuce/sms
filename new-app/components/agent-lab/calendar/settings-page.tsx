@@ -14,7 +14,7 @@ const TZ = [
 ]
 
 export function SettingsPage() {
-  const { data, reload } = useCal<Settings>('settings', ['settings'])
+  const { data, error, loading, reload } = useCal<Settings>('settings', ['settings'])
   const [s, setS] = useState<Settings>({})
   useEffect(() => { if (data) setS(data) }, [data])
   async function save(patch: Partial<Settings> = {}) {
@@ -25,6 +25,29 @@ export function SettingsPage() {
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Could not save')
     }
+  }
+  if (error && !data) {
+    return (
+      <CalFrame title="Calendar settings" subtitle="The public booking address, branding, timezone and the business’s own Google Calendar.">
+        <p className="text-sm text-destructive">{error}</p>
+        <Button className="mt-4" onClick={() => void reload()}>Try again</Button>
+      </CalFrame>
+    )
+  }
+  // The form must not render with an empty {} first: before the settings load,
+  // the business name is blank, the secondary timezone shows "None" and the
+  // notifications show defaults — a flash of wrong data.
+  if (loading && !data) {
+    return (
+      <CalFrame title="Calendar settings" subtitle="The public booking address, branding, timezone and the business’s own Google Calendar.">
+        <div className="flex max-w-2xl flex-col gap-6">
+          <div className="skeleton-shimmer h-10 rounded-[var(--radius-control)]" />
+          <div className="skeleton-shimmer h-10 rounded-[var(--radius-control)]" />
+          <div className="skeleton-shimmer h-10 rounded-[var(--radius-control)]" />
+          <div className="skeleton-shimmer h-10 rounded-[var(--radius-control)]" />
+        </div>
+      </CalFrame>
+    )
   }
   async function connect() {
     try {
@@ -70,13 +93,13 @@ export function SettingsPage() {
         </label>
         <label className="flex flex-col gap-1.5 text-sm">
           <span className="text-meta font-medium text-muted-foreground">Primary timezone</span>
-          <select className={inputCls} value={s.tz ?? 'America/New_York'} onChange={(e) => void save({ tz: e.target.value })}>
+          <select className={inputCls} value={s.tz ?? 'America/New_York'} onChange={(e) => { setS({ ...s, tz: e.target.value }); void save({ tz: e.target.value }) }}>
             {TZ.map((z) => <option key={z}>{z}</option>)}
           </select>
         </label>
         <label className="flex flex-col gap-1.5 text-sm">
           <span className="text-meta font-medium text-muted-foreground">Secondary timezone (shown on the day/week grid)</span>
-          <select className={inputCls} value={s.secondary_tz ?? ''} onChange={(e) => void save({ secondary_tz: e.target.value })}>
+          <select className={inputCls} value={s.secondary_tz ?? ''} onChange={(e) => { setS({ ...s, secondary_tz: e.target.value }); void save({ secondary_tz: e.target.value }) }}>
             <option value="">None</option>
             {TZ.map((z) => <option key={z}>{z}</option>)}
           </select>

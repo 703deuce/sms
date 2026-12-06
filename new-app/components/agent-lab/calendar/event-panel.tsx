@@ -148,7 +148,7 @@ function EventForm({
     setBusy(true)
     try {
       await cal(`appointments/${encodeURIComponent(appointment.id)}/${path}`, { method: 'POST', body: { ...(body as object), scope } })
-      toast.success(path === 'cancel' ? 'Canceled' : path === 'complete' ? 'Marked done' : 'Marked no-show')
+      toast.success(path === 'cancel' ? 'Canceled' : path === 'complete' ? 'Marked done' : path === 'reopen' ? 'Back to booked' : 'Marked no-show')
       setConfirmCancel(false)
       onChanged()
       onClose()
@@ -310,9 +310,18 @@ function EventForm({
         <Button onClick={() => void save()} disabled={busy}>
           Save
         </Button>
-        <Button variant="outline" onClick={() => void act('complete')} disabled={busy}>
-          Done
+        <Button variant="outline" onClick={onClose} disabled={busy}>
+          Close
         </Button>
+        {appointment.status === 'completed' ? (
+          <Button variant="outline" onClick={() => void act('reopen')} disabled={busy}>
+            Reopen
+          </Button>
+        ) : (
+          <Button variant="outline" onClick={() => void act('complete')} disabled={busy}>
+            Mark done
+          </Button>
+        )}
         <Button variant="outline" onClick={() => void act('no-show')} disabled={busy}>
           No-show
         </Button>

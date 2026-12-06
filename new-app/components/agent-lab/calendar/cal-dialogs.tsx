@@ -38,7 +38,11 @@ export function Modal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
   return (
-    <div className="fixed inset-0 z-50 grid place-items-center bg-foreground/20 p-4" onMouseDown={onClose}>
+    // Close only on a click that actually lands on the overlay itself. Closing on
+    // mousedown broke date inputs: the browser's native date-picker popup is not
+    // inside this panel, and picking a day fires a mousedown that dismissed the
+    // whole dialog and lost the typed form.
+    <div className="fixed inset-0 z-50 grid place-items-center bg-foreground/20 p-4" onClick={(e) => { if (e.target === e.currentTarget) onClose() }}>
       <div
         ref={ref}
         role="dialog"
@@ -46,7 +50,6 @@ export function Modal({
         aria-label={title}
         className="max-h-[90vh] w-full overflow-y-auto rounded-[var(--radius-panel)] border border-border bg-background p-5 shadow-lg"
         style={{ maxWidth: width }}
-        onMouseDown={(e) => e.stopPropagation()}
       >
         <h2 className="text-section-title">{title}</h2>
         {description && <p className="mt-1 text-sm text-muted-foreground">{description}</p>}

@@ -16,6 +16,19 @@ export function AvailabilityPage() {
   const sched = schedules.data?.items?.[0]
   const tz = sched?.tz ?? 'America/New_York'
   const [dialog, setDialog] = useState<'override' | 'off' | null>(null)
+  // Do not render the week with no schedule loaded: every day shows
+  // "Unavailable" and time off shows empty until the fetch lands.
+  if ((schedules.loading || overrides.loading || off.loading) && !schedules.data) {
+    return (
+      <CalFrame title="Availability" subtitle="Weekly hours, date overrides and time off. Booking types use these windows.">
+        <div className="flex flex-col gap-10">
+          <div className="skeleton-shimmer h-40 rounded-[var(--radius-panel)]" />
+          <div className="skeleton-shimmer h-20 rounded-[var(--radius-panel)]" />
+          <div className="skeleton-shimmer h-20 rounded-[var(--radius-panel)]" />
+        </div>
+      </CalFrame>
+    )
+  }
   async function setWeekly(dow: number, enabled: boolean, ranges: [string, string][]) {
     if (!sched) return
     const weekly = (sched.weekly ?? []).filter((w) => w.dow !== dow)

@@ -4,7 +4,7 @@ import Link from 'next/link'
 import { useParams, useRouter } from 'next/navigation'
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import { Check, Copy, ExternalLink, Plus } from 'lucide-react'
+import { Check, Copy, ExternalLink, Plus, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { cal, useCal } from '@/lib/calendar/client'
 import type { BookingType, Schedule, Settings } from '@/lib/calendar/types'
@@ -19,12 +19,22 @@ export function BookingTypesPage() {
   const archivedItems = archived.data?.items ?? []
   const router = useRouter()
   const [restoring, setRestoring] = useState<string | null>(null)
+  const [newOpen, setNewOpen] = useState(false)
+  const [newTitle, setNewTitle] = useState('New booking type')
+  const [creating, setCreating] = useState(false)
+  // A new type is only created once the owner confirms a title — clicking "New type"
+  // used to create a blank record immediately, which left blank types behind.
   async function add() {
+    const title = newTitle.trim() || 'New booking type'
+    setCreating(true)
     try {
-      const t = await cal<BookingType>('booking-types', { method: 'POST', body: { title: 'New booking type', duration_min: 30, location_kind: 'google_meet' } })
+      const t = await cal<BookingType>('booking-types', { method: 'POST', body: { title, duration_min: 30, location_kind: 'google_meet' } })
+      setNewOpen(false)
       router.push(`/app/agent-lab/calendar/booking/${t.id}`)
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Could not create')
+    } finally {
+      setCreating(false)
     }
   }
   async function restore(t: BookingType) {
@@ -45,7 +55,7 @@ export function BookingTypesPage() {
       title="Booking types"
       subtitle="What people can book, with a live preview of the public page."
       actions={
-        <Button onClick={() => void add()}>
+        <Button onClick={() => { setNewTitle('New booking type'); setNewOpen(true) }}>
           <Plus className="size-4" />
           New type
         </Button>
@@ -95,6 +105,22 @@ export function BookingTypesPage() {
             ))}
           </ul>
         </section>
+      )}
+      {newOpen && (
+        <ConfirmDialog
+          title="New booking type"
+          description="Give it a name first — nothing is created until you confirm."
+          confirmLabel="Create booking type"
+          cancelLabel="Cancel"
+          busy={creating}
+          onConfirm={() => void add()}
+          onClose={() => setNewOpen(false)}
+        >
+          <label className="flex flex-col gap-1.5 text-sm">
+            <span className="text-meta font-medium text-muted-foreground">Title</span>
+            <input className={inputCls} value={newTitle} autoFocus onChange={(e) => setNewTitle(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') void add() }} />
+          </label>
+        </ConfirmDialog>
       )}
     </CalFrame>
   )
@@ -306,12 +332,30 @@ export function BookingTypeEditor() {
 
 
 function QuestionsEditor({ questions, onChange }: { questions: { label: string; type?: 'text' | 'textarea' | 'select' | 'checkbox'; required?: boolean; options?: string[] }[]; onChange: (q: typeof questions) => void }) {
+  // A new question starts as a local draft: it is only saved once it has a label
+  // (on blur or Enter). Before this, "Add a question" auto-saved a default question
+  // immediately, and clearing a label left an empty row persisted on the server.
+  // Every row also has a remove button — there used to be no way to remove one.
+  type Draft = { label: string; type: 'text' | 'textarea' | 'select' | 'checkbox'; required: boolean }
+  const [draft, setDraft] = useState<Draft | null>(null)
+  function commitDraft() {
+    if (!draft) return
+    if (draft.label.trim()) onChange([...questions, { ...draft, label: draft.label.trim() }])
+    setDraft(null)
+  }
+  const removeAt = (i: number) => onChange(questions.filter((_, j) => j !== i))
   return (
     <div className="flex flex-col gap-3">
       <p className="text-section-title">Booking questions</p>
       {questions.map((q, i) => (
-        <div key={i} className="grid gap-2 rounded-[var(--radius-control)] border border-border p-3 sm:grid-cols-[1fr_140px_auto]">
-          <input className={inputCls} value={q.label} placeholder="Question" onChange={(e) => onChange(questions.map((x, j) => j === i ? { ...x, label: e.target.value } : x))} />
+        <div key={i} className="grid gap-2 rounded-[var(--radius-control)] border border-border p-3 sm:grid-cols-[1fr_140px_auto_auto]">
+          <input
+            className={inputCls}
+            value={q.label}
+            placeholder="Question"
+            onChange={(e) => onChange(questions.map((x, j) => j === i ? { ...x, label: e.target.value } : x))}
+            onBlur={() => { if (!q.label.trim()) removeAt(i) }}
+          />
           <select className={inputCls} value={q.type ?? 'text'} onChange={(e) => onChange(questions.map((x, j) => j === i ? { ...x, type: e.target.value as typeof q.type } : x))}>
             <option value="text">Short answer</option>
             <option value="textarea">Long answer</option>
@@ -319,9 +363,35 @@ function QuestionsEditor({ questions, onChange }: { questions: { label: string; 
             <option value="checkbox">Checkbox</option>
           </select>
           <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={Boolean(q.required)} onChange={(e) => onChange(questions.map((x, j) => j === i ? { ...x, required: e.target.checked } : x))} /> Required</label>
+          <button type="button" aria-label="Remove question" title="Remove question" className="grid size-9 place-items-center self-center text-muted-foreground hover:text-destructive" onClick={() => removeAt(i)}>
+            <X className="size-4" />
+          </button>
         </div>
       ))}
-      <button type="button" className="self-start text-sm text-primary" onClick={() => onChange([...questions, { label: 'Anything we should know?', type: 'text', required: false }])}>Add a question</button>
+      {draft && (
+        <div className="grid gap-2 rounded-[var(--radius-control)] border border-border p-3 sm:grid-cols-[1fr_140px_auto_auto]">
+          <input
+            className={inputCls}
+            value={draft.label}
+            placeholder="Question"
+            autoFocus
+            onChange={(e) => setDraft({ ...draft, label: e.target.value })}
+            onBlur={() => commitDraft()}
+            onKeyDown={(e) => { if (e.key === 'Enter') commitDraft() }}
+          />
+          <select className={inputCls} value={draft.type} onChange={(e) => setDraft({ ...draft, type: e.target.value as Draft['type'] })}>
+            <option value="text">Short answer</option>
+            <option value="textarea">Long answer</option>
+            <option value="select">Dropdown</option>
+            <option value="checkbox">Checkbox</option>
+          </select>
+          <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={draft.required} onChange={(e) => setDraft({ ...draft, required: e.target.checked })} /> Required</label>
+          <button type="button" aria-label="Discard question" title="Discard question" className="grid size-9 place-items-center self-center text-muted-foreground hover:text-destructive" onClick={() => setDraft(null)}>
+            <X className="size-4" />
+          </button>
+        </div>
+      )}
+      {!draft && <button type="button" className="self-start text-sm text-primary" onClick={() => setDraft({ label: '', type: 'text', required: false })}>Add a question</button>}
     </div>
   )
 }
@@ -339,16 +409,38 @@ function EmbedSnippet({ url, business, slug }: { url: string; business: string; 
   const [copied, setCopied] = useState<'link' | 'script' | null>(null)
   const script = `<script src="https://transovo.ai/embed/book.js" data-transovo-book="${business}/${slug}" data-mode="inline"></script>`
   async function copy(which: 'link' | 'script', text: string) {
-    await navigator.clipboard.writeText(text)
+    // Clipboard access can be denied (e.g. embedded contexts) — without a
+    // fallback the click did nothing at all and showed no feedback.
+    let ok = false
+    try {
+      await navigator.clipboard.writeText(text)
+      ok = true
+    } catch {
+      try {
+        const ta = document.createElement('textarea')
+        ta.value = text
+        document.body.appendChild(ta)
+        ta.select()
+        ok = document.execCommand('copy')
+        ta.remove()
+      } catch {
+        ok = false
+      }
+    }
+    if (!ok) {
+      toast.error('Could not copy — select the text below and copy it yourself')
+      return
+    }
     setCopied(which)
+    toast.success(which === 'link' ? 'Booking link copied' : 'Embed code copied')
     setTimeout(() => setCopied(null), 1500)
   }
   return (
     <div className="flex flex-col gap-2">
       <p className="text-section-title">Share and embed</p>
       <div className="flex flex-wrap gap-2">
-        <Button variant="outline" size="sm" onClick={() => void copy('link', url)}>{copied === 'link' ? <Check className="size-4" /> : <Copy className="size-4" />} Copy link</Button>
-        <Button variant="outline" size="sm" onClick={() => void copy('script', script)}>{copied === 'script' ? <Check className="size-4" /> : <Copy className="size-4" />} Copy embed</Button>
+        <Button variant="outline" size="sm" onClick={() => void copy('link', url)}>{copied === 'link' ? <Check className="size-4" /> : <Copy className="size-4" />} {copied === 'link' ? 'Copied' : 'Copy link'}</Button>
+        <Button variant="outline" size="sm" onClick={() => void copy('script', script)}>{copied === 'script' ? <Check className="size-4" /> : <Copy className="size-4" />} {copied === 'script' ? 'Copied' : 'Copy embed'}</Button>
         <a href={url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-sm text-primary">Open page <ExternalLink className="size-3.5" /></a>
       </div>
       <pre className="overflow-x-auto rounded-[var(--radius-control)] border border-border bg-surface-raised p-3 text-xs">{script}</pre>
