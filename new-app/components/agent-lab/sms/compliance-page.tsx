@@ -5,6 +5,7 @@ import { BadgeCheck, Building2, Loader2, MessageSquareOff, PhoneCall, ShieldChec
 import { HeroHeader, StatStrip } from '@/components/app/hero-header'
 import { cn } from '@/lib/utils'
 import { formatPhone, fullTime, smsApi } from './api'
+import { RegistrationsSection } from './registrations-section'
 
 function Status({ value }: { value?: string | null }) {
   const v = (value ?? 'unknown').toString()
@@ -35,7 +36,7 @@ export function CompliancePage() {
   const [err, setErr] = useState<string | null>(null)
   useEffect(() => { smsApi('compliance').then(setD).catch((e) => setErr(e.message)) }, [])
   const hero = (
-    <HeroHeader icon={ShieldCheck} kicker="Compliance" title="Carrier registrations" description="What lets your numbers text: A2P 10DLC brand and campaigns, toll-free verification, and opt-outs. Read only.">
+    <HeroHeader icon={ShieldCheck} kicker="Compliance" title="Carrier registrations" description="What lets your numbers text: A2P 10DLC brand and campaigns, toll-free verification, and opt-outs. Register below; live carrier records are shown underneath.">
       {d && (
         <StatStrip
           items={[
@@ -53,7 +54,8 @@ export function CompliancePage() {
   return (
     <div className="flex flex-col gap-6">
       {hero}
-      <p className="flex items-center gap-2 text-[12.5px] text-muted-foreground"><ShieldCheck className="size-4" />Registrations are changed in Telnyx with your approval; nothing here edits them.</p>
+      <RegistrationsSection />
+      <p className="flex items-center gap-2 text-[12.5px] text-muted-foreground"><ShieldCheck className="size-4" />The carrier records below are read from Telnyx as-is; the registration form above never edits an existing registration.</p>
       <Section icon={Building2} title="A2P 10DLC brand" hint="Your business identity with The Campaign Registry. Needed for texting from local (10-digit) numbers.">
         {d.brands.length === 0 && <p className="px-4 py-3 text-[13px] text-muted-foreground">No brand registered.</p>}
         {d.brands.map((b: any) => (

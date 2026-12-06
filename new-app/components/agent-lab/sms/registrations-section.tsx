@@ -1,0 +1,130 @@
+'use client'
+
+import { useCallback, useEffect, useState } from 'react'
+import { ClipboardList, FlaskConical, Loader2, Send } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { cn } from '@/lib/utils'
+import { fullTime, smsApi } from './api'
+
+const inputCls = 'h-9 w-full rounded-md border border-border bg-background px-2.5 text-[13px] outline-none focus:border-primary'
+const areaCls = 'w-full rounded-md border border-border bg-background px-2.5 py-2 text-[13px] outline-none focus:border-primary'
+
+const A2P_FIELDS: { key: string; label: string; placeholder?: string; area?: boolean }[] = [
+  { key: 'business_legal_name', label: 'Business legal name', placeholder: 'Sunrise Bakery LLC' },
+  { key: 'ein', label: 'EIN (tax ID)', placeholder: '12-3456789' },
+  { key: 'entity_type', label: 'Entity type', placeholder: 'LLC, corporation, sole proprietor…' },
+  { key: 'business_address', label: 'Business street address' },
+  { key: 'business_city', label: 'City' },
+  { key: 'business_state', label: 'State', placeholder: 'VA' },
+  { key: 'business_zip', label: 'ZIP' },
+  { key: 'business_website', label: 'Business website', placeholder: 'https://…' },
+  { key: 'contact_name', label: 'Contact name' },
+  { key: 'contact_email', label: 'Contact email' },
+  { key: 'contact_phone', label: 'Contact phone' },
+  { key: 'use_case', label: 'Use case', placeholder: 'Marketing, customer care, appointment reminders…' },
+  { key: 'message_sample_1', label: 'Sample message 1', area: true, placeholder: 'Sunrise Bakery: your order is ready for pickup. Reply STOP to opt out.' },
+  { key: 'message_sample_2', label: 'Sample message 2 (optional)', area: true },
+  { key: 'optin_description', label: 'How do people opt in?', area: true, placeholder: 'Customers join on our website signup form / by texting our keyword / on paper at the register…' },
+]
+const TF_FIELDS: { key: string; label: string; placeholder?: string; area?: boolean }[] = [
+  { key: 'business_name', label: 'Business name' },
+  { key: 'business_website', label: 'Business website', placeholder: 'https://…' },
+  { key: 'use_case', label: 'Use case', placeholder: 'Customer care, notifications, marketing…' },
+  { key: 'use_case_summary', label: 'What will you text about?', area: true },
+  { key: 'optin_description', label: 'How do people opt in?', area: true },
+  { key: 'contact_name', label: 'Contact name' },
+  { key: 'contact_email', label: 'Contact email' },
+  { key: 'contact_phone', label: 'Contact phone' },
+  { key: 'monthly_volume', label: 'Expected monthly messages', placeholder: '500' },
+]
+
+type Reg = { id: string; kind: string; status: string; test_mode: boolean; payload: Record<string, string>; notes: string; updated_at: string; ready_at?: string | null }
+
+export function RegistrationsSection() {
+  const [regs, setRegs] = useState<Reg[] | null>(null)
+  const [kind, setKind] = useState<'a2p' | 'tollfree'>('a2p')
+  const [payload, setPayload] = useState<Record<string, string>>({})
+  const [editing, setEditing] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState<string | null>(null)
+  const [err, setErr] = useState<string | null>(null)
+
+  const load = useCallback(async () => {
+    try { const d = await smsApi<{ items: Reg[] }>('registrations'); setRegs(d.items) } catch { setRegs([]) }
+  }, [])
+  useEffect(() => { load() }, [load])
+
+  const fields = kind === 'a2p' ? A2P_FIELDS : TF_FIELDS
+  const save = async () => {
+    setBusy(true); setErr(null); setMsg(null)
+    try {
+      if (editing) await smsApi(`registrations/${editing}`, { method: 'PATCH', body: { payload } })
+      else { const r = await smsApi<Reg>('registrations', { body: { kind, payload } }); setEditing(r.id) }
+      setMsg('Draft saved. Nothing has been sent to Telnyx.')
+      await load()
+    } catch (e) { setErr(e instanceof Error ? e.message : 'Could not save') } finally { setBusy(false) }
+  }
+  const submit = async (id: string) => {
+    setBusy(true); setErr(null); setMsg(null)
+    try {
+      const r = await smsApi<any>(`registrations/${id}/submit`, { body: {} })
+      setMsg(r.note ?? 'Marked ready to submit.')
+      await load()
+    } catch (e) { setErr(e instanceof Error ? e.message : 'Not ready yet') } finally { setBusy(false) }
+  }
+  const startEdit = (r: Reg) => { setEditing(r.id); setKind(r.kind as 'a2p' | 'tollfree'); setPayload(r.payload ?? {}); setMsg(null); setErr(null) }
+
+  return (
+    <section className="overflow-hidden rounded-card border border-border bg-card">
+      <div className="flex items-start gap-3 border-b border-border px-4 py-3">
+        <span className="mt-0.5 inline-flex size-7 items-center justify-center rounded-md bg-accent text-primary"><ClipboardList className="size-4" /></span>
+        <div>
+          <h2 className="text-sm font-semibold">Register to text</h2>
+          <p className="text-[12.5px] text-muted-foreground">Fill in your business details once — for local numbers (A2P 10DLC) or a toll-free number (toll-free verification). Your agent can fill this in from chat too; it lands in the same place.</p>
+        </div>
+      </div>
+      <p className="flex items-center gap-2 border-b border-border bg-warning/10 px-4 py-2 text-[12.5px] text-warning-foreground"><FlaskConical className="size-4 shrink-0" />Test mode: registrations are collected and checked here, but not submitted to Telnyx yet — submitting switches on with the Compliance center. Your existing registrations are never changed from here.</p>
+
+      <div className="px-4 py-4">
+        <div className="mb-3 flex gap-2">
+          {([['a2p', 'Local number — A2P 10DLC'], ['tollfree', 'Toll-free verification']] as const).map(([k, label]) => (
+            <button key={k} onClick={() => { setKind(k); setEditing(null); setPayload({}) }} className={cn('h-8 rounded-md border px-3 text-[12.5px] font-medium', kind === k && !editing ? 'border-primary bg-accent text-primary' : 'border-border hover:bg-muted')}>{label}</button>
+          ))}
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          {fields.map((fld) => (
+            <label key={fld.key} className={cn('flex flex-col gap-1', fld.area && 'sm:col-span-2')}>
+              <span className="text-[12px] font-medium">{fld.label}</span>
+              {fld.area
+                ? <textarea className={areaCls} rows={2} value={payload[fld.key] ?? ''} onChange={(e) => setPayload({ ...payload, [fld.key]: e.target.value })} placeholder={fld.placeholder} />
+                : <input className={inputCls} value={payload[fld.key] ?? ''} onChange={(e) => setPayload({ ...payload, [fld.key]: e.target.value })} placeholder={fld.placeholder} />}
+            </label>
+          ))}
+        </div>
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <Button onClick={save} disabled={busy}>{busy ? <Loader2 className="size-4 animate-spin" /> : null} {editing ? 'Save changes' : 'Save draft'}</Button>
+          {editing && <Button variant="outline" onClick={() => submit(editing)} disabled={busy}><Send className="size-4" /> Check &amp; mark ready to submit</Button>}
+          {editing && <Button variant="ghost" onClick={() => { setEditing(null); setPayload({}) }}>New registration</Button>}
+        </div>
+        {msg && <p className="mt-2 text-[12.5px] text-success">{msg}</p>}
+        {err && <p className="mt-2 text-[12.5px] text-destructive">{err}</p>}
+      </div>
+
+      {regs && regs.length > 0 && (
+        <div className="divide-y divide-border border-t border-border">
+          {regs.map((r) => (
+            <div key={r.id} className="flex flex-wrap items-center gap-3 px-4 py-3 text-[13px]">
+              <span className="font-medium">{r.kind === 'a2p' ? 'A2P 10DLC' : 'Toll-free verification'}</span>
+              <span className="text-muted-foreground">{r.payload.business_legal_name || r.payload.business_name || 'Untitled draft'} · updated {fullTime(r.updated_at)}</span>
+              <span className={cn('inline-flex h-5 items-center rounded px-1.5 text-[11px] font-semibold uppercase tracking-wide', r.status === 'ready_to_submit' ? 'bg-success/10 text-success' : 'bg-warning/15 text-warning-foreground')}>{r.status.replace(/_/g, ' ')}</span>
+              <span className="ml-auto flex gap-2">
+                <Button variant="ghost" size="sm" onClick={() => startEdit(r)}>Edit</Button>
+                {r.status !== 'ready_to_submit' && <Button variant="outline" size="sm" onClick={() => submit(r.id)} disabled={busy}>Mark ready</Button>}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
+  )
+}

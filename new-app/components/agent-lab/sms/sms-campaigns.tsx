@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { toast } from 'sonner'
 import {
   CalendarDays, ChevronLeft, ChevronRight, Copy, FileText, FlaskConical, Hash, Inbox, ListChecks, Loader2, Megaphone, MoreHorizontal,
-  Pencil, Plus, Repeat, Search, Trash2, Users, Workflow, X,
+  Pencil, Plus, Repeat, Search, Trash2, UserPlus, Users, Workflow, X,
 } from 'lucide-react'
 import { HeroHeader, StatStrip } from '@/components/app/hero-header'
 import { EmptyState } from '@/components/app/page-primitives'
@@ -88,6 +88,9 @@ export function SmsCampaigns() {
           <>
             <Link href="/app/agent-lab/automations?tab=drips" className={cn(buttonVariants({ variant: 'outline' }), 'max-md:h-11')} data-testid="sms-to-automations">
               <Workflow className="size-4" /> Drips and automations
+            </Link>
+            <Link href="/app/agent-lab/sms/grow" className={cn(buttonVariants({ variant: 'outline' }), 'max-md:h-11')}>
+              <UserPlus className="size-4" /> Grow your list
             </Link>
             <Link href="/app/agent-lab/inbox" className={cn(buttonVariants({ variant: 'outline' }), 'max-md:h-11')}>
               <Inbox className="size-4" /> Inbox
