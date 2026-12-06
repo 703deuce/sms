@@ -179,13 +179,34 @@ function TrackedBody({ id, tags, onChanged }: { id: string; tags: Tag[]; onChang
           {c.sentiment && <Chip tone={c.sentiment === 'positive' ? 'success' : c.sentiment === 'negative' ? 'danger' : 'neutral'}>{c.sentiment}</Chip>}
           {c.summary_by && <span className="inline-flex items-center gap-1"><Sparkles className="size-3" />{c.summary_by === 'ai' ? 'Written by AI' : c.summary_by === 'excerpt' ? 'Quoted from the call' : c.summary_by === 'rules' ? 'Auto summary' : `Edited by ${c.summary_by}`}</span>}
         </div>
-        {c.score_detail && (
+        {c.score_detail ? (
           <div className="mt-4 rounded-lg bg-muted/40 p-3">
             <div className="flex items-baseline justify-between">
               <span className="text-xs font-medium text-muted-foreground">Lead score</span>
               <span className="text-sm font-semibold tabular">{c.score_detail.total}<span className="font-normal text-muted-foreground"> · {c.score_detail.band}</span></span>
             </div>
             <ScoreBars d={c.score_detail} />
+          </div>
+        ) : c.lead_score != null ? (
+          <div className="mt-4 rounded-lg bg-muted/40 p-3">
+            <div className="flex items-baseline justify-between">
+              <span className="text-xs font-medium text-muted-foreground">Lead score</span>
+              <span className="text-sm font-semibold tabular">{c.lead_score}{c.lead_band ? <span className="font-normal text-muted-foreground"> · {c.lead_band}</span> : null}</span>
+            </div>
+          </div>
+        ) : (
+          <div className="mt-4 rounded-lg bg-muted/40 p-3">
+            <div className="flex items-baseline justify-between">
+              <span className="text-xs font-medium text-muted-foreground">Lead score</span>
+              <span className="text-sm font-semibold tabular">UNSCORED</span>
+            </div>
+            <p className="mt-1 text-xs text-muted-foreground">
+              {!(c.transcript || (c.segments ?? []).length)
+                ? c.voicemail
+                  ? 'No transcript — the recording has no speech to score.'
+                  : 'No transcript yet — nothing to score.'
+                : 'Not scored yet — the AI analysis did not produce a score.'}
+            </p>
           </div>
         )}
       </Section>
@@ -306,6 +327,7 @@ function OtherBody({ row }: { row: CallRow }) {
           {full.goal && <p className="mb-2 text-sm"><span className="text-muted-foreground">Goal · </span>{full.goal}</p>}
           {full.message && <blockquote className="mb-2 rounded-lg border border-border bg-muted/30 px-3 py-2 text-sm whitespace-pre-wrap">{full.message}</blockquote>}
           {full.summary && <p className="text-sm leading-relaxed">{full.summary}</p>}
+          <p className="mt-2 text-xs text-muted-foreground">Lead score · <span className="font-semibold text-foreground">UNSCORED</span>{row.origin === 'receptionist' ? ' — receptionist calls aren’t scored.' : ' — no score recorded for this call.'}</p>
           {row.origin === 'receptionist' && full.tracked_call_id && (
             <Link href={`?call=${full.tracked_call_id}`} className="mt-3 inline-flex items-center gap-1.5 text-sm text-primary">See how this caller found you <ExternalLink className="size-3.5" /></Link>
           )}
