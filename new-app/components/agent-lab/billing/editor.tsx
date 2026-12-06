@@ -53,6 +53,10 @@ export function Editor({ kind, id }: { kind: Kind; id?: string }) {
   const [payMethod, setPayMethod] = useState("check")
   const [payNote, setPayNote] = useState("")
   const [sendOpen, setSendOpen] = useState(false)
+  const [portalOpen, setPortalOpen] = useState(false)
+  const [portalLink, setPortalLink] = useState<string | null>(null)
+  const [portalSentTo, setPortalSentTo] = useState<string | null>(null)
+  const [portalBusy, setPortalBusy] = useState(false)
   const [tplOpen, setTplOpen] = useState(false)
   const [tplName, setTplName] = useState("")
   const [voidArmed, setVoidArmed] = useState(false)
@@ -334,6 +338,11 @@ export function Editor({ kind, id }: { kind: Kind; id?: string }) {
                 <Button variant="outline" size="sm" className="h-11 sm:h-9" onClick={() => { void navigator.clipboard.writeText((invDoc.short_url || doc.public_url) ?? ""); toast.success("Link copied") }}>
                   <Link2 className="size-4" /> Copy link
                 </Button>
+                {/* Client portal: one magic link signs this customer in to every
+                    estimate and invoice they have with the business. */}
+                <Button variant="outline" size="sm" className="h-11 sm:h-9" disabled={busy || !doc.contact_id} title={!doc.contact_id ? "Pick a customer first." : contact?.email ? `Send ${contact.name || "this customer"} their portal link by email.` : "This customer has no email address on file — add one in the CRM first."} onClick={() => { setPortalLink(null); setPortalSentTo(null); setPortalOpen(true) }}>
+                  <Link2 className="size-4" /> Portal link
+                </Button>
                 {/* The header shows the same action set on every load: actions that do
                     not apply to this status render disabled with the reason, instead of
                     mounting/unmounting by status — buttons must never "disappear"
@@ -571,6 +580,36 @@ export function Editor({ kind, id }: { kind: Kind; id?: string }) {
           title={`Send ${doc.number}`} path={`${isEst ? "estimates" : "invoices"}/${doc.id}/send`}
           onDone={(r) => { const d = r.estimate || r.invoice; if (d) setDoc(d as Doc) }} />
       ) : null}
+      <Sheet open={portalOpen} onOpenChange={setPortalOpen}>
+        <SheetContent>
+          <SheetHeader><SheetTitle>Client portal link</SheetTitle></SheetHeader>
+          <div className="space-y-4 p-4">
+            <p className="text-sm text-muted-foreground">
+              One link signs {contact?.name || "this customer"} in to every estimate and invoice they have with you — what is still due, and their payment history. No password; the link works for 30 days.
+            </p>
+            {portalLink ? (
+              <>
+                <p className="text-sm">Sent to <span className="font-medium">{portalSentTo}</span>. The link is also below if you want to paste it somewhere yourself.</p>
+                <Input className="h-11" readOnly value={portalLink} aria-label="Portal link" onFocus={(e) => e.currentTarget.select()} />
+                <Button className="h-11" onClick={() => { void navigator.clipboard.writeText(portalLink); toast.success("Portal link copied") }}>Copy link</Button>
+              </>
+            ) : (
+              <Button className="h-11" disabled={portalBusy || !contact?.email} onClick={async () => {
+                setPortalBusy(true)
+                try {
+                  const r = await billing<{ url: string; email: string; channel: string; status: string }>("portal/invite", { method: "POST", body: { contact_id: doc.contact_id } })
+                  setPortalLink(r.url)
+                  setPortalSentTo(r.email)
+                  toast.success(r.status === "dry_run" ? `Portal link ready (email is in preview mode) — ${r.email}` : `Portal link sent to ${r.email}`)
+                } catch (e) {
+                  toast.error(e instanceof Error ? e.message : "Could not send the portal link")
+                } finally { setPortalBusy(false) }
+              }}>{portalBusy ? "Sending…" : contact?.email ? `Send link to ${contact.email}` : "No email on file for this customer"}</Button>
+            )}
+            {!contact?.email ? <p className="text-meta text-muted-foreground">Add an email address for this customer in the CRM first — the link goes out by email.</p> : null}
+          </div>
+        </SheetContent>
+      </Sheet>
     </BillingPage>
   )
 }

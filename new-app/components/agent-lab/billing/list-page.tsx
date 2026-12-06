@@ -7,7 +7,7 @@ import { PageHeader } from "@/components/app/page-primitives"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { FileText, Plus, Receipt, Repeat, Wallet } from "lucide-react"
-import { billing, useBillingLive } from "@/lib/billing/client"
+import { billing, billingUpload, useBillingLive } from "@/lib/billing/client"
 import type { Estimate, Expense, ExpenseSummary, Invoice, RecurringSchedule, Stats } from "@/lib/billing/types"
 import { money, relativeTime, shortDate } from "@/lib/billing/format"
 import { AgentMark, BillingPage, Empty, ErrorLine, StatBand, StatusPill, inputCls } from "./ui"
@@ -60,6 +60,8 @@ export function ListPage({ kind }: { kind: Kind }) {
   const [expExport, setExpExport] = useState<string | null>(null)
   const [expExportUrl, setExpExportUrl] = useState<string | null>(null)
   const [expForm, setExpForm] = useState({ amount: "", category: "materials", vendor: "", description: "", date: new Date().toISOString().slice(0, 10), contact: "", deal: "", invoice: "", receipt: "" })
+  const [expReceiptBusy, setExpReceiptBusy] = useState(false)
+  const [expReceiptName, setExpReceiptName] = useState("")
   const isEst = kind === "estimate"
   const isRecurring = !isEst && view === "recurring"
   const isExpenses = !isEst && view === "expenses"
@@ -182,6 +184,7 @@ export function ListPage({ kind }: { kind: Kind }) {
       }
       await billing("expenses", { method: "POST", body })
       setShowExpForm(false)
+      setExpReceiptName("")
       setExpForm({ amount: "", category: "materials", vendor: "", description: "", date: new Date().toISOString().slice(0, 10), contact: "", deal: "", invoice: "", receipt: "" })
       await load()
     } catch (e) {
@@ -378,8 +381,46 @@ export function ListPage({ kind }: { kind: Kind }) {
                   <input placeholder="dl_…" className={inputCls} value={expForm.deal} onChange={(e) => setExpForm((f) => ({ ...f, deal: e.target.value }))} />
                 </label>
                 <label className="block text-sm">
-                  <span className="mb-1 block text-muted-foreground">Receipt link (optional)</span>
-                  <input placeholder="https://…" className={inputCls} value={expForm.receipt} onChange={(e) => setExpForm((f) => ({ ...f, receipt: e.target.value }))} />
+                  <span className="mb-1 block text-muted-foreground">Receipt (optional)</span>
+                  {expForm.receipt ? (
+                    <span className="flex items-center gap-2">
+                      <a href={expForm.receipt} target="_blank" rel="noreferrer" title="Open receipt">
+                        <img src={expForm.receipt} alt="Receipt" className="h-12 w-12 rounded-[var(--radius-control)] border border-border object-cover" />
+                      </a>
+                      <span className="min-w-0 flex-1 truncate text-muted-foreground">{expReceiptName || "Receipt attached"}</span>
+                      <button type="button" className="shrink-0 text-muted-foreground underline underline-offset-4 hover:text-foreground" onClick={() => { setExpForm((f) => ({ ...f, receipt: "" })); setExpReceiptName("") }}>Remove</button>
+                    </span>
+                  ) : (
+                    <>
+                      <span className="flex gap-2">
+                        <Button size="sm" variant="outline" disabled={expReceiptBusy} onClick={() => document.getElementById("exp-receipt-file")?.click()}>
+                          {expReceiptBusy ? "Uploading…" : "Upload photo"}
+                        </Button>
+                        <input
+                          id="exp-receipt-file"
+                          type="file"
+                          accept="image/png,image/jpeg,image/gif"
+                          className="hidden"
+                          onChange={async (e) => {
+                            const f = e.target.files?.[0]
+                            if (!f) return
+                            setExpReceiptBusy(true)
+                            try {
+                              const up = await billingUpload("photo", f)
+                              setExpForm((frm) => ({ ...frm, receipt: up.url }))
+                              setExpReceiptName(f.name)
+                            } catch (err) {
+                              setErr(err instanceof Error ? err.message : "Could not upload the receipt photo")
+                            } finally {
+                              setExpReceiptBusy(false)
+                              e.target.value = ""
+                            }
+                          }}
+                        />
+                      </span>
+                      <input placeholder="…or paste a receipt link https://…" className={`${inputCls} mt-2`} value={expForm.receipt} onChange={(e) => setExpForm((f) => ({ ...f, receipt: e.target.value }))} />
+                    </>
+                  )}
                 </label>
               </div>
               <div className="mt-3 flex gap-2">
@@ -421,6 +462,7 @@ export function ListPage({ kind }: { kind: Kind }) {
                       <td className="pr-6">{e.invoice_number ? <Link className="hover:underline" href={`/app/agent-lab/invoices/${e.invoice_id}`}>{e.invoice_number}</Link> : "—"}</td>
                       <td className="pr-6 text-right tabular-nums">{money(e.amount_cents)}</td>
                       <td className="whitespace-nowrap text-right">
+                        {e.receipt_url ? <a href={e.receipt_url} target="_blank" rel="noreferrer" className="mr-2 text-muted-foreground underline underline-offset-4 hover:text-foreground">Receipt</a> : null}
                         {e.status === "active" ? (
                           <Button variant="ghost" size="sm" onClick={() => void setExpenseStatus(e.id, "archived")}>Archive</Button>
                         ) : (

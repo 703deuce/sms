@@ -227,3 +227,67 @@ export type Stats = {
 
 export type CatalogItem = { id: string; name: string; description?: string | null; unit?: string | null; unit_price_cents: number; cost_cents?: number | null; taxable: boolean; tax_rate_id?: string | null; active: boolean }
 export type TaxRate = { id: string; name: string; percent_bp: number; inclusive: boolean; active: boolean }
+
+/** Client portal (slice 3): magic-link login, full history. Served by GET /v1/portal/{token}. */
+export type PortalEstimate = {
+  id: string
+  number: string
+  title?: string | null
+  status: string
+  total_cents: number
+  currency: string
+  expires_at?: string | null
+  created_at: string
+  public_token: string
+  url: string
+}
+
+export type PortalInvoice = {
+  id: string
+  number: string
+  title?: string | null
+  status: string
+  currency: string
+  total_cents: number
+  amount_paid_cents: number
+  amount_due_cents: number
+  due_date?: string | null
+  created_at: string
+  paid_at?: string | null
+  public_token: string
+  url: string
+  payments?: Payment[]
+}
+
+export type PortalPayment = {
+  id: string
+  invoice_id: string
+  invoice_number: string
+  amount_cents: number
+  method: string
+  status: string
+  paid_at: string
+}
+
+export type PortalData = {
+  contact: Contact
+  business: Branding
+  summary: { total_due_cents: number; open_count: number; paid_cents: number; paid_count: number; estimates_open: number }
+  estimates: PortalEstimate[]
+  invoices: PortalInvoice[]
+  payments: PortalPayment[]
+  expires_at: string
+}
+
+/** An issued portal link, as the owner sees it (GET /v1/portal/tokens). */
+export type PortalToken = {
+  id: string
+  contact_id: string
+  created_at: string
+  expires_at: string
+  last_used_at?: string | null
+  used_count: number
+  revoked_at?: string | null
+  contact_name?: string | null
+  contact_email?: string | null
+}
