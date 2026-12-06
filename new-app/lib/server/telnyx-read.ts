@@ -140,3 +140,9 @@ export async function searchAvailable(areaCode: string, kind: 'local' | 'toll_fr
     note: 'Search only. Nothing is purchased until a number order is placed, which needs the owner.',
   }
 }
+
+/** Account balance: GET /v2/balance (https://developers.telnyx.com/api/billing/get-user-balance-details). Amounts are strings in `currency`. */
+export async function readBalance(): Promise<{ balance: string; available_credit: string; currency: string }> {
+  const d = (await tx<{ data?: any }>('/balance')).data ?? {}
+  return { balance: d.balance ?? '0', available_credit: d.available_credit ?? d.balance ?? '0', currency: d.currency ?? 'USD' }
+}

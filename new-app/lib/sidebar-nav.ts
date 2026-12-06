@@ -149,7 +149,7 @@ export const AGENT_PAGES: SidebarNavItem[] = [
 export const PLATFORM_NAV: SidebarNavItem[] = [
   { id: 'agent-home', label: 'Dashboard', href: '/app', icon: 'agentHome', group: 'top' },
   AGENT_PARENT,
-  { id: 'inbox', label: 'Inbox', href: '/app/agent-lab/inbox', icon: 'inbox', group: 'communication', planned: true },
+  { id: 'inbox', label: 'Inbox', href: '/app/agent-lab/inbox', icon: 'inbox', group: 'communication' },
   { id: 'sms', label: 'SMS', href: '/app/agent-lab/sms', icon: 'sms', group: 'communication' },
   { id: 'receptionist', label: 'AI Receptionist', href: '/app/agent-lab/receptionist', icon: 'receptionist', group: 'communication', planned: true },
   { id: 'agent-calls', label: 'Calls', href: '/app/agent-lab/calls', icon: 'agentCalls', group: 'communication' },

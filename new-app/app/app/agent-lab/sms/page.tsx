@@ -1,19 +1,16 @@
-import { MessageSquareText } from 'lucide-react'
-import { Page, PageHeader } from '@/components/app/page-primitives'
-import { SmsInbox } from '@/components/agent-lab/sms/sms-inbox'
+import { Suspense } from 'react'
+import { Page } from '@/components/app/page-primitives'
+import { SmsCampaigns } from '@/components/agent-lab/sms/sms-campaigns'
 
 export const metadata = { title: 'SMS' }
 
-export default function Page_() {
+/** SMS = the texting product: campaigns to lists and segments, plus their lists, templates and keywords. Conversations live in Inbox. */
+export default function SmsPage() {
   return (
     <Page fluid>
-      <PageHeader
-        icon={MessageSquareText}
-        title="SMS"
-        description="Text with customers. Replies, delivery receipts and opt-outs arrive live, and the agent can answer for you."
-        breadcrumbs={[{ label: 'Agent Lab', href: '/app/agent-lab' }, { label: 'SMS' }]}
-      />
-      <SmsInbox />
+      <Suspense>
+        <SmsCampaigns />
+      </Suspense>
     </Page>
   )
 }

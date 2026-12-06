@@ -6,7 +6,7 @@ export const dynamic = 'force-dynamic'
 const SEGMENT = /^[A-Za-z0-9_.+-]{1,120}$/
 const ROOTS = new Set([
   'config', 'stats', 'conversations', 'messages', 'contacts', 'campaigns', 'keywords', 'templates', 'automations', 'triggers',
-  'settings', 'numbers', 'compliance', 'agent',
+  'settings', 'numbers', 'compliance', 'agent', 'lists', 'segments', 'audience', 'media', 'links', 'balance',
 ])
 
 async function proxy(req: Request, ctx: { params: Promise<{ path: string[] }> }) {
@@ -15,8 +15,11 @@ async function proxy(req: Request, ctx: { params: Promise<{ path: string[] }> })
     return Response.json({ error: 'not found' }, { status: 404 })
   }
   const search = new URL(req.url).search
-  const body = req.method === 'GET' || req.method === 'HEAD' ? undefined : await req.text()
-  const r = await smsFetch(`/v1/${path.map(encodeURIComponent).join('/')}${search}`, { method: req.method, body: body || undefined, timeoutMs: 60_000 })
+  // MMS image upload is raw bytes with the image's content type; everything else is JSON.
+  const raw = path[0] === 'media' && req.method === 'POST'
+  const body = req.method === 'GET' || req.method === 'HEAD' ? undefined : raw ? await req.arrayBuffer() : await req.text()
+  const headers = raw ? { 'Content-Type': req.headers.get('content-type') ?? 'application/octet-stream' } : undefined
+  const r = await smsFetch(`/v1/${path.map(encodeURIComponent).join('/')}${search}`, { method: req.method, body: body || undefined, headers, timeoutMs: 60_000 })
   return new Response(r.body, { status: r.status, headers: { 'Content-Type': r.headers.get('Content-Type') ?? 'application/json' } })
 }
 

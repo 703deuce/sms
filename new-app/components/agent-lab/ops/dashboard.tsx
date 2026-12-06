@@ -20,6 +20,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { Page } from '@/components/app/page-primitives'
+import { HeroSurface } from '@/components/app/hero-header'
 import { buttonVariants } from '@/components/ui/button'
 import { chatHref } from '@/lib/agent-lab/ops'
 import { cn } from '@/lib/utils'
@@ -34,7 +35,7 @@ const STARTERS: { text: string; icon: LucideIcon }[] = [
 /** Compact shortcuts into the platform (GB-154 redesign: at most seven short tiles, icon first). */
 const SHORTCUTS: { label: string; hint: string; href: string; icon: LucideIcon }[] = [
   { label: 'Inbox', hint: 'Texts, calls, email', href: '/app/agent-lab/inbox', icon: Inbox },
-  { label: 'SMS', hint: 'Send and reply', href: '/app/agent-lab/sms', icon: MessageSquareText },
+  { label: 'SMS', hint: 'Campaigns', href: '/app/agent-lab/sms', icon: MessageSquareText },
   { label: 'AI Receptionist', hint: 'Answers your line', href: '/app/agent-lab/receptionist', icon: PhoneCall },
   { label: 'Contacts', hint: 'Your customers', href: '/app/agent-lab/contacts', icon: Users },
   { label: 'Calendar', hint: 'Bookings', href: '/app/agent-lab/calendar', icon: CalendarDays },
@@ -91,12 +92,8 @@ function StartChat() {
   }
 
   return (
-    <div className="relative overflow-hidden rounded-xl border border-border bg-card">
-      <div
-        aria-hidden
-        className="pointer-events-none absolute -top-40 -right-32 h-80 w-[36rem] rotate-[-12deg] rounded-full bg-brand-gradient opacity-[0.16] blur-3xl dark:opacity-25"
-      />
-      <div className="relative px-4 pt-7 pb-5 sm:px-10 sm:pt-10 sm:pb-8">
+    <HeroSurface>
+      <div className="px-4 pt-7 pb-5 sm:px-10 sm:pt-10 sm:pb-8">
         <p className="flex items-center gap-2 text-xs font-medium text-primary">
           <Sparkles className="size-3.5" />
           {greet}
@@ -161,7 +158,7 @@ function StartChat() {
           ))}
         </div>
       </div>
-    </div>
+    </HeroSurface>
   )
 }
 

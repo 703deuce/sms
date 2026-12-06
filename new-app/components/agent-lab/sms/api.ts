@@ -94,7 +94,7 @@ export function segments(body: string): { encoding: 'GSM-7' | 'UCS-2'; units: nu
 }
 
 export function avatarTone(seed: string): string {
-  const tones = ['bg-blue-100 text-blue-700', 'bg-teal-100 text-teal-700', 'bg-violet-100 text-violet-700', 'bg-amber-100 text-amber-800', 'bg-rose-100 text-rose-700', 'bg-sky-100 text-sky-700', 'bg-emerald-100 text-emerald-700']
+  const tones = ['bg-accent text-accent-foreground', 'bg-sky-100 text-sky-800', 'bg-teal-100 text-teal-800', 'bg-emerald-100 text-emerald-800', 'bg-blue-100 text-blue-800', 'bg-slate-100 text-slate-700', 'bg-cyan-100 text-cyan-800']
   let h = 0
   for (const c of seed) h = (h * 31 + c.charCodeAt(0)) >>> 0
   return tones[h % tones.length]!

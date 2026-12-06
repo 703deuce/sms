@@ -2,8 +2,9 @@
 
 import Link from 'next/link'
 import { useEffect, useState } from 'react'
-import { AlertTriangle, ArrowUpRight, Bot, ChevronDown, Headphones, Radar, CheckCircle2, Loader2, MessageSquare, Phone, Search, Server, Star, XCircle } from 'lucide-react'
+import { AlertTriangle, ArrowUpRight, Bot, ChevronDown, Hash, Headphones, Radar, CheckCircle2, Loader2, MessageSquare, Phone, Search, Server, Star, XCircle } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { HeroHeader, StatStrip } from '@/components/app/hero-header'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { cn } from '@/lib/utils'
 import { formatPhone, smsApi } from './api'
@@ -74,23 +75,25 @@ export function NumbersPage() {
   const canText = rows?.filter((r) => r.can_text).length ?? 0
   return (
     <div className="flex flex-col gap-6">
-      <div className="grid grid-cols-2 gap-px overflow-hidden rounded-card border border-border bg-border sm:grid-cols-4">
-        {[
-          ['Numbers', rows?.length ?? '—'],
-          ['Can text', rows ? canText : '—'],
-          ['Voice / SIP', rows?.filter((r) => r.uses.some((u) => u === 'Voice' || u === 'SIP')).length ?? '—'],
-          ['Default sender', def ? formatPhone(def) : '—'],
-        ].map(([l, v]) => (
-          <div key={l as string} className="bg-card px-4 py-3">
-            <p className="text-[11.5px] font-medium text-muted-foreground">{l}</p>
-            <p className="mt-0.5 text-lg font-semibold tabular-nums">{v}</p>
-          </div>
-        ))}
-      </div>
+      <HeroHeader
+        icon={Hash}
+        kicker="Phone numbers"
+        title="Your numbers"
+        description="Every number on your account, what it’s used for, and whether it can send texts (and if not, why)."
+      >
+        <StatStrip
+          items={[
+            { label: 'Numbers', value: rows?.length ?? '–' },
+            { label: 'Can text', value: rows ? canText : '–' },
+            { label: 'Voice or SIP', value: rows?.filter((r) => r.uses.some((u) => u === 'Voice' || u === 'SIP')).length ?? '–' },
+            { label: 'Default sender', value: <span className="text-2xl">{def ? formatPhone(def) : '–'}</span> },
+          ]}
+        />
+      </HeroHeader>
 
       {err && <p className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-[13px] text-destructive">{err}</p>}
 
-      <section className="overflow-hidden rounded-card border border-border bg-card shadow-xs" aria-label="Your numbers">
+      <section className="overflow-hidden rounded-card border border-border bg-card" aria-label="Your numbers">
         <div className="grid grid-cols-[1.2fr_1.1fr_2fr_auto] gap-4 border-b border-border bg-muted/60 px-4 py-2 text-[11.5px] font-medium text-muted-foreground max-lg:hidden">
           <span>Number</span><span>Used for</span><span>Texting</span><span className="w-40 text-right">Assign</span>
         </div>
@@ -115,11 +118,11 @@ export function NumbersPage() {
               })}
             </div>
             <div className="flex gap-2 text-[12.5px]">
-              {r.can_text ? <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-emerald-600" /> : <XCircle className="mt-0.5 size-4 shrink-0 text-muted-foreground" />}
+              {r.can_text ? <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-success" /> : <XCircle className="mt-0.5 size-4 shrink-0 text-muted-foreground" />}
               <div>
-                <p className={cn('font-medium', r.can_text ? 'text-emerald-700' : 'text-foreground')}>{r.can_text ? 'Can text' : 'Cannot text'}</p>
+                <p className={cn('font-medium', r.can_text ? 'text-success' : 'text-foreground')}>{r.can_text ? 'Can text' : 'Cannot text'}</p>
                 <p className="text-muted-foreground">{r.why}</p>
-                {r.caution && <p className="mt-0.5 flex items-start gap-1 text-amber-700"><AlertTriangle className="mt-0.5 size-3 shrink-0" />{r.caution}</p>}
+                {r.caution && <p className="mt-0.5 flex items-start gap-1 text-warning-foreground"><AlertTriangle className="mt-0.5 size-3 shrink-0" />{r.caution}</p>}
               </div>
             </div>
             <div className="flex w-40 items-start justify-end gap-1.5">

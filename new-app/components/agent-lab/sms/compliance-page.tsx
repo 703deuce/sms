@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { BadgeCheck, Building2, Loader2, MessageSquareOff, PhoneCall, ShieldCheck } from 'lucide-react'
+import { HeroHeader, StatStrip } from '@/components/app/hero-header'
 import { cn } from '@/lib/utils'
 import { formatPhone, fullTime, smsApi } from './api'
 
@@ -11,7 +12,7 @@ function Status({ value }: { value?: string | null }) {
   const bad = /reject|fail|deactivat|expired/i.test(v)
   return (
     <span className={cn('inline-flex h-5 items-center rounded px-1.5 text-[11px] font-semibold uppercase tracking-wide',
-      good ? 'bg-emerald-50 text-emerald-700' : bad ? 'bg-destructive/10 text-destructive' : 'bg-amber-50 text-amber-800')}>
+      good ? 'bg-success/10 text-success' : bad ? 'bg-destructive/10 text-destructive' : 'bg-warning/15 text-warning-foreground')}>
       {v.replace(/_/g, ' ')}
     </span>
   )
@@ -19,7 +20,7 @@ function Status({ value }: { value?: string | null }) {
 
 function Section({ icon: I, title, hint, children }: { icon: React.ComponentType<{ className?: string }>; title: string; hint: string; children: React.ReactNode }) {
   return (
-    <section className="overflow-hidden rounded-card border border-border bg-card shadow-xs">
+    <section className="overflow-hidden rounded-card border border-border bg-card">
       <div className="flex items-start gap-3 border-b border-border px-4 py-3">
         <span className="mt-0.5 inline-flex size-7 items-center justify-center rounded-md bg-accent text-primary"><I className="size-4" /></span>
         <div><h2 className="text-sm font-semibold">{title}</h2><p className="text-[12.5px] text-muted-foreground">{hint}</p></div>
@@ -33,11 +34,26 @@ export function CompliancePage() {
   const [d, setD] = useState<any>(null)
   const [err, setErr] = useState<string | null>(null)
   useEffect(() => { smsApi('compliance').then(setD).catch((e) => setErr(e.message)) }, [])
-  if (err) return <p className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-[13px] text-destructive">{err}</p>
-  if (!d) return <div className="flex items-center gap-2 py-8 text-[13px] text-muted-foreground"><Loader2 className="size-4 animate-spin" />Reading registrations from Telnyx…</div>
+  const hero = (
+    <HeroHeader icon={ShieldCheck} kicker="Compliance" title="Carrier registrations" description="What lets your numbers text: A2P 10DLC brand and campaigns, toll-free verification, and opt-outs. Read only.">
+      {d && (
+        <StatStrip
+          items={[
+            { label: '10DLC brand', value: d.brands.length ? String(d.brands[0].identity_status ?? '').replace(/_/g, ' ').toLowerCase().replace(/^./, (c: string) => c.toUpperCase()) : 'None' },
+            { label: '10DLC campaigns', value: d.campaigns.filter((c: any) => c.active !== false).length },
+            { label: 'Numbers on a campaign', value: d.campaigns.reduce((n: number, c: any) => n + c.numbers.length, 0) },
+            { label: 'Toll-free verified', value: d.tollfree.filter((t: any) => /verified/i.test(t.status)).reduce((n: number, t: any) => n + t.numbers.length, 0) },
+          ]}
+        />
+      )}
+    </HeroHeader>
+  )
+  if (err) return <div className="flex flex-col gap-6">{hero}<p className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-[13px] text-destructive">{err}</p></div>
+  if (!d) return <div className="flex flex-col gap-6">{hero}<div className="flex items-center gap-2 py-8 text-[13px] text-muted-foreground"><Loader2 className="size-4 animate-spin" />Reading registrations from Telnyx…</div></div>
   return (
-    <div className="flex flex-col gap-5">
-      <p className="flex items-center gap-2 text-[12.5px] text-muted-foreground"><ShieldCheck className="size-4" />Read only. Registrations are changed in Telnyx with your approval; nothing here edits them.</p>
+    <div className="flex flex-col gap-6">
+      {hero}
+      <p className="flex items-center gap-2 text-[12.5px] text-muted-foreground"><ShieldCheck className="size-4" />Registrations are changed in Telnyx with your approval; nothing here edits them.</p>
       <Section icon={Building2} title="A2P 10DLC brand" hint="Your business identity with The Campaign Registry. Needed for texting from local (10-digit) numbers.">
         {d.brands.length === 0 && <p className="px-4 py-3 text-[13px] text-muted-foreground">No brand registered.</p>}
         {d.brands.map((b: any) => (

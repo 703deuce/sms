@@ -5,6 +5,7 @@ import {
   ArrowLeft, Clock, KeyRound, Loader2, MessageSquare, MessageSquareReply, Moon, Pause, PhoneMissed, Play, Plus, Trash2, UserPlus, Workflow,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { HeroHeader, StatStrip } from '@/components/app/hero-header'
 import { cn } from '@/lib/utils'
 import { formatPhone, fullTime, relTime, segments, smsApi, useSmsEvents } from './api'
 
@@ -51,8 +52,8 @@ function waitLabel(m: number) {
 function StatusPill({ s }: { s: string }) {
   return (
     <span className={cn('inline-flex h-5 items-center gap-1 rounded px-1.5 text-[11px] font-semibold capitalize',
-      s === 'active' ? 'bg-emerald-50 text-emerald-700' : s === 'paused' ? 'bg-amber-50 text-amber-800' : 'bg-muted text-muted-foreground')}>
-      {s === 'active' && <span className="size-1.5 rounded-full bg-emerald-500" />}{s}
+      s === 'active' ? 'bg-success/10 text-success' : s === 'paused' ? 'bg-warning/15 text-warning-foreground' : 'bg-muted text-muted-foreground')}>
+      {s === 'active' && <span className="size-1.5 rounded-full bg-success" />}{s}
     </span>
   )
 }
@@ -69,8 +70,24 @@ export function AutomationsPage() {
 
   return (
     <div className="flex flex-col gap-6">
+      <HeroHeader
+        icon={Workflow}
+        kicker="Automations"
+        title="Automations"
+        description="Drips, keyword replies, missed-call text-back and auto-replies. They pause for quiet hours and stop when people reply or opt out."
+        actions={<Button onClick={() => setEditing(TEMPLATES.drip!())} className="shadow-sm max-md:h-11"><Plus className="size-4" /> New drip</Button>}
+      >
+        <StatStrip
+          items={[
+            { label: 'Active', value: items ? items.filter((a) => a.status === 'active').length : '–' },
+            { label: 'People in progress', value: items ? items.reduce((n, a) => n + a.stats.active, 0) : '–' },
+            { label: 'Texts sent', value: items ? items.reduce((n, a) => n + a.stats.sent, 0) : '–' },
+            { label: 'Replies', value: items ? items.reduce((n, a) => n + a.stats.replied, 0) : '–' },
+          ]}
+        />
+      </HeroHeader>
       <section aria-label="Start from a template">
-        <h2 className="mb-2 text-sm font-semibold">Create</h2>
+        <h2 className="mb-3 text-section-title font-semibold">Start from a template</h2>
         <div className="grid gap-px overflow-hidden rounded-card border border-border bg-border sm:grid-cols-2 xl:grid-cols-4">
           {Object.entries(KIND_META).map(([k, m]) => (
             <button key={k} onClick={() => setEditing(TEMPLATES[k]!())} className="group flex items-start gap-3 bg-card p-4 text-left transition-colors hover:bg-muted" data-testid={`new-${k}`}>
@@ -82,8 +99,8 @@ export function AutomationsPage() {
         </div>
       </section>
 
-      <section aria-label="Your automations" className="overflow-hidden rounded-card border border-border bg-card shadow-xs">
-        <div className="grid grid-cols-[2fr_1.2fr_0.8fr_repeat(3,0.6fr)_auto] gap-3 border-b border-border bg-muted/60 px-4 py-2 text-[11.5px] font-medium text-muted-foreground max-lg:hidden">
+      <section aria-label="Your automations" className="overflow-hidden rounded-card border border-border bg-card">
+        <div className="grid grid-cols-[2fr_1.2fr_0.8fr_repeat(3,0.6fr)_auto] gap-3 border-b border-border px-4 py-2.5 text-xs font-medium text-muted-foreground max-lg:hidden">
           <span>Automation</span><span>Trigger</span><span>Status</span><span className="text-right">In progress</span><span className="text-right">Sent</span><span className="text-right">Replied</span><span className="w-20" />
         </div>
         {items === null && <div className="flex items-center gap-2 px-4 py-8 text-[13px] text-muted-foreground"><Loader2 className="size-4 animate-spin" />Loading…</div>}
@@ -97,7 +114,7 @@ export function AutomationsPage() {
         {items?.map((a) => {
           const M = KIND_META[a.kind] ?? KIND_META.drip!
           return (
-            <button key={a.id} onClick={() => smsApi<Automation>(`automations/${a.id}`).then(setEditing)} className="grid w-full items-center gap-3 border-b border-border px-4 py-3 text-left last:border-0 hover:bg-muted lg:grid-cols-[2fr_1.2fr_0.8fr_repeat(3,0.6fr)_auto]" data-testid="automation-row">
+            <button key={a.id} onClick={() => smsApi<Automation>(`automations/${a.id}`).then(setEditing)} className="grid w-full items-center gap-3 border-b border-border px-4 py-3 text-left last:border-0 transition-colors hover:bg-muted/50 lg:grid-cols-[2fr_1.2fr_0.8fr_repeat(3,0.6fr)_auto]" data-testid="automation-row">
               <span className="flex min-w-0 items-center gap-3">
                 <M.icon className="size-4 shrink-0 text-muted-foreground" />
                 <span className="min-w-0">
@@ -247,7 +264,7 @@ function Builder({ initial, onDone }: { initial: Partial<Automation>; onDone: ()
         </div>
 
         <aside className="flex flex-col gap-4">
-          <div className="rounded-card border border-border bg-card shadow-xs">
+          <div className="rounded-card border border-border bg-card">
             <p className="border-b border-border px-4 py-2.5 text-[12.5px] font-semibold">Rules</p>
             <label className="flex items-start gap-2 border-b border-border px-4 py-3 text-[13px]">
               <input type="checkbox" checked={!!a.stop_on_reply} onChange={(e) => set({ stop_on_reply: e.target.checked })} className="mt-0.5" />
@@ -277,7 +294,7 @@ function Builder({ initial, onDone }: { initial: Partial<Automation>; onDone: ()
           {!a.stats && <p className="text-[12.5px] text-muted-foreground">Total length: {waitLabel(totalWait).replace('Wait ', '')} across {steps.length} texts.</p>}
 
           {a.id && a.kind === 'drip' && (
-            <div className="rounded-card border border-border bg-card shadow-xs">
+            <div className="rounded-card border border-border bg-card">
               <p className="border-b border-border px-4 py-2.5 text-[12.5px] font-semibold">People ({a.enrollments?.length ?? 0})</p>
               <div className="flex gap-2 border-b border-border px-4 py-2.5">
                 <input value={enrollPhone} onChange={(e) => setEnrollPhone(e.target.value)} placeholder="Add by phone" className="h-8 min-w-0 flex-1 rounded-md border border-border px-2 text-[13px]" />

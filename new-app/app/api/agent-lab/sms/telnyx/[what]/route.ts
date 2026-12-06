@@ -1,5 +1,5 @@
 import { hasServiceToken } from '@/lib/server/sms'
-import { readCompliance, readNumbers, searchAvailable } from '@/lib/server/telnyx-read'
+import { readBalance, readCompliance, readNumbers, searchAvailable } from '@/lib/server/telnyx-read'
 
 export const dynamic = 'force-dynamic'
 
@@ -12,6 +12,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ what: string }>
   const { what } = await ctx.params
   try {
     if (what === 'numbers') return Response.json(await readNumbers())
+    if (what === 'balance') return Response.json(await readBalance())
     if (what === 'compliance') {
       const { _campaigns_raw, _assignments, ...c } = await readCompliance()
       void _campaigns_raw

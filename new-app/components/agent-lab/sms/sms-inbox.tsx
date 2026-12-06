@@ -4,7 +4,7 @@ import Link from 'next/link'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertCircle, Archive, ArrowUpRight, Bot, Check, CheckCheck, Clock, FileText, FlaskConical, Inbox, Loader2, MessageSquare,
-  MessageSquarePlus, Megaphone, Paperclip, Search, Send, Smile, StickyNote, Tag, UserRound, Workflow, X,
+  MessageSquarePlus, Paperclip, Search, Send, Smile, StickyNote, Tag, UserRound, Workflow, X,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
@@ -95,7 +95,6 @@ export function SmsInbox() {
   const [automations, setAutomations] = useState<any[]>([])
   const [err, setErr] = useState<string | null>(null)
   const [newOpen, setNewOpen] = useState(false)
-  const [bcOpen, setBcOpen] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
 
   const loadList = useCallback(async () => {
@@ -152,7 +151,7 @@ export function SmsInbox() {
   return (
     <div className="flex flex-col gap-3">
       {config?.dry_run && (
-        <div className="flex items-center gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-[13px] text-amber-900" data-testid="dry-run-banner">
+        <div className="flex items-center gap-2 rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-[13px] text-warning-foreground" data-testid="dry-run-banner">
           <FlaskConical className="size-4 shrink-0" />
           <span>
             <b>Dry run.</b> Texts are recorded here but not sent to carriers
@@ -160,7 +159,7 @@ export function SmsInbox() {
           </span>
         </div>
       )}
-      <div className="flex h-[calc(100dvh-13rem)] min-h-[560px] overflow-hidden rounded-card border border-border bg-card shadow-xs">
+      <div className="flex h-[calc(100dvh-12rem)] min-h-[560px] overflow-hidden rounded-card border border-border bg-card">
         {/* List */}
         <aside className="flex w-[320px] shrink-0 flex-col border-r border-border" aria-label="Conversations">
           <div className="flex items-center gap-2 px-3 pt-3">
@@ -173,9 +172,6 @@ export function SmsInbox() {
                 className="h-8 w-full rounded-md border border-border bg-background pl-8 pr-2 text-[13px] outline-none focus:border-primary/50 focus:ring-2 focus:ring-primary/15"
               />
             </div>
-            <Button variant="outline" size="icon-sm" onClick={() => setBcOpen(true)} title="Broadcast to a list" aria-label="Broadcast">
-              <Megaphone className="size-4" />
-            </Button>
             <Button size="icon-sm" onClick={() => setNewOpen(true)} title="New message" aria-label="New message">
               <MessageSquarePlus className="size-4" />
             </Button>
@@ -281,7 +277,6 @@ export function SmsInbox() {
         defaultFrom={config?.default_from ?? null}
         onSent={(convId) => { setNewOpen(false); loadList(); if (convId) setSel(convId) }}
       />
-      <BroadcastDialog open={bcOpen} onOpenChange={setBcOpen} eligible={eligible} defaultFrom={config?.default_from ?? null} onDone={(t) => { setBcOpen(false); flash(t); loadList() }} />
       {toast && (
         <div className="fixed bottom-5 left-1/2 z-50 -translate-x-1/2 rounded-md bg-foreground px-3 py-2 text-[13px] text-background shadow-lg" role="status">{toast}</div>
       )}
@@ -448,11 +443,11 @@ function Thread({
                 </div>
               )}
               {it.k === 'n' ? (
-                <div className="mx-auto my-2 flex max-w-md gap-2 rounded-md border border-amber-200/70 bg-amber-50 px-3 py-2 text-[12.5px] text-amber-950">
-                  <StickyNote className="mt-0.5 size-3.5 shrink-0 text-amber-600" />
+                <div className="mx-auto my-2 flex max-w-md gap-2 rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-[12.5px] text-foreground">
+                  <StickyNote className="mt-0.5 size-3.5 shrink-0 text-warning-foreground" />
                   <div className="min-w-0">
                     <p className="whitespace-pre-wrap">{it.n.body}</p>
-                    <p className="mt-0.5 text-[11px] text-amber-700">{it.n.author === 'agent' ? 'Agent' : it.n.author === 'system' ? 'System' : 'You'} · internal note · {clock(it.n.created_at)}</p>
+                    <p className="mt-0.5 text-[11px] text-warning-foreground">{it.n.author === 'agent' ? 'Agent' : it.n.author === 'system' ? 'System' : 'You'} · internal note · {clock(it.n.created_at)}</p>
                   </div>
                 </div>
               ) : (
@@ -464,7 +459,7 @@ function Thread({
       </div>
 
       <div className="shrink-0 border-t border-border p-3">
-        <div className={cn('rounded-lg border bg-background transition-colors focus-within:ring-2', mode === 'note' ? 'border-amber-300 bg-amber-50/50 focus-within:ring-amber-200' : 'border-border focus-within:border-primary/50 focus-within:ring-primary/15')}>
+        <div className={cn('rounded-lg border bg-background transition-colors focus-within:ring-2', mode === 'note' ? 'border-warning/40 bg-warning/5 focus-within:ring-warning/25' : 'border-border focus-within:border-primary/50 focus-within:ring-primary/15')}>
           <div className="flex items-center gap-3 px-3 pt-2 text-[12px]">
             {(['reply', 'note'] as const).map((m) => (
               <button key={m} onClick={() => setMode(m)} className={cn('font-medium', mode === m ? 'text-foreground' : 'text-muted-foreground hover:text-foreground')}>
@@ -555,7 +550,7 @@ function Bubble({ m, name, phone }: { m: Msg; name: string | null; phone: string
         <div className="mt-1 flex items-center gap-1.5 px-1 text-[10.5px] text-muted-foreground">
           {out && m.author === 'agent' && <span className="inline-flex items-center gap-0.5 text-primary"><Bot className="size-3" />Agent</span>}
           {out && m.automation_id && <span className="inline-flex items-center gap-0.5"><Workflow className="size-3" />Automation</span>}
-          {out && m.campaign_id && <span>Broadcast</span>}
+          {out && m.campaign_id && <span>Campaign</span>}
           <span>{clock(m.created_at)}</span>
           {out && <StatusTick m={m} />}
           {out && m.segments > 1 && <span>· {m.segments} seg</span>}
@@ -632,7 +627,7 @@ function ContactPane({ d, automations, onChanged, flash }: { d: Detail; automati
         {ct.opted_out ? (
           <span className="mt-2 rounded bg-destructive/10 px-2 py-0.5 text-[11px] font-medium text-destructive">Opted out {ct.opted_out_at ? relTime(ct.opted_out_at) : ''}</span>
         ) : (
-          <span className="mt-2 rounded bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">Can receive texts</span>
+          <span className="mt-2 rounded bg-success/10 px-2 py-0.5 text-[11px] font-medium text-success">Can receive texts</span>
         )}
       </div>
       <dl className="divide-y divide-border text-[12.5px]">
@@ -726,80 +721,3 @@ function NewMessageDialog({
 
 
 /** One broadcast to a list (all opted-in contacts or a tag), now or at one scheduled time. Multi-step sequences live in Automations. */
-function BroadcastDialog({
-  open, onOpenChange, eligible, defaultFrom, onDone,
-}: { open: boolean; onOpenChange: (o: boolean) => void; eligible: NumberRow[]; defaultFrom: string | null; onDone: (t: string) => void }) {
-  const [name, setName] = useState('')
-  const [body, setBody] = useState('')
-  const [tags, setTags] = useState('')
-  const [when, setWhen] = useState('')
-  const [from, setFrom] = useState<string | null>(defaultFrom)
-  const [draft, setDraft] = useState<any>(null)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  useEffect(() => { if (defaultFrom) setFrom((f) => f ?? defaultFrom) }, [defaultFrom])
-  useEffect(() => { if (!open) { setDraft(null); setError(null) } }, [open])
-  const seg = segments(body + '\nReply STOP to opt out.')
-  const tagList = tags.split(',').map((t) => t.trim()).filter(Boolean)
-  async function review() {
-    setBusy(true); setError(null)
-    try {
-      setDraft(await smsApi('campaigns', { body: { name, body, from: from ?? undefined, audience: tagList.length ? { tags: tagList } : { all: true }, created_by: 'owner' } }))
-    } catch (e) { setError(e instanceof Error ? e.message : 'Could not create') } finally { setBusy(false) }
-  }
-  async function confirm() {
-    setBusy(true); setError(null)
-    try {
-      const r = await smsApi<any>(`campaigns/${draft.id}/send`, { body: when ? { scheduled_at: new Date(when).toISOString() } : {} })
-      setName(''); setBody(''); setTags(''); setWhen('')
-      onDone(when ? `Broadcast scheduled for ${fullTime(r.scheduled_at)}` : `Broadcast sent: ${r.stats?.sent ?? 0} recorded, ${r.stats?.not_sent ?? 0} not sent`)
-    } catch (e) { setError(e instanceof Error ? e.message : 'Send failed') } finally { setBusy(false) }
-  }
-  async function discard() {
-    if (draft) await smsApi(`campaigns/${draft.id}/cancel`, { body: {} }).catch(() => {})
-    setDraft(null)
-  }
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-lg">
-        <DialogHeader><DialogTitle>Broadcast</DialogTitle></DialogHeader>
-        {!draft ? (
-          <div className="flex flex-col gap-3">
-            <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Name (only you see this)" className="h-9 rounded-md border border-border px-3 text-[13.5px] outline-none focus:border-primary/50" />
-            <label className="flex flex-col gap-1 text-[12.5px] font-medium">To
-              <input value={tags} onChange={(e) => setTags(e.target.value)} placeholder="All opted-in contacts, or tags: lead, vip" className="h-9 rounded-md border border-border px-3 text-[13.5px] font-normal outline-none focus:border-primary/50" />
-            </label>
-            <textarea value={body} onChange={(e) => setBody(e.target.value)} rows={4} placeholder="Message" className="rounded-md border border-border px-3 py-2 text-[13.5px] outline-none focus:border-primary/50" />
-            <p className="text-[11.5px] text-muted-foreground">“Reply STOP to opt out.” is added automatically · {seg.segments} segment{seg.segments === 1 ? '' : 's'} each · {seg.encoding}</p>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <FromPicker eligible={eligible} value={from} onChange={setFrom} numbersErr={null} />
-              <label className="flex items-center gap-1.5 text-[12px] text-muted-foreground">Send at
-                <input type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} className="h-7 rounded-md border border-border px-1.5 text-[12px] text-foreground" />
-              </label>
-            </div>
-            {error && <p className="text-[12.5px] text-destructive">{error}</p>}
-            <div className="flex justify-end gap-2">
-              <Button variant="ghost" size="sm" onClick={() => onOpenChange(false)}>Cancel</Button>
-              <Button size="sm" onClick={review} disabled={busy || !name.trim() || !body.trim()}>{busy && <Loader2 className="size-3.5 animate-spin" />}Review</Button>
-            </div>
-          </div>
-        ) : (
-          <div className="flex flex-col gap-3">
-            <div className="grid grid-cols-3 gap-px overflow-hidden rounded-md border border-border bg-border text-center">
-              {[['Recipients', draft.stats?.audience_size ?? 0], ['Segments each', draft.stats?.segments_per_message ?? 0], ['Total segments', draft.stats?.estimated_segments ?? 0]].map(([l, v]) => (
-                <div key={l as string} className="bg-card px-2 py-2.5"><p className="text-[11px] text-muted-foreground">{l}</p><p className="text-base font-semibold tabular-nums">{v}</p></div>
-              ))}
-            </div>
-            <p className="whitespace-pre-wrap rounded-2xl rounded-br-md bg-primary px-3.5 py-2 text-[13.5px] text-primary-foreground">{draft.body}</p>
-            <p className="text-[12px] text-muted-foreground">{when ? `Sends ${fullTime(new Date(when).toISOString())}` : 'Sends now'} from {formatPhone(draft.from)}. Opted-out contacts are skipped.</p>
-            {error && <p className="text-[12.5px] text-destructive">{error}</p>}
-            <div className="flex justify-end gap-2">
-              <Button variant="ghost" size="sm" onClick={discard}>Back</Button>
-              <Button size="sm" onClick={confirm} disabled={busy || !(draft.stats?.audience_size > 0)}>{busy ? <Loader2 className="size-3.5 animate-spin" /> : <Megaphone className="size-3.5" />}{when ? 'Schedule' : 'Send now'}</Button>
-            </div>
-          </div>
-        )}
-      </DialogContent>
-    </Dialog>
-  )
-}
