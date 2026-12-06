@@ -11,6 +11,7 @@ import type { ContactDetail, Pipeline } from '@/lib/customers/types'
 import { cn } from '@/lib/utils'
 import { EditableRow, type EditKind } from './editable'
 import { NewDealDrawer, NewTaskDrawer } from './forms'
+import { RequestPaymentButton } from '@/components/agent-lab/payments/request-sheet'
 import { TaskRow } from './task-row'
 import { NoteComposer, Timeline } from './timeline'
 import { Avatar, CrmPage, Empty, ErrorLine, LifecyclePill, Segmented, Tag } from './ui'
@@ -111,6 +112,7 @@ export function ContactRecord({ id }: { id: string }) {
             <CheckSquare className="size-4" />
             Add task
           </Button>
+          <RequestPaymentButton size="default" contact={{ id: c.id, name: c.name, phone: c.phone, email: c.email }} label="Request payment" />
           <Button
             variant="ghost"
             size="icon"

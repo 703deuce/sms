@@ -11,6 +11,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { RequestPaymentButton } from '@/components/agent-lab/payments/request-sheet'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { cn } from '@/lib/utils'
 import { avatarTone, clock, dayLabel, formatPhone, fullTime, initials, relTime, segments, smsApi, useSmsEvents } from './api'
@@ -419,6 +420,7 @@ function Thread({
             </DropdownMenuContent>
           </DropdownMenu>
           <AddToAutomation phone={c.contact.phone} automations={automations} flash={flash} />
+          <RequestPaymentButton variant="ghost" label="Request payment" contact={{ id: c.contact_id, name: c.contact.name, phone: c.contact.phone }} />
           <Button
             variant="ghost"
             size="sm"
