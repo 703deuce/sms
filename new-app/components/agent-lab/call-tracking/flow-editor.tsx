@@ -84,7 +84,7 @@ export function FlowEditor({ flow, onSaved, receptionistNumber }: { flow: Flow; 
         )}
         {d.forward_kind === 'receptionist' && <p className="text-xs text-muted-foreground">Calls ring {receptionistNumber ?? 'your AI receptionist'}, which answers and takes a message.</p>}
         <Field label={`Ring for ${d.ring_timeout_s} seconds before voicemail`}>
-          <input type="range" min={5} max={60} step={5} value={d.ring_timeout_s} onChange={(e) => set('ring_timeout_s', Number(e.target.value))} className="h-11 w-full accent-primary md:h-6" />
+          <input type="range" min={5} max={60} step={1} value={d.ring_timeout_s} onChange={(e) => set('ring_timeout_s', Number(e.target.value))} className="h-11 w-full accent-primary md:h-6" />
         </Field>
       </Group>
 

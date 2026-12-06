@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { Bot, Download, Mic, PhoneIncoming, PhoneOutgoing, Search, Target, Voicemail } from 'lucide-react'
+import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { EmptyState } from '@/components/app/page-primitives'
 import { cn } from '@/lib/utils'
@@ -21,14 +22,32 @@ function ymd(d: Date): string {
   return d.toLocaleDateString('en-CA', { timeZone: 'America/New_York' })
 }
 
+function digits(s: string | null | undefined): string {
+  if (!s) return ''
+  let out = ''
+  for (const ch of s) if (ch >= '0' && ch <= '9') out += ch
+  return out
+}
+
+function isPhoneLike(s: string | null | undefined): boolean {
+  if (!s) return false
+  const t = s.startsWith('+') ? s.slice(1) : s
+  return t.length >= 7 && [...t].every((ch) => ch >= '0' && ch <= '9')
+}
+
+// Agent calls that never connected: the plan was refused, the run was a dry run, the
+// dial failed, nobody answered, or the line was busy. Exact statuses, from the calls
+// the agent actually records — not a pattern over the text.
+const MISSED_AGENT = new Set(['failed', 'no_answer', 'no-answer', 'no answer', 'busy', 'refused', 'dry_run'])
+
 function toAgentRow(c: Call): CallRow {
   const iso = fromUnix(c.at) ?? new Date().toISOString()
   const ended = fromUnix(c.ended_at)
   const st = (c.status ?? '').toLowerCase()
   return {
     id: c.id, origin: 'agent', started_at: iso, ended_at: ended, duration_s: c.duration_s ?? null,
-    caller: c.to ?? c.who ?? null, contact_name: c.who && !/^\+?\d/.test(c.who) ? c.who : null,
-    status: /fail|no.?answer|busy/.test(st) ? 'missed' : st === 'in_progress' || st === 'ringing' ? st : 'answered',
+    caller: c.to ?? c.who ?? null, contact_name: c.who && !isPhoneLike(c.who) ? c.who : null,
+    status: MISSED_AGENT.has(st) ? 'missed' : st === 'in_progress' || st === 'ringing' ? st : 'answered',
     outcome: c.outcome ?? c.status ?? undefined, summary: c.summary ?? c.goal ?? null, source_label: c.agent_name ? `Agent call · ${c.agent_name}` : 'Agent call', tags: [],
   }
 }
@@ -143,19 +162,39 @@ export function CallsPage() {
   })
 
   const filtersOn = !!(q || status || source || qual || first || tag)
+  // Agent rows go through the same filters as every other row, on their own fields.
+  // First-time here means the agent has never reached this recipient before: a refused
+  // plan or a dry run never reached anyone, so it never makes the next call a repeat.
+  const outgoing = useMemo(() => {
+    if (origin !== 'all' && origin !== 'agent') return []
+    const needle = q.trim().toLowerCase()
+    const nd = digits(needle)
+    const rows = agent.map(toAgentRow)
+    const reached = new Set<string>()
+    for (const r of [...rows].sort((a, b) => a.started_at.localeCompare(b.started_at))) {
+      const key = digits(r.caller) || (r.contact_name ?? '')
+      r.first_time_caller = key ? !reached.has(key) : true
+      if (r.status === 'answered' && key) reached.add(key)
+    }
+    return rows.filter((r) => {
+      if (status && r.status !== status) return false
+      if (source && r.source_label !== source) return false
+      if (qual === 'yes' || qual === 'no') return false
+      if (first && !r.first_time_caller) return false
+      if (tag) return false
+      if (days !== 'all' && Date.now() - new Date(r.started_at).getTime() > Number(days) * 86400000) return false
+      if (needle) {
+        const hay = `${r.caller ?? ''} ${r.contact_name ?? ''} ${r.summary ?? ''}`.toLowerCase()
+        if (!hay.includes(needle) && !(nd && (digits(r.caller).includes(nd) || hay.includes(nd)))) return false
+      }
+      return true
+    })
+  }, [origin, agent, q, status, source, qual, first, tag, days])
   const rows = useMemo(() => {
     const base = origin === 'agent' ? [] : list.data?.items ?? []
-    const needle = q.trim().toLowerCase()
-    const outgoing = origin === 'all' || origin === 'agent'
-      ? agent.map(toAgentRow).filter((r) => {
-          if (status && r.status !== status) return false
-          if (source || qual || first || tag) return false
-          if (days !== 'all' && Date.now() - new Date(r.started_at).getTime() > Number(days) * 86400000) return false
-          return !needle || `${r.caller ?? ''} ${r.contact_name ?? ''} ${r.summary ?? ''}`.toLowerCase().includes(needle)
-        })
-      : []
     return [...base, ...outgoing].sort((a, b) => b.started_at.localeCompare(a.started_at))
-  }, [origin, list.data, agent, q, status, source, qual, first, tag, days])
+  }, [origin, list.data, outgoing])
+  const agentSources = useMemo(() => [...new Set(agent.map((c) => (c.agent_name ? `Agent call · ${c.agent_name}` : 'Agent call')))], [agent])
 
   const current = rows.find((r) => r.id === openId) ?? null
   const [fallback, setFallback] = useState<CallRow | null>(null)
@@ -205,9 +244,14 @@ export function CallsPage() {
     a.download = `calls-${ymd(new Date())}.csv`
     a.click()
     URL.revokeObjectURL(a.href)
+    toast.success(`Exported ${rows.length} call${rows.length === 1 ? '' : 's'} to CSV`)
   }
 
   const total = list.data?.total ?? 0
+  // The footer counts what the list actually shows: the server total plus the agent
+  // calls merged in on this page. The Show more button still compares the server page
+  // against the server total, which is what it pages through.
+  const shownTotal = total + (origin === 'agent' ? 0 : outgoing.length)
   const loading = list.loading && !list.data && origin !== 'agent'
   return (
     <CtFrame
@@ -238,6 +282,8 @@ export function CallsPage() {
           <select aria-label="Source" value={source} onChange={(e) => setSource(e.target.value)} className={cn(inputCls, 'w-auto min-w-36')}>
             <option value="">Any source</option>
             {(sources.data?.items ?? []).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+            <option value="AI receptionist">AI receptionist</option>
+            {agentSources.map((label) => <option key={label} value={label}>{label}</option>)}
           </select>
           <select aria-label="Lead" value={qual} onChange={(e) => setQual(e.target.value)} className={cn(inputCls, 'w-auto min-w-32')}>
             <option value="">Any lead</option><option value="yes">Qualified</option><option value="no">Not a lead</option><option value="unscored">Not scored</option>
@@ -279,7 +325,7 @@ export function CallsPage() {
               {rows.map((c) => <Row key={c.id} c={c} active={c.id === openId} onOpen={() => setOpen(c.id)} />)}
             </div>
             <div className="flex items-center justify-between border-t border-border/70 px-4 py-3 text-xs text-muted-foreground">
-              <span>{rows.length} call{rows.length === 1 ? '' : 's'} shown{origin !== 'agent' && total > 0 ? ` of ${total}` : ''}</span>
+              <span>{rows.length} call{rows.length === 1 ? '' : 's'} shown{origin !== 'agent' && shownTotal > 0 ? ` of ${shownTotal}` : ''}</span>
               {origin !== 'agent' && (list.data?.items.length ?? 0) < total && (
                 <Button variant="outline" size="sm" onClick={() => setLimit((l) => l + PAGE)}>Show more</Button>
               )}

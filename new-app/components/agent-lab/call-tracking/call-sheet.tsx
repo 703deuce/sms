@@ -141,21 +141,24 @@ function TrackedBody({ id, tags, onChanged }: { id: string; tags: Tag[]; onChang
             </select>
           </label>
         </div>
-        <div className="mt-4 flex flex-wrap gap-1.5">
-          {tags.map((t) => {
-            const on = chosen.has(t.name)
-            return (
-              <button
-                key={t.id}
-                type="button"
-                aria-pressed={on}
-                onClick={() => void patch(on ? { remove_tag: t.name } : { add_tag: t.name })}
-                className={cn('h-7 rounded-md border px-2.5 text-xs font-medium transition-colors max-md:min-h-9', on ? 'border-primary/30 bg-primary/10 text-primary' : 'border-border text-muted-foreground hover:bg-muted')}
-              >
-                {t.name}
-              </button>
-            )
-          })}
+        <div className="mt-4 flex flex-col gap-1.5">
+          <span className="text-xs font-medium text-muted-foreground">Tags</span>
+          <div className="flex flex-wrap gap-1.5">
+            {tags.map((t) => {
+              const on = chosen.has(t.name)
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  aria-pressed={on}
+                  onClick={() => void patch(on ? { remove_tag: t.name } : { add_tag: t.name })}
+                  className={cn('h-7 rounded-md border px-2.5 text-xs font-medium transition-colors max-md:min-h-9', on ? 'border-primary/30 bg-primary/10 text-primary' : 'border-border text-muted-foreground hover:bg-muted')}
+                >
+                  {t.name}
+                </button>
+              )
+            })}
+          </div>
         </div>
         <label className="mt-4 flex flex-col gap-1.5">
           <span className="text-xs font-medium text-muted-foreground">Notes</span>
@@ -166,7 +169,7 @@ function TrackedBody({ id, tags, onChanged }: { id: string; tags: Tag[]; onChang
       <Section
         title="Summary"
         aside={
-          <button type="button" onClick={() => void ct(`calls/${id}/analyze`, { method: 'POST' }).then(() => { toast.success('Summary refreshed'); void reload() }).catch((e) => toast.error(e instanceof Error ? e.message : 'Could not analyze'))} className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground max-md:min-h-11">
+          <button type="button" onClick={() => void ct<{ transcript_missing?: boolean }>(`calls/${id}/analyze`, { method: 'POST' }).then((d) => { if (d?.transcript_missing) toast.info('No transcript yet — the recording has not been transcribed'); else { toast.success('Summary refreshed'); void reload() } }).catch((e) => toast.error(e instanceof Error ? e.message : 'Could not analyze'))} className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground max-md:min-h-11">
             <RefreshCw className="size-3.5" /> Refresh
           </button>
         }
@@ -174,7 +177,7 @@ function TrackedBody({ id, tags, onChanged }: { id: string; tags: Tag[]; onChang
         <p className="text-sm leading-relaxed">{c.summary || (c.voicemail ? 'Voicemail left. No summary yet.' : 'No summary yet.')}</p>
         <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
           {c.sentiment && <Chip tone={c.sentiment === 'positive' ? 'success' : c.sentiment === 'negative' ? 'danger' : 'neutral'}>{c.sentiment}</Chip>}
-          {c.summary_by && <span className="inline-flex items-center gap-1"><Sparkles className="size-3" />{c.summary_by === 'ai' ? 'Written by AI' : c.summary_by === 'rules' ? 'Auto summary' : `Edited by ${c.summary_by}`}</span>}
+          {c.summary_by && <span className="inline-flex items-center gap-1"><Sparkles className="size-3" />{c.summary_by === 'ai' ? 'Written by AI' : c.summary_by === 'excerpt' ? 'Quoted from the call' : c.summary_by === 'rules' ? 'Auto summary' : `Edited by ${c.summary_by}`}</span>}
         </div>
         {c.score_detail && (
           <div className="mt-4 rounded-lg bg-muted/40 p-3">
@@ -189,7 +192,14 @@ function TrackedBody({ id, tags, onChanged }: { id: string; tags: Tag[]; onChang
 
       <Section title="Transcript">
         {(c.segments ?? []).length === 0 ? (
-          <p className="text-sm text-muted-foreground">{c.voicemail ? 'Voicemail transcripts appear here when the caller leaves a message.' : 'No transcript for this call.'}</p>
+          c.transcript ? (
+            <div>
+              <p className="text-sm leading-relaxed whitespace-pre-wrap">{c.transcript}</p>
+              <p className="mt-2 text-xs text-muted-foreground">Transcript without speaker labels — live transcription didn't capture this call.</p>
+            </div>
+          ) : (
+            <p className="text-sm text-muted-foreground">{c.voicemail ? 'Voicemail transcripts appear here when the caller leaves a message.' : 'No transcript for this call.'}</p>
+          )
         ) : (
           <ol className="flex flex-col gap-3">
             {c.segments.map((s, i) => (

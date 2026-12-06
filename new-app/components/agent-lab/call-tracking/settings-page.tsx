@@ -263,7 +263,7 @@ function AiTab({ s, save }: { s: Settings; save: (b: Record<string, unknown>) =>
   const saveProfile = (k: string, v: string) => save({ business_profile: { ...bp, [k]: v } })
   return (
     <div className="flex flex-col gap-6">
-      <SettingsCard title="AI call analysis" description={s.ai_available ? 'Each finished call is read by AI for a short summary, sentiment and a lead score.' : 'AI is not available on this server right now. Summaries and scores use simple rules until it is.'}>
+      <SettingsCard title="AI call analysis" description={s.ai_available ? 'Each finished call is read by AI for a short summary, sentiment and a lead score.' : 'AI is not available on this server right now. Without it, calls stay unscored and get no written summary.'}>
         <SettingRow label="Analyze calls with AI"><Toggle checked={on(s.ai_enabled)} onChange={(v) => save({ ai_enabled: v })} label="Analyze calls with AI" /></SettingRow>
         <SettingRow label="Write a summary" hint="Two sentences on who called and what they wanted."><Toggle checked={on(s.ai_summary)} onChange={(v) => save({ ai_summary: v })} label="Write a summary" /></SettingRow>
         <SettingRow label="Score the lead" hint="Need, fit, urgency and interest, out of 100."><Toggle checked={on(s.ai_score)} onChange={(v) => save({ ai_score: v })} label="Score the lead" /></SettingRow>
@@ -296,11 +296,11 @@ function TelnyxTab({ s, save }: { s: Settings; save: (b: Record<string, unknown>
   return (
     <div className="flex flex-col gap-6">
       <SettingsCard title="Telnyx" description="Call tracking uses one Call Control application in your Telnyx account. It never buys numbers and never changes texting or registrations.">
-        <SettingRow label="Call tracking line" hint={t?.app_id ? `Application ${t.app_id}` : 'Not created yet.'}>
-          {t?.app_id ? <Chip tone="success">Ready</Chip> : <Button size="sm" onClick={() => void create()} disabled={busy || !t?.configured}>{busy ? 'Creating' : 'Create'}</Button>}
+        <SettingRow label="Call tracking line" hint={tel.loading && !t ? 'Checking Telnyx…' : t?.app_id ? `Application ${t.app_id}` : 'Not created yet.'}>
+          {tel.loading && !t ? <span className="text-sm text-muted-foreground">Checking…</span> : t?.app_id ? <Chip tone="success">Ready</Chip> : <Button size="sm" onClick={() => void create()} disabled={busy || !t?.configured}>{busy ? 'Creating' : 'Create'}</Button>}
         </SettingRow>
         <SettingRow label="Webhook address" hint="Telnyx sends call events here. It is set on the application for you."><div className="flex w-full items-center gap-2"><code className="min-w-0 flex-1 truncate rounded-md bg-muted px-2.5 py-2 text-xs">{t?.webhook_url ?? s.webhook_url}</code><CopyButton text={t?.webhook_url ?? s.webhook_url} /></div></SettingRow>
-        <SettingRow label="Connection to Telnyx"><Chip tone={t?.configured ? 'success' : 'warning'}>{t?.configured ? 'Connected' : 'Not connected'}</Chip></SettingRow>
+        <SettingRow label="Connection to Telnyx">{tel.loading && !t ? <span className="text-sm text-muted-foreground">Checking…</span> : <Chip tone={t?.configured ? 'success' : 'warning'}>{t?.configured ? 'Connected' : 'Not connected'}</Chip>}</SettingRow>
         <SettingRow label="Ad uploads"><Chip tone={s.live ? 'success' : 'warning'}>{s.live ? 'Live' : 'Dry run'}</Chip></SettingRow>
       </SettingsCard>
       <SettingsCard title="Website number swap" description="How long a visitor keeps their number, and what happens when the pool is busy.">

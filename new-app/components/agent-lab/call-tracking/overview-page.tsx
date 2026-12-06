@@ -107,8 +107,8 @@ export function OverviewPage() {
         <div className="flex flex-wrap items-center gap-2">
           {range === 'custom' && (
             <>
-              <input type="date" aria-label="From" value={custom.from} onChange={(e) => setCustom({ ...custom, from: e.target.value })} className={cn(inputCls, 'w-40')} />
-              <input type="date" aria-label="To" value={custom.to} onChange={(e) => setCustom({ ...custom, to: e.target.value })} className={cn(inputCls, 'w-40')} />
+              <input type="date" aria-label="From" value={custom.from} onChange={(e) => setCustom({ ...custom, from: e.target.value })} onClick={(e) => e.currentTarget.showPicker?.()} className={cn(inputCls, 'w-40')} />
+              <input type="date" aria-label="To" value={custom.to} onChange={(e) => setCustom({ ...custom, to: e.target.value })} onClick={(e) => e.currentTarget.showPicker?.()} className={cn(inputCls, 'w-40')} />
             </>
           )}
           <Segmented
@@ -220,7 +220,9 @@ export function OverviewPage() {
                   <Link href={`${ROOT}/calls?status=missed`} className="text-sm text-primary">All missed</Link>
                 </div>
                 <div className="rounded-card border border-border bg-card">
-                  {(follow.data?.items ?? []).length === 0 ? (
+                  {follow.loading && !follow.data ? (
+                    <p className="px-4 py-8 text-center text-sm text-muted-foreground">Checking for calls that need a call back…</p>
+                  ) : (follow.data?.items ?? []).length === 0 ? (
                     <p className="px-4 py-8 text-center text-sm text-muted-foreground">Nobody is waiting. Missed first-time callers show up here.</p>
                   ) : (
                     <ul className="divide-y divide-border/70">
