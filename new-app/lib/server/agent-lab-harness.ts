@@ -18,6 +18,7 @@ import { fileLink, friendlyFileTitle } from '@/lib/server/agent-lab-files'
 import { HostFileError, listChatFiles, readChatFileBytes, streamChatFile } from '@/lib/server/agent-lab-host-files'
 import { watchSocketLiveness } from '@/lib/server/agent-lab-socket-liveness'
 import { holdQuestion } from '@/lib/server/agent-lab-questions'
+import { agentRead, sessionLog } from '@/lib/server/agent-lab-read'
 
 const CA = `-----BEGIN CERTIFICATE-----
 MIIBpzCCAU6gAwIBAgIUFo9VW2RzYrA8m3aKr8q7QbvMbywwCgYIKoZIzj0EAwIw
@@ -67,7 +68,9 @@ type Chat = { id: string; agentId?: string | null; profile?: string | null; crea
 let chatsCache: { at: number; ids: Set<string>; chats: Chat[] } | null = null
 export async function harnessChats(fresh = false): Promise<Chat[]> {
   if (fresh || !chatsCache || Date.now() - chatsCache.at > 5_000) {
-    const { chats } = await launcher<{ chats: Chat[] }>('/chats', undefined, 8_000)
+    // Dec 6 2026: the same list from the Rust read service (one log read per changed chat, no Python round trip); the
+    // launcher answers when the service is unavailable.
+    const chats = (await agentRead<{ chats: Chat[] }>('/v1/chats'))?.chats ?? (await launcher<{ chats: Chat[] }>('/chats', undefined, 8_000)).chats
     chatsCache = { at: Date.now(), ids: new Set(chats.map((c) => c.id)), chats }
   }
   return chatsCache.chats
@@ -499,8 +502,9 @@ export async function harnessUploadFile(id: string, storedName: string, file: Fi
 
 /** The agent's checklist: the stock `todo_write` list (latest `todo/write` event), shaped for the page's checklist. */
 export async function harnessTodos(id: string) {
-  const c = await harness(id)
-  const last = [...(await recentEvents(id, c))].reverse().find((e) => e.type === 'todo/write')
+  // Read from the session log (Rust read service) without starting the chat's host; the host answers when it is unavailable.
+  const fromLog = (await sessionLog(id, ['todo/write']))?.events
+  const last = [...(fromLog ?? (await recentEvents(id, await harness(id))))].reverse().find((e) => e.type === 'todo/write')
   const todos: Array<{ content?: string; status?: string }> = Array.isArray(last?.data?.todos) ? last!.data.todos : []
   return {
     goal: '', phase: '', criteria: [],
@@ -520,8 +524,11 @@ function hostPathOf(id: string, pagePath: string): { abs: string; within: string
  * then every file in the deliverable folders (host `workspaceFiles.list`). Paths are the page form, ready for a file link.
  */
 export async function harnessFiles(id: string): Promise<Array<{ path: string; name: string; size: number; modifiedAt: string; description?: string }>> {
-  const c = await harness(id)
-  const [listed, events] = await Promise.all([listChatFiles(c.remote, c.sessionId), recentEvents(id, c)])
+  // The presented-files events come from the session log (Rust read service) while the host lists the folder, in parallel.
+  const [c, fromLog] = await Promise.all([harness(id), sessionLog(id, ['deliverables/presented'])])
+  const [listed, logged] = await Promise.all([listChatFiles(c.remote, c.sessionId), fromLog ? null : recentEvents(id, c)])
+  const events: WireEvent[] = logged ?? fromLog!.events
+  const lastTime = logged ? logged.at(-1)?.time : fromLog!.last?.time
   const dir = HOST_JOBS + id + '/'
   const bySize = new Map(listed.map((f) => [dir + f.path, f.size]))
   const out = new Map<string, { path: string; name: string; size: number; modifiedAt: string; description?: string }>()
@@ -540,7 +547,7 @@ export async function harnessFiles(id: string): Promise<Array<{ path: string; na
       out.set(abs, { path: toPagePaths(abs), name: abs.split('/').pop() ?? 'file', size: size ?? 0, modifiedAt: new Date(e.time).toISOString(), description: typeof f.description === 'string' ? f.description : undefined })
     }
   }
-  const when = events.length ? new Date(events[events.length - 1].time).toISOString() : new Date().toISOString()
+  const when = lastTime !== undefined ? new Date(lastTime).toISOString() : new Date().toISOString()
   for (const f of listed) {
     const abs = dir + f.path
     if (!out.has(abs)) out.set(abs, { path: toPagePaths(abs), name: f.name, size: f.size, modifiedAt: when })
@@ -566,19 +573,40 @@ export async function harnessFileBytes(id: string, pagePath: string, signal?: Ab
 
 /** Whole history plus status, for the conversation route. */
 export async function harnessHistory(id: string) {
+  // Dec 6 2026: the events the page shows, straight from the session log (Rust read service): no host start, no host
+  // socket, no multi-MB page transfer. Only a chat with an open turn asks its host for the live state (running + queue).
+  const [log, chat] = await Promise.all([sessionLog(id, HISTORY_TYPES, { customerOnly: true, stripStream: true }), harnessChat(id)])
+  if (log) {
+    const events = log.events
+    let state: any = null
+    if (log.open) {
+      const c = await harness(id)
+      state = await c.remote.session.state({ sessionId: c.sessionId })
+    }
+    const lastEnd = [...events].reverse().find((e) => e.type === 'turn/end')
+    const status = state?.ok && state.value.running ? 'running' : lastEnd ? turnEndStatus(lastEnd) : 'idle'
+    const title = [...events].reverse().find((e) => e.type === 'session/title')?.data?.title
+    return { status, title: title as string | undefined, items: harnessItems(events, chat?.limit as OurLimit), lastTs: log.last ? new Date(log.last.time).toISOString() : null, queued: queuedOf(state) }
+  }
   const c = await harness(id)
   const events = await loadEvents(c)
   const state = await c.remote.session.state({ sessionId: c.sessionId })
   const lastEnd = [...events].reverse().find((e) => e.type === 'turn/end')
   const status = state.ok && state.value.running ? 'running' : lastEnd ? turnEndStatus(lastEnd) : 'idle'
   const title = [...events].reverse().find((e) => e.type === 'session/title')?.data?.title
-  const limit = (await harnessChat(id))?.limit as OurLimit
-  // Item 8: the customer's "after this run" messages still waiting (stock queue state; the request id the page sent is the rpcId).
-  const queued = state.ok
+  const limit = chat?.limit as OurLimit
+  return { status, title: title as string | undefined, items: harnessItems(events, limit), lastTs: events.length ? new Date(events.at(-1)!.time).toISOString() : null, queued: queuedOf(state) }
+}
+
+/** The Session event types the history needs: what harnessItems shows, the title, and the finish check's records (LC11). */
+const HISTORY_TYPES = ['user/message', 'assistant/message', 'deliverables/presented', 'turn/end', 'session/title', 'plugin:agentlab/builder']
+
+/** Item 8: the customer's "after this run" messages still waiting (stock queue state; the request id the page sent is the rpcId). */
+function queuedOf(state: any): Array<{ id: string; text: string }> {
+  return state?.ok
     ? (state.value.queue ?? []).filter((q: { placement?: string; rpcId?: string }) => q.placement === 'queued' && typeof q.rpcId === 'string' && q.rpcId.startsWith('local-'))
       .map((q: { rpcId?: string; content?: unknown[] }) => ({ id: q.rpcId as string, text: toPagePaths(textOf(q.content as any[])) }))
     : []
-  return { status, title: title as string | undefined, items: harnessItems(events, limit), lastTs: events.length ? new Date(events.at(-1)!.time).toISOString() : null, queued }
 }
 
 /** Builder push channel: the launcher's Builder events, appended to the chat Session by the dsh-agentlab/builder-events plugin. */
