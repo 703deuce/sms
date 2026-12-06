@@ -4,7 +4,7 @@ import Link from 'next/link'
 import { useEffect, useMemo, useState } from 'react'
 import { ArrowRight, Bot, CalendarDays, Check, ChevronRight, LayoutTemplate, Receipt, RotateCcw, Search, Shapes, Sparkles, Star, Users, Workflow, Zap, type LucideIcon } from 'lucide-react'
 import { HeroSurface } from '@/components/app/hero-header'
-import { Page } from '@/components/app/page-primitives'
+import { EmptyState, Page } from '@/components/app/page-primitives'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { cn } from '@/lib/utils'
@@ -176,9 +176,9 @@ export function TemplatesPage() {
       {!searching && templates.length > 0 && (
         <div className="sticky top-0 z-20 -mx-1 border-b border-border bg-background/85 px-1 py-2.5 backdrop-blur">
           <nav aria-label="Template categories" className="flex flex-wrap items-center gap-x-5 gap-y-1 text-[13px]">
-            <a href="#ready-to-go" className="font-medium text-primary hover:underline">Ready to go</a>
+            <a href="#ready-to-go" className="flex items-center font-medium text-primary hover:underline max-md:min-h-11">Ready to go</a>
             {TPL_JOBS.map((j) => (
-              <a key={j.value} href={`#job-${j.value}`} className="text-muted-foreground transition-colors hover:text-foreground">
+              <a key={j.value} href={`#job-${j.value}`} className="flex items-center text-muted-foreground transition-colors hover:text-foreground max-md:min-h-11">
                 {j.label} <span className="tabular-nums text-muted-foreground/70">{templates.filter((t) => t.job === j.value).length}</span>
               </a>
             ))}
@@ -196,7 +196,12 @@ export function TemplatesPage() {
           </div>
         ) : searching ? (
           searchResults.length === 0 ? (
-            <p className="py-10 text-center text-sm text-muted-foreground">No templates match “{q.trim()}”. Try a plainer word — “call”, “review”, “invoice”.</p>
+            <EmptyState
+              icon={Search}
+              title={`No templates match “${q.trim()}”`}
+              description="Try a plainer word — “call”, “review”, “invoice” — or browse the jobs below."
+              action={<Button variant="outline" onClick={() => setQ('')} className="max-md:h-11">Clear the search</Button>}
+            />
           ) : (
             <section className="flex flex-col gap-3">
               <h2 className="text-[13px] font-semibold text-muted-foreground">{searchResults.length} {searchResults.length === 1 ? 'match' : 'matches'}</h2>
@@ -258,13 +263,13 @@ export function TemplatesPage() {
               </section>
             ))}
 
-            <section className="rounded-xl bg-[#0d1738] px-6 py-8 text-white sm:px-10">
+            <section className="rounded-xl bg-foreground px-6 py-8 text-background sm:px-10">
               <div className="flex flex-wrap items-center justify-between gap-5">
                 <div className="max-w-xl">
-                  <h2 className="flex items-center gap-2 text-xl font-light tracking-[-0.01em]"><Sparkles className="size-5 text-white/80" />Don’t see yours?</h2>
-                  <p className="mt-1.5 text-[14px] leading-relaxed text-white/70">Describe any automation in plain words and your agent builds it as a draft in the same place these templates live — then it shows up beside your others, ready to test.</p>
+                  <h2 className="flex items-center gap-2 text-xl font-light tracking-[-0.01em]"><Sparkles className="size-5 text-background/80" />Don’t see yours?</h2>
+                  <p className="mt-1.5 text-[14px] leading-relaxed text-background/70">Describe any automation in plain words and your agent builds it as a draft in the same place these templates live — then it shows up beside your others, ready to test.</p>
                 </div>
-                <Button nativeButton={false} render={<Link href="/app/agent-lab/automations" />} className="bg-white text-[#0d1738] hover:bg-white/90 max-md:h-11">Describe it to your agent<ArrowRight className="size-4" /></Button>
+                <Button nativeButton={false} render={<Link href="/app/agent-lab/automations" />} className="bg-background text-foreground hover:bg-background/90 max-md:h-11">Describe it to your agent<ArrowRight className="size-4" /></Button>
               </div>
             </section>
 

@@ -458,7 +458,7 @@ function Inner({ id }: { id: string }) {
               <button
                 type="button"
                 onClick={() => add(sel?.kind === 'step' ? { after: sel.id } : steps.length ? { after: steps[steps.length - 1].id } : { first: true })}
-                className="absolute bottom-4 left-1/2 z-10 flex -translate-x-1/2 items-center gap-1.5 rounded-full bg-primary px-4 py-2.5 text-sm font-medium whitespace-nowrap text-primary-foreground shadow-lg transition-transform hover:scale-[1.03] lg:hidden"
+                className="absolute bottom-4 left-1/2 z-10 flex h-11 -translate-x-1/2 items-center gap-1.5 rounded-lg bg-primary px-4 text-sm font-medium whitespace-nowrap text-primary-foreground shadow-lg transition-transform hover:scale-[1.03] lg:hidden"
               >
                 <Plus className="size-4" />Add a step
               </button>

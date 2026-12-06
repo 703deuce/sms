@@ -138,7 +138,7 @@ const StepNode = memo(function StepNode({ data }: NodeProps<Node<StepData>>) {
             <button
               type="button"
               onClick={(e) => { e.stopPropagation(); a.testRun?.() }}
-              className="nodrag flex items-center gap-1.5 rounded-md border border-border bg-card px-2 py-1 text-[11.5px] font-medium text-muted-foreground transition-colors hover:border-primary/50 hover:text-primary max-md:min-h-8"
+              className="nodrag flex items-center gap-1.5 rounded-md border border-border bg-card px-2 py-1 text-[11.5px] font-medium text-muted-foreground transition-colors hover:border-primary/50 hover:text-primary max-md:min-h-11 max-md:px-3"
               aria-label="Run a test of this automation"
             >
               <Play className="size-3" />Test run
@@ -222,7 +222,7 @@ const AddEdge = memo(function AddEdge({ sourceX, sourceY, targetX, targetY, sour
               onClick={() => a.add(d.insert as InsertSpec, d.label ? `${d.label}` : '')}
               aria-label="Add a step here"
               title="Add a step here"
-              className="grid size-6 place-items-center rounded-full border border-primary/40 bg-card text-primary shadow-xs transition-colors hover:border-primary hover:bg-primary hover:text-primary-foreground max-md:size-9"
+              className="grid size-6 place-items-center rounded-full border border-primary/40 bg-card text-primary shadow-xs transition-colors hover:border-primary hover:bg-primary hover:text-primary-foreground max-md:size-11"
             >
               <Plus className="size-3.5" />
             </button>
@@ -455,7 +455,7 @@ export function FlowCanvas({ graph, stats, runInfo, nextRunAt, aiChip, issues, s
             zoomOnDoubleClick={false}
           >
             <Background variant={BackgroundVariant.Dots} gap={20} size={1} color="var(--color-border)" />
-            <Controls showInteractive={false} position="bottom-right" className="!m-3 overflow-hidden !rounded-lg !border !border-border !bg-card !shadow-xs [&>button]:!size-9 [&>button]:!border-border [&>button]:!bg-card" />
+            <Controls showInteractive={false} position="bottom-right" className="!m-3 overflow-hidden !rounded-lg !border !border-border !bg-card !shadow-xs [&>button]:!size-9 [&>button]:!border-border [&>button]:!bg-card [&>button]:max-md:!size-11" />
             <Fit sig={sig} size={size} tick={fitTick} />
           </ReactFlow>
         </ReactFlowProvider>
@@ -468,7 +468,7 @@ export function FlowCanvas({ graph, stats, runInfo, nextRunAt, aiChip, issues, s
           onClick={() => setFitTick((t) => t + 1)}
           aria-label="Fit view"
           title="Fit view"
-          className="absolute top-3 right-3 z-10 flex items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 py-1.5 text-[12.5px] font-medium text-muted-foreground shadow-xs transition-colors hover:border-primary/40 hover:text-foreground max-md:min-h-9"
+          className="absolute top-3 right-3 z-10 flex items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 py-1.5 text-[12.5px] font-medium text-muted-foreground shadow-xs transition-colors hover:border-primary/40 hover:text-foreground max-md:min-h-11"
         >
           <Maximize className="size-3.5" />
           Fit view
