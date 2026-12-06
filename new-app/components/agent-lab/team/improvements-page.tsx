@@ -92,13 +92,14 @@ export function ImprovementsPage() {
       icon={History}
       title="Improvements"
       description="What your agent has changed about itself: a skill, a rule, or how it works. Each change is tested against the current version before it can go live, and anything already live can be undone from here."
-    >
-      <KpiGrid cols={3}>
+      stats={
+        <KpiGrid cols={3}>
         <Kpi label="Live now" value={doc.data ? live.length : '—'} icon={History} />
         <Kpi label="Proposed" value={doc.data ? items.filter((i) => i.status === 'proposed').length : '—'} />
         <Kpi label="Last change" value={latest ? when(new Date(latest).toISOString()) : '—'} />
       </KpiGrid>
-
+      }
+    >
       {error ? <p className="text-sm text-destructive">{error}</p> : null}
 
       {doc.loading && !doc.data ? (

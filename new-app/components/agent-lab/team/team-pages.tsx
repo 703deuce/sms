@@ -7,7 +7,7 @@
 import Link from 'next/link'
 import { useEffect, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
-import { ArrowRight, Check, Loader2, MessageSquare, Plus, Target, Trash2, Users } from 'lucide-react'
+import { ArrowRight, Check, Loader2, MessageSquare, Plus, Settings2, Target, Trash2, UserRound, Users } from 'lucide-react'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
@@ -18,7 +18,9 @@ import { MODE_LABEL, fromUnix, gbPost, gbUrl, type Mode } from '@/components/age
 import { Drawer, Kpi, KpiGrid, Panel, PropList, Segmented, Toolbar } from '@/components/agent-lab/ops/ops-kit'
 import { OpsCard, OpsEmpty, OpsError, OpsLoading, OpsPage, Pill } from '@/components/agent-lab/ops/ops-ui'
 import { usePolled } from '@/components/agent-lab/ops/use-ops-data'
+import { GradientIcon, HeroTabs } from '@/components/agent-lab/ops/agent-hero'
 import { AgentAvatar } from './agent-avatar'
+import { CapabilitiesShowcase } from './capabilities'
 import { CreateAgentDialog } from './create-agent-dialog'
 import { teamChanged, useAgents } from './use-team'
 
@@ -99,98 +101,102 @@ export function TeamPage() {
       title="Team"
       description="Your agents. Each one has its own chat, instructions, memory, skills and goals. They share your connected apps, logins, email, phone number and business brain, and can hand work to each other."
       actions={
-        <Button className="gap-2" onClick={() => setCreating(true)}>
+        <Button variant="outline" className="gap-2" onClick={() => setCreating(true)}>
           <Plus className="size-4" /> New agent
         </Button>
       }
+      stats={
+        <KpiGrid>
+          <Kpi label="Agents" value={agents.data ? items.length : '—'} icon={Users} />
+          <Kpi label="Working now" value={agents.data ? items.filter((a) => a.running).length : '—'} tone="success" />
+          <Kpi label="Hand-offs in progress" value={handoffs.data ? hs.filter((h) => HANDOFF_OPEN.has(h.status)).length : '—'} tone="info" />
+          <Kpi label="Active goals" value={agents.data ? items.reduce((n, a) => n + (a.goals_active ?? 0), 0) : '—'} icon={Target} />
+        </KpiGrid>
+      }
     >
-      <KpiGrid>
-        <Kpi label="Agents" value={agents.data ? items.length : '—'} icon={Users} />
-        <Kpi label="Working now" value={agents.data ? items.filter((a) => a.running).length : '—'} tone="success" />
-        <Kpi label="Hand-offs in progress" value={handoffs.data ? hs.filter((h) => HANDOFF_OPEN.has(h.status)).length : '—'} tone="info" />
-        <Kpi label="Active goals" value={agents.data ? items.reduce((n, a) => n + (a.goals_active ?? 0), 0) : '—'} icon={Target} />
-      </KpiGrid>
-
       {agents.loading && !agents.data ? (
         <OpsLoading />
       ) : agents.error && !agents.data ? (
         <OpsError message="Your team isn't available right now." onRetry={agents.reload} />
       ) : (
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-3">
           {items.map((a) => (
-            <OpsCard key={a.id} className="flex flex-col gap-3">
-              <div className="flex items-start gap-3">
+            <article
+              key={a.id}
+              className="group relative flex flex-col gap-5 overflow-hidden rounded-xl border border-border bg-card p-6 transition-[border-color,box-shadow,transform] duration-300 hover:-translate-y-px hover:border-primary/25 hover:shadow-md"
+            >
+              <div aria-hidden className="pointer-events-none absolute inset-x-0 top-0 h-1 bg-brand-gradient opacity-0 transition-opacity duration-300 group-hover:opacity-100" />
+              <div className="flex items-start gap-4">
                 <AgentAvatar avatar={a.avatar} name={a.name} size="lg" running={a.running} />
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
-                    <p className="truncate font-semibold">{a.name}</p>
-                    {a.is_default ? <Pill tone="neutral">Default</Pill> : null}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="truncate text-base font-semibold">{a.name}</p>
+                    {a.is_default ? <Pill tone="info">Default</Pill> : null}
                   </div>
-                  <p className="line-clamp-2 text-sm text-muted-foreground">{a.role || 'No role yet'}</p>
+                  <p className="mt-1 line-clamp-2 text-sm leading-relaxed text-muted-foreground">{a.role || 'No role yet'}</p>
                 </div>
                 <Pill tone={a.running ? 'success' : 'muted'}>{a.running ? 'Working' : 'Idle'}</Pill>
               </div>
-              <div className="grid grid-cols-3 gap-2 text-center text-xs">
-                <div className="rounded-md bg-secondary/60 px-2 py-1.5">
-                  <div className="text-sm font-semibold">{a.goals_active ?? 0}</div>
-                  <div className="text-muted-foreground">Goals</div>
-                </div>
-                <div className="rounded-md bg-secondary/60 px-2 py-1.5">
-                  <div className="text-sm font-semibold">{a.own_skills ?? 0}</div>
-                  <div className="text-muted-foreground">Own skills</div>
-                </div>
-                <div className="rounded-md bg-secondary/60 px-2 py-1.5">
-                  <div className="text-sm font-semibold">{a.handoffs_open ?? 0}</div>
-                  <div className="text-muted-foreground">Hand-offs</div>
-                </div>
-              </div>
-              <div className="mt-auto flex items-center justify-between gap-2 text-xs text-muted-foreground">
+              <dl className="grid grid-cols-3 border-y border-border py-4">
+                {[
+                  ['Goals', a.goals_active ?? 0],
+                  ['Own skills', a.own_skills ?? 0],
+                  ['Hand-offs', a.handoffs_open ?? 0],
+                ].map(([label, v], i) => (
+                  <div key={String(label)} className={cn('flex flex-col gap-1', i > 0 && 'border-l border-border pl-4')}>
+                    <dd className="text-2xl leading-none font-light tracking-[-0.02em] tabular-nums">{v}</dd>
+                    <dt className="text-xs text-muted-foreground">{label}</dt>
+                  </div>
+                ))}
+              </dl>
+              <div className="mt-auto flex flex-wrap items-center justify-between gap-3 text-xs text-muted-foreground">
                 <span>Active {when(a.last_activity_at)}</span>
-                <div className="flex gap-1.5">
-                  <Button size="sm" variant="outline" onClick={() => setOpen(a.id)}>
-                    Settings
+                <div className="flex gap-2">
+                  <Button size="sm" variant="outline" className="gap-1.5 max-md:h-11" onClick={() => setOpen(a.id)}>
+                    <Settings2 className="size-3.5" /> Settings
                   </Button>
-                  <Link href={agentHref(a.id)} className={cn(buttonVariants({ size: 'sm' }), 'gap-1.5')}>
+                  <Link href={agentHref(a.id)} className={cn(buttonVariants({ size: 'sm' }), 'gap-1.5 max-md:h-11')}>
                     <MessageSquare className="size-3.5" /> Chat
                   </Link>
                 </div>
               </div>
-            </OpsCard>
+            </article>
           ))}
           <button
             type="button"
             onClick={() => setCreating(true)}
-            className="flex min-h-40 flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border text-sm text-muted-foreground hover:border-primary hover:text-foreground"
+            className="flex min-h-56 flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-primary/30 bg-surface-raised px-6 text-sm text-muted-foreground transition-colors duration-300 hover:border-primary hover:bg-accent/50 hover:text-foreground"
           >
-            <Plus className="size-5" /> Add an agent
-            <span className="max-w-60 text-center text-xs">Marketing, sales, research… give it a role and it gets its own chat.</span>
+            <GradientIcon icon={Plus} size="lg" />
+            <span className="text-[15px] font-medium text-foreground">Add an agent</span>
+            <span className="max-w-64 text-center text-xs leading-relaxed">Marketing, sales, research… give it a role and it gets its own chat.</span>
           </button>
         </div>
       )}
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-        <Panel title="Hand-offs between agents">
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+        <Panel title="Hand-offs between agents" bodyClassName="p-0 sm:p-0">
           {hs.length === 0 ? (
-            <p className="text-sm text-muted-foreground">When one agent asks another for help, it shows up here and in both chats.</p>
+            <p className="px-6 py-10 text-center text-sm text-muted-foreground">When one agent asks another for help, it shows up here and in both chats.</p>
           ) : (
-            <ul className="flex flex-col divide-y divide-border">
+            <ul className="divide-y divide-border">
               {hs.slice(0, 12).map((h) => (
-                <li key={h.id} className="flex items-start gap-3 py-2.5">
-                  <div className="flex shrink-0 items-center gap-1 pt-0.5">
-                    <AgentAvatar avatar={h.from_avatar} name={h.from_name} size="sm" />
-                    <ArrowRight className="size-3 text-muted-foreground" />
-                    <AgentAvatar avatar={h.to_avatar} name={h.to_name} size="sm" />
+                <li key={h.id} className="flex items-start gap-4 px-5 py-4 transition-colors duration-300 hover:bg-muted/40 sm:px-6">
+                  <div className="flex shrink-0 items-center gap-1.5 pt-0.5">
+                    <AgentAvatar avatar={h.from_avatar} name={h.from_name} />
+                    <ArrowRight className="size-3.5 text-muted-foreground" />
+                    <AgentAvatar avatar={h.to_avatar} name={h.to_name} />
                   </div>
                   <div className="min-w-0 flex-1">
                     <p className="text-sm">
                       <span className="font-medium">{h.from_name}</span> asked <span className="font-medium">{h.to_name}</span>
                     </p>
-                    <p className="line-clamp-2 text-xs text-muted-foreground">{h.task}</p>
-                    {h.result && h.status === 'done' ? <p className="mt-1 line-clamp-2 text-xs">↳ {h.result}</p> : null}
+                    <p className="mt-0.5 line-clamp-2 text-sm text-muted-foreground">{h.task}</p>
+                    {h.result && h.status === 'done' ? <p className="mt-2 line-clamp-2 border-l-2 border-success/50 pl-3 text-[13px]">{h.result}</p> : null}
                   </div>
-                  <div className="flex shrink-0 flex-col items-end gap-1">
+                  <div className="flex shrink-0 flex-col items-end gap-1.5">
                     <Pill tone={h.status === 'done' ? 'success' : h.status === 'failed' || h.status === 'cancelled' ? 'warning' : 'info'}>{handoffLabel(h)}</Pill>
-                    <span className="text-[11px] text-muted-foreground">{when(h.created_at)}</span>
+                    <span className="text-xs text-muted-foreground">{when(h.created_at)}</span>
                   </div>
                 </li>
               ))}
@@ -198,27 +204,33 @@ export function TeamPage() {
           )}
         </Panel>
         <Panel title="Shared vs. per agent">
-          <div className="flex flex-col gap-3 text-sm">
+          <div className="flex flex-col gap-5 text-sm">
             <div>
-              <p className="mb-1 text-xs font-medium tracking-wide text-muted-foreground uppercase">Shared by every agent</p>
-              <ul className="list-inside list-disc text-muted-foreground">
+              <p className="mb-2 text-[13px] font-medium">Shared by every agent</p>
+              <ul className="flex flex-col gap-1.5 text-muted-foreground">
                 {(agents.data?.split?.shared ?? []).map((s) => (
-                  <li key={s}>{s}</li>
+                  <li key={s} className="flex items-center gap-2.5">
+                    <Check className="size-3.5 shrink-0 text-primary" aria-hidden /> {s}
+                  </li>
                 ))}
               </ul>
-              <p className="mt-1 text-xs text-muted-foreground">Connect an app once and every agent can use it.</p>
+              <p className="mt-2 text-xs text-muted-foreground">Connect an app once and every agent can use it.</p>
             </div>
-            <div>
-              <p className="mb-1 text-xs font-medium tracking-wide text-muted-foreground uppercase">Each agent has its own</p>
-              <ul className="list-inside list-disc text-muted-foreground">
+            <div className="border-t border-border pt-5">
+              <p className="mb-2 text-[13px] font-medium">Each agent has its own</p>
+              <ul className="flex flex-col gap-1.5 text-muted-foreground">
                 {(agents.data?.split?.per_agent ?? []).map((s) => (
-                  <li key={s}>{s}</li>
+                  <li key={s} className="flex items-center gap-2.5">
+                    <UserRound className="size-3.5 shrink-0" aria-hidden /> {s}
+                  </li>
                 ))}
               </ul>
             </div>
           </div>
         </Panel>
       </div>
+
+      <CapabilitiesShowcase />
 
       <CreateAgentDialog open={creating} onOpenChange={setCreating} />
       <AgentDrawer id={open} onClose={() => setOpen(null)} onChanged={agents.reload} />
@@ -315,20 +327,23 @@ function AgentDrawer({ id, onClose, onChanged }: { id: string | null; onClose: (
       {!a ? (
         detail.error ? <OpsError message="This agent isn't available." onRetry={detail.reload} /> : <OpsLoading />
       ) : (
-        <div className="flex flex-col gap-4">
-          <Segmented
-            value={tab}
-            onChange={setTab}
-            options={[
-              { value: 'profile', label: 'Profile' },
-              { value: 'memory', label: 'Memory & skills' },
-              { value: 'work', label: 'Goals & work' },
-            ]}
-          />
-          {msg ? <p className="rounded-md bg-secondary px-3 py-2 text-xs">{msg}</p> : null}
+        <div className="flex flex-col gap-6">
+          <div className="-mx-6 -mt-6 border-b border-border px-4">
+            <HeroTabs
+              value={tab}
+              onChange={setTab}
+              tabs={[
+                { value: 'profile', label: 'Profile' },
+                { value: 'memory', label: 'Memory & skills' },
+                { value: 'work', label: 'Goals & work' },
+              ]}
+            />
+          </div>
+          {msg ? <p className="rounded-md border border-border bg-accent px-3 py-2 text-xs text-accent-foreground">{msg}</p> : null}
 
           {tab === 'profile' && (
-            <div className="flex flex-col gap-4">
+            <div className="flex flex-col gap-5">
+              <h3 className="text-section-title font-semibold">Identity</h3>
               <Field label="Name">
                 <Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} disabled={a.is_default && false} />
               </Field>
@@ -345,13 +360,14 @@ function AgentDrawer({ id, onClose, onChanged }: { id: string | null; onClose: (
                       key={x}
                       type="button"
                       onClick={() => setForm({ ...form, avatar: x })}
-                      className={cn('grid size-9 place-items-center rounded-lg border text-lg', form.avatar === x ? 'border-primary bg-primary/10' : 'border-border hover:bg-muted')}
+                      className={cn('grid size-10 place-items-center rounded-lg border text-lg transition-colors duration-300', form.avatar === x ? 'border-primary bg-accent shadow-glow' : 'border-border hover:bg-muted')}
                     >
                       {x}
                     </button>
                   ))}
                 </div>
               </Field>
+              <h3 className="mt-2 border-t border-border pt-6 text-section-title font-semibold">Model and phone</h3>
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <Field label="Model">
                   <select className={fieldCls} value={form.model} onChange={(e) => setForm({ ...form, model: e.target.value })}>
@@ -373,17 +389,17 @@ function AgentDrawer({ id, onClose, onChanged }: { id: string | null; onClose: (
               >
                 {busy ? <Loader2 className="size-4 animate-spin" /> : <Check className="size-4" />} Save
               </Button>
-              <div className="flex flex-col gap-2 border-t border-border pt-4">
-                <p className="text-sm font-medium">Autonomy</p>
+              <div className="flex flex-col gap-2 border-t border-border pt-6">
+                <h3 className="text-section-title font-semibold">Autonomy</h3>
                 <p className="text-xs text-muted-foreground">How much this agent may do on its own with your apps. Default follows your workspace setting on Permissions.</p>
-                <div className="inline-flex flex-wrap self-start rounded-lg border border-border bg-card p-0.5">
+                <div className="mt-1 inline-flex flex-wrap self-start rounded-lg border border-border bg-surface-raised p-0.5">
                   {[null, ...MODES].map((m) => (
                     <button
                       key={m ?? 'default'}
                       type="button"
                       disabled={busy}
                       onClick={() => void run(() => gbPost('permissions/set', { scope: 'member', member_id: a.id, mode: m ?? '' }), 'Autonomy updated')}
-                      className={cn('rounded-md px-2.5 py-1 text-xs font-medium', mode === m ? 'bg-foreground text-background' : 'text-muted-foreground hover:text-foreground')}
+                      className={cn('rounded-md px-3 py-1.5 text-[13px] font-medium transition-colors duration-300 max-md:min-h-10', mode === m ? 'bg-primary text-primary-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground')}
                     >
                       {m ? MODE_LABEL[m] : 'Default'}
                     </button>
@@ -394,7 +410,7 @@ function AgentDrawer({ id, onClose, onChanged }: { id: string | null; onClose: (
           )}
 
           {tab === 'memory' && (
-            <div className="flex flex-col gap-4">
+            <div className="flex flex-col gap-5">
               <Panel title={`${a.name}'s own skills (${own.length})`}>
                 {own.length === 0 ? (
                   <p className="text-sm text-muted-foreground">None yet. Ask {a.name} in chat to save one; it will only be used by {a.name} and wins over a shared skill with the same name.</p>
@@ -450,7 +466,7 @@ function AgentDrawer({ id, onClose, onChanged }: { id: string | null; onClose: (
           )}
 
           {tab === 'work' && (
-            <div className="flex flex-col gap-4">
+            <div className="flex flex-col gap-5">
               <Panel
                 title={`Goals (${a.goals.length})`}
                 action={
@@ -545,14 +561,15 @@ export function GoalsPage() {
           <Plus className="size-4" /> New goal
         </Button>
       }
-    >
-      <KpiGrid>
+      stats={
+        <KpiGrid>
         <Kpi label="Active" value={goals.data ? active.length : '—'} icon={Target} tone="info" />
         <Kpi label="Achieved" value={goals.data ? items.filter((g) => g.status === 'achieved').length : '—'} tone="success" />
         <Kpi label="Average progress" value={avg == null ? '—' : `${avg}%`} />
         <Kpi label="Agents with goals" value={goals.data ? new Set(active.map((g) => g.agent_id)).size : '—'} icon={Users} />
       </KpiGrid>
-
+      }
+    >
       <Toolbar>
         <Segmented
           value={filter}
