@@ -1,0 +1,357 @@
+'use client'
+
+import Link from 'next/link'
+import { useEffect, useState } from 'react'
+import { Bot, ExternalLink, Mic, PhoneOutgoing, RefreshCw, Sparkles, Voicemail } from 'lucide-react'
+import { toast } from 'sonner'
+import { Button } from '@/components/ui/button'
+import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet'
+import { ct, recordingUrl, useCt } from '@/lib/calltrack/client'
+import type { CallDetail, CallRow, Tag, Touch } from '@/lib/calltrack/types'
+import { LEAD_STATUS, STATUS_LABEL, callTitle, channelLabel, dur, money, phoneFmt, whenFull } from '@/lib/calltrack/format'
+import { gbUrl } from '@/components/agent-lab/ops/gb14'
+import { cn } from '@/lib/utils'
+import { CallPlayer } from './call-player'
+import { ChannelChip, Chip, ErrorLine, Segmented, inputCls, statusTone, textareaCls } from './ct-ui'
+
+type Verdict = 'lead' | 'not' | 'spam' | 'none'
+const verdictOf = (c: CallRow): Verdict => (c.qualified === true ? 'lead' : c.qualified === false ? ((c.tags ?? []).includes('Spam') ? 'spam' : 'not') : 'none')
+
+function Section({ title, aside, children }: { title: string; aside?: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <section className="border-t border-border/70 px-5 py-4">
+      <div className="mb-3 flex items-center justify-between gap-2">
+        <h3 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">{title}</h3>
+        {aside}
+      </div>
+      {children}
+    </section>
+  )
+}
+
+function Highlighted({ text, terms }: { text: string; terms: string[] }) {
+  const t = terms.filter(Boolean).map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+  if (!t.length) return <>{text}</>
+  const re = new RegExp(`(${t.join('|')})`, 'gi')
+  return (
+    <>
+      {text.split(re).map((part, i) => (i % 2 ? <mark key={i} className="rounded-sm bg-primary/10 px-0.5 text-foreground">{part}</mark> : <span key={i}>{part}</span>))}
+    </>
+  )
+}
+
+function ScoreBars({ d }: { d: NonNullable<CallDetail['score_detail']> }) {
+  const parts: [string, number][] = [['Need', d.need], ['Fit', d.fit], ['Urgency', d.urgency], ['Interest', d.interest]]
+  return (
+    <div className="mt-3 grid grid-cols-2 gap-x-6 gap-y-2">
+      {parts.map(([k, v]) => (
+        <div key={k}>
+          <div className="flex justify-between text-xs"><span className="text-muted-foreground">{k}</span><span className="font-medium tabular">{v}/25</span></div>
+          <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-muted"><div className="h-full rounded-full bg-primary" style={{ width: `${Math.min(100, (v / 25) * 100)}%` }} /></div>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function Touchline({ label, t, last }: { label: string; t?: Touch; last?: boolean }) {
+  if (!t) return null
+  const bits = [t.source && t.source !== t.channel ? t.source : null, t.campaign, t.keyword && `“${t.keyword}”`, t.landing_page].filter(Boolean)
+  return (
+    <li className="relative flex gap-3 pb-4 last:pb-0">
+      <span className="relative flex w-3 shrink-0 justify-center">
+        <span className="mt-1.5 size-2 rounded-full bg-primary" />
+        {!last && <span className="absolute top-4 bottom-[-0.25rem] w-px bg-border" />}
+      </span>
+      <div className="min-w-0">
+        <p className="text-sm font-medium">{label}{t.channel ? ` · ${channelLabel(t.channel)}` : ''}</p>
+        <p className="truncate text-xs text-muted-foreground">{bits.join(' · ') || 'No details'}</p>
+        {t.at && <p className="text-xs text-muted-foreground">{whenFull(t.at)}</p>}
+      </div>
+    </li>
+  )
+}
+
+function TrackedBody({ id, tags, onChanged }: { id: string; tags: Tag[]; onChanged: () => void }) {
+  const { data: c, error, reload, setData } = useCt<CallDetail>(`calls/${id}`, ['call', 'conversion'])
+  const [notes, setNotes] = useState('')
+  const [value, setValue] = useState('')
+  useEffect(() => {
+    setNotes(c?.notes ?? '')
+    setValue(c?.value_cents != null ? String(c.value_cents / 100) : '')
+  }, [c?.id, c?.notes, c?.value_cents])
+  if (error) return <div className="p-5"><ErrorLine error={error} /></div>
+  if (!c) return <div className="p-5"><div className="skeleton-shimmer h-40 rounded-lg" /></div>
+
+  async function patch(body: Record<string, unknown>, msg?: string) {
+    try {
+      const d = await ct<CallDetail>(`calls/${id}`, { method: 'PATCH', body })
+      setData((cur) => (cur ? { ...cur, ...d } : d))
+      if (msg) toast.success(msg)
+      onChanged()
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Could not save')
+    }
+  }
+  const v = verdictOf(c)
+  const terms = c.highlights ?? []
+  const a = c.attribution
+  const chosen = new Set(c.tags ?? [])
+  return (
+    <div>
+      {c.has_recording && (
+        <div className="px-5 pb-4"><CallPlayer src={recordingUrl(c.id)} duration={c.duration_s} /></div>
+      )}
+      <Section
+        title="Lead"
+        aside={c.qualified_by ? <span className="text-xs text-muted-foreground">Set by {c.qualified_by === 'user' ? 'you' : c.qualified_by}</span> : undefined}
+      >
+        <Segmented<Verdict>
+          label="Qualification"
+          value={v}
+          onChange={(x) => {
+            if (x === 'lead') void patch({ qualified: true, remove_tag: 'Spam' }, 'Marked as a lead')
+            else if (x === 'not') void patch({ qualified: false, remove_tag: 'Spam' }, 'Marked as not a lead')
+            else if (x === 'spam') void patch({ qualified: false, add_tag: 'Spam' }, 'Marked as spam')
+            else void patch({ qualified: null }, 'Cleared')
+          }}
+          options={[{ value: 'lead', label: 'Lead' }, { value: 'not', label: 'Not a lead' }, { value: 'spam', label: 'Spam' }]}
+        />
+        <div className="mt-4 grid gap-3 sm:grid-cols-2">
+          <label className="flex flex-col gap-1.5">
+            <span className="text-xs font-medium text-muted-foreground">Value</span>
+            <input
+              inputMode="decimal"
+              value={value}
+              onChange={(e) => setValue(e.target.value)}
+              onBlur={() => {
+                const n = value.trim() === '' ? null : Number(value.replace(/[$,]/g, ''))
+                if (n !== null && !Number.isFinite(n)) return
+                if ((n === null ? null : Math.round(n * 100)) !== (c.value_cents ?? null)) void patch(n === null ? { value_cents: null } : { value: n }, 'Value saved')
+              }}
+              placeholder="$0"
+              className={inputCls}
+            />
+          </label>
+          <label className="flex flex-col gap-1.5">
+            <span className="text-xs font-medium text-muted-foreground">Follow-up</span>
+            <select value={c.lead_status ?? ''} onChange={(e) => void patch({ lead_status: e.target.value || null })} className={inputCls}>
+              <option value="">No status</option>
+              {Object.entries(LEAD_STATUS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+            </select>
+          </label>
+        </div>
+        <div className="mt-4 flex flex-wrap gap-1.5">
+          {tags.map((t) => {
+            const on = chosen.has(t.name)
+            return (
+              <button
+                key={t.id}
+                type="button"
+                aria-pressed={on}
+                onClick={() => void patch(on ? { remove_tag: t.name } : { add_tag: t.name })}
+                className={cn('h-7 rounded-md border px-2.5 text-xs font-medium transition-colors max-md:min-h-9', on ? 'border-primary/30 bg-primary/10 text-primary' : 'border-border text-muted-foreground hover:bg-muted')}
+              >
+                {t.name}
+              </button>
+            )
+          })}
+        </div>
+        <label className="mt-4 flex flex-col gap-1.5">
+          <span className="text-xs font-medium text-muted-foreground">Notes</span>
+          <textarea value={notes} onChange={(e) => setNotes(e.target.value)} onBlur={() => notes !== (c.notes ?? '') && void patch({ notes }, 'Notes saved')} placeholder="Anything the team should know" className={textareaCls} />
+        </label>
+      </Section>
+
+      <Section
+        title="Summary"
+        aside={
+          <button type="button" onClick={() => void ct(`calls/${id}/analyze`, { method: 'POST' }).then(() => { toast.success('Summary refreshed'); void reload() }).catch((e) => toast.error(e instanceof Error ? e.message : 'Could not analyze'))} className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground max-md:min-h-11">
+            <RefreshCw className="size-3.5" /> Refresh
+          </button>
+        }
+      >
+        <p className="text-sm leading-relaxed">{c.summary || (c.voicemail ? 'Voicemail left. No summary yet.' : 'No summary yet.')}</p>
+        <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          {c.sentiment && <Chip tone={c.sentiment === 'positive' ? 'success' : c.sentiment === 'negative' ? 'danger' : 'neutral'}>{c.sentiment}</Chip>}
+          {c.summary_by && <span className="inline-flex items-center gap-1"><Sparkles className="size-3" />{c.summary_by === 'ai' ? 'Written by AI' : c.summary_by === 'rules' ? 'Auto summary' : `Edited by ${c.summary_by}`}</span>}
+        </div>
+        {c.score_detail && (
+          <div className="mt-4 rounded-lg bg-muted/40 p-3">
+            <div className="flex items-baseline justify-between">
+              <span className="text-xs font-medium text-muted-foreground">Lead score</span>
+              <span className="text-sm font-semibold tabular">{c.score_detail.total}<span className="font-normal text-muted-foreground"> · {c.score_detail.band}</span></span>
+            </div>
+            <ScoreBars d={c.score_detail} />
+          </div>
+        )}
+      </Section>
+
+      <Section title="Transcript">
+        {(c.segments ?? []).length === 0 ? (
+          <p className="text-sm text-muted-foreground">{c.voicemail ? 'Voicemail transcripts appear here when the caller leaves a message.' : 'No transcript for this call.'}</p>
+        ) : (
+          <ol className="flex flex-col gap-3">
+            {c.segments.map((s, i) => (
+              <li key={i} className="grid grid-cols-[4.5rem_1fr] gap-3 text-sm">
+                <span className={cn('pt-0.5 text-xs font-medium', s.track === 'inbound' ? 'text-foreground' : 'text-muted-foreground')}>{s.track === 'inbound' ? 'Caller' : 'Business'}</span>
+                <p className="leading-relaxed"><Highlighted text={s.text} terms={terms} /></p>
+              </li>
+            ))}
+          </ol>
+        )}
+      </Section>
+
+      <Section title="Where it came from">
+        <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
+          <div><dt className="text-xs text-muted-foreground">Source</dt><dd className="mt-0.5"><ChannelChip channel={c.channel} label={c.source_label} /></dd></div>
+          <div><dt className="text-xs text-muted-foreground">Number dialed</dt><dd className="mt-0.5 tabular">{phoneFmt(c.called)}</dd></div>
+          <div><dt className="text-xs text-muted-foreground">Campaign</dt><dd className="mt-0.5 truncate">{c.campaign || '–'}</dd></div>
+          <div><dt className="text-xs text-muted-foreground">Keyword</dt><dd className="mt-0.5 truncate">{c.keyword || '–'}</dd></div>
+          <div><dt className="text-xs text-muted-foreground">Landing page</dt><dd className="mt-0.5 truncate">{c.landing_page || '–'}</dd></div>
+          <div><dt className="text-xs text-muted-foreground">Click id</dt><dd className="mt-0.5">{c.gclid ? 'Google click id' : c.fbclid ? 'Meta click id' : 'None'}</dd></div>
+        </dl>
+        <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
+          {c.attributed_by === 'lease'
+            ? `This visitor was holding ${phoneFmt(c.called)} when they called, so the call counts for their visit.`
+            : c.attributed_by === 'static'
+              ? `Every call to ${phoneFmt(c.called)} counts as ${c.source_name ?? 'this source'}.`
+              : 'No matching website visit was found, so this call is not tied to a visitor.'}
+        </p>
+        {(a?.first_touch || a?.last_touch) && (
+          <ol className="mt-4">
+            <Touchline label="First visit" t={a.first_touch} />
+            {a.last_touch && JSON.stringify(a.last_touch) !== JSON.stringify(a.first_touch) && <Touchline label="Last visit" t={a.last_touch} />}
+            <li className="relative flex gap-3">
+              <span className="flex w-3 shrink-0 justify-center"><span className="mt-1.5 size-2 rounded-full bg-foreground" /></span>
+              <div><p className="text-sm font-medium">Called {phoneFmt(c.called)}</p><p className="text-xs text-muted-foreground">{whenFull(c.started_at)}</p></div>
+            </li>
+          </ol>
+        )}
+      </Section>
+
+      {(c.conversions ?? []).length > 0 && (
+        <Section title="Ad conversions">
+          <ul className="flex flex-col gap-2">
+            {(c.conversions as unknown as { id: string; provider: string; kind: string; status: string; error?: string }[]).map((x) => (
+              <li key={x.id} className="flex items-center gap-3 text-sm">
+                <span className="min-w-0 flex-1">
+                  {x.provider === 'google_ads' ? 'Google Ads' : 'Meta'} <span className="text-muted-foreground">· {x.kind}</span>
+                  {x.error && <span className="block truncate text-xs text-destructive">{x.error}</span>}
+                </span>
+                <Chip tone={statusTone(x.status)}>{x.status.replaceAll('_', ' ')}</Chip>
+                {x.status === 'failed' && (
+                  <button type="button" className="text-xs text-primary max-md:min-h-11" onClick={() => void ct(`conversions/${x.id}/retry`, { method: 'POST' }).then(() => toast.success('Queued again')).catch((e) => toast.error(e instanceof Error ? e.message : 'Could not retry'))}>Retry</button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </Section>
+      )}
+
+      {((c.other_calls ?? []).length > 0 || (c.forms ?? []).length > 0) && (
+        <Section title={`${phoneFmt(c.caller)} history`}>
+          <ul className="flex flex-col gap-2 text-sm">
+            {(c.other_calls ?? []).map((o) => (
+              <li key={o.id} className="flex items-center gap-3">
+                <Link href={`?call=${o.id}`} className="min-w-0 flex-1 truncate hover:text-primary">{whenFull(o.started_at)} <span className="text-muted-foreground">· {o.source_label}</span></Link>
+                <span className="text-xs text-muted-foreground tabular">{dur(o.duration_s)}</span>
+                <Chip tone={statusTone(o.status)}>{STATUS_LABEL[o.status] ?? o.status}</Chip>
+              </li>
+            ))}
+            {(c.forms ?? []).map((f) => (
+              <li key={f.id} className="flex items-center gap-3"><span className="min-w-0 flex-1 truncate">{whenFull(f.created_at)} <span className="text-muted-foreground">· Form: {f.form_name || f.page}</span></span></li>
+            ))}
+          </ul>
+        </Section>
+      )}
+    </div>
+  )
+}
+
+type Plain = { segments?: { text: string; track: string }[]; transcript?: string | null; message?: string | null; summary?: string | null; outcome?: string; goal?: string | null; status?: string | null }
+
+function OtherBody({ row }: { row: CallRow }) {
+  const [d, setD] = useState<Plain | null>(null)
+  const [err, setErr] = useState<string | null>(null)
+  useEffect(() => {
+    let off = false
+    setD(null)
+    setErr(null)
+    const url = row.origin === 'agent' ? gbUrl(`calls/${encodeURIComponent(row.id)}`) : `/api/agent-lab/ct/calls/${encodeURIComponent(row.id)}`
+    void fetch(url, { cache: 'no-store' })
+      .then(async (r) => ((await r.json().catch(() => ({}))) as Plain & { error?: string }))
+      .then((j) => !off && setD(j))
+      .catch(() => !off && setErr('Could not load this call'))
+    return () => {
+      off = true
+    }
+  }, [row.id, row.origin])
+  const full = { ...row, ...(d ?? {}) } as CallRow & Plain
+  return (
+    <div>
+      {full.has_recording && row.origin === 'receptionist' && <div className="px-5 pb-4"><CallPlayer src={recordingUrl(row.id)} duration={row.duration_s} /></div>}
+      {(full.message || full.summary || full.goal) && (
+        <Section title={row.origin === 'agent' ? 'What it was for' : 'Summary'}>
+          {full.goal && <p className="mb-2 text-sm"><span className="text-muted-foreground">Goal · </span>{full.goal}</p>}
+          {full.message && <blockquote className="mb-2 rounded-lg border border-border bg-muted/30 px-3 py-2 text-sm whitespace-pre-wrap">{full.message}</blockquote>}
+          {full.summary && <p className="text-sm leading-relaxed">{full.summary}</p>}
+          {row.origin === 'receptionist' && full.tracked_call_id && (
+            <Link href={`?call=${full.tracked_call_id}`} className="mt-3 inline-flex items-center gap-1.5 text-sm text-primary">See how this caller found you <ExternalLink className="size-3.5" /></Link>
+          )}
+        </Section>
+      )}
+      <Section title="Transcript">
+        {err && <ErrorLine error={err} />}
+        {full.segments && full.segments.length > 0 ? (
+          <ol className="flex flex-col gap-3">
+            {full.segments.map((s, i) => (
+              <li key={i} className="grid grid-cols-[4.5rem_1fr] gap-3 text-sm">
+                <span className="pt-0.5 text-xs font-medium text-muted-foreground">{s.track === 'inbound' ? 'Caller' : row.origin === 'agent' ? 'Agent' : 'Receptionist'}</span>
+                <p className="leading-relaxed">{s.text}</p>
+              </li>
+            ))}
+          </ol>
+        ) : full.transcript ? (
+          <pre className="max-h-96 overflow-auto font-sans text-sm leading-relaxed whitespace-pre-wrap text-muted-foreground">{full.transcript}</pre>
+        ) : (
+          <p className="text-sm text-muted-foreground">{d ? 'No transcript for this call.' : 'Loading…'}</p>
+        )}
+      </Section>
+    </div>
+  )
+}
+
+export function CallSheet({ row, tags, onClose, onChanged }: { row: CallRow | null; tags: Tag[]; onClose: () => void; onChanged: () => void }) {
+  const open = !!row
+  return (
+    <Sheet open={open} onOpenChange={(v) => !v && onClose()}>
+      <SheetContent className="w-full gap-0 overflow-y-auto sm:max-w-[560px]">
+        {row && (
+          <>
+            <div className="px-5 pt-5 pb-4">
+              <SheetTitle className="pr-8 text-lg font-semibold">{callTitle(row)}</SheetTitle>
+              <SheetDescription className="mt-1 text-sm text-muted-foreground tabular">
+                {row.contact_name ? `${phoneFmt(row.caller)} · ` : ''}{whenFull(row.started_at)} · {dur(row.duration_s)}
+              </SheetDescription>
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                {row.origin === 'tracked' && <ChannelChip channel={row.channel} label={row.source_label} />}
+                {row.origin === 'receptionist' && <Chip tone="primary"><Bot className="size-3" />AI receptionist</Chip>}
+                {row.origin === 'agent' && <Chip tone="primary"><PhoneOutgoing className="size-3" />Agent call</Chip>}
+                <Chip tone={statusTone(row.status)}>{row.outcome && row.origin !== 'tracked' ? row.outcome : STATUS_LABEL[row.status] ?? row.status}</Chip>
+                {row.first_time_caller && <Chip tone="primary">First-time caller</Chip>}
+                {row.voicemail && <Chip><Voicemail className="size-3" />Voicemail</Chip>}
+                {row.has_recording && <Chip><Mic className="size-3" />Recorded</Chip>}
+                {row.value_cents ? <Chip tone="success">{money(row.value_cents)}</Chip> : null}
+              </div>
+            </div>
+            {row.origin === 'tracked' ? <TrackedBody id={row.id} tags={tags} onChanged={onChanged} /> : <OtherBody row={row} />}
+            <div className="mt-auto border-t border-border/70 px-5 py-3">
+              <Button variant="ghost" size="sm" onClick={onClose}>Close</Button>
+            </div>
+          </>
+        )}
+      </SheetContent>
+    </Sheet>
+  )
+}

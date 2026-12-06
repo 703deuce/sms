@@ -107,12 +107,12 @@ describe('agent lab work pages', () => {
     expect(AGENT_NAV.map((i) => i.label)).toEqual([
       'Dashboard', 'Agent',
       'Chat', 'Needs you', 'Activity', 'Responsibilities', 'Assignments', 'Goals', 'Team', 'Business brain', 'Rules', 'Improvements', 'Permissions', 'Skills', 'Computer', 'Vault',
-      'Inbox', 'SMS', 'AI Receptionist', 'Calls', 'Automations', 'Phone numbers', 'Compliance',
+      'Inbox', 'SMS', 'AI Receptionist', 'Automations', 'Phone numbers', 'Call tracking', 'Compliance',
       'Contacts', 'Deals', 'Tasks', 'Calendar', 'Reviews',
       'Estimates', 'Invoices', 'Payments',
       'Builder', 'Connections',
     ])
-    expect(AGENT_NAV.filter((i) => i.planned).map((i) => i.id)).toEqual(['receptionist', 'reviews', 'estimates', 'invoices', 'payments'])
+    expect(AGENT_NAV.filter((i) => i.planned).map((i) => i.id)).toEqual(['reviews', 'payments'])
     if (VIDEO_NAV_HIDDEN) {
       for (const v of ['clips', 'editor', 'motion-studio', 'streamer', 'templates']) expect(ids).not.toContain(v)
     }
@@ -161,7 +161,7 @@ describe('dashboard', () => {
   it('marks Dashboard active on /app only', async () => {
     const { activeAgentNavId } = await import('@/lib/sidebar-nav')
     expect(activeAgentNavId('/app')).toBe('agent-home')
-    expect(activeAgentNavId('/app/agent-lab/calls')).toBe('agent-calls')
+    expect(activeAgentNavId('/app/agent-lab/call-tracking/calls')).toBe('call-tracking')
     expect(activeAgentNavId('/app/clips')).toBe(null)
   })
 })

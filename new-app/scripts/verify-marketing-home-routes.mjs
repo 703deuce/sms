@@ -101,6 +101,13 @@ const ALLOWED_NEW = {
   '/app/agent-lab/receptionist/follow-up': { file: 'new-app/app/app/agent-lab/receptionist/follow-up/page.tsx', redirectTo: null },
   '/app/agent-lab/receptionist/greeting': { file: 'new-app/app/app/agent-lab/receptionist/greeting/page.tsx', redirectTo: null },
   '/app/agent-lab/receptionist/knowledge': { file: 'new-app/app/app/agent-lab/receptionist/knowledge/page.tsx', redirectTo: null },
+  '/app/agent-lab/call-tracking': { file: 'new-app/app/app/agent-lab/call-tracking/page.tsx', redirectTo: null },
+  '/app/agent-lab/call-tracking/calls': { file: 'new-app/app/app/agent-lab/call-tracking/calls/page.tsx', redirectTo: null },
+  '/app/agent-lab/call-tracking/conversions': { file: 'new-app/app/app/agent-lab/call-tracking/conversions/page.tsx', redirectTo: null },
+  '/app/agent-lab/call-tracking/forms': { file: 'new-app/app/app/agent-lab/call-tracking/forms/page.tsx', redirectTo: null },
+  '/app/agent-lab/call-tracking/install': { file: 'new-app/app/app/agent-lab/call-tracking/install/page.tsx', redirectTo: null },
+  '/app/agent-lab/call-tracking/numbers': { file: 'new-app/app/app/agent-lab/call-tracking/numbers/page.tsx', redirectTo: null },
+  '/app/agent-lab/call-tracking/settings': { file: 'new-app/app/app/agent-lab/call-tracking/settings/page.tsx', redirectTo: null },
 }
 
 
