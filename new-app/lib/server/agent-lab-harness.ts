@@ -599,7 +599,7 @@ export async function harnessHistory(id: string) {
 }
 
 /** The Session event types the history needs: what harnessItems shows, the title, and the finish check's records (LC11). */
-const HISTORY_TYPES = ['user/message', 'assistant/message', 'deliverables/presented', 'turn/end', 'session/title', 'plugin:agentlab/builder']
+export const HISTORY_TYPES = ['user/message', 'assistant/message', 'deliverables/presented', 'turn/end', 'session/title', 'plugin:agentlab/builder']
 
 /** Item 8: the customer's "after this run" messages still waiting (stock queue state; the request id the page sent is the rpcId). */
 function queuedOf(state: any): Array<{ id: string; text: string }> {
@@ -645,5 +645,25 @@ export async function harnessFollow(
       else continue
       on.text(toPagePaths(draft))
     }
+  }
+}
+
+/**
+ * Live typing only (Dec 6 2026): the host's `assistant-stream` text deltas, without the opening snapshot (maxMessages 1: a few KB
+ * instead of the whole Session). Durable events come from the Rust live feed; the host connection is kept just for the reply
+ * the model is writing right now.
+ */
+export async function harnessDrafts(id: string, signal: AbortSignal, onText: (t: string) => void) {
+  const c = await harness(id)
+  const stream = c.remote.session.follow({ address: { kind: 'session', sessionId: c.sessionId }, assistantStream: true, activate: true, maxMessages: 1 }, signal)
+  let draft = ''
+  for await (const f of stream) {
+    if (signal.aborted) break
+    if (f.type !== 'assistant-stream') continue
+    const fr = f.frame
+    if (fr.type === 'start' || fr.type === 'end') draft = ''
+    else if (fr.type === 'chunk' && fr.chunk?.type === 'text-delta') draft += String(fr.chunk.text ?? '')
+    else continue
+    onText(toPagePaths(draft))
   }
 }

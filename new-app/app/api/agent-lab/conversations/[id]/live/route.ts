@@ -1,6 +1,7 @@
-import { BUILDER_RECORD, harnessChat, harnessFollow, harnessItems, isHarnessChat, turnEndStatus, type OurLimit } from '@/lib/server/agent-lab-harness'
+import { BUILDER_RECORD, HISTORY_TYPES, harnessChat, harnessDrafts, harnessFollow, harnessItems, isHarnessChat, turnEndStatus, type OurLimit } from '@/lib/server/agent-lab-harness'
 import { onQuestionsChange, pendingQuestions } from '@/lib/server/agent-lab-questions'
 import { isConversationId, redactSecrets, runnerJson, toAgentLabItems, type RawEvent } from '@/lib/server/agent-lab'
+import { feedFrames, openLiveFeed } from '@/lib/server/agent-lab-read'
 import { linkifyAgentFiles } from '@/lib/server/agent-lab-files'
 import { openConversationEvents, statusFromEvent } from '@/lib/server/agent-lab-live'
 import { earlier, reminderItems } from '@/lib/server/agent-lab-reminders'
@@ -309,34 +310,30 @@ function harnessLive(id: string, request: Request) {
       // Our own limits (pause, the customer's AI budget) for the plain end note; provider faults are never shown.
       let limit: OurLimit = null
       void harnessChat(id).then((c) => { limit = c?.limit as OurLimit }).catch(() => {})
-      void harnessFollow(id, abort.signal, {
-        event: (e, replay) => {
-          gotFrame = true
-          // Builder events (preview created / changed / failed, redeploy outcome) as they are committed. Replayed preview history
-          // is skipped: the page fetched the current state with GET /builder/previews when it (re)connected. LC11: the platform's
-          // completion records (`verify`: checking / fixing / complete, with the replies it sent back; `plan`: the approved plan
-          // revision) are forwarded on replay too, because a page that reconnects mid-check must know the job is not done yet.
-          if (e.type === BUILDER_RECORD) {
-            const replayable = e.data?.kind === 'verify' || e.data?.kind === 'plan'
-            if ((!replay || replayable) && e.data && typeof e.data === 'object') send('builder', e.data)
-            return
-          }
-          if (e.type === 'turn/start') setStatus('running')
-          if (e.type === 'turn/end') setStatus(turnEndStatus(e))
-          const items = harnessItems([e], limit).map((i) => (i.type === 'message' && i.role === 'agent' ? { ...i, text: redactSecrets(i.text) } : i))
-          if (items.length) send('items', { items, lastTs: new Date(e.time).toISOString() }, new Date(e.time).toISOString())
-        },
-        text: (t) => {
-          gotFrame = true
-          draft = t
-          if (!t) flushDraft()
-          else if (!draftTimer) draftTimer = setTimeout(flushDraft, 100)
-        },
-        snapshot: () => {
-          gotFrame = true
-        },
-      })
-        .then(
+      const onEvent = (e: any, replay?: boolean) => {
+        gotFrame = true
+        // Builder events (preview created / changed / failed, redeploy outcome) as they are committed. Replayed preview history
+        // is skipped: the page fetched the current state with GET /builder/previews when it (re)connected. LC11: the platform's
+        // completion records (`verify`: checking / fixing / complete, with the replies it sent back; `plan`: the approved plan
+        // revision) are forwarded on replay too, because a page that reconnects mid-check must know the job is not done yet.
+        if (e.type === BUILDER_RECORD) {
+          const replayable = e.data?.kind === 'verify' || e.data?.kind === 'plan'
+          if ((!replay || replayable) && e.data && typeof e.data === 'object') send('builder', e.data)
+          return
+        }
+        if (e.type === 'turn/start') setStatus('running')
+        if (e.type === 'turn/end') setStatus(turnEndStatus(e))
+        const items = harnessItems([e], limit).map((i) => (i.type === 'message' && i.role === 'agent' ? { ...i, text: redactSecrets(i.text) } : i))
+        if (items.length) send('items', { items, lastTs: new Date(e.time).toISOString() }, new Date(e.time).toISOString())
+      }
+      const onText = (t: string) => {
+        gotFrame = true
+        draft = t
+        if (!t) flushDraft()
+        else if (!draftTimer) draftTimer = setTimeout(flushDraft, 100)
+      }
+      const viaHost = () =>
+        void harnessFollow(id, abort.signal, { event: onEvent, text: onText, snapshot: () => { gotFrame = true } }).then(
           // The follow ended normally (host closed it): end the stream so the browser reconnects and follows again.
           () => close('follow ended'),
           (err) => {
@@ -344,6 +341,44 @@ function harnessLive(id: string, request: Request) {
             close('follow failed')
           },
         )
+      // Dec 6 2026: durable events come from the Rust live feed (new log records pushed from the position the page already holds, no
+      // snapshot replay); the host connection stays only for the reply being typed. Feed or service down: the old host follow.
+      const lastId = request.headers.get('last-event-id')
+      const afterParam = new URL(request.url).searchParams.get('after')
+      const afterMs = Math.max(Date.parse(lastId ?? '') || 0, Date.parse(afterParam ?? '') || 0)
+      void (async () => {
+        const reader = await openLiveFeed(id, afterMs, HISTORY_TYPES, abort.signal)
+        if (!reader) return viaHost()
+        // typing: the host's token deltas only; retried while the stream is open (typing is lost meanwhile, nothing else)
+        void (async () => {
+          while (!closed && !abort.signal.aborted) {
+            await harnessDrafts(id, abort.signal, onText).catch((err) => {
+              if (!closed && !abort.signal.aborted) console.warn(`[agent-lab live] draft follow ended for ${id}: ${String(err?.message ?? err)}`)
+            })
+            if (closed || abort.signal.aborted) return
+            await new Promise((r) => setTimeout(r, 3_000))
+          }
+        })()
+        try {
+          for await (const f of feedFrames(reader)) {
+            if (closed) break
+            gotFrame = true
+            if (f.event === 'init') {
+              for (const e of f.data.replay ?? []) onEvent(e, true)
+              for (const e of f.data.events ?? []) onEvent(e, true)
+              if (f.data.open) setStatus('running')
+              else if (f.data.lastEnd?.type === 'turn/end') setStatus(turnEndStatus(f.data.lastEnd))
+            } else if (f.event === 'events') {
+              for (const e of f.data.events ?? []) onEvent(e)
+              if (f.data.open) setStatus('running')
+            }
+          }
+          close('feed ended')
+        } catch (err) {
+          if (!closed) console.warn(`[agent-lab live] feed failed for ${id}: ${String(err instanceof Error ? err.message : err)}`)
+          close('feed failed')
+        }
+      })()
     },
     cancel() {
       endStream('stream cancelled')
