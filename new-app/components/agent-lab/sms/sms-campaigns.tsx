@@ -12,12 +12,11 @@ import { EmptyState } from '@/components/app/page-primitives'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet'
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Skeleton } from '@/components/ui/skeleton'
 import { cn } from '@/lib/utils'
 import { formatPhone, smsApi, useSmsEvents } from './api'
-import { type Audiences, type Campaign, StatusPill, audienceLabel, pct, whenLabel } from './campaign-shared'
+import { type Audiences, type Campaign, type ListRow, StatusPill, audienceLabel, pct, whenLabel } from './campaign-shared'
 
 const TABS = [
   { id: 'campaigns', label: 'Campaigns', icon: Megaphone },
@@ -127,7 +126,7 @@ export function SmsCampaigns() {
 
       {tab === 'campaigns' && <CampaignTable items={items} aud={aud} onOpen={setOpen} reload={load} />}
       {tab === 'calendar' && <CampaignCalendar items={items ?? []} onOpen={setOpen} />}
-      {tab === 'audiences' && <AudiencesTab aud={aud} reload={load} />}
+      {tab === 'audiences' && <AudiencesTab aud={aud} />}
       {tab === 'templates' && <TemplatesTab />}
       {tab === 'keywords' && <KeywordsTab />}
 
@@ -424,173 +423,41 @@ function DuplicateButton({ id }: { id: string }) {
   )
 }
 
-function AudiencesTab({ aud, reload }: { aud: Audiences | null; reload: () => void }) {
-  const [newList, setNewList] = useState(false)
-  const [importTo, setImportTo] = useState<string | null>(null)
-  return (
-    <div className="grid gap-8 lg:grid-cols-2">
-      <section className="flex flex-col gap-3" aria-label="Lists">
-        <div className="flex items-end justify-between gap-2">
-          <div>
-            <h2 className="text-section-title font-semibold">Lists</h2>
-            <p className="text-xs text-muted-foreground">Fixed groups you add people to, by hand or from a spreadsheet.</p>
-          </div>
-          <Button size="sm" variant="outline" onClick={() => setNewList(true)}><Plus className="size-4" /> New list</Button>
+/** Lists and segments belong to Contacts (CRM). SMS shows them with reachable counts and links to where they are made. */
+function AudiencesTab({ aud }: { aud: Audiences | null }) {
+  const group = (kind: 'Lists' | 'Segments', rows: ListRow[] | undefined, hint: string, href: string, Icon: typeof Users) => (
+    <section className="flex flex-col gap-3" aria-label={kind}>
+      <div className="flex items-end justify-between gap-2">
+        <div>
+          <h2 className="text-section-title font-semibold">{kind}</h2>
+          <p className="text-xs text-muted-foreground">{hint}</p>
         </div>
-        <ul className="divide-y divide-border rounded-card border border-border bg-card">
-          {!aud && <li className="p-3"><Skeleton className="h-10" /></li>}
-          {aud?.items.map((l) => (
-            <li key={l.id} className="flex items-center gap-3 px-4 py-3">
-              <span className="grid size-8 place-items-center rounded-md bg-accent text-accent-foreground"><Users className="size-4" /></span>
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-medium">{l.name}</p>
-                <p className="truncate text-xs text-muted-foreground">{fmt(l.contacts)} people{l.opted_out ? ` · ${l.opted_out} opted out` : ''}{l.description ? ` · ${l.description}` : ''}</p>
-              </div>
-              <Button size="sm" variant="ghost" onClick={() => setImportTo(l.id)}>Add people</Button>
-            </li>
-          ))}
-          {aud && aud.items.length === 0 && <li className="px-4 py-6 text-center text-sm text-muted-foreground">No lists yet.</li>}
-        </ul>
-      </section>
-      <section className="flex flex-col gap-3" aria-label="Segments">
-        <div className="flex items-end justify-between gap-2">
-          <div>
-            <h2 className="text-section-title font-semibold">Segments</h2>
-            <p className="text-xs text-muted-foreground">Saved filters on your contacts. They update by themselves.</p>
-          </div>
-          <SegmentDialogButton onDone={reload} />
-        </div>
-        <ul className="divide-y divide-border rounded-card border border-border bg-card">
-          {aud?.segments.map((g) => (
-            <li key={g.id} className="flex items-center gap-3 px-4 py-3">
-              <span className="grid size-8 place-items-center rounded-md bg-accent text-accent-foreground"><ListChecks className="size-4" /></span>
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-medium">{g.name}</p>
-                <p className="truncate text-xs text-muted-foreground">{fmt(g.contacts)} people now · {describeFilter(g.filter)}</p>
-              </div>
-            </li>
-          ))}
-          {aud && aud.segments.length === 0 && <li className="px-4 py-6 text-center text-sm text-muted-foreground">No segments yet.</li>}
-        </ul>
-        <h3 className="mt-3 text-section-title font-semibold">Keyword groups</h3>
-        <ul className="divide-y divide-border rounded-card border border-border bg-card">
-          {aud?.keywords.map((k) => (
-            <li key={k.keyword} className="flex items-center gap-3 px-4 py-2.5 text-sm">
-              <Hash className="size-4 text-muted-foreground" /> <span className="font-medium">{k.keyword}</span>
-              <span className="ml-auto text-xs text-muted-foreground tabular-nums">{fmt(k.contacts)} people texted it</span>
-            </li>
-          ))}
-          {aud && aud.keywords.length === 0 && <li className="px-4 py-4 text-center text-sm text-muted-foreground">People who text one of your keywords show up here.</li>}
-        </ul>
-      </section>
-      <NewListDialog open={newList} onOpenChange={setNewList} onDone={(id) => { setNewList(false); reload(); setImportTo(id) }} />
-      <ImportDialog listId={importTo} onClose={() => setImportTo(null)} onDone={reload} />
-    </div>
-  )
-}
-
-export function describeFilter(f: Record<string, any>): string {
-  const p: string[] = []
-  if (f.tags_any?.length) p.push(`tag ${f.tags_any.join(' or ')}`)
-  if (f.sources?.length) p.push(`source ${f.sources.join(' or ')}`)
-  if (f.opted_in) p.push('subscribed')
-  if (f.texted_within_days) p.push(`texted in last ${f.texted_within_days} days`)
-  if (f.not_texted_days) p.push(`not texted in ${f.not_texted_days} days`)
-  return p.join(', ') || 'everyone'
-}
-
-function NewListDialog({ open, onOpenChange, onDone }: { open: boolean; onOpenChange: (o: boolean) => void; onDone: (id: string) => void }) {
-  const [name, setName] = useState('')
-  const [err, setErr] = useState<string | null>(null)
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-sm">
-        <DialogHeader><DialogTitle>New list</DialogTitle></DialogHeader>
-        <input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Spring promo" className="h-9 rounded-md border border-border bg-background px-3 text-sm outline-none focus:border-primary/50 focus:ring-2 focus:ring-primary/15" />
-        {err && <p className="text-sm text-destructive">{err}</p>}
-        <DialogFooter>
-          <Button disabled={!name.trim()} onClick={async () => { try { const l = await smsApi<{ id: string }>('lists', { body: { name } }); setName(''); onDone(l.id) } catch (e) { setErr((e as Error).message) } }}>Create list</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  )
-}
-
-function ImportDialog({ listId, onClose, onDone }: { listId: string | null; onClose: () => void; onDone: () => void }) {
-  const [text, setText] = useState('')
-  const [res, setRes] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
-  const rows = text.split(/\r?\n/).map((l) => l.split(/[,\t]/).map((x) => x.trim())).filter((r) => /\d{7,}/.test((r[0] ?? '').replace(/\D/g, ''))).map((r) => ({ phone: r[0], name: r[1] || null }))
-  return (
-    <Dialog open={!!listId} onOpenChange={(o) => { if (!o) { onClose(); setRes(null); setText('') } }}>
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader><DialogTitle>Add people</DialogTitle></DialogHeader>
-        <p className="text-[13px] text-muted-foreground">Paste one person per line: phone number, then name (optional). A spreadsheet column copy works. People who opted out stay on the list but are never texted.</p>
-        <textarea value={text} onChange={(e) => setText(e.target.value)} rows={7} placeholder={'(555) 010-1234, Maria Lopez\n555-010-9876'} className="rounded-md border border-border bg-background p-3 font-mono text-[12.5px] outline-none focus:border-primary/50 focus:ring-2 focus:ring-primary/15" />
-        <label className="text-[13px] text-muted-foreground">
-          or a CSV file{' '}
-          <input type="file" accept=".csv,text/csv,text/plain" className="text-xs" onChange={async (e) => { const f = e.target.files?.[0]; if (f) setText(await f.text()) }} />
-        </label>
-        {res && <p className="text-sm text-success">{res}</p>}
-        <DialogFooter>
-          <Button disabled={!rows.length || busy} onClick={async () => {
-            setBusy(true)
-            try {
-              const r = await smsApi<{ added: number; invalid: number; created: number }>(`lists/${listId}/members`, { body: { rows } })
-              setRes(`Added ${r.added} (${r.created} new contacts${r.invalid ? `, ${r.invalid} numbers not valid` : ''}).`)
-              setText('')
-              onDone()
-            } finally { setBusy(false) }
-          }}>
-            {busy && <Loader2 className="size-4 animate-spin" />} Add {rows.length || ''} {rows.length === 1 ? 'person' : 'people'}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  )
-}
-
-/** New segment (saved filter on the shared contacts). Contacts will own this editor once the CRM page ships; same API. */
-export function SegmentDialogButton({ onDone, variant = 'outline' }: { onDone: (id: string) => void; variant?: 'outline' | 'ghost' }) {
-  const [open, setOpen] = useState(false)
-  const [name, setName] = useState('')
-  const [tags, setTags] = useState('')
-  const [optedIn, setOptedIn] = useState(true)
-  const [within, setWithin] = useState('')
-  const [notWithin, setNotWithin] = useState('')
-  const [err, setErr] = useState<string | null>(null)
-  const filter = {
-    ...(tags.trim() ? { tags_any: tags.split(',').map((t) => t.trim().toLowerCase()).filter(Boolean) } : {}),
-    ...(optedIn ? { opted_in: true } : {}),
-    ...(within ? { texted_within_days: +within } : {}),
-    ...(notWithin ? { not_texted_days: +notWithin } : {}),
-  }
-  const field = 'h-9 w-full rounded-md border border-border bg-background px-3 text-sm outline-none focus:border-primary/50 focus:ring-2 focus:ring-primary/15'
-  return (
-    <>
-      <Button size="sm" variant={variant} onClick={() => setOpen(true)} data-testid="new-segment"><Plus className="size-4" /> New segment</Button>
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader><DialogTitle>New segment</DialogTitle></DialogHeader>
-          <div className="flex flex-col gap-3 text-[13px]">
-            <label className="flex flex-col gap-1">Name<input className={field} value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Customers not texted in 60 days" /></label>
-            <label className="flex flex-col gap-1">Has any of these tags<input className={field} value={tags} onChange={(e) => setTags(e.target.value)} placeholder="customer, vip" /></label>
-            <div className="grid grid-cols-2 gap-3">
-              <label className="flex flex-col gap-1">Texted in the last (days)<input type="number" min={1} className={field} value={within} onChange={(e) => setWithin(e.target.value)} /></label>
-              <label className="flex flex-col gap-1">Not texted in (days)<input type="number" min={1} className={field} value={notWithin} onChange={(e) => setNotWithin(e.target.value)} /></label>
+        <Link href={href} className={buttonVariants({ variant: 'outline', size: 'sm' })}><Plus className="size-4" /> {kind === 'Lists' ? 'New list' : 'New segment'}</Link>
+      </div>
+      <ul className="divide-y divide-border rounded-card border border-border bg-card">
+        {!aud && <li className="p-3"><Skeleton className="h-10" /></li>}
+        {rows?.map((l) => (
+          <li key={l.id} className="flex items-center gap-3 px-4 py-3">
+            <span className="grid size-8 place-items-center rounded-md bg-accent text-accent-foreground"><Icon className="size-4" /></span>
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm font-medium">{l.name}</p>
+              <p className="truncate text-xs text-muted-foreground">{fmt(l.contacts)} can get texts{l.opted_out ? ` · ${fmt(l.opted_out)} opted out` : ''}</p>
             </div>
-            <label className="flex items-center gap-2"><input type="checkbox" checked={optedIn} onChange={(e) => setOptedIn(e.target.checked)} className="size-4 accent-primary" /> Only people who can receive texts</label>
-            <p className="text-xs text-muted-foreground">Matches: {describeFilter(filter)}. Custom fields arrive with Contacts.</p>
-          </div>
-          {err && <p className="text-sm text-destructive">{err}</p>}
-          <DialogFooter>
-            <Button disabled={!name.trim()} onClick={async () => {
-              try { const g = await smsApi<{ id: string }>('segments', { body: { name, filter } }); setOpen(false); setName(''); onDone(g.id) } catch (e) { setErr((e as Error).message) }
-            }}>Save segment</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-    </>
+            <Link href={`/app/agent-lab/sms/new?audience=${kind === 'Lists' ? 'list' : 'segment'}:${l.id}`} className={buttonVariants({ variant: 'ghost', size: 'sm' })}>Text them</Link>
+          </li>
+        ))}
+        {aud && rows?.length === 0 && <li className="px-4 py-6 text-center text-sm text-muted-foreground">No {kind.toLowerCase()} yet. Make one in Contacts.</li>}
+      </ul>
+    </section>
+  )
+  return (
+    <div className="flex flex-col gap-4">
+      {aud?.crm_error && <p role="status" className="rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-sm text-warning">Lists and segments can&apos;t be loaded right now ({aud.crm_error}).</p>}
+      <div className="grid gap-8 lg:grid-cols-2">
+        {group('Lists', aud?.items, 'Fixed groups from Contacts. Add people there, by hand or from a spreadsheet.', '/app/agent-lab/contacts/lists', Users)}
+        {group('Segments', aud?.segments, 'Saved filters from Contacts. They update by themselves and are checked again right before a send.', '/app/agent-lab/contacts/segments', ListChecks)}
+      </div>
+    </div>
   )
 }
 

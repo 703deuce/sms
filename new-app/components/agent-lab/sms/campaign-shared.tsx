@@ -14,9 +14,9 @@ export type Campaign = {
   timezone: string | null; parent_id: string | null; track_links: boolean; stats: CampaignStats
   links?: { code: string; url: string; clicks: number; unique: number }[]
 }
-export type ListRow = { id: string; name: string; description: string | null; contacts: number; opted_out: number; updated_at: string }
-export type SegmentRow = { id: string; name: string; filter: Record<string, unknown>; contacts: number; updated_at: string }
-export type Audiences = { items: ListRow[]; segments: SegmentRow[]; keywords: { keyword: string; contacts: number }[]; subscribed: number; contacts: number }
+/** A Contacts (CRM) list or segment as SMS sees it: reachable people and how many opted out. */
+export type ListRow = { id: string; name: string; contacts: number; opted_out: number }
+export type Audiences = { items: ListRow[]; segments: ListRow[]; keywords: { keyword: string; contacts: number }[]; subscribed: number; contacts: number; crm_error?: string | null }
 
 export const STATUS_LABEL: Record<string, string> = {
   draft: 'Draft', scheduled: 'Scheduled', sending: 'Sending', sent: 'Sent', dry_run: 'Sent (dry run)', canceled: 'Canceled', failed: 'Failed',

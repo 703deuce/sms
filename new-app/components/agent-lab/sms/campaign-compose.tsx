@@ -17,7 +17,6 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { cn } from '@/lib/utils'
 import { formatPhone, segments, smsApi, useSmsEvents } from './api'
 import { type Audience, type Audiences, type Campaign, TIMEZONES, audienceLabel, isoToZoned, renderMerge, whenLabel, zonedToIso } from './campaign-shared'
-import { SegmentDialogButton } from './sms-campaigns'
 
 type NumberRow = { phone_number: string; type: string; can_text: boolean; why: string; caution: string | null }
 type Contact = { id: string; phone: string; name: string | null; opted_out: boolean; tags: string[] }
@@ -106,6 +105,11 @@ export function CampaignCompose() {
     setDate(d.toLocaleDateString('en-CA'))
     smsApi<{ items: NumberRow[] }>('numbers').then((r) => setNumbers(r.items)).catch((e) => setNumbersErr(e.message))
     smsApi<Audiences>('lists').then(setAud).catch(() => {})
+    const pre = params.get('audience')?.match(/^(list|segment):([\w-]+)$/)
+    if (pre) setAudience({ [pre[1] === 'list' ? 'lists' : 'segments']: [pre[2]] })
+    // Lists/segments are made in Contacts (opened in a new tab); pick up new ones when this tab gets focus back.
+    const refresh = () => { smsApi<Audiences>('lists').then(setAud).catch(() => {}) }
+    window.addEventListener('focus', refresh)
     smsApi<{ items: any[] }>('templates').then((r) => {
       setTemplates(r.items)
       const t = r.items.find((x) => x.id === params.get('template'))
@@ -113,6 +117,7 @@ export function CampaignCompose() {
     }).catch(() => {})
     smsApi('balance').then(setBalance).catch(() => {})
     smsApi('config').then(setConfig).catch(() => {})
+    return () => window.removeEventListener('focus', refresh)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -299,7 +304,7 @@ export function CampaignCompose() {
           </Step>
 
           <Step n={2} title="Send to" hint="Pick lists, segments, keyword groups or people. Anyone in more than one is texted once." done={steps.to}>
-            <AudiencePicker aud={aud} value={audience} onChange={setAudience} onSegment={(sid) => { smsApi<Audiences>('lists').then(setAud); setAudience((a) => ({ ...a, all: undefined, segments: [...(a.segments ?? []), sid] })) }} />
+            <AudiencePicker aud={aud} value={audience} onChange={setAudience} />
             <div className="mt-4 flex flex-wrap items-baseline gap-x-4 gap-y-1 border-t border-dashed border-border pt-3 text-[13px]" data-testid="audience-count">
               {hasAudience && preview ? (
                 <>
@@ -477,7 +482,7 @@ export function CampaignCompose() {
   )
 }
 
-function AudiencePicker({ aud, value, onChange, onSegment }: { aud: Audiences | null; value: Audience; onChange: (a: Audience) => void; onSegment: (id: string) => void }) {
+function AudiencePicker({ aud, value, onChange }: { aud: Audiences | null; value: Audience; onChange: (a: Audience) => void }) {
   const [tab, setTab] = useState<'lists' | 'segments' | 'keywords' | 'contacts'>('lists')
   const [q, setQ] = useState('')
   const [found, setFound] = useState<Contact[]>([])
@@ -571,8 +576,8 @@ function AudiencePicker({ aud, value, onChange, onSegment }: { aud: Audiences | 
           </span>
         ))}
         <span className="ml-auto flex items-center gap-1">
-          <SegmentDialogButton variant="ghost" onDone={onSegment} />
-          <Link href="/app/agent-lab/contacts" className={buttonVariants({ variant: 'ghost', size: 'sm' })}>Contacts</Link>
+          <a href="/app/agent-lab/contacts/segments" target="_blank" rel="noreferrer" className={buttonVariants({ variant: 'ghost', size: 'sm' })}><Plus className="size-4" /> Create segment</a>
+          <a href="/app/agent-lab/contacts/lists" target="_blank" rel="noreferrer" className={buttonVariants({ variant: 'ghost', size: 'sm' })}>Lists</a>
         </span>
       </div>
     </div>
