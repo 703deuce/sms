@@ -22,7 +22,9 @@ import {
 import { Page } from '@/components/app/page-primitives'
 import { HeroSurface } from '@/components/app/hero-header'
 import { buttonVariants } from '@/components/ui/button'
-import { chatHref } from '@/lib/agent-lab/ops'
+import { agentHref } from '@/lib/agent-lab/team'
+import { teamChanged, useAgents } from '@/components/agent-lab/team/use-team'
+import { CreateAgentDialog } from '@/components/agent-lab/team/create-agent-dialog'
 import { cn } from '@/lib/utils'
 import { AgentList } from '@/components/agent-lab/team/agent-list'
 
@@ -62,29 +64,45 @@ function useGreeting(): string {
   return text
 }
 
-/** Big chat box: starts a new conversation through the same start path the chat page uses, then opens it. */
+/**
+ * Big chat box. Transovo agents are Grok-style: ONE ongoing conversation per agent, no threads. The message goes into the
+ * default regular agent's own conversation (never Admin) and the page opens that agent; or the user creates a new agent.
+ */
 function StartChat() {
   const router = useRouter()
+  const agents = useAgents(60_000)
   const [draft, setDraft] = useState('')
   const [busy, setBusy] = useState(false)
+  const [creating, setCreating] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const ref = useRef<HTMLTextAreaElement>(null)
   const greet = useGreeting()
+  const items = agents.data?.items ?? []
+  const regular = items.filter((a) => a.id !== 'admin')
+  const target = regular.find((a) => a.id === agents.data?.default_id) ?? regular.find((a) => a.is_default) ?? regular[0] ?? null
 
   async function start() {
     const message = draft.trim()
     if (!message || busy) return
+    if (!target) {
+      setError('Create an agent first, then send it your message.')
+      return
+    }
     setBusy(true)
     setError(null)
     try {
-      const res = await fetch('/api/agent-lab/conversations', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message, timezone: browserTimeZone() }),
-      })
-      const data = (await res.json().catch(() => ({}))) as { id?: string; error?: string }
-      if (!res.ok || !data.id) throw new Error(data.error || 'Your agent could not start this chat. Try again in a moment.')
-      router.push(chatHref(data.id))
+      const form = new FormData()
+      form.append('message', message)
+      form.append('timezone', browserTimeZone() ?? '')
+      // The agent's one conversation: add to it. An agent that has never chatted gets its main conversation started here.
+      let url = '/api/agent-lab/conversations'
+      if (target.conversation_id) url = `/api/agent-lab/conversations/${encodeURIComponent(target.conversation_id)}/messages`
+      else form.append('agentId', target.id)
+      const res = await fetch(url, { method: 'POST', body: form })
+      const data = (await res.json().catch(() => ({}))) as { error?: string }
+      if (!res.ok) throw new Error(data.error || `${target.name} could not take this message. Try again in a moment.`)
+      teamChanged()
+      router.push(agentHref(target.id))
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
       setBusy(false)
@@ -136,11 +154,16 @@ function StartChat() {
               className={cn(buttonVariants({ size: 'sm' }), 'ml-auto gap-1.5 rounded-lg shadow-sm disabled:opacity-50 max-md:h-11 max-md:px-4')}
             >
               {busy ? <Loader2 className="size-4 animate-spin" /> : <ArrowUp className="size-4" />}
-              {busy ? 'Starting…' : 'Start chat'}
+              {busy ? 'Sending…' : target ? `Send to ${target.name}` : 'Send'}
             </button>
           </div>
         </form>
         {error && <p className="mt-2 text-sm text-destructive">{error}</p>}
+        <p className="mt-2 text-xs text-muted-foreground">
+          {target ? <>Goes into {target.name}&apos;s conversation. </> : null}
+          <button type="button" onClick={() => setCreating(true)} className="text-primary underline-offset-4 hover:underline">Create a new agent</button>
+        </p>
+        <CreateAgentDialog open={creating} onOpenChange={setCreating} />
         <div className="mt-4 flex flex-wrap gap-2">
           {STARTERS.map(({ text, icon: Icon }) => (
             <button

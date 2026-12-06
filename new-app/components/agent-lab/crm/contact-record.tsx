@@ -6,6 +6,7 @@ import { toast } from 'sonner'
 import { Archive, ArchiveRestore, Bot, Building2, CheckSquare, ChevronRight, CircleDollarSign, MessageSquareText, Phone, Plus, UserX } from 'lucide-react'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { crm, useCrm } from '@/lib/customers/client'
+import { useSmsEvents } from '@/components/agent-lab/sms/api'
 import { daysSince, fullTime, LIFECYCLE_LABEL, money, prettyPhone, relTime } from '@/lib/customers/format'
 import type { ContactDetail, Pipeline } from '@/lib/customers/types'
 import { cn } from '@/lib/utils'
@@ -22,6 +23,8 @@ export function ContactRecord({ id }: { id: string }) {
   const { data, error, loading, reload } = useCrm<ContactDetail>(`contacts/${id}`)
   const pipes = useCrm<{ items: Pipeline[] }>('pipelines', ['deal'])
   const [tab, setTab] = useState<Tab>('all')
+  // The CRM stream carries no text-message events, so the Texts count and thread went stale until a reload. Refresh on SMS events.
+  useSmsEvents((e) => { if (e.type === 'message' || e.type === 'conversation') reload() })
   const [dealOpen, setDealOpen] = useState(false)
   const [taskOpen, setTaskOpen] = useState(false)
 

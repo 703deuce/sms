@@ -843,6 +843,19 @@ function AgendaView({ dense, tz, cursor, items, onSelect }: { dense: boolean; tz
   )
 }
 
+/** "HH:mm" (24 h) of an instant on the calendar's clock, for <input type="time">. */
+function hhmm(d: Date, tz: string) {
+  const f = new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+  return f.format(d)
+}
+
+function wall(date: string, time: string, tz: string): Date | null {
+  const [y, mo, d] = date.split('-').map(Number)
+  const [h, mi] = time.split(':').map(Number)
+  if (![y, mo, d, h, mi].every(Number.isFinite)) return null
+  return fromLocalParts(y, mo, d, h, mi, tz)
+}
+
 function QuickCreate({
   draft,
   tz,
@@ -861,12 +874,17 @@ function QuickCreate({
   const [rrule, setRrule] = useState('')
   const [calId, setCalId] = useState(calendars.find((c) => c.is_default)?.id || 'cal_mine')
   const [guests, setGuests] = useState('')
+  // Date, start and end are fields too, prefilled from the grid selection (on the calendar's own clock).
+  const [date, setDate] = useState(() => ymd(draft.start.toISOString(), tz))
+  const [startT, setStartT] = useState(() => hhmm(draft.start, tz))
+  const [endT, setEndT] = useState(() => hhmm(draft.end, tz))
+  const [err, setErr] = useState<string | null>(null)
   const ref = useRef<HTMLInputElement>(null)
   useEffect(() => {
     ref.current?.focus()
   }, [])
   const left = Math.min(draft.x, typeof window === 'undefined' ? draft.x : window.innerWidth - 360)
-  const top = Math.min(draft.y, typeof window === 'undefined' ? draft.y : window.innerHeight - 320)
+  const top = Math.min(draft.y, typeof window === 'undefined' ? draft.y : window.innerHeight - 420)
   return (
     <div className="fixed inset-0 z-40" onMouseDown={onClose}>
       <div
@@ -877,9 +895,17 @@ function QuickCreate({
         aria-label="New event"
       >
         <input ref={ref} value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Add title" className="w-full border-b border-border bg-transparent pb-2 text-section-title outline-none" />
-        <p className="mt-3 text-sm text-muted-foreground">
-          {prettyDate(draft.start.toISOString(), tz)} · {allDay ? 'All day' : `${hm(draft.start.toISOString(), tz)} – ${hm(draft.end.toISOString(), tz)}`}
-        </p>
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <input type="date" aria-label="Date" value={date} onChange={(e) => setDate(e.target.value)} className={cn(inputCls, 'w-auto flex-1')} />
+          {allDay ? null : (
+            <>
+              <input type="time" aria-label="Start time" value={startT} onChange={(e) => setStartT(e.target.value)} className={cn(inputCls, 'w-auto')} />
+              <span className="text-sm text-muted-foreground">to</span>
+              <input type="time" aria-label="End time" value={endT} onChange={(e) => setEndT(e.target.value)} className={cn(inputCls, 'w-auto')} />
+            </>
+          )}
+        </div>
+        {err ? <p className="mt-2 text-sm text-destructive">{err}</p> : null}
         <label className="mt-3 flex items-center gap-2 text-sm">
           <input type="checkbox" checked={allDay} onChange={(e) => setAllDay(e.target.checked)} />
           All day
@@ -905,11 +931,19 @@ function QuickCreate({
             Cancel
           </Button>
           <Button
-            onClick={() =>
+            onClick={() => {
+              let start = wall(date, startT, tz)
+              let end = wall(date, endT, tz)
+              if (allDay) {
+                start = wall(date, '00:00', tz)
+                end = start && new Date(start.getTime() + Math.max(draft.end.getTime() - draft.start.getTime(), 86_400_000))
+              }
+              if (!start || !end) return setErr('Pick a date and times.')
+              if (end <= start) return setErr('The end time must be after the start time.')
               onCreate({
                 title: title.trim() || 'Event',
-                start_at: iso(draft.start),
-                end_at: iso(draft.end),
+                start_at: iso(start),
+                end_at: iso(end),
                 all_day: allDay,
                 rrule: rrule || null,
                 calendar_id: calId,
@@ -919,7 +953,7 @@ function QuickCreate({
                   .filter(Boolean)
                   .map((email) => ({ email })),
               })
-            }
+            }}
           >
             Save
           </Button>

@@ -64,7 +64,10 @@ export function NoteComposer({ target }: { target: { contact_id?: string; deal_i
         onFocus={() => setFocus(true)}
         onBlur={() => setFocus(false)}
         onKeyDown={(e) => {
-          if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void save()
+          if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+            e.preventDefault()
+            void save()
+          }
         }}
         rows={focus || body ? 3 : 1}
         placeholder="Write a note…"
@@ -73,7 +76,7 @@ export function NoteComposer({ target }: { target: { contact_id?: string; deal_i
       />
       {focus || body ? (
         <div className="flex items-center justify-between border-t border-border px-3 py-2">
-          <span className="text-[11.5px] text-muted-foreground">⌘ Enter to save. Your agent reads notes too.</span>
+          <span className="text-[11.5px] text-muted-foreground">Enter to save, Shift+Enter for a new line. Your agent reads notes too.</span>
           <Button size="sm" onMouseDown={(e) => e.preventDefault()} onClick={() => void save()} disabled={busy || !body.trim()}>
             {busy ? <Loader2 className="size-3.5 animate-spin" /> : null}
             Save note
