@@ -1,0 +1,214 @@
+'use client'
+
+import { useEffect, useState } from 'react'
+import { Check, Minus, Plus, Undo2 } from 'lucide-react'
+import { toast } from 'sonner'
+import { Button } from '@/components/ui/button'
+import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet'
+import { ct, useCt } from '@/lib/calltrack/client'
+import type { AccountNumber, Property, Source } from '@/lib/calltrack/types'
+import { SOURCE_CHANNELS, channelLabel, phoneFmt, whenFull } from '@/lib/calltrack/format'
+import { cn } from '@/lib/utils'
+import { FlowEditor } from './flow-editor'
+import { Chip, ErrorLine, Field, Segmented, Toggle, inputCls } from './ct-ui'
+
+type Tab = 'details' | 'numbers' | 'flow'
+
+function NewSource({ properties, onCreated }: { properties: Property[]; onCreated: (id: string) => void }) {
+  const [kind, setKind] = useState<'pool' | 'static'>('static')
+  const [name, setName] = useState('')
+  const [channel, setChannel] = useState('gbp')
+  const [property, setProperty] = useState('')
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    if (!property && properties[0]) setProperty(properties[0].id)
+  }, [properties, property])
+  async function create() {
+    setBusy(true)
+    try {
+      const s = await ct<Source>('sources', { method: 'POST', body: { name, kind, channel: kind === 'pool' ? 'organic' : channel, property_id: kind === 'pool' ? property : undefined } })
+      toast.success('Source created. Now add a number.')
+      onCreated(s.id)
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Could not create the source')
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="flex flex-col gap-5 px-5 pb-5">
+      <Segmented<'pool' | 'static'> label="Source type" value={kind} onChange={setKind} options={[{ value: 'static', label: 'One number' }, { value: 'pool', label: 'Website pool' }]} />
+      <p className="text-xs leading-relaxed text-muted-foreground">
+        {kind === 'static' ? 'A fixed number for one place, like a Google Business Profile, a yard sign or an ad call extension.' : 'Several numbers shared by your website visitors. Each visitor holds one while they browse, so a call can be tied to their visit.'}
+      </p>
+      <Field label="Name"><input value={name} onChange={(e) => setName(e.target.value)} placeholder={kind === 'pool' ? 'Website visitors' : 'Google Business Profile'} className={inputCls} /></Field>
+      {kind === 'static' ? (
+        <Field label="Channel">
+          <select value={channel} onChange={(e) => setChannel(e.target.value)} className={inputCls}>{SOURCE_CHANNELS.map((c) => <option key={c} value={c}>{channelLabel(c)}</option>)}</select>
+        </Field>
+      ) : (
+        <Field label="Website" hint={properties.length ? undefined : 'Add your website on the Install tab first.'}>
+          <select value={property} onChange={(e) => setProperty(e.target.value)} className={inputCls}>{properties.map((p) => <option key={p.id} value={p.id}>{p.name} · {p.domain}</option>)}</select>
+        </Field>
+      )}
+      <Button onClick={() => void create()} disabled={!name.trim() || busy || (kind === 'pool' && !property)}>Create source</Button>
+    </div>
+  )
+}
+
+function NumbersTab({ s, onChanged }: { s: Source; onChanged: () => void }) {
+  const [picking, setPicking] = useState(false)
+  const [confirm, setConfirm] = useState<string | null>(null)
+  const acct = useCt<{ items: AccountNumber[]; app_id: string | null }>(picking ? 'numbers' : null, ['number'])
+  async function act(path: string, method: string, ok: string, body?: unknown) {
+    try {
+      await ct(path, { method, body })
+      toast.success(ok)
+      setConfirm(null)
+      onChanged()
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'That did not work')
+    }
+  }
+  return (
+    <div className="flex flex-col gap-4 px-5 pb-5">
+      <ul className="divide-y divide-border/70 rounded-lg border border-border">
+        {s.numbers.length === 0 && <li className="px-4 py-6 text-center text-sm text-muted-foreground">No numbers attached yet.</li>}
+        {s.numbers.map((n) => (
+          <li key={n.id} className="flex flex-col gap-2 px-4 py-3">
+            <div className="flex items-center gap-3">
+              <span className="flex-1 text-sm font-medium tabular">{phoneFmt(n.phone)}</span>
+              {n.routed_at ? <Chip tone="success">Tracking calls</Chip> : <Chip tone="warning">Not routed</Chip>}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {n.routed_at ? (
+                <Button size="sm" variant="outline" onClick={() => void act(`numbers/${encodeURIComponent(n.phone)}/restore`, 'POST', 'Number restored to its previous routing')}><Undo2 className="size-3.5" />Restore routing</Button>
+              ) : confirm === n.phone ? (
+                <div className="w-full rounded-lg bg-muted/50 p-3">
+                  <p className="text-xs leading-relaxed">This points the number&apos;s voice calls at call tracking. Its previous routing is saved so you can restore it. Texting and registrations are not touched.</p>
+                  <div className="mt-2 flex gap-2">
+                    <Button size="sm" onClick={() => void act(`numbers/${encodeURIComponent(n.phone)}/route`, 'POST', 'Number routed to call tracking')}>Route this number</Button>
+                    <Button size="sm" variant="ghost" onClick={() => setConfirm(null)}>Cancel</Button>
+                  </div>
+                </div>
+              ) : (
+                <Button size="sm" variant="outline" onClick={() => setConfirm(n.phone)}>Route to call tracking</Button>
+              )}
+              {!n.routed_at && confirm !== n.phone && (
+                <Button size="sm" variant="ghost" onClick={() => void act(`sources/${s.id}/numbers/${encodeURIComponent(n.phone)}`, 'DELETE', 'Number removed from this source')}><Minus className="size-3.5" />Remove</Button>
+              )}
+              {n.routed_at && <span className="text-xs text-muted-foreground">Since {whenFull(n.routed_at)}</span>}
+            </div>
+          </li>
+        ))}
+      </ul>
+      {!picking ? (
+        <Button variant="outline" onClick={() => setPicking(true)}><Plus className="size-4" />Add a number from your account</Button>
+      ) : (
+        <div className="rounded-lg border border-border">
+          <div className="flex items-center justify-between border-b border-border/70 px-4 py-2.5">
+            <p className="text-sm font-medium">Numbers in your Telnyx account</p>
+            <button type="button" className="text-xs text-muted-foreground hover:text-foreground max-md:min-h-11" onClick={() => setPicking(false)}>Done</button>
+          </div>
+          <ErrorLine error={acct.error} />
+          {!acct.data && !acct.error && <div className="skeleton-shimmer m-4 h-24 rounded-lg" />}
+          <ul className="divide-y divide-border/70">
+            {(acct.data?.items ?? []).map((n) => {
+              const ok = n.class === 'available'
+              return (
+                <li key={n.phone} className={cn('flex items-center gap-3 px-4 py-2.5', !ok && 'opacity-60')}>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm tabular">{phoneFmt(n.phone)}</p>
+                    <p className="truncate text-xs text-muted-foreground">{n.reason}</p>
+                  </div>
+                  {n.class === 'tracking' ? <Check className="size-4 text-success" /> : ok ? (
+                    <Button size="sm" onClick={() => void act(`sources/${s.id}/numbers`, 'POST', 'Number attached', { phone: n.phone })}>Attach</Button>
+                  ) : <Chip>Not available</Chip>}
+                </li>
+              )
+            })}
+          </ul>
+          <p className="border-t border-border/70 px-4 py-2.5 text-xs text-muted-foreground">Only numbers already in your account are listed. Call tracking never buys numbers or changes texting.</p>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function DetailsTab({ s, onChanged, onClose }: { s: Source; onChanged: () => void; onClose: () => void }) {
+  const [name, setName] = useState(s.name)
+  useEffect(() => setName(s.name), [s.name])
+  async function patch(body: Record<string, unknown>, ok = 'Saved') {
+    try {
+      await ct(`sources/${s.id}`, { method: 'PATCH', body })
+      toast.success(ok)
+      onChanged()
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Could not save')
+    }
+  }
+  return (
+    <div className="flex flex-col gap-5 px-5 pb-5">
+      <Field label="Name"><input value={name} onChange={(e) => setName(e.target.value)} onBlur={() => name.trim() && name !== s.name && void patch({ name })} className={inputCls} /></Field>
+      {s.kind === 'static' ? (
+        <Field label="Channel" hint="Calls to this number are counted under this channel in reports.">
+          <select value={s.channel} onChange={(e) => void patch({ channel: e.target.value })} className={inputCls}>{SOURCE_CHANNELS.map((c) => <option key={c} value={c}>{channelLabel(c)}</option>)}</select>
+        </Field>
+      ) : (
+        <>
+          <Field label="Who gets a pool number" hint="Visitors from ads only keeps the pool free for paid traffic. Everyone uses more numbers.">
+            <select value={s.pool_scope} onChange={(e) => void patch({ pool_scope: e.target.value })} className={inputCls}>
+              <option value="all">Every website visitor</option><option value="paid">Visitors from paid ads only</option>
+            </select>
+          </Field>
+          <p className="text-xs text-muted-foreground">Website: {s.property?.name} · {s.property?.domain}</p>
+        </>
+      )}
+      {s.kind === 'static' && (
+        <div className="flex items-center justify-between gap-4">
+          <div><p className="text-sm font-medium">Google Ads call asset</p><p className="text-xs text-muted-foreground">Mark this number as the one in your ad call extension.</p></div>
+          <Toggle checked={s.call_asset} onChange={(v) => void patch({ call_asset: v })} label="Call asset" />
+        </div>
+      )}
+      <div className="flex items-center justify-between gap-4">
+        <div><p className="text-sm font-medium">Tracking is on</p><p className="text-xs text-muted-foreground">Pause to stop counting calls to this source.</p></div>
+        <Toggle checked={s.active} onChange={(v) => void patch({ active: v }, v ? 'Tracking resumed' : 'Tracking paused')} label="Tracking on" />
+      </div>
+      <div className="border-t border-border/70 pt-4">
+        <Button variant="outline" onClick={() => void patch({ archived: true }, 'Source archived').then(onClose)}>Archive source</Button>
+        <p className="mt-2 text-xs text-muted-foreground">Archiving hides the source and keeps its calls. Restore routing on its numbers first.</p>
+      </div>
+    </div>
+  )
+}
+
+export function SourceSheet({ open, source, properties, onClose, onCreated }: { open: boolean; source: Source | null; properties: Property[]; onClose: () => void; onCreated: (id: string) => void }) {
+  const [tab, setTab] = useState<Tab>('numbers')
+  const settings = useCt<{ receptionist_number?: string }>(open ? 'settings' : null, ['settings'])
+  // the page refreshes itself from the live event the service sends after every change
+  const changed = () => undefined
+  return (
+    <Sheet open={open} onOpenChange={(v) => !v && onClose()}>
+      <SheetContent className="w-full gap-0 overflow-y-auto sm:max-w-[560px]">
+        <div className="px-5 pt-5 pb-4">
+          <SheetTitle className="pr-8 text-lg font-semibold">{source ? source.name : 'New source'}</SheetTitle>
+          <SheetDescription className="mt-1 text-sm text-muted-foreground">
+            {source ? `${source.kind === 'pool' ? 'Website pool' : 'Source number'} · ${channelLabel(source.channel)}` : 'Where calls come from.'}
+          </SheetDescription>
+        </div>
+        {!source ? (
+          <NewSource properties={properties} onCreated={onCreated} />
+        ) : (
+          <>
+            <div className="px-5 pb-4">
+              <Segmented<Tab> label="Source sections" value={tab} onChange={setTab} options={[{ value: 'numbers', label: 'Numbers' }, { value: 'flow', label: 'Call flow' }, { value: 'details', label: 'Details' }]} />
+            </div>
+            {tab === 'numbers' && <NumbersTab s={source} onChanged={changed} />}
+            {tab === 'flow' && (source.flow ? <FlowEditor flow={source.flow} receptionistNumber={settings.data?.receptionist_number ? phoneFmt(settings.data.receptionist_number) : undefined} onSaved={changed} /> : <p className="px-5 text-sm text-muted-foreground">This source has no call flow yet.</p>)}
+            {tab === 'details' && <DetailsTab s={source} onChanged={changed} onClose={onClose} />}
+          </>
+        )}
+      </SheetContent>
+    </Sheet>
+  )
+}
