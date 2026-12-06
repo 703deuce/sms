@@ -47,6 +47,10 @@ const StepNode = memo(function StepNode({ data }: NodeProps<Node<StepData>>) {
   const Icon = STEP_ICON[node.type] ?? STEP_ICON.trigger
   const err = issues.find((i) => i.level === 'error')
   const warn = issues[0]
+  // The label is a short summary; an agent/AI prompt or a note can be long, so the full text is one click away (not cut off).
+  const cfg = ((node as unknown as { config?: Record<string, unknown> }).config ?? {}) as Record<string, unknown>
+  const fullRaw = node.type === 'agent' || node.type === 'ai' ? cfg.prompt : node.type === 'note' ? cfg.body : undefined
+  const full = typeof fullRaw === 'string' && fullRaw.trim().length > 50 ? fullRaw : null
   return (
     <div
       onClick={() => a.selectNode(node.id)}
@@ -72,7 +76,13 @@ const StepNode = memo(function StepNode({ data }: NodeProps<Node<StepData>>) {
             {!node.enabled && <span className="rounded bg-muted px-1 normal-case">Off</span>}
             {node.on_error === 'continue' && <span className="rounded bg-muted px-1 normal-case">Keeps going on error</span>}
           </p>
-          <p className="mt-0.5 line-clamp-2 text-[13px] leading-snug font-medium">{node.label}</p>
+          <p className="mt-0.5 line-clamp-2 text-[13px] leading-snug font-medium" title={full ?? node.label}>{node.label}</p>
+          {full ? (
+            <details className="nodrag mt-1 text-[12px] leading-snug text-muted-foreground" onClick={(e) => e.stopPropagation()}>
+              <summary className="cursor-pointer text-primary">{node.type === 'note' ? 'Show full note' : 'Show full prompt'}</summary>
+              <p className="mt-1 whitespace-pre-wrap break-words">{full}</p>
+            </details>
+          ) : null}
         </div>
         {(err || warn) && <AlertTriangle className={cn('size-4 shrink-0', err ? 'text-destructive' : 'text-warning')} aria-label={(err ?? warn)?.message} />}
       </div>

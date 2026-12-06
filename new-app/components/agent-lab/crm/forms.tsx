@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
+import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 import { Loader2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -49,6 +50,7 @@ function Err({ text }: { text: string | null }) {
 }
 
 export function NewContactDrawer({ open, onClose, onCreated }: { open: boolean; onClose: () => void; onCreated?: (c: Contact) => void }) {
+  const router = useRouter()
   const s = useSubmit()
   const [f, setF] = useState({ first_name: '', last_name: '', phone: '', email: '', company: '', title: '', lifecycle: 'lead', lead_source: '', tags: '' })
   useEffect(() => {
@@ -66,13 +68,19 @@ export function NewContactDrawer({ open, onClose, onCreated }: { open: boolean; 
     if (!f.first_name.trim() && !f.last_name.trim()) return s.setError('Add a first or last name.')
     if (!phoneOk) return s.setError('Enter a 10-digit phone number. Texts and calls use it.')
     const r = await s.run(() =>
-      crm<{ contact: Contact; existing: boolean }>('contacts', {
+      crm<{ contact: Contact; existing: boolean; matched_on?: string }>('contacts', {
         method: 'POST',
         body: { ...f, tags: f.tags.split(',').map((t) => t.trim()).filter(Boolean) },
       }),
     )
     if (r) {
-      toast.success(r.existing ? 'That number was already a contact. Details merged.' : 'Contact added')
+      if (r.existing) {
+        toast.info(`Already exists: this ${r.matched_on === 'email' ? 'email' : 'phone number'} belongs to ${r.contact.name || 'a contact'} already. Opened the existing contact (no new contact was created).`)
+        onClose()
+        router.push(`/app/agent-lab/contacts/${r.contact.id}`)
+        return
+      }
+      toast.success('Contact added')
       onCreated?.(r.contact)
       onClose()
     }
