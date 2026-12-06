@@ -1,8 +1,8 @@
-import { CallsPage } from '@/components/agent-lab/ops/more-pages'
+import { redirect } from 'next/navigation'
 
-export const metadata = { title: 'Calls' }
+// The old Calls page is part of Call tracking now: one call area.
 export const dynamic = 'force-dynamic'
 
 export default function Page() {
-  return <CallsPage />
+  redirect('/app/agent-lab/call-tracking/calls')
 }

@@ -1,0 +1,142 @@
+"use client"
+
+import { useState } from "react"
+import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
+import { Switch } from "@/components/ui/switch"
+import { billingUpload } from "@/lib/billing/client"
+import { money } from "@/lib/billing/format"
+import type { CatalogItem, Line } from "@/lib/billing/types"
+import { inputCls } from "./ui"
+import { ImagePlus, Plus, Trash2, X } from "lucide-react"
+import { toast } from "sonner"
+
+export function emptyLine(): Line {
+  return { name: "", quantity_milli: 1000, quantity: 1, unit_price_cents: 0, amount_cents: 0, optional: false, selected: true, option_group: "", description: "", kind: "other" }
+}
+
+const KINDS = [["material", "Material"], ["labor", "Labor"], ["other", "Other"]] as const
+
+export function ItemsTab({ lines, catalog, isEst, discountCents, currency, onChange, onDiscount }: {
+  lines: Line[]
+  catalog: CatalogItem[]
+  isEst: boolean
+  discountCents: number
+  currency: string
+  onChange: (lines: Line[]) => void
+  onDiscount: (cents: number) => void
+}) {
+  const [open, setOpen] = useState<number | null>(null)
+  const setLine = (i: number, p: Partial<Line>) => {
+    const next = lines.map((l, n) => (n === i ? { ...l, ...p } : l)).map((l) => ({ ...l, amount_cents: Math.max(0, Math.round((l.quantity_milli / 1000) * l.unit_price_cents) - (l.discount_cents || 0)) }))
+    onChange(next)
+  }
+  const move = (i: number, d: -1 | 1) => {
+    const j = i + d
+    if (j < 0 || j >= lines.length) return
+    const next = [...lines]; [next[i], next[j]] = [next[j], next[i]]
+    onChange(next); setOpen(null)
+  }
+
+  // internal numbers: never sent to the customer
+  const active = lines.filter((l) => l.name.trim() && (!l.optional || l.selected) && !l.option_group)
+  const revenue = active.reduce((a, l) => a + l.amount_cents, 0) - discountCents
+  const withCost = active.filter((l) => l.cost_cents != null)
+  const cost = withCost.reduce((a, l) => a + Math.round((l.quantity_milli / 1000) * (l.cost_cents ?? 0)), 0)
+  const profit = revenue - cost
+  const margin = revenue > 0 && withCost.length ? Math.round((profit / revenue) * 1000) / 10 : null
+  const byKind = (k: string) => active.filter((l) => (l.kind || "other") === k).reduce((a, l) => a + l.amount_cents, 0)
+
+  async function photo(i: number, file?: File | null) {
+    if (!file) return
+    try {
+      const r = await billingUpload("photo", file)
+      setLine(i, { photo_id: r.id, photo_url: r.url })
+    } catch (e) { toast.error(e instanceof Error ? e.message : "Upload failed") }
+  }
+
+  return (
+    <section className="space-y-4">
+      <div className="flex flex-wrap items-center gap-2">
+        {catalog.length > 0 ? (
+          <select className={`${inputCls} h-11 max-w-xs flex-1`} defaultValue="" aria-label="Add from catalog" onChange={(e) => {
+            const item = catalog.find((c) => c.id === e.target.value)
+            e.currentTarget.selectedIndex = 0
+            if (!item) return
+            onChange([...lines, { ...emptyLine(), name: item.name, description: item.description || "", unit_price_cents: item.unit_price_cents, cost_cents: item.cost_cents ?? null, catalog_item_id: item.id, amount_cents: item.unit_price_cents }])
+          }}>
+            <option value="">Add from catalog</option>
+            {catalog.map((c) => <option key={c.id} value={c.id}>{c.name}, {money(c.unit_price_cents, currency)}</option>)}
+          </select>
+        ) : null}
+        <Button type="button" variant="outline" className="h-11" onClick={() => onChange([...lines, emptyLine()])}><Plus className="size-4" /> Add line</Button>
+      </div>
+
+      <ul className="divide-y divide-border border-y border-border">
+        {lines.map((l, i) => (
+          <li key={l.id ?? i} className="space-y-2 py-3">
+            <div className="flex gap-2">
+              <Input className="h-11 flex-1" value={l.name} placeholder="Name" aria-label="Line name" onChange={(e) => setLine(i, { name: e.target.value })} />
+              <div className="flex">
+                <button type="button" className="inline-flex size-11 items-center justify-center text-muted-foreground transition-colors hover:text-foreground disabled:opacity-30" disabled={i === 0} aria-label="Move up" onClick={() => move(i, -1)}>↑</button>
+                <button type="button" className="inline-flex size-11 items-center justify-center text-muted-foreground transition-colors hover:text-foreground disabled:opacity-30" disabled={i === lines.length - 1} aria-label="Move down" onClick={() => move(i, 1)}>↓</button>
+                <button type="button" className="inline-flex size-11 items-center justify-center text-muted-foreground transition-colors hover:text-destructive" aria-label="Remove line" onClick={() => onChange(lines.filter((_, n) => n !== i))}><Trash2 className="size-4" /></button>
+              </div>
+            </div>
+            <Input className="h-11" value={l.description || ""} placeholder="Description" aria-label="Line description" onChange={(e) => setLine(i, { description: e.target.value })} />
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              <label className="text-meta text-muted-foreground">Quantity<Input className="mt-1 h-11" type="number" min={0} step={0.25} value={l.quantity_milli / 1000} onChange={(e) => setLine(i, { quantity_milli: Math.round(Number(e.target.value) * 1000) })} /></label>
+              <label className="text-meta text-muted-foreground">Price<Input className="mt-1 h-11" type="number" min={0} step={0.01} value={(l.unit_price_cents / 100).toFixed(2)} onChange={(e) => setLine(i, { unit_price_cents: Math.round(Number(e.target.value) * 100) })} /></label>
+              <label className="text-meta text-muted-foreground">Type
+                <select className={`${inputCls} mt-1 h-11`} value={l.kind || "other"} onChange={(e) => setLine(i, { kind: e.target.value })}>{KINDS.map(([v, n]) => <option key={v} value={v}>{n}</option>)}</select>
+              </label>
+              <div className="flex items-end text-right text-sm tabular-nums"><span className="ml-auto pb-3 font-medium">{money(l.amount_cents, currency)}</span></div>
+            </div>
+            <button type="button" className="text-meta text-primary underline-offset-4 hover:underline" aria-expanded={open === i} onClick={() => setOpen(open === i ? null : i)}>{open === i ? "Fewer options" : "More options"}</button>
+            {open === i ? (
+              <div className="grid gap-3 rounded-[var(--radius-card)] bg-muted/40 p-3 sm:grid-cols-2">
+                {isEst ? (
+                  <>
+                    <label className="text-meta text-muted-foreground">Package or option group<Input className="mt-1 h-11" value={l.option_group || ""} placeholder="Good, Better, Best" onChange={(e) => setLine(i, { option_group: e.target.value })} /></label>
+                    <label className="flex h-11 items-center justify-between gap-2 self-end text-sm"><span>Optional add-on</span><Switch checked={!!l.optional} onCheckedChange={(v) => setLine(i, { optional: v, selected: v ? !!l.selected : true })} /></label>
+                    <label className="flex h-11 items-center justify-between gap-2 text-sm"><span>Customer can change quantity</span><Switch checked={!!l.qty_editable} onCheckedChange={(v) => setLine(i, { qty_editable: v })} /></label>
+                  </>
+                ) : null}
+                <label className="text-meta text-muted-foreground">Your cost per unit (never shown to the customer)<Input className="mt-1 h-11" type="number" min={0} step={0.01} value={l.cost_cents != null ? (l.cost_cents / 100).toFixed(2) : ""} placeholder="0.00" onChange={(e) => setLine(i, { cost_cents: e.target.value === "" ? null : Math.round(Number(e.target.value) * 100) })} /></label>
+                <div className="sm:col-span-2">
+                  <div className="text-meta text-muted-foreground">Photo</div>
+                  <div className="mt-1 flex items-center gap-3">
+                    {l.photo_url ? /* eslint-disable-next-line @next/next/no-img-element */ <img src={l.photo_url} alt="" className="size-14 rounded-lg object-cover" /> : null}
+                    <label className="inline-flex h-11 cursor-pointer items-center gap-2 rounded-[var(--radius-control)] border border-border bg-background px-3 text-sm transition-colors duration-300 ease-out-soft hover:bg-muted/50 focus-within:ring-[3px] focus-within:ring-ring/50">
+                      <ImagePlus className="size-4" /> {l.photo_url ? "Replace" : "Add photo"}
+                      <input type="file" accept="image/png,image/jpeg,image/gif" className="sr-only" onChange={(e) => void photo(i, e.target.files?.[0])} />
+                    </label>
+                    {l.photo_url ? <Button type="button" variant="ghost" size="sm" className="h-11" onClick={() => setLine(i, { photo_id: null, photo_url: null })}><X className="size-4" /> Remove</Button> : null}
+                  </div>
+                </div>
+              </div>
+            ) : null}
+          </li>
+        ))}
+        {lines.length === 0 ? <li className="py-6 text-sm text-muted-foreground">No lines yet. Add one above.</li> : null}
+      </ul>
+
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label className="text-sm">Discount<Input type="number" min={0} step={0.01} className="mt-1 h-11" value={(discountCents / 100).toFixed(2)} onChange={(e) => onDiscount(Math.round(Number(e.target.value) * 100))} /></label>
+      </div>
+
+      {margin !== null ? (
+        <div className="rounded-[var(--radius-card)] border border-border p-4">
+          <div className="flex items-baseline justify-between"><div className="text-section-title">Profit</div><div className="text-meta text-muted-foreground">Internal only</div></div>
+          <dl className="mt-3 grid grid-cols-2 gap-x-6 gap-y-3 text-sm sm:grid-cols-4">
+            <div><dt className="text-meta text-muted-foreground">Revenue</dt><dd className="text-xl font-light tabular-nums">{money(revenue, currency)}</dd></div>
+            <div><dt className="text-meta text-muted-foreground">Cost</dt><dd className="text-xl font-light tabular-nums">{money(cost, currency)}</dd></div>
+            <div><dt className="text-meta text-muted-foreground">Profit</dt><dd className="text-xl font-light tabular-nums">{money(profit, currency)}</dd></div>
+            <div><dt className="text-meta text-muted-foreground">Margin</dt><dd className="text-xl font-light tabular-nums">{margin}%</dd></div>
+          </dl>
+          <p className="mt-3 text-meta text-muted-foreground">Materials {money(byKind("material"), currency)}, labor {money(byKind("labor"), currency)}, other {money(byKind("other"), currency)}.</p>
+        </div>
+      ) : null}
+    </section>
+  )
+}
