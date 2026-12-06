@@ -39,6 +39,7 @@ function GoogleCard({ sites, reloadSites }: { sites: Site[]; reloadSites: () => 
     reloadSites(); toast.success(`Linked ${l.title}`)
   }
   const sync = async (id: string) => { setBusy('sync'); try { const r = await rv<{ fetched?: number; new?: number }>(`sites/${id}/sync`, { method: 'POST', body: {} }); toast.success(`Checked: ${r.new ?? 0} new review${r.new === 1 ? '' : 's'}`); reloadSites() } catch (e) { toast.error(e instanceof Error ? e.message : 'Could not check') } finally { setBusy(null) } }
+  const connect = async (toolkit: string) => { try { const r = await rv<{ url: string }>(`connections/link?toolkit=${toolkit}`); window.open(r.url, '_blank', 'noopener') } catch (e) { toast.error(e instanceof Error ? e.message : 'Could not start the connection') } }
   return (
     <RvCard icon={Store} title="Google Business Profile" description="Your own Google listing. Reviews come in automatically and replies post back to Google."
       actions={gbp ? (gbp.connected ? <Pill tone="success"><CheckCircle2 className="size-3" />Connected</Pill> : <Pill tone="warning">Not connected</Pill>) : undefined}>
@@ -69,7 +70,7 @@ function GoogleCard({ sites, reloadSites }: { sites: Site[]; reloadSites: () => 
       {conns ? (
         <div className="mt-5 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
           {conns.items.filter((c) => c.toolkit !== 'google_business_profile').map((c) => (
-            <div key={c.toolkit} className="flex items-start gap-2.5 rounded-lg border border-border p-3"><Plug className="mt-0.5 size-4 text-muted-foreground" /><div className="min-w-0 flex-1"><div className="flex items-center gap-1.5 text-sm font-medium">{c.name}{c.connected ? <CheckCircle2 className="size-3.5 text-success" /> : null}</div><div className="text-xs text-muted-foreground">{c.description}</div></div></div>
+            <div key={c.toolkit} className="flex items-start gap-2.5 rounded-lg border border-border p-3"><Plug className="mt-0.5 size-4 text-muted-foreground" /><div className="min-w-0 flex-1"><div className="flex items-center gap-1.5 text-sm font-medium">{c.name}{c.connected ? <CheckCircle2 className="size-3.5 text-success" /> : <Button size="sm" variant="outline" className="ml-auto h-7 px-2 text-xs" onClick={() => connect(c.toolkit)}>Connect</Button>}</div><div className="text-xs text-muted-foreground">{c.description}</div></div></div>
           ))}
         </div>
       ) : null}
@@ -92,7 +93,7 @@ export function SettingsTab() {
     <div className="flex flex-col gap-6 pb-24">
       <RvCard icon={Send} title="Sending" description="How requests go out right now">
         <div className="grid gap-3 sm:grid-cols-3">
-          {[{ label: 'Texts', on: data.sms_live }, { label: 'Emails', on: data.email_live }, { label: 'Google replies', on: data.live }].map((x) => (
+          {[{ label: 'Texts', on: data.sms_live }, { label: 'Emails', on: data.email_live }, { label: 'Google replies', on: data.live && b('post_replies') }].map((x) => (
             <div key={x.label} className="flex items-center justify-between rounded-lg border border-border p-3.5"><span className="text-sm font-medium">{x.label}</span>{x.on ? <Pill tone="success">Live</Pill> : <Pill>Saved, not posted</Pill>}</div>
           ))}
         </div>
@@ -133,7 +134,8 @@ export function SettingsTab() {
           <VoiceBox value={s.ai_voice ?? ''} onSave={(v) => save({ ai_voice: v })} />
         </SettingRow>
         <SettingRow label="Draft a reply for every new review"><Toggle checked={b('auto_draft')} onChange={(v) => save({ auto_draft: v })} label="Draft a reply for every new review" /></SettingRow>
-        <SettingRow label="Post replies to 5-star reviews automatically" hint="Off until you trust the drafts"><Toggle checked={b('auto_reply_positive')} onChange={(v) => save({ auto_reply_positive: v })} label="Post replies to 5-star reviews automatically" /></SettingRow>
+        <SettingRow label="Post replies to Google and Facebook" hint="Opt in to post replies from Transovo. While this is off, replies are saved as drafts for you to post."><Toggle checked={b('post_replies')} onChange={(v) => save({ post_replies: v })} label="Post replies to Google and Facebook" /></SettingRow>
+        <SettingRow label="Post replies to 5-star reviews automatically" hint="Only when reply posting above is on. Off until you trust the drafts"><Toggle checked={b('auto_reply_positive')} onChange={(v) => save({ auto_reply_positive: v })} label="Post replies to 5-star reviews automatically" /></SettingRow>
         <SettingRow label="Share 5-star reviews to social automatically" hint="Creates a ready-to-post card for each new top review"><Toggle checked={b('share_auto')} onChange={(v) => save({ share_auto: v })} label="Share top reviews automatically" /></SettingRow>
         <SettingRow label="Check review sites every">
           <select className={cn(inputCls, 'h-9 w-auto')} value={s.poll_minutes} onChange={(e) => save({ poll_minutes: e.target.value })} aria-label="Check every">{[15, 30, 60, 180, 720].map((n) => <option key={n} value={n}>{n < 60 ? `${n} minutes` : `${n / 60} hour${n > 60 ? 's' : ''}`}</option>)}</select>

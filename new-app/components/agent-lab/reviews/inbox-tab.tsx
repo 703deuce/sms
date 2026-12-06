@@ -122,7 +122,7 @@ function ReviewDetail({ id, onBack }: { id: string; onBack: () => void }) {
         <div className="mt-8 rounded-xl border border-border bg-surface-raised p-4">
           <div className="mb-2 flex items-center justify-between gap-2">
             <span className="text-sm font-medium">{r.reply_body ? 'Your reply' : 'Reply publicly'}</span>
-            {r.reply_body ? <Pill tone={r.reply_state === 'posted' ? 'success' : 'warning'}>{r.reply_state === 'posted' ? `Posted ${ago(r.reply_at)}` : r.reply_state === 'dry_run' ? 'Saved (posting off in test mode)' : r.reply_state === 'copied' ? 'Saved — paste it on the site' : r.reply_state}</Pill> : null}
+            {r.reply_body ? <Pill tone={r.reply_state === 'posted' ? 'success' : 'warning'}>{r.reply_state === 'posted' ? `Posted ${ago(r.reply_at)}` : r.reply_state === 'dry_run' ? 'Saved — not posted' : r.reply_state === 'copied' ? 'Saved — paste it on the site' : r.reply_state}</Pill> : null}
           </div>
           <textarea value={text} onChange={(e) => setText(e.target.value)} rows={5} className={cn(textareaCls, 'bg-card')} placeholder="Thank them by name and mention something they said…" aria-label="Reply" />
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
@@ -132,7 +132,7 @@ function ReviewDetail({ id, onBack }: { id: string; onBack: () => void }) {
             <div className="flex items-center gap-2">
               <span className="text-xs text-muted-foreground tabular-nums">{text.length}/4000</span>
               <Button size="sm" disabled={!text.trim() || !!busy} onClick={() => act('reply', async () => { const res = await rv<{ note: string }>(`reviews/${id}/reply`, { method: 'POST', body: { text } }); toast.success(res.note) })}>
-                {busy === 'reply' ? 'Saving…' : r.source === 'google' ? 'Post reply to Google' : 'Save reply'}
+                {busy === 'reply' ? 'Saving…' : r.source === 'google' ? 'Post reply to Google' : r.source === 'facebook' ? 'Post reply to Facebook' : 'Save reply'}
               </Button>
             </div>
           </div>
