@@ -238,10 +238,10 @@ export function SelectedChips({ ve }: { ve: ReturnType<typeof useVisualEdits> })
   return (
     <div className="flex flex-wrap items-center gap-1.5 pb-2 text-xs" data-builder="selected-chips">
       {ve.selecting && !ve.selected.length ? (
-        <span className="inline-flex items-center gap-1 text-muted-foreground"><Crosshair className="size-3.5 text-violet-600" /> Click an element in the preview (Shift-click to add more)</span>
+        <span className="inline-flex items-center gap-1 text-muted-foreground"><Crosshair className="size-3.5 text-blue-600" /> Click an element in the preview (Shift-click to add more)</span>
       ) : null}
       {ve.selected.map((e, i) => (
-        <span key={`${e.selector}-${i}`} className="inline-flex max-w-[16rem] items-center gap-1 rounded-md border border-violet-300 bg-violet-50 px-2 py-0.5 text-violet-900 dark:border-violet-800 dark:bg-violet-950 dark:text-violet-100" title={e.selector} data-selected-chip={i}>
+        <span key={`${e.selector}-${i}`} className="inline-flex max-w-[16rem] items-center gap-1 rounded-md border border-blue-300 bg-blue-50 px-2 py-0.5 text-blue-900 dark:border-blue-800 dark:bg-blue-950 dark:text-blue-100" title={e.selector} data-selected-chip={i}>
           <span className="font-mono">{e.tag}</span>
           {e.text ? <span className="truncate">{e.text.slice(0, 40)}</span> : null}
           <button type="button" aria-label={`Remove ${e.tag}`} onClick={() => ve.unselect(i)}><X className="size-3" /></button>

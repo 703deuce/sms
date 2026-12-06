@@ -261,10 +261,10 @@ export default function HomePage() {
         </section>
 
         {/* The one dark band (Stripe rhythm break) */}
-        <section className="relative overflow-hidden bg-[#0d1738] px-5 py-20 text-white sm:px-8 lg:py-24">
+        <section className="relative overflow-hidden bg-[#071a33] px-5 py-20 text-white sm:px-8 lg:py-24">
           <div
             aria-hidden
-            className="pointer-events-none absolute -top-40 right-0 h-96 w-[48rem] rounded-full bg-[radial-gradient(closest-side,#533afd,transparent)] opacity-40 blur-3xl"
+            className="pointer-events-none absolute -top-40 right-0 h-96 w-[48rem] rounded-full bg-[radial-gradient(closest-side,#1652f0,transparent)] opacity-40 blur-3xl"
           />
           <div className="relative mx-auto max-w-6xl">
             <h2 className="max-w-2xl text-balance text-4xl font-light leading-[1.1] tracking-[-0.025em] sm:text-5xl">
@@ -276,7 +276,7 @@ export default function HomePage() {
                 { k: '1 inbox', v: 'Every text, call and email from a customer in one thread' },
                 { k: '0 builders', v: 'No workflow editor. You say it, your agent schedules it' },
               ].map((s) => (
-                <div key={s.k} className="bg-[#0d1738] p-7">
+                <div key={s.k} className="bg-[#071a33] p-7">
                   <dt className="text-4xl font-light tracking-[-0.02em] text-white">{s.k}</dt>
                   <dd className="mt-2 text-sm leading-relaxed text-white/65">{s.v}</dd>
                 </div>

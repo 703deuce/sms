@@ -1,6 +1,6 @@
 /**
  * The one vivid moving element (Stripe study lesson: "one vivid moving element, plus restraint everywhere else").
- * An original crisp diagonal colour band (violet, magenta, coral, gold) cut across the top right of the hero; the
+ * An original crisp diagonal colour band (Harbor palette: navy, blue, sky, teal, mint) cut across the top right of the hero; the
  * colour inside drifts slowly. Pure CSS: the drift moves a transformed layer, so it stays on the compositor.
  */
 export function HeroRibbon() {
@@ -20,12 +20,12 @@ export function HeroRibbon() {
         }
         .tv-band-fill {
           background:
-            radial-gradient(28% 38% at 30% 42%, #533afd 0%, transparent 72%),
-            radial-gradient(30% 40% at 52% 30%, #a960ee 0%, transparent 72%),
-            radial-gradient(28% 36% at 64% 52%, #f44bcc 0%, transparent 72%),
-            radial-gradient(26% 34% at 78% 34%, #ff7a45 0%, transparent 72%),
-            radial-gradient(30% 40% at 86% 58%, #ffc977 0%, transparent 72%),
-            linear-gradient(120deg, #7f7dfc, #f44bcc 55%, #ffb36b);
+            radial-gradient(28% 38% at 30% 42%, #1e3a8a 0%, transparent 72%),
+            radial-gradient(30% 40% at 52% 30%, #2563eb 0%, transparent 72%),
+            radial-gradient(28% 36% at 64% 52%, #38bdf8 0%, transparent 72%),
+            radial-gradient(26% 34% at 78% 34%, #2dd4bf 0%, transparent 72%),
+            radial-gradient(30% 40% at 86% 58%, #a7f3d0 0%, transparent 72%),
+            linear-gradient(120deg, #3b82f6, #38bdf8 55%, #5eead4);
           animation: tv-band-drift 16s cubic-bezier(0.45, 0, 0.55, 1) infinite alternate;
           will-change: transform;
         }
