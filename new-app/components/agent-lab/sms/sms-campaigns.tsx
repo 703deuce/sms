@@ -3,6 +3,7 @@
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { toast } from 'sonner'
 import {
   CalendarDays, ChevronLeft, ChevronRight, Copy, FileText, FlaskConical, Hash, Inbox, ListChecks, Loader2, Megaphone, MoreHorizontal,
   Pencil, Plus, Repeat, Search, Trash2, Users, Workflow, X,
@@ -15,7 +16,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sh
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Skeleton } from '@/components/ui/skeleton'
 import { cn } from '@/lib/utils'
-import { formatPhone, smsApi, useSmsEvents } from './api'
+import { formatPhone, people, smsApi, useSmsEvents } from './api'
 import { type Audiences, type Campaign, type ListRow, StatusPill, audienceLabel, pct, whenLabel } from './campaign-shared'
 
 const TABS = [
@@ -138,6 +139,17 @@ export function SmsCampaigns() {
   )
 }
 
+/** Copy a campaign as a new draft and open it. A failure is shown instead of silently doing nothing. */
+async function duplicateCampaign(id: string, go: (href: string) => void) {
+  try {
+    const d = await smsApi<Campaign>(`campaigns/${id}/duplicate`, { method: 'POST', body: {} })
+    go(`/app/agent-lab/sms/new?id=${d.id}`)
+  } catch (e) {
+    const status = (e as { status?: number }).status
+    toast.error(status === 502 || status === 503 ? 'Could not copy the campaign: the SMS service did not answer. Try again in a moment.' : e instanceof Error ? e.message : 'Could not copy the campaign')
+  }
+}
+
 function CampaignActions({ c, reload, onOpen }: { c: Campaign; reload: () => void; onOpen?: (id: string) => void }) {
   const router = useRouter()
   const editable = ['draft', 'scheduled'].includes(c.status)
@@ -150,10 +162,7 @@ function CampaignActions({ c, reload, onOpen }: { c: Campaign; reload: () => voi
         {onOpen && <DropdownMenuItem onClick={() => onOpen(c.id)}><ListChecks className="size-4" /> Results</DropdownMenuItem>}
         {editable && <DropdownMenuItem onClick={() => router.push(`/app/agent-lab/sms/new?id=${c.id}`)}><Pencil className="size-4" /> Edit</DropdownMenuItem>}
         <DropdownMenuItem
-          onClick={async () => {
-            const d = await smsApi<Campaign>(`campaigns/${c.id}/duplicate`, { method: 'POST', body: {} })
-            router.push(`/app/agent-lab/sms/new?id=${d.id}`)
-          }}
+          onClick={() => void duplicateCampaign(c.id, router.push)}
         >
           <Copy className="size-4" /> Duplicate
         </DropdownMenuItem>
@@ -259,7 +268,7 @@ function CampaignTable({ items, aud, onOpen, reload }: { items: Campaign[] | nul
                   <td className="px-3"><StatusPill status={c.status} recurring={!!c.recurrence} /></td>
                   <td className="max-w-[200px] px-3">
                     <p className="truncate">{audienceLabel(c.audience, aud)}</p>
-                    <p className="text-xs text-muted-foreground tabular-nums">{fmt(done ? s.recipients : s.audience_size)} people</p>
+                    <p className="text-xs text-muted-foreground tabular-nums">{people(done ? s.recipients : s.audience_size)}</p>
                   </td>
                   <td className="px-3 text-right tabular-nums">{done ? fmt(s.sent) : '–'}</td>
                   <td className="px-3 text-right tabular-nums">{done ? pct(s.delivered, s.sent) : '–'}</td>
@@ -377,7 +386,7 @@ function CampaignReport({ id, aud, onClose, reload }: { id: string | null; aud: 
             )}
             <dl className="grid grid-cols-[110px_1fr] gap-x-3 gap-y-2.5 text-[13px]">
               <dt className="text-muted-foreground">From</dt><dd>{formatPhone(c.from) || '–'}</dd>
-              <dt className="text-muted-foreground">To</dt><dd>{audienceLabel(c.audience, aud)} <span className="text-muted-foreground">· {fmt(done ? s!.recipients : s!.audience_size)} people{s!.excluded_opted_out ? `, ${s!.excluded_opted_out} opted out (skipped)` : ''}</span></dd>
+              <dt className="text-muted-foreground">To</dt><dd>{audienceLabel(c.audience, aud)} <span className="text-muted-foreground">· {people(done ? s!.recipients : s!.audience_size)}{s!.excluded_opted_out ? `, ${s!.excluded_opted_out} opted out (skipped)` : ''}</span></dd>
               <dt className="text-muted-foreground">Size</dt><dd>{s!.mms ? 'MMS (picture message)' : `${s!.segments_per_message} segment${s!.segments_per_message === 1 ? '' : 's'} per text`} · ~{fmt(s!.estimated_segments)} total</dd>
               {c.recurrence && <><dt className="text-muted-foreground">Repeats</dt><dd>Every {c.recurrence.every > 1 ? `${c.recurrence.every} ` : ''}{({ daily: 'day', weekly: 'week', monthly: 'month' } as Record<string, string>)[c.recurrence.freq]}{c.recurrence.every > 1 ? 's' : ''}{c.recurrence.until ? ` until ${whenLabel(c.recurrence.until, c.timezone)}` : ''}</dd></>}
             </dl>
@@ -395,7 +404,7 @@ function CampaignReport({ id, aud, onClose, reload }: { id: string | null; aud: 
                   {c.links.map((l) => (
                     <li key={l.code} className="flex items-center gap-3 px-3 py-2.5">
                       <span className="min-w-0 flex-1 truncate">{l.url}</span>
-                      <span className="text-xs text-muted-foreground tabular-nums">{fmt(l.unique)} people · {fmt(l.clicks)} clicks</span>
+                      <span className="text-xs text-muted-foreground tabular-nums">{people(l.unique)} · {fmt(l.clicks)} {l.clicks === 1 ? 'click' : 'clicks'}</span>
                     </li>
                   ))}
                 </ul>
@@ -420,7 +429,7 @@ function CampaignReport({ id, aud, onClose, reload }: { id: string | null; aud: 
 function DuplicateButton({ id }: { id: string }) {
   const router = useRouter()
   return (
-    <Button size="sm" variant="outline" onClick={async () => { const d = await smsApi<Campaign>(`campaigns/${id}/duplicate`, { method: 'POST', body: {} }); router.push(`/app/agent-lab/sms/new?id=${d.id}`) }}>
+    <Button size="sm" variant="outline" onClick={() => void duplicateCampaign(id, router.push)}>
       <Copy className="size-4" /> Duplicate
     </Button>
   )

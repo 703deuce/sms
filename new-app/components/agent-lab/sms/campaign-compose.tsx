@@ -11,11 +11,11 @@ import { Page } from '@/components/app/page-primitives'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Skeleton } from '@/components/ui/skeleton'
 import { cn } from '@/lib/utils'
-import { formatPhone, segments, smsApi, useSmsEvents } from './api'
+import { formatPhone, people, segments, smsApi, useSmsEvents } from './api'
 import { type Audience, type Audiences, type Campaign, TIMEZONES, audienceLabel, isoToZoned, renderMerge, whenLabel, zonedToIso } from './campaign-shared'
 
 type NumberRow = { phone_number: string; type: string; can_text: boolean; why: string; caution: string | null }
@@ -98,8 +98,16 @@ export function CampaignCompose() {
   const [review, setReview] = useState(false)
   const [agentWaiting, setAgentWaiting] = useState(false)
   const ta = useRef<HTMLTextAreaElement>(null)
+  const nameRef = useRef<HTMLInputElement>(null)
+  // Fields the person has typed in. Data that arrives later (a saved campaign, a template) must never overwrite them.
+  const touched = useRef({ name: false, body: false })
+  const changeName = (v: string) => { touched.current.name = true; setName(v) }
+  const changeBody = (v: string) => { touched.current.body = true; setBody(v) }
 
   useEffect(() => {
+    // Text typed before the page finished hydrating sits in the DOM only: keep it.
+    if (nameRef.current?.value) { touched.current.name = true; setName((n) => n || nameRef.current!.value) }
+    if (ta.current?.value) { touched.current.body = true; setBody((b) => b || ta.current!.value) }
     setTz(localTz())
     const d = new Date(Date.now() + 86400000)
     setDate(d.toLocaleDateString('en-CA'))
@@ -113,7 +121,7 @@ export function CampaignCompose() {
     smsApi<{ items: any[] }>('templates').then((r) => {
       setTemplates(r.items)
       const t = r.items.find((x) => x.id === params.get('template'))
-      if (t) setBody(t.body)
+      if (t && !touched.current.body) setBody((b) => b || t.body)
     }).catch(() => {})
     smsApi('balance').then(setBalance).catch(() => {})
     smsApi('config').then(setConfig).catch(() => {})
@@ -122,10 +130,10 @@ export function CampaignCompose() {
   }, [])
 
   const hydrate = useCallback((c: Campaign) => {
-    setName(c.name)
+    if (!touched.current.name) setName(c.name)
     setFrom(c.from || null)
     setAudience(c.audience?.all || c.audience?.none ? (c.audience.all ? { all: true } : {}) : c.audience)
-    setBody(c.body)
+    if (!touched.current.body) setBody(c.body)
     setMedia((c.media ?? []).map((u) => ({ url: u, preview: u })))
     setFooterOn(!!c.footer)
     if (c.footer) setFooter(c.footer)
@@ -275,7 +283,7 @@ export function CampaignCompose() {
         <div className="min-w-0">
           <label className="flex flex-col gap-1.5 pb-6 text-[13px] text-muted-foreground">
             Campaign name <span className="sr-only">(only you see it)</span>
-            <input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Holiday hours" className={cn(field, 'max-w-md text-foreground')} data-testid="campaign-name" />
+            <input ref={nameRef} value={name} onChange={(e) => changeName(e.target.value)} placeholder="e.g. Holiday hours" className={cn(field, 'max-w-md text-foreground')} data-testid="campaign-name" />
           </label>
 
           <Step n={1} title="Send from" hint="Only numbers that carriers will accept texts from are shown." done={steps.from}>
@@ -322,7 +330,7 @@ export function CampaignCompose() {
               <textarea
                 ref={ta}
                 value={body}
-                onChange={(e) => setBody(e.target.value.slice(0, 1600))}
+                onChange={(e) => changeBody(e.target.value.slice(0, 1600))}
                 rows={5}
                 placeholder="Hi {{first_name|there}}, …"
                 className="block min-h-32 w-full resize-y bg-transparent px-3.5 pt-3 text-[15px] outline-none placeholder:text-muted-foreground"
@@ -343,12 +351,14 @@ export function CampaignCompose() {
                 <DropdownMenu>
                   <DropdownMenuTrigger render={<Button variant="ghost" size="sm" className="text-muted-foreground" />}><Braces className="size-4" /> Personalize</DropdownMenuTrigger>
                   <DropdownMenuContent className="w-56">
-                    <DropdownMenuLabel>Insert a merge field</DropdownMenuLabel>
-                    {MERGE.map((m) => (
-                      <DropdownMenuItem key={m.token} onClick={() => insert(m.token)}>
-                        <span className="flex-1">{m.label}</span>{m.hint && <span className="text-[11px] text-muted-foreground">{m.hint}</span>}
-                      </DropdownMenuItem>
-                    ))}
+                    <DropdownMenuGroup>
+                      <DropdownMenuLabel>Insert a merge field</DropdownMenuLabel>
+                      {MERGE.map((m) => (
+                        <DropdownMenuItem key={m.token} onClick={() => insert(m.token)}>
+                          <span className="flex-1">{m.label}</span>{m.hint && <span className="text-[11px] text-muted-foreground">{m.hint}</span>}
+                        </DropdownMenuItem>
+                      ))}
+                    </DropdownMenuGroup>
                   </DropdownMenuContent>
                 </DropdownMenu>
                 <DropdownMenu>
@@ -359,7 +369,7 @@ export function CampaignCompose() {
                         <span className="text-sm">{t.name}</span><span className="line-clamp-1 text-xs text-muted-foreground">{t.body}</span>
                       </DropdownMenuItem>
                     ))}
-                    {templates.length === 0 && <DropdownMenuLabel className="font-normal text-muted-foreground">No templates yet</DropdownMenuLabel>}
+                    {templates.length === 0 && <p className="px-1.5 py-1 text-xs text-muted-foreground">No templates yet</p>}
                     <DropdownMenuSeparator />
                     <DropdownMenuItem disabled={!body.trim()} onClick={async () => {
                       const n = window.prompt('Template name')
@@ -386,7 +396,7 @@ export function CampaignCompose() {
                 <AgentDraft waiting={agentWaiting} onAsk={async (prompt) => {
                   const cid = id ?? (await save(true))
                   if (!cid) return
-                  try { await smsApi(`campaigns/${cid}/agent_draft`, { body: { prompt } }); setAgentWaiting(true); setNote('The agent is writing a draft…') } catch (e) { setErr((e as Error).message) }
+                  try { await smsApi(`campaigns/${cid}/agent_draft`, { body: { prompt } }); setAgentWaiting(true); setNote('The agent is writing a draft…'); setTimeout(() => setAgentWaiting(false), 180_000) } catch (e) { setErr((e as Error).message) }
                 }} />
                 <span className="ml-auto pr-2 text-xs text-muted-foreground tabular-nums" data-testid="char-counter">
                   {isMms ? `${fullText.length} / 1,600 · picture message` : `${seg.units} / ${seg.segments > 1 ? seg.segments * seg.perSegment : seg.perSegment} · ${Math.max(seg.segments, 1)} segment${seg.segments > 1 ? 's' : ''}${seg.encoding === 'UCS-2' ? ' · Unicode' : ''}`}
@@ -467,7 +477,7 @@ export function CampaignCompose() {
           <DialogHeader><DialogTitle>{mode === 'now' ? 'Send this campaign?' : 'Schedule this campaign?'}</DialogTitle></DialogHeader>
           <dl className="grid grid-cols-[92px_1fr] gap-x-3 gap-y-2.5 text-[13px]">
             <dt className="text-muted-foreground">From</dt><dd className="tabular-nums">{formatPhone(from)}</dd>
-            <dt className="text-muted-foreground">To</dt><dd>{audienceLabel(audience, aud)}<span className="block text-xs text-muted-foreground">{recipients.toLocaleString()} people{preview?.excluded_opted_out ? `, ${preview.excluded_opted_out} opted out (skipped)` : ''}</span></dd>
+            <dt className="text-muted-foreground">To</dt><dd>{audienceLabel(audience, aud)}<span className="block text-xs text-muted-foreground">{people(recipients)}{preview?.excluded_opted_out ? `, ${preview.excluded_opted_out} opted out (skipped)` : ''}</span></dd>
             <dt className="text-muted-foreground">When</dt><dd>{mode === 'now' ? 'Right away' : whenLabel(scheduledIso, tz)}{mode === 'repeat' && `, then every ${every > 1 ? `${every} ` : ''}${{ daily: 'day', weekly: 'week', monthly: 'month' }[freq]}${every > 1 ? 's' : ''}`}</dd>
             <dt className="text-muted-foreground">Messages</dt><dd className="tabular-nums">{needed.toLocaleString()}</dd>
           </dl>

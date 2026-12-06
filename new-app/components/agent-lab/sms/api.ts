@@ -10,8 +10,13 @@ export async function smsApi<T = any>(path: string, init: { method?: string; bod
     cache: 'no-store',
   })
   const j = await r.json().catch(() => ({}))
-  if (!r.ok) throw new Error(j?.error ?? `Request failed (${r.status})`)
+  if (!r.ok) throw Object.assign(new Error(j?.error ?? `Request failed (${r.status})`), { status: r.status })
   return j as T
+}
+
+/** "1 person" / "2 people" (with thousands separators). */
+export function people(n: number): string {
+  return `${n.toLocaleString()} ${n === 1 ? 'person' : 'people'}`
 }
 
 export type SmsEvent = { type: string; data: any }
