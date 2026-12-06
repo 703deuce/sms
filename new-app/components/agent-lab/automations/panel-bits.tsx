@@ -25,10 +25,21 @@ export function useAutosave<T>(initial: T, save: (v: T) => Promise<unknown>, del
   }, [sig])
   const flush = async (v: T) => {
     setState('saving')
+    const sent = JSON.stringify(v)
     try {
       await saveRef.current(v)
-      dirty.current = false
-      setState('saved')
+      if (JSON.stringify(latest.current) === sent) {
+        dirty.current = false
+        setState('saved')
+      } else {
+        // A newer edit landed while this save was in flight. It is still
+        // unsaved: send it now. (Clearing `dirty` here unconditionally was
+        // the bug: the newer edit lost its dirty flag, so a blur or panel
+        // close right after silently discarded it and every label kept
+        // showing the previous edit's value.)
+        setState('idle')
+        void flush(latest.current)
+      }
     } catch {
       setState('error')
     }

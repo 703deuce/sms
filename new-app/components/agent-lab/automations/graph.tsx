@@ -6,7 +6,7 @@ import {
   BaseEdge, Background, BackgroundVariant, Controls, EdgeLabelRenderer, getSmoothStepPath, Handle, Position, ReactFlow, ReactFlowProvider, useReactFlow,
   type Edge, type EdgeProps, type Node, type NodeProps,
 } from '@xyflow/react'
-import { createContext, memo, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { Component, createContext, memo, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { AlertTriangle, Maximize, Plus, Sparkles } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import type { GEdge, GNode, GraphData, Issue } from './types'
@@ -273,10 +273,20 @@ export function buildFlow(g: GraphData, opts: { stats?: Record<string, NodeStat>
   for (const n of nodes) gr.setNode(n.id, { width: n.type === 'slot' ? SLOT : W, height: heights.get(n.id) ?? H_STEP })
   for (const e of edges) if ((e.data as EdgeData).kind !== 'loop') gr.setEdge(e.source, e.target)
   dagre.layout(gr)
+  let fallbackY = 24
   for (const n of nodes) {
     const p = gr.node(n.id)
     const w = n.type === 'slot' ? SLOT : W
-    n.position = { x: p.x - w / 2, y: p.y - (heights.get(n.id) ?? H_STEP) / 2 }
+    const h = heights.get(n.id) ?? H_STEP
+    if (p && Number.isFinite(p.x) && Number.isFinite(p.y)) {
+      n.position = { x: p.x - w / 2, y: p.y - h / 2 }
+    } else {
+      // A node dagre could not place (a transient graph with a dangling edge
+      // or an id clash) must not poison every position with NaN and blank
+      // the whole canvas: stack it at the top and let the rest draw.
+      n.position = { x: 24, y: fallbackY }
+      fallbackY += h + 40
+    }
   }
   return { nodes, edges }
 }
@@ -315,6 +325,39 @@ function Fit({ sig, size, tick }: { sig: string; size: string; tick: number }) {
   return null
 }
 
+/**
+ * If drawing the flow ever throws (a malformed transient graph, a React Flow
+ * hiccup), the canvas used to unmount and stay blank until a full page
+ * reload. The boundary keeps the rest of the page alive and offers a
+ * one-click remount of just the canvas.
+ */
+class FlowBoundary extends Component<{ children: ReactNode; onReset: () => void }, { failed: boolean }> {
+  state = { failed: false }
+  static getDerivedStateFromError() {
+    return { failed: true }
+  }
+  render() {
+    if (this.state.failed) {
+      return (
+        <div className="grid h-full min-h-64 place-items-center p-6 text-center">
+          <div>
+            <p className="text-sm font-medium">The flow could not be drawn</p>
+            <p className="mx-auto mt-1 max-w-xs text-meta text-muted-foreground">Your automation is saved as a draft. Reload just the flow to keep editing.</p>
+            <button
+              type="button"
+              onClick={this.props.onReset}
+              className="mt-3 rounded-lg border border-border bg-card px-3 py-1.5 text-[12.5px] font-medium text-muted-foreground shadow-xs transition-colors hover:border-primary/40 hover:text-foreground"
+            >
+              Reload the flow
+            </button>
+          </div>
+        </div>
+      )
+    }
+    return this.props.children
+  }
+}
+
 export function FlowCanvas({ graph, stats, issues, states, selected, readonly, actions, className }: {
   graph: GraphData; stats?: Record<string, NodeStat>; issues?: Issue[]; states?: Record<string, string>; selected?: string | null; readonly?: boolean; actions: Omit<Actions, 'readonly'>; className?: string
 }) {
@@ -324,6 +367,7 @@ export function FlowCanvas({ graph, stats, issues, states, selected, readonly, a
   const box = useRef<HTMLDivElement>(null)
   const [size, setSize] = useState('0x0')
   const [fitTick, setFitTick] = useState(0)
+  const [resetKey, setResetKey] = useState(0)
   useEffect(() => {
     const el = box.current
     if (!el) return
@@ -334,6 +378,7 @@ export function FlowCanvas({ graph, stats, issues, states, selected, readonly, a
   return (
     <Ctx.Provider value={value}>
       <div ref={box} className={cn('relative overflow-hidden rounded-xl border border-border bg-muted/30', className)} data-testid="flow-canvas">
+        <FlowBoundary key={resetKey} onReset={() => setResetKey((k) => k + 1)}>
         <ReactFlowProvider>
           <ReactFlow
             nodes={flow.nodes}
@@ -353,6 +398,7 @@ export function FlowCanvas({ graph, stats, issues, states, selected, readonly, a
             <Fit sig={sig} size={size} tick={fitTick} />
           </ReactFlow>
         </ReactFlowProvider>
+        </FlowBoundary>
         {/* App-owned Fit View: the single fit path. Bumping fitTick re-runs the
             same bounds math as the automatic Fit, so zoom-in then Fit restores
             the flow instead of leaving it zoomed. */}

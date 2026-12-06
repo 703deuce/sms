@@ -3,7 +3,7 @@
 import Link from 'next/link'
 import { Suspense, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import { Activity, ArrowUp, Bot, CalendarDays, ChevronRight, Droplets, Plug, Plus, Receipt, RotateCcw, Search, Shapes, Sparkles, Star, Users, Workflow, Zap } from 'lucide-react'
+import { Activity, ArrowUp, Bot, CalendarDays, ChevronRight, Droplets, PencilRuler, Plug, Plus, Receipt, RotateCcw, Search, Shapes, Sparkles, Star, Users, Workflow, Zap } from 'lucide-react'
 import { StatStrip } from '@/components/app/hero-header'
 import { HeroSurface } from '@/components/app/hero-header'
 import { EmptyState, Page } from '@/components/app/page-primitives'
@@ -22,6 +22,19 @@ import { ago, Segmented, STEP_ICON, StatusPill, when } from './ui'
 import { useCatalog } from './use-catalog'
 
 export const NEW_CONTEXT = 'The owner is on the Automations page and wants a new automation. Build it as a draft with the automations tool, show the plain-English summary, run a dry-run test, and ask before turning it on.'
+
+/**
+ * Start blank by hand: create an empty draft (manual trigger, no steps) in the
+ * same store the agent writes to, then open it in the hand builder. Every edit
+ * there autosaves to this draft, exactly like an agent-built one.
+ */
+async function createBlank(kind: 'automation' | 'drip'): Promise<string> {
+  const r = await auto<{ automation: Automation }>('automations', {
+    method: 'POST',
+    body: { name: kind === 'drip' ? 'Untitled drip sequence' : 'Untitled automation', trigger: { type: 'manual' }, steps: [], kind },
+  })
+  return r.automation.id
+}
 const KIND_ICON = { builtin: Zap, app: Plug, agent: Bot } as const
 
 export function AutomationsHome() {
@@ -70,6 +83,7 @@ function Hero() {
   const panel = useAgentPanel()
   const stats = useAuto<{ automations: { active: number; total: number; draft: number; paused: number }; runs: { last7: number; running: number; success_rate: number | null; failed: number }; messages7: number; live: boolean }>('stats', ['run.updated', 'automation.updated'])
   const [text, setText] = useState('')
+  const [blankBusy, setBlankBusy] = useState(false)
   const ref = useRef<HTMLTextAreaElement>(null)
   const s = stats.data
   const build = () => {
@@ -77,6 +91,16 @@ function Hero() {
     if (!t) return
     setText('')
     panel.ask({ title: 'New automation', context: NEW_CONTEXT, prompt: t, send: true, chips: [] })
+  }
+  const buildBlank = async () => {
+    setBlankBusy(true)
+    try {
+      const id = await createBlank('automation')
+      window.location.href = `/app/agent-lab/automations/${id}`
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Could not start a blank automation')
+      setBlankBusy(false)
+    }
   }
   return (
     <HeroSurface>
@@ -103,6 +127,12 @@ function Hero() {
             <Button type="submit" size="sm" disabled={!text.trim()} className="max-md:h-11"><ArrowUp className="size-4" />Build it</Button>
           </div>
         </form>
+        <p className="mt-3 max-w-3xl text-[13px] text-muted-foreground">
+          Prefer to build it yourself?{' '}
+          <button type="button" onClick={() => void buildBlank()} disabled={blankBusy} className="font-medium text-primary underline-offset-4 transition-colors hover:underline disabled:opacity-50">
+            {blankBusy ? 'Starting a blank flow…' : 'Start with a blank flow and add the steps by hand'}
+          </button>
+        </p>
         <div className="mt-4 flex max-w-4xl flex-wrap gap-2">
           {(cat?.examples ?? []).map((e) => {
             const I = KIND_ICON[e.kind] ?? Zap
@@ -164,6 +194,17 @@ function AutomationList({ items, loading, error, kind }: { items: Automation[]; 
     templates: templates.filter((t) => t.job === j.value),
   })).filter((g) => g.list.length || g.templates.length), [shown, templates])
   const newOne = () => panel.ask({ title: kind === 'drip' ? 'New drip sequence' : 'New automation', context: NEW_CONTEXT + (kind === 'drip' ? ' It should be a drip sequence (kind drip): message steps with waits, a send window, and stop-on-reply.' : ''), prompt: kind === 'drip' ? 'Build a drip sequence: ' : undefined })
+  const [blankBusy, setBlankBusy] = useState(false)
+  const newBlank = async () => {
+    setBlankBusy(true)
+    try {
+      const id = await createBlank(kind)
+      window.location.href = `/app/agent-lab/automations/${id}`
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Could not start a blank automation')
+      setBlankBusy(false)
+    }
+  }
   const toggle = async (a: Automation) => {
     try {
       await auto(`automations/${a.id}/${a.status === 'active' ? 'pause' : 'activate'}`, { method: 'POST', body: {} })
@@ -187,6 +228,7 @@ function AutomationList({ items, loading, error, kind }: { items: Automation[]; 
         )}
         <div className="flex items-center gap-2">
           {items.length > 3 && <Segmented value={f} onChange={setF} options={[...STATUS_FILTER]} />}
+          <Button variant="outline" onClick={() => void newBlank()} disabled={blankBusy} className="max-md:h-11"><PencilRuler className="size-4" />{blankBusy ? 'Starting…' : 'Build it myself'}</Button>
           <Button onClick={newOne} className="max-md:h-11"><Plus className="size-4" />{kind === 'drip' ? 'New drip sequence' : 'New automation'}</Button>
         </div>
       </div>
@@ -196,7 +238,7 @@ function AutomationList({ items, loading, error, kind }: { items: Automation[]; 
             icon={kind === 'drip' ? Droplets : Workflow}
             title={kind === 'drip' ? 'No drip sequences yet' : 'Nothing automated yet'}
             description={kind === 'drip' ? 'Ask your agent for a welcome series, a reminder cadence or a win-back, and it will build the steps and waits for you.' : 'Describe a job above and your agent builds it. It can do pretty much anything it can do in chat, from texting missed callers to checking a website every Monday.'}
-            action={<><Button onClick={newOne}><Sparkles className="size-4" />Tell your agent</Button><Button variant="outline" nativeButton={false} render={<Link href="/app/agent-lab/automations?tab=suggestions" />}>See suggestions</Button></>}
+            action={<><Button onClick={newOne}><Sparkles className="size-4" />Tell your agent</Button><Button variant="outline" onClick={() => void newBlank()} disabled={blankBusy}><PencilRuler className="size-4" />Build it myself</Button><Button variant="outline" nativeButton={false} render={<Link href="/app/agent-lab/automations?tab=suggestions" />}>See suggestions</Button></>}
           />
         </div>
       ) : shown.length === 0 ? (
