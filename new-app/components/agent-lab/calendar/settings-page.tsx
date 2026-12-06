@@ -69,6 +69,7 @@ export function SettingsPage() {
     }
   }
   const google = s.google?.status === 'connected'
+  const googlePending = s.google?.status === 'pending'
   const outlook = s.outlook?.status === 'connected'
   const outlookPending = s.outlook?.status === 'pending'
   const baseUrl = (s.public_base || '').replace(/\/[^/]*$/, '') || 'https://transovo.ai/book'
@@ -113,10 +114,23 @@ export function SettingsPage() {
           <p className="mt-1 text-sm text-muted-foreground">
             Meet links and busy times use the business’s own Google account, connected through Composio. We never use a platform-owned Google login.
           </p>
-          <p className="mt-3 text-sm">{google ? `Connected${s.google?.account_email ? ` as ${s.google.account_email}` : ''}` : 'Not connected'}</p>
-          <div className="mt-3 flex gap-2">
-            <Button onClick={() => void connect()}>{google ? 'Reconnect' : 'Connect Google Calendar'}</Button>
-            {google && (
+          <p className="mt-3 text-sm">
+            {google ? `Connected${s.google?.account_email ? ` as ${s.google.account_email}` : ''}` : googlePending ? 'Waiting for you to finish signing in to Google' : 'Not connected'}
+          </p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <Button onClick={() => void connect()}>{google ? 'Reconnect' : googlePending ? 'Open sign-in again' : 'Connect Google Calendar'}</Button>
+            {googlePending && (
+              <Button
+                variant="outline"
+                onClick={async () => {
+                  await cal('google/mark', { method: 'POST', body: {} })
+                  reload()
+                }}
+              >
+                I finished signing in
+              </Button>
+            )}
+            {(google || googlePending) && (
               <Button variant="outline" onClick={async () => { await cal('google', { method: 'DELETE' }); reload() }}>
                 Disconnect
               </Button>

@@ -82,6 +82,34 @@ function EventForm({
   const [contact, setContact] = useState<{ id: string; label: string } | null>(contactOf(appointment))
   const [duration, setDuration] = useState(durOf(appointment))
   const [notify, setNotify] = useState(Boolean(appointment.notify))
+  // Per-appointment reminder timing, in minutes before the start: [] = business
+  // default, [0] = when booked, anything else = that many minutes before.
+  // The server stores plain numbers ([1440, 60]) or { minutes } objects.
+  const minutesOf = (rs?: unknown): number[] => {
+    if (!Array.isArray(rs)) return []
+    return rs
+      .map((r) => (typeof r === 'number' ? r : (r as { minutes?: number })?.minutes ?? NaN))
+      .filter((n) => Number.isFinite(n) && n >= 0)
+  }
+  const choiceOf = (mins: number[]): 'default' | 'booking' | '24h' | '1h' | 'both' | 'custom' => {
+    const s = [...mins].sort((a, b) => a - b).join(',')
+    if (s === '') return 'default'
+    if (s === '0') return 'booking'
+    if (s === '1440') return '24h'
+    if (s === '60') return '1h'
+    if (s === '60,1440') return 'both'
+    return 'custom'
+  }
+  const [remChoice, setRemChoice] = useState(choiceOf(minutesOf(appointment.reminders)))
+  const [remCustom, setRemCustom] = useState(minutesOf(appointment.reminders).join(', '))
+  const reminderMinutes = (): number[] => {
+    if (remChoice === 'default') return []
+    if (remChoice === 'booking') return [0]
+    if (remChoice === '24h') return [1440]
+    if (remChoice === '1h') return [60]
+    if (remChoice === 'both') return [1440, 60]
+    return [...new Set(remCustom.split(/[,;\s]+/).map((v) => Number(v.trim())).filter((n) => Number.isFinite(n) && n >= 0))].sort((a, b) => a - b)
+  }
   const [scope, setScope] = useState<'this' | 'following' | 'all'>(appointment.occurrence ? 'this' : 'all')
   const [busy, setBusy] = useState(false)
   const [confirmCancel, setConfirmCancel] = useState(false)
@@ -100,6 +128,8 @@ function EventForm({
     setContact(contactOf(appointment))
     setDuration(durOf(appointment))
     setNotify(Boolean(appointment.notify))
+    setRemChoice(choiceOf(minutesOf(appointment.reminders)))
+    setRemCustom(minutesOf(appointment.reminders).join(', '))
     if (idRef.id !== appointment.id) {
       idRef.id = appointment.id
       setScope(appointment.occurrence ? 'this' : 'all')
@@ -133,7 +163,7 @@ function EventForm({
       const next = await cal<Appointment>(`appointments/${encodeURIComponent(current.id)}`, {
         method: 'PATCH',
         // A series edit that already split into its own row is a plain "all" edit.
-        body: { title, notes, location_value: location, meet_url: meet || null, guests, calendar_id: calendarId, contact_id: contact?.id ?? null, notify, scope: current.id === appointment.id ? scope : 'all' },
+        body: { title, notes, location_value: location, meet_url: meet || null, guests, calendar_id: calendarId, contact_id: contact?.id ?? null, notify, reminders: reminderMinutes(), scope: current.id === appointment.id ? scope : 'all' },
       })
       toast.success('Event updated')
       onChanged(next)
@@ -239,6 +269,39 @@ function EventForm({
           </div>
         )}
       </div>
+
+      {contact && (
+        <div className="flex flex-col gap-1.5 text-sm">
+          <span className="flex items-center gap-1.5 text-meta font-medium text-muted-foreground">
+            <CalendarClock className="size-3.5" /> Reminders
+          </span>
+          <select
+            value={remChoice}
+            onChange={(e) => setRemChoice(e.target.value as 'default' | 'booking' | '24h' | '1h' | 'both' | 'custom')}
+            disabled={!notify}
+            className={inputCls}
+            aria-label="Reminder timing"
+          >
+            <option value="default">Business default (24 hours + 1 hour before)</option>
+            <option value="booking">When booked</option>
+            <option value="24h">24 hours before</option>
+            <option value="1h">1 hour before</option>
+            <option value="both">24 hours and 1 hour before</option>
+            <option value="custom">Custom…</option>
+          </select>
+          {remChoice === 'custom' && (
+            <input
+              value={remCustom}
+              onChange={(e) => setRemCustom(e.target.value)}
+              disabled={!notify}
+              placeholder="Minutes before, e.g. 30, 120"
+              className={inputCls}
+              aria-label="Custom reminder minutes before"
+            />
+          )}
+          {!notify && <span className="text-meta text-muted-foreground">Turn on “Send confirmation and reminders” for these to send.</span>}
+        </div>
+      )}
 
       <label className="flex flex-col gap-1.5 text-sm">
         <span className="flex items-center gap-1.5 text-meta font-medium text-muted-foreground">
