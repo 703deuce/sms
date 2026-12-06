@@ -61,6 +61,16 @@ function pretty(iso: string, tz: string) {
   return new Intl.DateTimeFormat('en-US', { timeZone: tz, weekday: 'long', month: 'long', day: 'numeric' }).format(new Date(iso))
 }
 
+/** "Eastern Standard Time (EST)" for the page's zone, so guests always know which clock the times are on. */
+function tzLabel(tz: string, at?: string) {
+  const when = at ? new Date(at) : new Date()
+  const part = (style: 'short' | 'long') =>
+    new Intl.DateTimeFormat('en-US', { timeZone: tz, timeZoneName: style }).formatToParts(when).find((p) => p.type === 'timeZoneName')?.value ?? tz
+  const long = part('long')
+  const short = part('short')
+  return long === short ? long : `${long} (${short})`
+}
+
 export function PublicBookPage({ business, slug }: { business: string; slug: string }) {
   const params = useSearchParams()
   const embed = params.get('embed') === '1'
@@ -159,13 +169,18 @@ export function PublicBookPage({ business, slug }: { business: string; slug: str
             {t.duration_min} minutes · {t.location_kind.replaceAll('_', ' ')}
           </p>
           {t.description && <p className="mt-4 text-sm leading-relaxed">{t.description}</p>}
+          <p className="mt-4 text-meta text-muted-foreground">All times are in {tzLabel(tz)}.</p>
         </aside>
         <div>
           {done ? (
             <div className="rounded-[var(--radius-card)] border border-border p-8">
               <p className="text-section-title">{done.status === 'pending' ? 'Requested' : 'Booked'}</p>
               <h2 className="mt-2 text-page-title tracking-tight">{done.title}</h2>
-              <p className="mt-2 text-sm">{pretty(done.start_at, done.tz || tz)} · {hm(done.start_at, done.tz || tz)}</p>
+              <p className="mt-2 text-sm">{pretty(done.start_at, done.tz || tz)} · {hm(done.start_at, done.tz || tz)} {tzLabel(done.tz || tz, done.start_at).replace(/^.*\((.*)\)$/, '$1')}</p>
+              <p className="mt-3 text-sm text-muted-foreground">
+                {done.status === 'pending' ? 'We will text' : 'A confirmation is on its way by text'}
+                {form.email ? ' and email' : ''}. You will get a reminder before your appointment too.
+              </p>
               {done.meet_url && <a className="mt-3 inline-block text-sm text-primary" href={done.meet_url}>Join video call</a>}
               {done.status === 'pending' && <p className="mt-3 text-sm text-muted-foreground">This time needs confirmation. You will hear from us shortly.</p>}
               {done.manage_token && (
@@ -183,7 +198,7 @@ export function PublicBookPage({ business, slug }: { business: string; slug: str
               }}
             >
               <button type="button" className="self-start text-sm text-primary" onClick={() => setSlot(null)}>
-                ← {pretty(slot.start, tz)} · {hm(slot.start, tz)}
+                ← {pretty(slot.start, tz)} · {hm(slot.start, tz)} {tzLabel(tz, slot.start).replace(/^.*\((.*)\)$/, '$1')}
               </button>
               <label className="flex flex-col gap-1.5 text-sm">
                 <span className="text-meta font-medium text-muted-foreground">Name</span>
@@ -218,6 +233,9 @@ export function PublicBookPage({ business, slug }: { business: string; slug: str
                 )
               })}
               {error && <p className="text-sm text-destructive">{error}</p>}
+              <p className="text-meta text-muted-foreground">
+                Times are in {tzLabel(tz, slot.start)}. After you book, we text you a confirmation{form.email ? ' and email you one' : ''}, then send a reminder before the appointment.
+              </p>
               <Button type="submit" disabled={busy} style={accent ? { background: accent } : undefined}>
                 {busy ? 'Booking…' : t.requires_confirmation ? 'Request time' : 'Confirm booking'}
               </Button>
@@ -284,6 +302,8 @@ export function ManageBookingPage({ token }: { token: string }) {
   } | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [mode, setMode] = useState<'view' | 'reschedule'>('view')
+  const [confirm, setConfirm] = useState<{ kind: 'cancel' } | { kind: 'reschedule'; at: string } | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
   const [day, setDay] = useState<string | null>(null)
   const [slots, setSlots] = useState<Slot[]>([])
   const [busy, setBusy] = useState(false)
@@ -311,6 +331,8 @@ export function ManageBookingPage({ token }: { token: string }) {
       const next = await bookApi<typeof info>(`public/manage/${token}`, { method: 'POST', body: { action, at } })
       setInfo(next)
       setMode('view')
+      setConfirm(null)
+      setNotice(action === 'cancel' ? 'Your booking is canceled. We sent you a confirmation by text and email.' : 'Your booking moved to the new time. We sent you a confirmation by text and email.')
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not update this booking')
     } finally {
@@ -329,20 +351,42 @@ export function ManageBookingPage({ token }: { token: string }) {
         <p className="text-meta text-muted-foreground">{info.branding?.business_name || 'Transovo'}</p>
         <h1 className="mt-1 text-page-title tracking-tight">{info.title}</h1>
         <p className="mt-2 text-sm">{canceled ? 'Canceled' : `${pretty(info.start_at, tz)} · ${hm(info.start_at, tz)}`}</p>
+        {!canceled && <p className="mt-1 text-meta text-muted-foreground">Times are in {tzLabel(tz, info.start_at)}.</p>}
+        {notice && <p role="status" className="mt-4 rounded-[var(--radius-control)] border border-border bg-surface-raised px-3 py-2 text-sm">{notice}</p>}
         {info.meet_url && !canceled && <a className="mt-3 inline-block text-sm text-primary" href={info.meet_url}>Join video call</a>}
         {error && <p className="mt-3 text-sm text-destructive">{error}</p>}
-        {!canceled && mode === 'view' && (
-          <div className="mt-8 flex gap-2">
-            <Button variant="outline" disabled={busy} onClick={() => setMode('reschedule')}>Reschedule</Button>
-            <Button variant="outline" disabled={busy} onClick={() => void act('cancel')}>Cancel</Button>
+        {!canceled && confirm && (
+          <div role="alertdialog" aria-label="Confirm" className="mt-8 rounded-[var(--radius-panel)] border border-border p-4">
+            <p className="text-sm font-medium">
+              {confirm.kind === 'cancel' ? 'Cancel this booking?' : `Move this booking to ${pretty(confirm.at, tz)} at ${hm(confirm.at, tz)}?`}
+            </p>
+            <p className="mt-1 text-meta text-muted-foreground">
+              {confirm.kind === 'cancel'
+                ? `${pretty(info.start_at, tz)} · ${hm(info.start_at, tz)} will be released. We will send you a confirmation.`
+                : `Times are in ${tzLabel(tz, confirm.at)}. We will send you a confirmation.`}
+            </p>
+            <div className="mt-4 flex gap-2">
+              <Button disabled={busy} onClick={() => void act(confirm.kind, confirm.kind === 'reschedule' ? confirm.at : undefined)}>
+                {busy ? 'Working…' : confirm.kind === 'cancel' ? 'Yes, cancel booking' : 'Confirm new time'}
+              </Button>
+              <Button variant="outline" disabled={busy} onClick={() => setConfirm(null)}>
+                {confirm.kind === 'cancel' ? 'Keep my booking' : 'Choose another time'}
+              </Button>
+            </div>
           </div>
         )}
-        {!canceled && mode === 'reschedule' && (
+        {!canceled && !confirm && mode === 'view' && (
+          <div className="mt-8 flex gap-2">
+            <Button variant="outline" disabled={busy} onClick={() => (setNotice(null), setMode('reschedule'))}>Reschedule</Button>
+            <Button variant="outline" disabled={busy} onClick={() => (setNotice(null), setConfirm({ kind: 'cancel' }))}>Cancel</Button>
+          </div>
+        )}
+        {!canceled && !confirm && mode === 'reschedule' && (
           <div className="mt-8 flex flex-col gap-3">
             <button type="button" className="self-start text-sm text-primary" onClick={() => setMode('view')}>← Back</button>
             <input type="date" className={inputCls} onChange={(e) => setDay(e.target.value)} />
             {slots.map((s) => (
-              <button key={s.start} type="button" disabled={busy} onClick={() => void act('reschedule', s.start)} className="rounded-[var(--radius-control)] border border-border px-3 py-2.5 text-left text-sm hover:border-primary">
+              <button key={s.start} type="button" disabled={busy} onClick={() => setConfirm({ kind: 'reschedule', at: s.start })} className="rounded-[var(--radius-control)] border border-border px-3 py-2.5 text-left text-sm hover:border-primary">
                 {hm(s.start, tz)}
               </button>
             ))}

@@ -24,16 +24,19 @@ function sitesBusiness(request: NextRequest): string | null {
   return m?.[1] ?? null
 }
 
-/** On https://<business>.sites.transovo.ai/book/<slug>, rewrite to /book/<business>/<slug>. */
-function bookingRewrite(request: NextRequest, forwarded: Headers | null): NextResponse | null {
+/** The <business>.sites.transovo.ai address does not serve the app's assets, so a booking link on it sends visitors to the
+ *  working address instead: https://transovo.ai/book/<business>/<slug> (query kept, so embeds still work). */
+function bookingRewrite(request: NextRequest, _forwarded: Headers | null): NextResponse | null {
   const business = sitesBusiness(request)
   if (!business) return null
   const { pathname } = request.nextUrl
   const m = pathname.match(/^\/book\/([A-Za-z0-9_-]+)$/)
-  if (!m || m[1] === 'manage') return null
-  const url = request.nextUrl.clone()
-  url.pathname = `/book/${business}/${m[1]}`
-  return forwarded ? NextResponse.rewrite(url, { request: { headers: forwarded } }) : NextResponse.rewrite(url)
+  const manage = pathname.match(/^\/book\/manage\/([A-Za-z0-9_-]+)$/)
+  if (!m && !manage) return null
+  if (m && m[1] === 'manage') return null
+  const target = new URL(manage ? pathname : `/book/${business}/${m![1]}`, 'https://transovo.ai')
+  target.search = request.nextUrl.search
+  return NextResponse.redirect(target, 307)
 }
 
 export function middleware(request: NextRequest) {
