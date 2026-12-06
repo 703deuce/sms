@@ -1,10 +1,11 @@
 'use client'
 
 import { useEffect, useState } from 'react'
+import { Plus, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { ct } from '@/lib/calltrack/client'
-import type { Flow } from '@/lib/calltrack/types'
+import type { Flow, FlowTarget, GeoRule, Ivr, IvrOption } from '@/lib/calltrack/types'
 import { parseSchedule } from '@/lib/calltrack/format'
 import { cn } from '@/lib/utils'
 import { Field, Toggle, inputCls, textareaCls } from './ct-ui'
@@ -33,14 +34,23 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
 export function FlowEditor({ flow, onSaved, receptionistNumber }: { flow: Flow; onSaved?: (f: Flow) => void; receptionistNumber?: string }) {
   const [d, setD] = useState<Flow>(flow)
   const [week, setWeek] = useState<Weekly | null>(null)
+  const [mode, setMode] = useState<NonNullable<Flow['routing_mode']>>('single')
+  const [targets, setTargets] = useState<FlowTarget[]>([])
+  const [geo, setGeo] = useState<GeoRule[]>([])
+  const [ivr, setIvr] = useState<Ivr>({ enabled: false, options: [] })
   const [saving, setSaving] = useState(false)
   useEffect(() => {
     setD(flow)
     const s = parseSchedule(flow.schedule)
     setWeek(s?.weekly && Object.keys(s.weekly).length ? s.weekly : null)
+    setMode(flow.routing_mode ?? 'single')
+    setTargets(flow.forward_targets?.length ? flow.forward_targets : flow.forward_to ? [{ kind: 'e164', to: flow.forward_to }] : [])
+    setGeo(flow.geo_rules ?? [])
+    setIvr(flow.ivr ?? { enabled: false, options: [] })
   }, [flow])
   const set = <K extends keyof Flow>(k: K, v: Flow[K]) => setD((x) => ({ ...x, [k]: v }))
-  const dirty = JSON.stringify({ ...d, schedule: 0 }) !== JSON.stringify({ ...flow, schedule: 0 }) || JSON.stringify(week) !== JSON.stringify(parseSchedule(flow.schedule)?.weekly ?? null)
+  const routingDirty = JSON.stringify({ mode, targets, geo, ivr }) !== JSON.stringify({ mode: flow.routing_mode ?? 'single', targets: flow.forward_targets?.length ? flow.forward_targets : flow.forward_to ? [{ kind: 'e164', to: flow.forward_to }] : [], geo: flow.geo_rules ?? [], ivr: flow.ivr ?? { enabled: false, options: [] } })
+  const dirty = JSON.stringify({ ...d, schedule: 0 }) !== JSON.stringify({ ...flow, schedule: 0 }) || JSON.stringify(week) !== JSON.stringify(parseSchedule(flow.schedule)?.weekly ?? null) || routingDirty
 
   async function save() {
     setSaving(true)
@@ -50,6 +60,10 @@ export function FlowEditor({ flow, onSaved, receptionistNumber }: { flow: Flow; 
         whisper: d.whisper, whisper_text: d.whisper_text, record: d.record, record_announcement: d.record_announcement, transcribe: d.transcribe,
         voicemail: d.voicemail, voicemail_greeting: d.voicemail_greeting, after_hours_kind: d.after_hours_kind, after_hours_to: d.after_hours_kind === 'forward' ? d.after_hours_to || null : null,
         schedule: week ? { tz: parseSchedule(flow.schedule)?.tz ?? 'America/New_York', weekly: week } : null,
+        routing_mode: mode,
+        forward_targets: mode === 'single' ? null : targets.filter((t) => t.kind === 'receptionist' || (t.to ?? '').trim()),
+        geo_rules: geo.filter((g) => g.match.trim() && g.to.trim()).length ? geo.filter((g) => g.match.trim() && g.to.trim()) : null,
+        ivr: ivr.enabled || ivr.options.length ? ivr : null,
       }
       const saved = await ct<Flow>(`flows/${flow.id}`, { method: 'PATCH', body })
       toast.success('Call flow saved')
@@ -63,7 +77,40 @@ export function FlowEditor({ flow, onSaved, receptionistNumber }: { flow: Flow; 
 
   return (
     <div>
-      <Group title="Where the call rings">
+      <Group title="Where the call rings" hint="One number, a group that rings together, or a rotation that takes turns.">
+        <div role="radiogroup" aria-label="Routing mode" className="grid gap-2 sm:grid-cols-3">
+          {([['single', 'One destination'], ['simulcall', 'Ring a group at once'], ['round_robin', 'Take turns (round robin)']] as const).map(([k, l]) => (
+            <button
+              key={k}
+              type="button"
+              role="radio"
+              aria-checked={mode === k}
+              onClick={() => setMode(k)}
+              className={cn('h-11 rounded-[var(--radius-control)] border px-3 text-sm font-medium transition-colors', mode === k ? 'border-primary bg-primary/5 text-foreground' : 'border-border text-muted-foreground hover:bg-muted')}
+            >
+              {l}
+            </button>
+          ))}
+        </div>
+        {mode !== 'single' && (
+          <div className="flex flex-col gap-2">
+            {targets.map((t, i) => (
+              <div key={i} className="flex items-center gap-2">
+                <select aria-label={`Destination ${i + 1} type`} value={t.kind} onChange={(e) => setTargets((x) => x.map((y, j) => (j === i ? { ...y, kind: e.target.value as FlowTarget['kind'] } : y)))} className={cn(inputCls, 'w-36 shrink-0')}>
+                  <option value="e164">Phone number</option><option value="receptionist">AI receptionist</option>
+                </select>
+                {t.kind === 'e164'
+                  ? <input aria-label={`Destination ${i + 1}`} value={t.to ?? ''} onChange={(e) => setTargets((x) => x.map((y, j) => (j === i ? { ...y, to: e.target.value } : y)))} placeholder="(703) 555-0142" inputMode="tel" className={inputCls} />
+                  : <span className="flex-1 text-sm text-muted-foreground">Rings {receptionistNumber ?? 'your AI receptionist'}</span>}
+                <button type="button" aria-label={`Remove destination ${i + 1}`} onClick={() => setTargets((x) => x.filter((_, j) => j !== i))} className="grid size-9 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"><Trash2 className="size-4" /></button>
+              </div>
+            ))}
+            <button type="button" onClick={() => setTargets((x) => [...x, { kind: 'e164', to: '' }])} className="inline-flex h-9 items-center gap-1.5 self-start rounded-md border border-border px-3 text-sm font-medium text-muted-foreground hover:bg-muted hover:text-foreground"><Plus className="size-4" />Add a destination</button>
+            <p className="text-xs text-muted-foreground">{mode === 'simulcall' ? 'Every destination rings at the same time. The first to answer gets the call; the rest stop ringing.' : 'Each new call rings the next destination in the list, so the team shares calls evenly.'}</p>
+          </div>
+        )}
+        {mode === 'single' && (
+        <>
         <div role="radiogroup" aria-label="Forward calls to" className="grid gap-2 sm:grid-cols-3">
           {([['e164', 'A phone number'], ['receptionist', 'AI receptionist'], ['softphone', 'Browser phone']] as const).map(([k, l]) => (
             <button
@@ -83,6 +130,8 @@ export function FlowEditor({ flow, onSaved, receptionistNumber }: { flow: Flow; 
           <Field label="Forward to"><input value={d.forward_to ?? ''} onChange={(e) => set('forward_to', e.target.value)} placeholder="(703) 555-0142" inputMode="tel" className={inputCls} /></Field>
         )}
         {d.forward_kind === 'receptionist' && <p className="text-xs text-muted-foreground">Calls ring {receptionistNumber ?? 'your AI receptionist'}, which answers and takes a message.</p>}
+        </>
+        )}
         <Field label={`Ring for ${d.ring_timeout_s} seconds before voicemail`}>
           <input type="range" min={5} max={60} step={1} value={d.ring_timeout_s} onChange={(e) => set('ring_timeout_s', Number(e.target.value))} className="h-11 w-full accent-primary md:h-6" />
         </Field>
@@ -90,10 +139,52 @@ export function FlowEditor({ flow, onSaved, receptionistNumber }: { flow: Flow; 
 
       <Group title="What you and the caller hear" hint="Played only to the person who answers, before the caller is connected.">
         <Row label="Whisper who is calling"><Toggle checked={d.whisper} onChange={(v) => set('whisper', v)} label="Whisper" /></Row>
-        {d.whisper && <Field label="Whisper message"><input value={d.whisper_text ?? ''} onChange={(e) => set('whisper_text', e.target.value)} placeholder="Call from the website" className={inputCls} /></Field>}
+        {d.whisper && <Field label="Whisper message" hint="Use {source}, {campaign}, {keyword}, {caller} or {number} and they are filled in from the call — e.g. “Call from {source}” says which campaign sent it."><input value={d.whisper_text ?? ''} onChange={(e) => set('whisper_text', e.target.value)} placeholder="Call from {source}" className={inputCls} /></Field>}
         <Row label="Record the call"><Toggle checked={d.record} onChange={(v) => set('record', v)} label="Record" /></Row>
         {d.record && <Field label="Recording notice the caller hears" hint="Leave empty to play nothing."><input value={d.record_announcement ?? ''} onChange={(e) => set('record_announcement', e.target.value)} placeholder="This call may be recorded for quality." className={inputCls} /></Field>}
         <Row label="Transcribe the call"><Toggle checked={d.transcribe} onChange={(v) => set('transcribe', v)} label="Transcribe" /></Row>
+      </Group>
+
+      <Group title="Menu (IVR)" hint="The caller hears a short menu and presses a key before anyone rings. Leave it off to ring straight through.">
+        <Row label="Use a menu"><Toggle checked={ivr.enabled} onChange={(v) => setIvr((x) => ({ ...x, enabled: v }))} label="Menu on" /></Row>
+        {ivr.enabled && (
+          <>
+            <Field label="Menu greeting" hint="Leave empty and the menu is read from the options below."><input value={ivr.greeting ?? ''} onChange={(e) => setIvr((x) => ({ ...x, greeting: e.target.value }))} placeholder="Thanks for calling. Press 1 for sales, 2 to leave a message." className={inputCls} /></Field>
+            <div className="flex flex-col gap-2">
+              {ivr.options.map((o, i) => (
+                <div key={i} className="flex items-center gap-2">
+                  <input aria-label={`Option ${i + 1} key`} value={o.digit} maxLength={1} onChange={(e) => setIvr((x) => ({ ...x, options: x.options.map((y, j) => (j === i ? { ...y, digit: e.target.value } : y)) }))} className={cn(inputCls, 'w-14 shrink-0 text-center')} />
+                  <input aria-label={`Option ${i + 1} label`} value={o.label ?? ''} onChange={(e) => setIvr((x) => ({ ...x, options: x.options.map((y, j) => (j === i ? { ...y, label: e.target.value } : y)) }))} placeholder="Sales" className={cn(inputCls, 'w-32 shrink-0')} />
+                  <select aria-label={`Option ${i + 1} action`} value={o.action} onChange={(e) => setIvr((x) => ({ ...x, options: x.options.map((y, j) => (j === i ? { ...y, action: e.target.value as IvrOption['action'] } : y)) }))} className={cn(inputCls, 'w-40 shrink-0')}>
+                    <option value="forward">Ring a number</option><option value="receptionist">AI receptionist</option><option value="voicemail">Voicemail</option><option value="repeat">Repeat the menu</option><option value="hangup">Hang up</option>
+                  </select>
+                  {o.action === 'forward' && <input aria-label={`Option ${i + 1} number`} value={o.to ?? ''} onChange={(e) => setIvr((x) => ({ ...x, options: x.options.map((y, j) => (j === i ? { ...y, to: e.target.value } : y)) }))} placeholder="Number (blank = normal routing)" inputMode="tel" className={inputCls} />}
+                  <button type="button" aria-label={`Remove option ${i + 1}`} onClick={() => setIvr((x) => ({ ...x, options: x.options.filter((_, j) => j !== i) }))} className="grid size-9 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"><Trash2 className="size-4" /></button>
+                </div>
+              ))}
+              <button type="button" onClick={() => setIvr((x) => ({ ...x, options: [...x.options, { digit: String(x.options.length + 1), label: '', action: 'forward' as const, to: '' }] }))} className="inline-flex h-9 items-center gap-1.5 self-start rounded-md border border-border px-3 text-sm font-medium text-muted-foreground hover:bg-muted hover:text-foreground"><Plus className="size-4" />Add an option</button>
+            </div>
+            <Field label="If they press nothing">
+              <select value={ivr.timeout_action ?? 'forward'} onChange={(e) => setIvr((x) => ({ ...x, timeout_action: e.target.value as Ivr['timeout_action'] }))} className={inputCls}>
+                <option value="forward">Ring through as normal</option><option value="voicemail">Take a voicemail</option><option value="receptionist">AI receptionist answers</option><option value="repeat">Repeat the menu once</option>
+              </select>
+            </Field>
+          </>
+        )}
+      </Group>
+
+      <Group title="Route by caller location" hint="Send callers to the nearest location by their phone's area code. The first matching rule wins; everyone else follows the routing above.">
+        <div className="flex flex-col gap-2">
+          {geo.map((g, i) => (
+            <div key={i} className="flex items-center gap-2">
+              <input aria-label={`Rule ${i + 1} area code`} value={g.match} onChange={(e) => setGeo((x) => x.map((y, j) => (j === i ? { ...y, match: e.target.value } : y)))} placeholder="703" inputMode="numeric" className={cn(inputCls, 'w-24 shrink-0')} />
+              <span className="text-sm text-muted-foreground">rings</span>
+              <input aria-label={`Rule ${i + 1} number`} value={g.to} onChange={(e) => setGeo((x) => x.map((y, j) => (j === i ? { ...y, to: e.target.value } : y)))} placeholder="(703) 555-0142" inputMode="tel" className={inputCls} />
+              <button type="button" aria-label={`Remove rule ${i + 1}`} onClick={() => setGeo((x) => x.filter((_, j) => j !== i))} className="grid size-9 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"><Trash2 className="size-4" /></button>
+            </div>
+          ))}
+          <button type="button" onClick={() => setGeo((x) => [...x, { match: '', to: '' }])} className="inline-flex h-9 items-center gap-1.5 self-start rounded-md border border-border px-3 text-sm font-medium text-muted-foreground hover:bg-muted hover:text-foreground"><Plus className="size-4" />Add a location rule</button>
+        </div>
       </Group>
 
       <Group title="When nobody answers">

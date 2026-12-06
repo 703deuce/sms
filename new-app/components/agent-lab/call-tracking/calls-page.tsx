@@ -118,6 +118,7 @@ export function CallsPage() {
   const [status, setStatus] = useState(sp.get('status') ?? '')
   const [source, setSource] = useState('')
   const [qual, setQual] = useState('')
+  const [spam, setSpam] = useState(false)
   const [first, setFirst] = useState(false)
   const [tag, setTag] = useState('')
   const [days, setDays] = useState('30')
@@ -137,10 +138,11 @@ export function CallsPage() {
     if (status) p.set('status', status)
     if (source) p.set('source', source)
     if (qual) p.set('qualified', qual)
+    if (spam) p.set('spam', '1')
     if (first) p.set('first_time', '1')
     if (tag) p.set('tag', tag)
     return p.toString()
-  }, [origin, limit, days, q, status, source, qual, first, tag])
+  }, [origin, limit, days, q, status, source, qual, spam, first, tag])
   const list = useCt<CallList>(origin === 'agent' ? null : `calls?${query}`, ['call'])
   const sources = useCt<{ items: Source[] }>('sources', ['source'])
   const tags = useCt<{ items: Tag[] }>('tags', ['settings'])
@@ -161,7 +163,7 @@ export function CallsPage() {
     if (t === 'call' && (origin === 'all' || origin === 'agent')) loadAgent()
   })
 
-  const filtersOn = !!(q || status || source || qual || first || tag)
+  const filtersOn = !!(q || status || source || qual || spam || first || tag)
   // Agent rows go through the same filters as every other row, on their own fields.
   // First-time here means the agent has never reached this recipient before: a refused
   // plan or a dry run never reached anyone, so it never makes the next call a repeat.
@@ -180,6 +182,7 @@ export function CallsPage() {
       if (status && r.status !== status) return false
       if (source && r.source_label !== source) return false
       if (qual === 'yes' || qual === 'no') return false
+      if (spam) return false
       if (first && !r.first_time_caller) return false
       if (tag) return false
       if (days !== 'all' && Date.now() - new Date(r.started_at).getTime() > Number(days) * 86400000) return false
@@ -189,7 +192,7 @@ export function CallsPage() {
       }
       return true
     })
-  }, [origin, agent, q, status, source, qual, first, tag, days])
+  }, [origin, agent, q, status, source, qual, spam, first, tag, days])
   const rows = useMemo(() => {
     const base = origin === 'agent' ? [] : list.data?.items ?? []
     return [...base, ...outgoing].sort((a, b) => b.started_at.localeCompare(a.started_at))
@@ -300,8 +303,16 @@ export function CallsPage() {
           >
             First-time callers
           </button>
+          <button
+            type="button"
+            aria-pressed={spam}
+            onClick={() => setSpam(!spam)}
+            className={cn('h-11 rounded-[var(--radius-control)] border px-3 text-sm font-medium transition-colors md:h-11', spam ? 'border-primary/40 bg-primary/10 text-primary' : 'border-border text-muted-foreground hover:bg-muted')}
+          >
+            Spam only
+          </button>
           {filtersOn && (
-            <button type="button" className="h-11 px-2 text-sm text-primary" onClick={() => { setQ(''); setStatus(''); setSource(''); setQual(''); setFirst(false); setTag('') }}>Clear filters</button>
+            <button type="button" className="h-11 px-2 text-sm text-primary" onClick={() => { setQ(''); setStatus(''); setSource(''); setQual(''); setSpam(false); setFirst(false); setTag('') }}>Clear filters</button>
           )}
         </div>
 

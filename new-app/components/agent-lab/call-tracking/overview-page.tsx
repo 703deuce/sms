@@ -7,7 +7,7 @@ import { EmptyState } from '@/components/app/page-primitives'
 import { PhoneIncoming } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { ct, useCt } from '@/lib/calltrack/client'
-import type { BreakdownRow, CallList, RevenueReport, Setup, Stats } from '@/lib/calltrack/types'
+import type { BreakdownRow, CallList, Insights, RevenueReport, Setup, Stats } from '@/lib/calltrack/types'
 import { toast } from 'sonner'
 import { callTitle, channelLabel, dur, money, pct, relTime } from '@/lib/calltrack/format'
 import { CtFrame } from './ct-frame'
@@ -94,6 +94,7 @@ export function OverviewPage() {
   const [revDim, setRevDim] = useState<'campaign' | 'source' | 'channel'>('campaign')
   const [revBusy, setRevBusy] = useState(false)
   const rev = useCt<RevenueReport>(`revenue?dim=${revDim}&${q}`, ['call', 'revenue'])
+  const insights = useCt<Insights>(`insights?${q}`, ['call', 'question'])
   async function refreshRevenue() {
     setRevBusy(true)
     try {
@@ -275,6 +276,52 @@ export function OverviewPage() {
                 <Loading rows={2} />
               )}
             </section>
+
+            {insights.data && insights.data.analyzed > 0 && (
+              <section aria-labelledby="themes">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+                  <h2 id="themes" className="text-section-title font-semibold">What callers talk about</h2>
+                  <span className="text-xs text-muted-foreground">From the AI analysis of {insights.data.analyzed} call{insights.data.analyzed === 1 ? '' : 's'}{insights.data.spam ? ` · ${insights.data.spam} spam` : ''}</span>
+                </div>
+                <div className="grid gap-4 md:grid-cols-3">
+                  <div className="rounded-card border border-border bg-card p-4">
+                    <h3 className="mb-3 text-xs font-semibold tracking-wide text-muted-foreground uppercase">Sentiment</h3>
+                    <ul className="flex flex-col gap-2">
+                      {insights.data.sentiment.map((s) => {
+                        const total = Math.max(1, insights.data!.sentiment.reduce((a, x) => a + x.count, 0))
+                        return (
+                          <li key={s.key} className="flex items-center gap-3 text-sm">
+                            <span className="w-16 capitalize">{s.key}</span>
+                            <span className="relative h-2 flex-1 overflow-hidden rounded-full bg-muted"><span className={cn('absolute inset-y-0 left-0 rounded-full', s.key === 'positive' ? 'bg-success' : s.key === 'negative' ? 'bg-destructive' : 'bg-primary')} style={{ width: `${(s.count / total) * 100}%` }} /></span>
+                            <span className="w-8 text-right tabular">{s.count}</span>
+                          </li>
+                        )
+                      })}
+                    </ul>
+                  </div>
+                  <div className="rounded-card border border-border bg-card p-4">
+                    <h3 className="mb-3 text-xs font-semibold tracking-wide text-muted-foreground uppercase">Why they called</h3>
+                    {insights.data.intents.length ? (
+                      <ul className="flex flex-col gap-1.5 text-sm">
+                        {insights.data.intents.slice(0, 6).map((i) => (
+                          <li key={i.key} className="flex items-center justify-between gap-3"><span className="min-w-0 truncate">{i.key}</span><span className="tabular text-muted-foreground">{i.count}</span></li>
+                        ))}
+                      </ul>
+                    ) : <p className="text-sm text-muted-foreground">No intents recorded yet.</p>}
+                  </div>
+                  <div className="rounded-card border border-border bg-card p-4">
+                    <h3 className="mb-3 text-xs font-semibold tracking-wide text-muted-foreground uppercase">Topics on calls</h3>
+                    {insights.data.topics.length ? (
+                      <div className="flex flex-wrap gap-1.5">
+                        {insights.data.topics.map((tp) => (
+                          <span key={tp.key} className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border px-2.5 text-xs font-medium">{tp.key}<span className="text-muted-foreground tabular">{tp.count}</span></span>
+                        ))}
+                      </div>
+                    ) : <p className="text-sm text-muted-foreground">No topics tagged yet.</p>}
+                  </div>
+                </div>
+              </section>
+            )}
 
             <div className="grid grid-cols-[minmax(0,1fr)] gap-8 xl:grid-cols-[minmax(0,1fr)_minmax(0,420px)]">
               <section aria-labelledby="heat">

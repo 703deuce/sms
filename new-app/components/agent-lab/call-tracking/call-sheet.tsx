@@ -7,7 +7,7 @@ import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet'
 import { ct, recordingUrl, useCt } from '@/lib/calltrack/client'
-import type { CallDetail, CallRevenue, CallRow, Tag, Touch } from '@/lib/calltrack/types'
+import type { AskQuestion, CallAnswer, CallDetail, CallRevenue, CallRow, ScreenPop, Tag, Touch } from '@/lib/calltrack/types'
 import { LEAD_STATUS, STATUS_LABEL, callTitle, channelLabel, dur, money, phoneFmt, whenFull } from '@/lib/calltrack/format'
 import { gbUrl } from '@/components/agent-lab/ops/gb14'
 import { cn } from '@/lib/utils'
@@ -69,6 +69,83 @@ function Touchline({ label, t, last }: { label: string; t?: Touch; last?: boolea
         {t.at && <p className="text-xs text-muted-foreground">{whenFull(t.at)}</p>}
       </div>
     </li>
+  )
+}
+
+/** What the person answering sees before they pick up: the caller's web journey and history. */
+function ScreenPopSection({ id }: { id: string }) {
+  const { data } = useCt<ScreenPop>(`calls/${id}/screen-pop`, ['call', 'question'])
+  if (!data) return null
+  const j = data.journey
+  const prof = data.caller_profile
+  return (
+    <Section title="Screen pop — before you answer">
+      {j ? (
+        <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
+          <div><dt className="text-xs text-muted-foreground">Came from</dt><dd className="mt-0.5">{channelLabel(j.channel ?? undefined)}{j.campaign ? ` · ${j.campaign}` : ''}</dd></div>
+          <div><dt className="text-xs text-muted-foreground">Keyword</dt><dd className="mt-0.5 truncate">{j.keyword || '–'}</dd></div>
+          <div><dt className="text-xs text-muted-foreground">Landed on</dt><dd className="mt-0.5 truncate">{j.landing_page || '–'}</dd></div>
+          <div><dt className="text-xs text-muted-foreground">Pages viewed</dt><dd className="mt-0.5 tabular">{j.pages_viewed ?? '–'}</dd></div>
+          <div><dt className="text-xs text-muted-foreground">Ad clicked</dt><dd className="mt-0.5">{j.gclid ? 'Google ad' : j.fbclid ? 'Meta ad' : j.referrer ? j.referrer : 'None recorded'}</dd></div>
+          <div><dt className="text-xs text-muted-foreground">First visit</dt><dd className="mt-0.5">{j.first_seen_at ? whenFull(j.first_seen_at) : '–'}</dd></div>
+        </dl>
+      ) : (
+        <p className="text-sm text-muted-foreground">No website visit is tied to this call — it came straight to the number.</p>
+      )}
+      <p className="mt-3 text-xs text-muted-foreground">
+        {prof ? <>This caller has called {prof.calls ?? 0} time{(prof.calls ?? 0) === 1 ? '' : 's'}{prof.qualified ? ', and qualified before' : ''}{prof.lead_band ? ` · ${prof.lead_band}` : ''}.</> : 'First time this number has called.'}
+      </p>
+    </Section>
+  )
+}
+
+/** Ask the AI anything about this call; answers are stored on the call and filterable in the call list. */
+function AskAiSection({ id, initial }: { id: string; initial: CallAnswer[] }) {
+  const [answers, setAnswers] = useState<CallAnswer[]>(initial)
+  const [question, setQuestion] = useState('')
+  const [busy, setBusy] = useState(false)
+  const standing = useCt<{ items: AskQuestion[] }>('questions', ['question'])
+  useEffect(() => setAnswers(initial), [initial])
+  async function ask(qtext: string) {
+    const text = qtext.trim()
+    if (!text || busy) return
+    setBusy(true)
+    try {
+      const r = await ct<CallAnswer>(`calls/${id}/ask`, { method: 'POST', body: { question: text } })
+      setAnswers((cur) => [...cur.filter((a) => a.question !== r.question), r])
+      setQuestion('')
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Could not answer that')
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <Section title="Ask AI about this call">
+      {answers.length > 0 ? (
+        <dl className="flex flex-col gap-3">
+          {answers.map((a) => (
+            <div key={a.question}>
+              <dt className="text-sm font-medium">{a.question}</dt>
+              <dd className="mt-0.5 text-sm text-muted-foreground">{a.answer}</dd>
+            </div>
+          ))}
+        </dl>
+      ) : (
+        <p className="text-sm text-muted-foreground">No questions asked yet. The AI answers from the transcript — for example, “Was an appointment booked?”</p>
+      )}
+      {(standing.data?.items ?? []).filter((q) => q.active && !answers.some((a) => a.question === q.question)).length > 0 && (
+        <div className="mt-3 flex flex-wrap gap-1.5">
+          {(standing.data?.items ?? []).filter((q) => q.active && !answers.some((a) => a.question === q.question)).map((q) => (
+            <button key={q.id} type="button" disabled={busy} onClick={() => void ask(q.question)} className="h-7 rounded-md border border-border px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted disabled:opacity-50 max-md:min-h-9">{q.question}</button>
+          ))}
+        </div>
+      )}
+      <div className="mt-3 flex gap-2">
+        <input value={question} onChange={(e) => setQuestion(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && void ask(question)} placeholder="Ask about this call…" aria-label="Ask AI about this call" className={inputCls} />
+        <Button type="button" disabled={busy || !question.trim()} onClick={() => void ask(question)}>{busy ? 'Asking…' : 'Ask'}</Button>
+      </div>
+    </Section>
   )
 }
 
@@ -307,6 +384,35 @@ function TrackedBody({ id, tags, onChanged }: { id: string; tags: Tag[]; onChang
           </ol>
         )}
       </Section>
+
+      <ScreenPopSection id={id} />
+
+      <AskAiSection id={id} initial={c.answers ?? []} />
+
+      {(c.status === 'missed' || c.voicemail) && (
+        <Section title="Missed-call text back">
+          {c.textback ? (
+            <p className="text-sm">
+              {c.textback.status === 'dry_run' ? 'Dry run recorded' : c.textback.status === 'sent' ? 'Text sent' : `Text ${c.textback.status}`} to {phoneFmt(c.textback.to_phone)}
+              <span className="text-muted-foreground"> · {whenFull(c.textback.created_at)}</span>
+              <span className="mt-1 block text-muted-foreground">“{c.textback.body}”</span>
+              {c.textback.error && <span className="mt-1 block text-xs text-destructive">{c.textback.error}</span>}
+            </p>
+          ) : (
+            <div className="flex items-center justify-between gap-3">
+              <p className="text-sm text-muted-foreground">No text back yet for this call.</p>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => void ct(`calls/${id}/textback`, { method: 'POST', body: {} }).then(() => { toast.success('Text back recorded'); void reload() }).catch((e) => toast.error(e instanceof Error ? e.message : 'Could not text back'))}
+              >
+                Text back now
+              </Button>
+            </div>
+          )}
+        </Section>
+      )}
 
       {(c.conversions ?? []).length > 0 && (
         <Section title="Ad conversions">

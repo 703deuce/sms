@@ -7,7 +7,7 @@ import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet'
 import { ct, useCt } from '@/lib/calltrack/client'
-import type { Blocked, Flow, Rule, RuleActions, RuleConditions, Settings, Tag } from '@/lib/calltrack/types'
+import type { AskQuestion, Blocked, Flow, Rule, RuleActions, RuleConditions, Settings, Tag, TextbackTemplate, Textbacks } from '@/lib/calltrack/types'
 import { SOURCE_CHANNELS, channelLabel, money, phoneFmt } from '@/lib/calltrack/format'
 import { cn } from '@/lib/utils'
 import { CtFrame } from './ct-frame'
@@ -200,7 +200,85 @@ function QualificationTab({ s, save }: { s: Settings; save: (b: Record<string, u
   )
 }
 
-function FlowsTab({ s }: { s: Settings }) {
+/** CT-5: the business's standing Ask-AI questions, answered on every analyzed call. */
+function QuestionsCard() {
+  const qs = useCt<{ items: AskQuestion[] }>('questions', ['question'])
+  const [text, setText] = useState('')
+  async function add() {
+    const q = text.trim()
+    if (!q) return
+    try { await ct('questions', { method: 'POST', body: { question: q } }); setText('') } catch (e) { toast.error(e instanceof Error ? e.message : 'Could not add the question') }
+  }
+  return (
+    <SettingsCard title="Ask AI about every call" description="Write questions in plain language. After each call the AI reads the transcript and answers them; the answers live on the call and can be filtered in the call list. Your agent can manage these too.">
+      {(qs.data?.items ?? []).map((q) => (
+        <div key={q.id} className="flex items-center gap-4 px-5 py-3">
+          <span className={cn('min-w-0 flex-1 text-sm', !q.active && 'text-muted-foreground line-through decoration-border')}>{q.question}</span>
+          <Toggle checked={q.active} onChange={(v) => void ct(`questions/${q.id}`, { method: 'PATCH', body: { active: v } }).catch((e) => toast.error(e instanceof Error ? e.message : 'Could not save'))} label={`${q.question} on`} />
+        </div>
+      ))}
+      {qs.data && qs.data.items.length === 0 && <p className="px-5 pt-4 text-sm text-muted-foreground">No questions yet — try “Was an appointment booked?”</p>}
+      <form className="flex items-center gap-2 px-5 py-4" onSubmit={(e) => { e.preventDefault(); void add() }}>
+        <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Was an appointment booked?" aria-label="New question" className={inputCls} />
+        <Button type="submit" variant="outline" disabled={!text.trim()}>Add question</Button>
+      </form>
+    </SettingsCard>
+  )
+}
+
+/** CT-6: missed-call text-back — templates, on/off, and the send log. */
+function TextbackCard({ save }: { save: (b: Record<string, unknown>) => void }) {
+  const tb = useCt<Textbacks>('textbacks', ['textback', 'settings'])
+  const [name, setName] = useState('')
+  const [body, setBody] = useState('')
+  const d = tb.data
+  async function patch(id: string, b: Record<string, unknown>) {
+    try { await ct(`textbacks/${id}`, { method: 'PATCH', body: b }); void tb.reload() } catch (e) { toast.error(e instanceof Error ? e.message : 'Could not save') }
+  }
+  async function addTemplate() {
+    if (!name.trim() || !body.trim()) return
+    try { await ct('textbacks', { method: 'POST', body: { name: name.trim(), body: body.trim() } }); setName(''); setBody(''); void tb.reload() } catch (e) { toast.error(e instanceof Error ? e.message : 'Could not add the template') }
+  }
+  return (
+    <SettingsCard title="Missed-call text back" description="When a tracked call is missed or goes to voicemail, the caller gets one short text from the number they dialled. Blocked and spam callers never get one, and a caller gets at most one a day.">
+      <SettingRow label="Text back missed callers" hint={d && !d.live ? 'Dry run for now: the exact message is recorded on the call, nothing is sent.' : 'Live: texts go out through your texting service.'}>
+        <Toggle checked={d?.enabled ?? true} onChange={(v) => save({ missed_textback_enabled: v })} label="Text back missed callers" />
+      </SettingRow>
+      {(d?.templates ?? []).map((t: TextbackTemplate) => (
+        <div key={t.id} className="flex items-start gap-4 px-5 py-3.5">
+          <span className="min-w-0 flex-1">
+            <span className="block text-sm font-medium">{t.name}{t.is_default && <span className="ml-2 text-xs font-normal text-primary">Default</span>}</span>
+            <span className="block text-xs leading-relaxed text-muted-foreground">{t.body}</span>
+          </span>
+          {!t.is_default && t.active && <button type="button" className="shrink-0 text-sm text-primary max-md:min-h-11" onClick={() => void patch(t.id, { is_default: true })}>Make default</button>}
+          <Toggle checked={t.active} onChange={(v) => void patch(t.id, { active: v })} label={`${t.name} on`} />
+        </div>
+      ))}
+      <div className="flex flex-col gap-2 px-5 py-4">
+        <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Template name" aria-label="Template name" className={inputCls} />
+        <textarea value={body} onChange={(e) => setBody(e.target.value)} placeholder="Hi, this is {business}. Sorry we missed your call — how can we help?" aria-label="Template message" className={cn(inputCls, 'min-h-16 py-2')} />
+        <Button variant="outline" onClick={() => void addTemplate()} disabled={!name.trim() || !body.trim()} className="self-start">Add template</Button>
+        <p className="text-xs text-muted-foreground">{'{business}'} is replaced with your business name when the text goes out.</p>
+      </div>
+      {(d?.sends ?? []).length > 0 && (
+        <div className="border-t border-border/70 px-5 py-4">
+          <p className="mb-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">Recent text backs</p>
+          <ul className="flex flex-col gap-1.5 text-sm">
+            {(d?.sends ?? []).slice(0, 5).map((x) => (
+              <li key={x.id} className="flex items-center gap-3">
+                <span className="tabular">{phoneFmt(x.to_phone)}</span>
+                <span className={cn('text-xs font-medium', x.status === 'sent' ? 'text-success' : x.status === 'failed' ? 'text-destructive' : 'text-muted-foreground')}>{x.status === 'dry_run' ? 'Dry run' : x.status}</span>
+                <span className="min-w-0 flex-1 truncate text-muted-foreground">{x.body}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </SettingsCard>
+  )
+}
+
+function FlowsTab({ s, save }: { s: Settings; save: (b: Record<string, unknown>) => void }) {
   const flows = useCt<{ items: Flow[] }>('flows', ['flow', 'source'])
   const blocked = useCt<{ items: Blocked[] }>('blocked', ['settings'])
   const [open, setOpen] = useState<string | null>(null)
@@ -232,6 +310,7 @@ function FlowsTab({ s }: { s: Settings }) {
         ))}
         {flows.data && flows.data.items.length === 0 && <p className="px-5 py-6 text-center text-sm text-muted-foreground">No call flows yet. Creating a source makes one for you.</p>}
       </SettingsCard>
+      <TextbackCard save={save} />
       <SettingsCard title="Blocked callers" description="Calls from these numbers are rejected before they ring and are not counted.">
         <div className="flex flex-col gap-2 px-5 py-4 sm:flex-row">
           <input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="Number to block" inputMode="tel" aria-label="Number to block" className={cn(inputCls, 'sm:max-w-56')} />
@@ -268,6 +347,7 @@ function AiTab({ s, save }: { s: Settings; save: (b: Record<string, unknown>) =>
         <SettingRow label="Write a summary" hint="Two sentences on who called and what they wanted."><Toggle checked={on(s.ai_summary)} onChange={(v) => save({ ai_summary: v })} label="Write a summary" /></SettingRow>
         <SettingRow label="Score the lead" hint="Need, fit, urgency and interest, out of 100."><Toggle checked={on(s.ai_score)} onChange={(v) => save({ ai_score: v })} label="Score the lead" /></SettingRow>
       </SettingsCard>
+      <QuestionsCard />
       <SettingsCard title="About your business" description="Helps the AI judge what a good lead looks like. Plain language is best.">
         <SettingRow label="What you do" stack><TextSetting k="industry" value={bp.industry ?? ''} save={(b) => saveProfile('industry', String(b.industry))} placeholder="Plumbing and heating" /></SettingRow>
         <SettingRow label="Your ideal caller" stack><TextSetting k="ideal_lead" value={bp.ideal_lead ?? ''} save={(b) => saveProfile('ideal_lead', String(b.ideal_lead))} placeholder="Homeowners who need a repair or an install" /></SettingRow>
@@ -334,7 +414,7 @@ export function SettingsPage() {
           <Segmented<TabId> label="Settings sections" value={tab} onChange={(v) => router.replace(`${path}?tab=${v}`, { scroll: false })} options={TABS} />
         </div>
         <ErrorLine error={error} />
-        {!data ? <Loading rows={4} /> : tab === 'qualification' ? <QualificationTab s={data} save={(b) => void save(b)} /> : tab === 'flows' ? <FlowsTab s={data} /> : tab === 'ai' ? <AiTab s={data} save={(b) => void save(b)} /> : <TelnyxTab s={data} save={(b) => void save(b)} />}
+        {!data ? <Loading rows={4} /> : tab === 'qualification' ? <QualificationTab s={data} save={(b) => void save(b)} /> : tab === 'flows' ? <FlowsTab s={data} save={(b) => void save(b)} /> : tab === 'ai' ? <AiTab s={data} save={(b) => void save(b)} /> : <TelnyxTab s={data} save={(b) => void save(b)} />}
       </div>
     </CtFrame>
   )

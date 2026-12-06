@@ -1,10 +1,26 @@
 export type Channel = 'google_ads' | 'gbp' | 'meta' | 'organic' | 'referral' | 'direct' | 'social' | 'print' | 'radio_tv' | 'directory' | 'other' | 'other_paid' | 'campaign' | string
 
 export type Totals = {
-  calls: number; answered: number; missed: number; voicemail: number; qualified: number; qualified_rate: number
+  calls: number; answered: number; missed: number; voicemail: number; qualified: number; qualified_rate: number; spam: number
   first_time: number; unique_callers: number; avg_duration_s: number; answer_rate: number; forms: number; value_cents: number
   estimate_value_cents: number; paid_value_cents: number
 }
+export type CallAnswer = { question: string; answer: string; asked_by?: string; created_at?: string }
+export type AskQuestion = { id: string; question: string; active: boolean; position: number }
+export type ScreenPop = {
+  call: { id: string; caller: string; called?: string | null; status: string; step?: string | null; started_at: string; first_time_caller: boolean; source_label?: string | null; channel?: string | null; campaign?: string | null; keyword?: string | null; contact_id?: string | null; contact_name?: string | null; contact_email?: string | null; flow_name?: string | null; qualified?: boolean | null; lead_band?: string | null }
+  journey: { channel?: string | null; medium?: string | null; source?: string | null; campaign?: string | null; keyword?: string | null; landing_page?: string | null; referrer?: string | null; gclid?: string | null; fbclid?: string | null; pages_viewed?: number | null; first_touch?: Touch | null; last_touch?: Touch | null; first_seen_at?: string | null; last_seen_at?: string | null } | null
+  caller_profile?: { calls?: number; qualified?: number; first_call_at?: string | null; last_call_at?: string | null; lead_band?: string | null } | null
+  previous_calls: { id: string; started_at: string; status: string; duration_s: number; source_label: string; qualified: boolean | null; lead_band: string | null }[]
+  answers: CallAnswer[]
+}
+export type Insights = {
+  range: { from: string; to: string }; calls: number; analyzed: number; spam: number
+  sentiment: { key: string; count: number }[]; intents: { key: string; count: number }[]; topics: { key: string; count: number }[]
+}
+export type TextbackTemplate = { id: string; name: string; body: string; active: boolean; is_default: boolean }
+export type TextbackSend = { id: string; call_id: string; to_phone: string; from_phone?: string | null; body: string; status: string; error?: string | null; created_at: string }
+export type Textbacks = { enabled: boolean; live: boolean; template_id?: string | null; cooldown_h: number; templates: TextbackTemplate[]; sends: TextbackSend[] }
 export type RevenueLink = { kind: string; ref_id: string; number: string | null; title: string | null; status: string; total_cents: number; paid_cents: number; counted: boolean; updated_at: string | null }
 export type CallRevenue = { estimate_value_cents: number; invoiced_value_cents: number; paid_value_cents: number; value_cents: number | null; revenue_source: string; revenue_updated_at: string | null; links: RevenueLink[] }
 export type RevenueRow = { key: string; calls: number; qualified: number; estimate_value_cents: number; invoiced_value_cents: number; paid_value_cents: number; value_cents: number }
@@ -39,6 +55,7 @@ export type CallRow = {
   revenue_source?: string | null; revenue_updated_at?: string | null
   has_recording?: boolean; voicemail?: boolean; blocked?: boolean; has_gclid?: boolean
   conversions?: Conversion[]; attributed_by?: string | null; forwarded_to?: string | null
+  answers?: CallAnswer[]; textback?: TextbackSend | null
   // receptionist rows
   outcome?: string; message?: string | null; needs_you?: boolean; after_hours?: boolean; handled_note?: string | null
   tracked_call_id?: string | null; transcript_raw?: unknown; intent?: string | null; urgency?: string | null
@@ -64,12 +81,18 @@ export type FormLead = {
   qualified: boolean | number | null; lead_status: string | null; tags: string[]; value_cents: number | null; fields?: Record<string, string> | string
 }
 
+export type FlowTarget = { kind: 'e164' | 'receptionist'; to?: string | null }
+export type GeoRule = { match: string; to: string }
+export type IvrOption = { digit: string; label?: string; action: 'forward' | 'voicemail' | 'receptionist' | 'repeat' | 'hangup'; to?: string | null }
+export type Ivr = { enabled: boolean; greeting?: string | null; timeout_s?: number; timeout_action?: 'forward' | 'voicemail' | 'receptionist' | 'repeat'; options: IvrOption[] }
 export type Flow = {
   id: string; name: string; forward_kind: 'e164' | 'receptionist' | 'softphone'; forward_to: string | null
   ring_timeout_s: number; whisper: boolean; whisper_text: string | null; record: boolean; record_announcement: string | null
   transcribe: boolean; voicemail: boolean; voicemail_greeting: string | null
   schedule: { tz?: string; weekly?: Record<string, [string, string][]> } | string | null
   after_hours_kind: 'voicemail' | 'forward' | 'receptionist'; after_hours_to: string | null; sources?: number
+  routing_mode?: 'single' | 'simulcall' | 'round_robin'; forward_targets?: FlowTarget[] | null
+  geo_rules?: GeoRule[] | null; ivr?: Ivr | null
 }
 export type TrackingNumber = { id: string; phone: string; label: string | null; status: string; telnyx_number_id: string | null; routed_at: string | null; previous_connection_id: string | null }
 export type Source = {
