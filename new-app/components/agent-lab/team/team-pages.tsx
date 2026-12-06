@@ -7,7 +7,7 @@
 import Link from 'next/link'
 import { useEffect, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
-import { ArrowRight, Check, Loader2, MessageSquare, Plus, Settings2, Target, Trash2, UserRound, Users } from 'lucide-react'
+import { ArrowRight, CalendarDays, Check, Loader2, MessageSquare, Plus, Settings2, Target, Trash2, UserRound, Users } from 'lucide-react'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
@@ -101,9 +101,14 @@ export function TeamPage() {
       title="Team"
       description="Your agents. Each one has its own chat, instructions, memory, skills and goals. They share your connected apps, logins, email, phone number and business brain, and can hand work to each other."
       actions={
-        <Button variant="outline" className="gap-2" onClick={() => setCreating(true)}>
-          <Plus className="size-4" /> New agent
-        </Button>
+        <>
+          <Link href="/app/agent-lab/agent-calendar" className={cn(buttonVariants({ variant: 'outline' }), 'gap-2')}>
+            <CalendarDays className="size-4" /> Agent calendar
+          </Link>
+          <Button variant="outline" className="gap-2" onClick={() => setCreating(true)}>
+            <Plus className="size-4" /> New agent
+          </Button>
+        </>
       }
       stats={
         <KpiGrid>

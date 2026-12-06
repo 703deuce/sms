@@ -116,6 +116,24 @@ export function parseHandoff(text: string): HandoffMessage | null {
   return { kind: m[1] ? 'result' : 'request', from: m[2], id: m[3], state: m[4] ?? null, body }
 }
 
+/**
+ * A message another agent sent into this chat (the harness relays it into the session with a fixed first line:
+ * "Session session-<chat id> sent a message:" between two chats, "Agent <name> sent a message:" from a subagent).
+ * These are agent-to-agent traffic, never the customer typing: the chat renders them as a hand-off card, not a bubble.
+ */
+const RELAY_SESSION_HEAD = /^Session (session-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}) sent a message:\s*/
+const RELAY_AGENT_HEAD = /^Agent (.+?) sent a message:\s*/
+
+export type RelayMessage = { fromSession: string | null; fromName: string | null; body: string }
+
+export function parseRelayMessage(text: string): RelayMessage | null {
+  const m = RELAY_SESSION_HEAD.exec(text)
+  if (m) return { fromSession: m[1], fromName: null, body: text.slice(m[0].length).trim() }
+  const a = RELAY_AGENT_HEAD.exec(text)
+  if (a) return { fromSession: null, fromName: a[1], body: text.slice(a[0].length).trim() }
+  return null
+}
+
 export function agentHref(id: string): string {
   return `/app/agent-lab?agent=${encodeURIComponent(id)}`
 }

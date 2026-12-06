@@ -3,7 +3,8 @@ import { agentFileUrl } from '@/lib/agent-lab/file-url'
 
 import Link from 'next/link'
 import { useEffect, useMemo, useState } from 'react'
-import { BookOpen, Brain, Download, FileText, Folder, ImageIcon, Monitor, RefreshCw, Sheet, ShieldCheck } from 'lucide-react'
+import { BookOpen, Brain, Clapperboard, Download, FileText, Folder, ImageIcon, Monitor, Play, RefreshCw, Sheet, ShieldCheck } from 'lucide-react'
+import { VideoPlayer } from '@/components/agent-lab/agent-lab-file-cards'
 import { buttonVariants } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
 import { displayName, formatWhen } from '@/lib/agent-lab/ops'
@@ -428,12 +429,13 @@ export function ComputerPage() {
 // ---------------- Files ----------------
 
 type GbFile = { path: string; name: string; size: number; modified_at: number; run_id?: string | null; title?: string | null; agent_id?: string | null; agent_name?: string | null; agent_avatar?: string | null }
-type FileKind = 'doc' | 'sheet' | 'image' | 'other'
+type FileKind = 'doc' | 'sheet' | 'image' | 'video' | 'other'
 
 const VIDEO_EXT = /\.(mp4|mov|m4v|webm|mkv|avi)$/i
 
 function fileKind(name: string): FileKind {
   const ext = name.split('.').pop()?.toLowerCase() ?? ''
+  if (VIDEO_EXT.test(name)) return 'video'
   if (['md', 'txt', 'pdf', 'doc', 'docx', 'html', 'json', 'pptx'].includes(ext)) return 'doc'
   if (['csv', 'xlsx', 'xls', 'tsv'].includes(ext)) return 'sheet'
   if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg'].includes(ext)) return 'image'
@@ -444,6 +446,7 @@ const KIND_META: Record<FileKind, { label: string; icon: typeof FileText; cls: s
   doc: { label: 'Document', icon: FileText, cls: 'bg-primary/10 text-primary' },
   sheet: { label: 'Sheet', icon: Sheet, cls: 'bg-success/15 text-success' },
   image: { label: 'Image', icon: ImageIcon, cls: 'bg-warning/15 text-warning' },
+  video: { label: 'Video', icon: Clapperboard, cls: 'bg-info/15 text-info' },
   other: { label: 'File', icon: FileText, cls: 'bg-secondary text-muted-foreground' },
 }
 
@@ -470,6 +473,9 @@ function FilePreview({ f }: { f: GbFile }) {
       alive = false
     }
   }, [f.path, textual])
+  if (kind === 'video') {
+    return <VideoPlayer url={fileUrl(f.path)} downloadUrl={fileUrl(f.path, true)} title={f.name} className="w-full rounded-lg bg-black" />
+  }
   if (kind === 'image') {
     // eslint-disable-next-line @next/next/no-img-element
     return <img src={fileUrl(f.path)} alt={f.name} className="w-full rounded-lg border border-border bg-muted object-contain" />
@@ -507,7 +513,7 @@ export function FilesPage() {
   const [search, setSearch] = useState('')
   const [open, setOpen] = useState<GbFile | null>(null)
   const scope = useAgentScope()
-  const all = (q.data?.items ?? []).filter((f) => !VIDEO_EXT.test(f.name) && inAgentScope(f, scope.agentId))
+  const all = (q.data?.items ?? []).filter((f) => inAgentScope(f, scope.agentId))
   const needle = search.trim().toLowerCase()
   const files = all.filter((f) => (kind === 'all' || fileKind(f.name) === kind) && (!needle || `${f.name} ${f.title ?? ''}`.toLowerCase().includes(needle)))
   const n = (k: FileKind) => all.filter((f) => fileKind(f.name) === k).length
@@ -516,7 +522,7 @@ export function FilesPage() {
       agentScoped
       icon={Folder}
       title="Files"
-      description="Everything your agent made for you across recent tasks: reports, sheets, decks, images and drafts."
+      description="Everything your agent made for you across recent tasks: reports, sheets, decks, images, videos and drafts."
       actions={
         <button type="button" onClick={q.reload} className={cn(buttonVariants({ variant: 'outline' }), 'gap-2')}>
           <RefreshCw className={cn('size-4', q.loading && 'animate-spin')} />
@@ -528,7 +534,7 @@ export function FilesPage() {
       {q.loading && !q.data ? (
         <OpsLoading />
       ) : all.length === 0 ? (
-        <OpsEmpty icon={FileText} title="No files yet" description="Reports, spreadsheets, images and drafts your agent saves for you will collect here." />
+        <OpsEmpty icon={FileText} title="No files yet" description="Reports, spreadsheets, images, videos and drafts your agent saves for you will collect here." />
       ) : (
         <>
           <Toolbar>
@@ -540,6 +546,7 @@ export function FilesPage() {
                 { value: 'doc', label: 'Documents', count: n('doc') },
                 { value: 'sheet', label: 'Sheets', count: n('sheet') },
                 { value: 'image', label: 'Images', count: n('image') },
+                { value: 'video', label: 'Videos', count: n('video') },
                 ...(n('other') ? [{ value: 'other' as const, label: 'Other', count: n('other') }] : []),
               ]}
             />
@@ -559,6 +566,13 @@ export function FilesPage() {
                       {fileKind(f.name) === 'image' ? (
                         // eslint-disable-next-line @next/next/no-img-element
                         <img src={fileUrl(f.path)} alt="" loading="lazy" className="absolute inset-0 h-full w-full object-cover" />
+                      ) : fileKind(f.name) === 'video' ? (
+                        <>
+                          <video src={fileUrl(f.path)} preload="metadata" muted playsInline className="absolute inset-0 h-full w-full object-cover" />
+                          <span className="relative grid size-10 place-items-center rounded-full bg-black/55 text-white">
+                            <Play className="size-4 fill-current" />
+                          </span>
+                        </>
                       ) : (
                         <span className={cn('grid size-12 place-items-center rounded-xl', k.cls)}>
                           <Icon className="size-6" />

@@ -4,7 +4,7 @@ import { agentFileUrl } from '@/lib/agent-lab/file-url'
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
-import { Bot, ChevronRight, FileText, Flag, Folder, History, Loader2, Menu, MessageSquare, Monitor, Mic, Paperclip, Plus, RefreshCw, Send, SkipForward, Terminal, User, X } from 'lucide-react'
+import { Bot, Check, ChevronRight, Copy, FileText, Flag, Folder, Loader2, Menu, MessageSquare, MessagesSquare, Monitor, Mic, Paperclip, Plus, RefreshCw, Send, SkipForward, Terminal, User, X } from 'lucide-react'
 import { AgentMarkdown } from '@/components/agent-lab/agent-lab-markdown'
 import { PreviewCards } from '@/components/agent-lab/agent-lab-preview-card'
 import { FileCards, VideoPlayer, type DeliveredFile } from '@/components/agent-lab/agent-lab-file-cards'
@@ -24,11 +24,11 @@ import { Textarea } from '@/components/ui/textarea'
 import { cn } from '@/lib/utils'
 import { AgentAvatar } from '@/components/agent-lab/team/agent-avatar'
 import { AgentList, markAgentSeen } from '@/components/agent-lab/team/agent-list'
-import { HandoffCard, HandoffStrip } from '@/components/agent-lab/team/handoff-card'
+import { HandoffCard, HandoffStrip, RelayCard } from '@/components/agent-lab/team/handoff-card'
 import { teamChanged, useAgents } from '@/components/agent-lab/team/use-team'
 import { gbUrl } from '@/components/agent-lab/ops/gb14'
 import { LIVE_ACTIVITY } from '@/components/agent-lab/ops/use-ops-data'
-import { parseHandoff, type Handoff, type TeamAgent } from '@/lib/agent-lab/team'
+import { parseHandoff, parseRelayMessage, type Handoff, type TeamAgent } from '@/lib/agent-lab/team'
 import { conversationBelongsTo, resolveChatAddress, type OwnerContext } from '@/lib/agent-lab/conversation-owner'
 import { DetailToggle, ProgressDock, TurnSummary, useAdminDetail } from '@/components/agent-lab/agent-lab-progress'
 import { splitTurns, summarizeTurn, visibleAgentMessageIds, type StepInfo } from '@/lib/agent-lab/progress'
@@ -198,14 +198,79 @@ function lastMessageOf(list: readonly Item[]): Item | undefined {
   return undefined
 }
 
+/** Copy a message's text; resolves false when the browser refuses (permissions, non-secure context). */
+async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text)
+    return true
+  } catch {
+    try {
+      const ta = document.createElement('textarea')
+      ta.value = text
+      ta.style.position = 'fixed'
+      ta.style.opacity = '0'
+      document.body.appendChild(ta)
+      ta.select()
+      const ok = document.execCommand('copy')
+      ta.remove()
+      return ok
+    } catch {
+      return false
+    }
+  }
+}
+
+/** The copy affordance on every message bubble: a button in the meta row (hover-revealed on desktop, always
+ * reachable on touch), with a brief "Copied" state. Long-press on the bubble itself also copies (see ChatMessage). */
+function CopyButton({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false)
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  useEffect(() => () => {
+    if (timer.current) clearTimeout(timer.current)
+  }, [])
+  return (
+    <button
+      type="button"
+      aria-label={copied ? 'Copied' : 'Copy message'}
+      title={copied ? 'Copied' : 'Copy message'}
+      onClick={() => {
+        void copyText(text).then((ok) => {
+          if (!ok) return
+          setCopied(true)
+          if (timer.current) clearTimeout(timer.current)
+          timer.current = setTimeout(() => setCopied(false), 1600)
+        })
+      }}
+      className="inline-flex size-11 items-center justify-center rounded text-muted-foreground transition hover:bg-muted hover:text-foreground md:size-5 lg:opacity-0 lg:group-hover:opacity-100 lg:focus-visible:opacity-100"
+    >
+      {copied ? <Check className="size-5 text-success md:size-3" /> : <Copy className="size-5 md:size-3" />}
+    </button>
+  )
+}
+
 const ChatMessage = memo(function ChatMessage({ item, waiting = false }: { item: Item; waiting?: boolean }) {
   const mine = item.role === 'user'
   const time = fmtTime(item.ts)
   const { agent, agents } = useContext(ChatAgentContext)
+  // Long-press (touch/pen) on a bubble copies it, like every other chat app; the "Copied" pill confirms it landed.
+  const pressTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const pressFired = useRef(false)
+  const [pressCopied, setPressCopied] = useState(false)
+  const clearPress = useCallback(() => {
+    if (pressTimer.current) clearTimeout(pressTimer.current)
+    pressTimer.current = null
+  }, [])
+  useEffect(() => clearPress, [clearPress])
   const handoff = mine ? parseHandoff(item.text) : null
   if (handoff) return <HandoffCard h={handoff} time={time} agents={agents} />
+  // A message relayed in from another agent is agent-to-agent traffic, not the customer typing: show it as a card.
+  const relay = mine ? parseRelayMessage(item.text) : null
+  if (relay) {
+    const fromAgent = relay.fromSession ? agents.find((a) => a.conversation_id && relay.fromSession === `session-${a.conversation_id}`) : undefined
+    return <RelayCard fromName={relay.fromName ?? fromAgent?.name ?? 'A teammate'} body={relay.body} time={time} agents={agents} />
+  }
   return (
-    <div className={cn('flex items-end gap-2', mine ? 'justify-end' : 'justify-start')} data-role={mine ? 'user' : 'agent'}>
+    <div className={cn('group flex items-end gap-2', mine ? 'justify-end' : 'justify-start')} data-role={mine ? 'user' : 'agent'}>
       {mine ? null : agent?.avatar ? (
         <AgentAvatar avatar={agent.avatar} name={agent.name} className="mb-5 size-7 rounded-full text-sm" />
       ) : (
@@ -216,13 +281,37 @@ const ChatMessage = memo(function ChatMessage({ item, waiting = false }: { item:
       <div className={cn('flex min-w-0 max-w-[80%] flex-col', mine ? 'items-end' : 'items-start')}>
         <div
           className={cn(
-            'min-w-0 max-w-full break-words px-4 py-2.5 text-sm shadow-sm',
+            'relative min-w-0 max-w-full break-words px-4 py-2.5 text-sm shadow-sm [-webkit-touch-callout:none]',
             mine
               ? 'agent-bubble-user whitespace-pre-wrap rounded-2xl rounded-br-md bg-primary text-primary-foreground'
               : 'agent-bubble-agent rounded-2xl rounded-bl-md border border-border bg-background text-foreground',
           )}
+          onPointerDown={(e) => {
+            if (e.pointerType !== 'touch' && e.pointerType !== 'pen') return
+            clearPress()
+            pressTimer.current = setTimeout(() => {
+              pressFired.current = true
+              void copyText(item.text).then((ok) => {
+                if (!ok) return
+                setPressCopied(true)
+                setTimeout(() => setPressCopied(false), 1600)
+              })
+            }, 550)
+          }}
+          onPointerUp={clearPress}
+          onPointerCancel={clearPress}
+          onPointerLeave={clearPress}
+          onContextMenu={(e) => {
+            if (pressFired.current) {
+              e.preventDefault()
+              pressFired.current = false
+            }
+          }}
         >
           {mine ? item.text : <AgentMarkdown text={item.text} />}
+          {pressCopied ? (
+            <span className="absolute -top-7 left-1/2 z-10 -translate-x-1/2 rounded-full bg-foreground px-2 py-0.5 text-[10px] font-medium whitespace-nowrap text-background shadow">Copied</span>
+          ) : null}
         </div>
         {mine ? null : <PreviewCards text={item.text} />}
         <div className={cn('mt-1 flex items-center gap-1', mine ? 'flex-row-reverse' : 'flex-row')}>
@@ -233,6 +322,7 @@ const ChatMessage = memo(function ChatMessage({ item, waiting = false }: { item:
           ) : time ? (
             <span className="px-1 text-[10px] text-muted-foreground">{mine ? 'You' : agent?.name || 'Agent'} · {time}</span>
           ) : null}
+          <CopyButton text={item.text} />
           <ReadAloudButton id={item.id} text={mine ? messageKey(item.text) : item.text} />
         </div>
       </div>
@@ -290,8 +380,12 @@ function VoiceButton({ onRecorded, onRecordingChange, stopRef, disabled, busy }:
     }
   }
   return rec ? (
-    <Button size="icon" variant="destructive" className="size-11 shrink-0 rounded-full" onClick={() => rec.stop()} aria-label="Stop recording" title="Stop and send what you said">
-      <span className="text-[10px] tabular-nums">{secs}s</span>
+    <Button size="icon" variant="destructive" className="relative size-11 shrink-0 rounded-full" onClick={() => rec.stop()} aria-label="Stop recording" title="Recording — tap to stop and send what you said">
+      <span className="absolute inset-0 animate-ping rounded-full bg-destructive/30" aria-hidden />
+      <span className="relative flex flex-col items-center leading-none">
+        <span className="text-[10px] font-semibold tabular-nums">{secs}s</span>
+        <span className="text-[7px] font-medium tracking-wide uppercase">tap to send</span>
+      </span>
     </Button>
   ) : busy ? (
     <Button size="icon" variant="ghost" className="size-11 shrink-0 rounded-full" disabled aria-label="Turning your recording into text" title="Turning your recording into text">
@@ -574,6 +668,12 @@ export function AgentLabChat() {
   const fileInput = useRef<HTMLInputElement>(null)
     const [mobileList, setMobileList] = useState(false)
   const [filesOpen, setFilesOpen] = useState(false)
+  // Threads: the New chat picker is open, and the screen is a fresh (not yet saved) thread rather than the main chat.
+  const [pickerOpen, setPickerOpen] = useState(false)
+  const [freshThread, setFreshThread] = useState(false)
+  // The agent the customer picked in the New chat picker while another agent was open: once the address has switched
+  // to that agent, the fresh-thread effect below clears its main chat into the new thread.
+  const pendingFresh = useRef<string | null>(null)
   const [mobileFiles, setMobileFiles] = useState(false)
   const filesUserClosed = useRef(false)
 
@@ -650,6 +750,23 @@ export function AgentLabChat() {
   useEffect(() => {
     void loadConvMap()
   }, [loadConvMap])
+
+  // New chat picker, cross-agent pick: the address change opens the picked agent's main chat first; clear it into a
+  // fresh thread so the first message starts the thread. freshChat keeps the main chat from being reopened over it.
+  useEffect(() => {
+    if (!agentId || pendingFresh.current !== agentId) return
+    pendingFresh.current = null
+    const a = agentsQ.data?.items.find((x) => x.id === agentId)
+    freshChat.current = Boolean(a?.conversation_id)
+    setFreshThread(true)
+    startNewConversation()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [agentId, agentsQ.data])
+
+  // A real conversation on screen means the fresh-thread welcome no longer applies.
+  useEffect(() => {
+    if (activeId) setFreshThread(false)
+  }, [activeId])
 
   const agentMissing = Boolean(agentParam && !agents.some((a) => a.id === agentParam))
   // BT-33: an agent named in the address that the list still lacks after this long does not exist.
@@ -1421,6 +1538,28 @@ export function AgentLabChat() {
     setMobileList(false)
   }
 
+  /** A new thread with the open agent: an empty lane whose first message creates it (as a non-main chat when the
+   * agent already has a main conversation — see the agentMain logic in send()). The agent's memory is shared. */
+  function startNewThread() {
+    freshChat.current = Boolean(currentAgent?.conversation_id)
+    setFreshThread(true)
+    startNewConversation()
+  }
+
+  /** New chat picker: start a fresh thread with the picked agent (switching agents first when it is not the open one). */
+  function pickAgent(a: TeamAgent) {
+    setPickerOpen(false)
+    if (a.id === agentId) {
+      startNewThread()
+      return
+    }
+    pendingFresh.current = a.id
+    const url = new URL(window.location.href)
+    url.searchParams.set('agent', a.id)
+    url.searchParams.delete('c')
+    window.history.replaceState(null, '', url.toString())
+  }
+
   function openMainChat() {
     freshChat.current = false
     setActiveId(currentAgent?.conversation_id ?? null)
@@ -1428,48 +1567,79 @@ export function AgentLabChat() {
     setMobileList(false)
   }
 
-  // GB-18 (Tony t365u): navigation is by agent only (sidebar). Each agent has ONE direct chat; its older runs stay
-  // reachable here, in that agent's history, and nothing is deleted.
-  const historyBody = (
+  // Threads (Dec 6 2026, reversing GB-18's one-conversation rule on Deuce's call): the drawer is the open agent's
+  // thread list — visually separate from the agents list (the left column). The main conversation stays pinned and
+  // primary; threads are separate lanes for topics, all sharing the agent's memory and business knowledge.
+  const threadsBody = (
     <>
       {task ? <TaskChecklist task={task} /> : null}
+      <div className="flex items-center gap-3 px-3">
+        {currentAgent ? <AgentAvatar avatar={currentAgent.avatar} name={currentAgent.name} running={currentAgent.running} /> : null}
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-sm font-medium">{agentName}</p>
+          {currentAgent?.role ? <p className="truncate text-xs text-muted-foreground">{currentAgent.role}</p> : null}
+        </div>
+      </div>
+      <div className="px-3">
+        <Button className="w-full" onClick={startNewThread}>
+          <Plus /> New thread
+        </Button>
+        <p className="pt-2 text-xs leading-relaxed text-muted-foreground">
+          A thread is a separate lane for one topic. {agentName} keeps the same memory and business knowledge in every thread — threads only keep topics apart.
+        </p>
+      </div>
+      <div className="px-3 pt-1 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Main conversation</div>
       <button
         type="button"
         onClick={openMainChat}
-        className={cn('flex items-center gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-muted', (isMainChat || (!activeId && !freshChat.current)) && 'bg-muted font-medium')}
+        className={cn('flex items-center gap-2 rounded-xl border border-border bg-primary/[0.04] px-3 py-2.5 text-left text-sm transition hover:bg-primary/[0.08]', (isMainChat || (!activeId && !freshThread && !freshChat.current)) && 'border-primary/40 bg-primary/[0.08] font-medium')}
       >
-        <MessageSquare className="size-4 text-muted-foreground" />
+        <MessageSquare className="size-4 shrink-0 text-primary" />
         <span className="min-w-0 flex-1">
-          <span className="block truncate">Current conversation</span>
+          <span className="flex items-center gap-2">
+            <span className="truncate">Main conversation</span>
+            <Badge variant="secondary" className="shrink-0">Primary</Badge>
+          </span>
           <span className="block text-xs font-normal text-muted-foreground">
-            {mainConversation ? formatWhen(mainConversation.updatedAt ?? mainConversation.createdAt) : 'The ongoing conversation'}
+            The ongoing conversation{mainConversation ? ` · ${formatWhen(mainConversation.updatedAt ?? mainConversation.createdAt)}` : ''}
           </span>
         </span>
       </button>
-      {earlierConversations.length ? <div className="px-3 pt-2 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Earlier conversations</div> : null}
+      <div className="px-3 pt-1 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Threads</div>
       <div className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto">
-        {earlierConversations.map((c) => (
-          <button
-            key={c.id}
-            type="button"
-            onClick={() => {
-              setActiveId(c.id)
-              setMobileList(false)
-            }}
-            className={cn('rounded-lg px-3 py-2 text-left text-sm hover:bg-muted', c.id === activeId && 'bg-muted font-medium')}
-          >
-            <div className="truncate">{displayName(c.title) || c.title}</div>
-            <div className="text-xs text-muted-foreground">
-              {formatWhen(c.updatedAt ?? c.createdAt)}
-              {c.status && c.status !== 'idle' ? ` · ${c.status}` : ''}
-            </div>
-          </button>
-        ))}
-        {!earlierConversations.length ? <p className="px-3 py-2 text-xs text-muted-foreground">No earlier conversations.</p> : null}
+        {earlierConversations.map((c) => {
+          const working = RUNNING.has(c.status) || c.status === 'working'
+          return (
+            <button
+              key={c.id}
+              type="button"
+              onClick={() => {
+                setActiveId(c.id)
+                setMobileList(false)
+              }}
+              className={cn('rounded-xl px-3 py-2.5 text-left text-sm transition hover:bg-muted', c.id === activeId && 'bg-muted font-medium')}
+            >
+              <div className="flex items-center gap-2">
+                <span className={cn('size-1.5 shrink-0 rounded-full', working ? 'animate-pulse bg-success' : 'bg-muted-foreground/40')} />
+                <span className="min-w-0 flex-1 truncate">{displayName(c.title) || c.title}</span>
+              </div>
+              <div className="pl-3.5 text-xs text-muted-foreground">
+                {working ? 'Working now · ' : ''}
+                {formatWhen(c.updatedAt ?? c.createdAt)}
+              </div>
+            </button>
+          )
+        })}
+        {!earlierConversations.length ? (
+          <p className="px-3 py-2 text-xs leading-relaxed text-muted-foreground">No threads yet. Start one when a topic deserves its own lane — it stays here, under {agentName}, not mixed in with your agents.</p>
+        ) : null}
       </div>
       <div className="flex flex-col gap-1 border-t border-border pt-2">
         <Link href={`/app/agent-lab/activity${currentAgent ? `?agent=${encodeURIComponent(currentAgent.id)}` : ''}`} className="rounded-lg px-3 py-1.5 text-xs text-primary hover:bg-muted max-md:py-3">
           All of {agentName}&apos;s activity
+        </Link>
+        <Link href="/app/agent-lab/agent-calendar" className="rounded-lg px-3 py-1.5 text-xs text-primary hover:bg-muted max-md:py-3">
+          {agentName}&apos;s calendar — work done and coming up
         </Link>
       </div>
     </>
@@ -1584,7 +1754,7 @@ export function AgentLabChat() {
             </div>
             <div className="border-t border-border p-3">
               <div className="flex items-center gap-2">
-                <p className="min-w-0 flex-1 truncate text-xs text-muted-foreground">One conversation per agent. Use + above to add an agent.</p>
+                <p className="min-w-0 flex-1 truncate text-xs text-muted-foreground">Each agent has a main conversation plus threads for topics. Use + above to add an agent.</p>
                 <Button size="icon" variant="ghost" className="size-11 shrink-0 rounded-full" aria-label="Close agents list" onClick={() => setMobileAgents(false)}>
                   <X className="size-5" />
                 </Button>
@@ -1595,16 +1765,54 @@ export function AgentLabChat() {
       ) : null}
       {mobileList ? (
         <div className="absolute inset-0 z-20">
-          <button type="button" className="absolute inset-0 bg-black/40" aria-label="Close history" onClick={() => setMobileList(false)} />
+          <button type="button" className="absolute inset-0 bg-black/40" aria-label="Close threads" onClick={() => setMobileList(false)} />
           <aside className="absolute inset-y-0 right-0 flex w-[min(22rem,90vw)] flex-col gap-2 bg-card p-3 shadow-xl">
             <div className="flex items-center justify-between">
-              <span className="text-sm font-medium">{agentName} · history</span>
-              <Button size="icon-sm" variant="ghost" aria-label="Close history" onClick={() => setMobileList(false)}>
+              <span className="text-sm font-medium">{agentName} · Threads</span>
+              <Button size="icon-sm" variant="ghost" aria-label="Close threads" onClick={() => setMobileList(false)}>
                 <X />
               </Button>
             </div>
-            {historyBody}
+            {threadsBody}
           </aside>
+        </div>
+      ) : null}
+      {pickerOpen ? (
+        <div className="absolute inset-0 z-30">
+          <button type="button" className="absolute inset-0 bg-black/40" aria-label="Close agent picker" onClick={() => setPickerOpen(false)} />
+          <div className="absolute top-1/2 left-1/2 w-[min(26rem,92vw)] -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-border bg-card p-4 shadow-xl">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-base font-semibold">Start a new chat</p>
+                <p className="pt-1 text-sm text-muted-foreground">Pick who joins it. You get a fresh thread with that agent — they keep everything they know about your business.</p>
+              </div>
+              <Button size="icon-sm" variant="ghost" aria-label="Close agent picker" onClick={() => setPickerOpen(false)}>
+                <X />
+              </Button>
+            </div>
+            <div className="mt-3 flex max-h-[50vh] flex-col gap-1 overflow-y-auto">
+              {agents.map((a) => (
+                <button
+                  key={a.id}
+                  type="button"
+                  onClick={() => pickAgent(a)}
+                  className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-left transition hover:bg-muted"
+                >
+                  <AgentAvatar avatar={a.avatar} name={a.name} running={a.running} />
+                  <span className="min-w-0 flex-1">
+                    <span className="flex items-center gap-2 text-sm font-medium">
+                      <span className="truncate">{a.name}</span>
+                      {a.is_default ? <Badge variant="secondary" className="shrink-0">Main agent</Badge> : null}
+                      {a.id === currentAgent?.id ? <Badge variant="outline" className="shrink-0">Open now</Badge> : null}
+                    </span>
+                    {a.role ? <span className="block truncate text-xs text-muted-foreground">{a.role}</span> : null}
+                  </span>
+                  <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
+                </button>
+              ))}
+              {!agents.length ? <p className="px-1 py-2 text-sm text-muted-foreground">No agents yet.</p> : null}
+            </div>
+          </div>
         </div>
       ) : null}
       {mobileFiles ? (
@@ -1636,8 +1844,12 @@ export function AgentLabChat() {
             {activeId && !isMainChat && currentAgent?.conversation_id ? (
               <Button size="xs" variant="outline" className="max-md:h-11" onClick={openMainChat} title={`Back to chat with ${agentName}`}><span className="md:hidden">Main chat</span><span className="max-md:hidden">Back to chat with {agentName}</span></Button>
             ) : null}
-            <Button size="xs" variant="ghost" className="max-md:size-11 max-md:[&_svg]:size-5" aria-label={`${agentName} history`} onClick={() => setMobileList(true)}>
-              <History /> <span className="hidden sm:inline">History</span>
+            <Button size="xs" variant="ghost" className="max-md:size-11 max-md:[&_svg]:size-5" aria-label="Start a new chat" onClick={() => setPickerOpen(true)}>
+              <Plus /> <span className="hidden sm:inline">New chat</span>
+            </Button>
+            <Button size="xs" variant="ghost" className="max-md:size-11 max-md:[&_svg]:size-5" aria-label={`${agentName} threads`} onClick={() => setMobileList(true)}>
+              <MessagesSquare /> <span className="hidden sm:inline">Threads</span>
+              {earlierConversations.length ? <Badge variant="secondary" className="max-sm:hidden">{earlierConversations.length}</Badge> : null}
             </Button>
             <div className="flex min-w-0 flex-wrap items-center gap-1 md:justify-end">
               {adminView.isAdmin ? <DetailToggle detail={adminView.detail} onChange={adminView.setDetail} /> : null}
@@ -1700,11 +1912,13 @@ export function AgentLabChat() {
               {items.length === 0 ? (
                 <div className="m-auto flex max-w-md flex-col items-center text-center">
                   {activeId ? null : <GradientIcon icon={MessageSquare} size="lg" className="mb-4" />}
-                  {!activeId && currentAgent ? <p className="mb-2 text-2xl font-light tracking-[-0.02em] text-foreground">{currentAgent.name}</p> : null}
+                  {!activeId && currentAgent ? <p className="mb-2 text-2xl font-light tracking-[-0.02em] text-foreground">{freshThread ? `New thread with ${currentAgent.name}` : currentAgent.name}</p> : null}
                   <p className="text-sm leading-relaxed text-muted-foreground">
-                    {activeId ? 'Loading…' : currentAgent
-                      ? `This is your direct chat with ${currentAgent.name}${currentAgent.role ? ` (${currentAgent.role.replace(/\.$/, '')})` : ''}. Ask for anything, or have it work with your other agents.`
-                      : 'Ask for anything.'}
+                    {activeId ? 'Loading…' : freshThread && currentAgent
+                      ? `A fresh lane for one topic. ${currentAgent.name} remembers everything from your other conversations — threads only keep topics apart. Say what this one is about.`
+                      : currentAgent
+                        ? `This is your direct chat with ${currentAgent.name}${currentAgent.role ? ` (${currentAgent.role.replace(/\.$/, '')})` : ''}. Ask for anything, or have it work with your other agents.`
+                        : 'Ask for anything.'}
                   </p>
                 </div>
               ) : (

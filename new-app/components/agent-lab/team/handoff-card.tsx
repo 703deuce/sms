@@ -38,6 +38,31 @@ export function HandoffCard({ h, time, agents }: { h: HandoffMessage; time?: str
   )
 }
 
+/**
+ * A message relayed into this chat from another agent ("<teammate> sent a message"), in the same quiet-line style as
+ * HandoffCard: the agents talking to each other is context for the customer, not a bubble pretending they typed it.
+ */
+export function RelayCard({ fromName, body, time, agents }: { fromName: string; body: string; time?: string; agents?: TeamAgent[] }) {
+  const who = agents?.find((a) => a.name === fromName)
+  return (
+    <div className="flex justify-center" data-role="handoff" data-relay={fromName}>
+      <details className="group w-full max-w-[min(46rem,92%)] rounded-card border border-border bg-card/60 text-sm">
+        <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-1.5 text-xs text-muted-foreground [&::-webkit-details-marker]:hidden">
+          <AgentAvatar avatar={who?.avatar} name={fromName} size="sm" className="size-4 text-[10px]" />
+          <span className="font-medium text-foreground">{fromName} sent a message</span>
+          <ArrowDownLeft className="size-3.5 text-primary" />
+          <span className="ml-auto">{time ?? ''}</span>
+          <span className="text-[10px] group-open:hidden">Show</span>
+          <span className="hidden text-[10px] group-open:inline">Hide</span>
+        </summary>
+        <div className="border-t border-border px-4 py-3">
+          <AgentMarkdown text={body || '(empty)'} />
+        </div>
+      </details>
+    </div>
+  )
+}
+
 /** Strip above the messages: hand-offs this chat sent (and is waiting on) or is working on for a teammate. */
 export function HandoffStrip({ items, conversationId, agents }: { items: Handoff[]; conversationId: string; agents?: TeamAgent[] }) {
   const open = items.filter((h) => HANDOFF_OPEN.has(h.status))
