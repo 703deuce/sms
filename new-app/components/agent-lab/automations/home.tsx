@@ -1,9 +1,9 @@
 'use client'
 
 import Link from 'next/link'
-import { Suspense, useMemo, useRef, useState } from 'react'
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import { Activity, ArrowUp, Bot, CalendarDays, ChevronRight, Droplets, PencilRuler, Plug, Plus, Receipt, RotateCcw, Search, Shapes, Sparkles, Star, Users, Workflow, Zap } from 'lucide-react'
+import { Activity, ArrowUp, Bot, CalendarDays, Check, ChevronRight, Droplets, LayoutTemplate, PencilRuler, Plug, Plus, Receipt, RotateCcw, Search, Shapes, Sparkles, Star, Users, Workflow, Zap } from 'lucide-react'
 import { StatStrip } from '@/components/app/hero-header'
 import { HeroSurface } from '@/components/app/hero-header'
 import { EmptyState, Page } from '@/components/app/page-primitives'
@@ -14,6 +14,7 @@ import { Switch } from '@/components/ui/switch'
 import { cn } from '@/lib/utils'
 import { AgentPanelProvider, useAgentPanel } from './agent-panel'
 import { auto, useAuto } from './api'
+import { appsBySlug, type AppRow } from './connect'
 import { ConnectionsTab, SuggestionsTab } from './connections-tab'
 import { AutoTabs, useActiveTab } from './frame'
 import { RunDrawer, RunsTable } from './runs'
@@ -57,7 +58,7 @@ function Body() {
       <Hero />
       <div className="flex flex-col gap-6">
         <AutoTabs counts={counts} />
-        {tab === 'automations' && <AutomationList items={items} loading={list.loading && !list.data} error={list.error} kind="automation" />}
+        {tab === 'automations' && <><TemplateGallery /><AutomationList items={items} loading={list.loading && !list.data} error={list.error} kind="automation" /></>}
         {tab === 'drips' && <AutomationList items={items.filter((a) => a.kind === 'drip')} loading={list.loading && !list.data} error={list.error} kind="drip" />}
         {tab === 'runs' && <Runs />}
         {tab === 'connections' && <ConnectionsTab />}
@@ -183,16 +184,13 @@ function AutomationList({ items, loading, error, kind }: { items: Automation[]; 
   const panel = useAgentPanel()
   const [q, setQ] = useState('')
   const [f, setF] = useState<(typeof STATUS_FILTER)[number]['value']>('all')
-  const tpl = useAuto<{ items: Template[] }>('templates', ['automation.updated'])
-  const templates = tpl.data?.items ?? []
   const shown = useMemo(() => items.filter((a) => (f === 'all' || a.status === f) && (!q || `${a.name} ${a.summary}`.toLowerCase().includes(q.toLowerCase()))), [items, q, f])
   const knownJobs = new Set<string>(JOBS.map((j) => j.value))
   const byJob = useMemo(() => JOBS.map((j) => ({
     ...j,
     // Anything whose job is not one of the named jobs lands in Custom rather than disappearing.
     list: shown.filter((a) => (j.value === 'custom' ? !knownJobs.has(a.job ?? '') || a.job === 'custom' : (a.job ?? 'followup') === j.value)),
-    templates: templates.filter((t) => t.job === j.value),
-  })).filter((g) => g.list.length || g.templates.length), [shown, templates])
+  })).filter((g) => g.list.length), [shown])
   const newOne = () => panel.ask({ title: kind === 'drip' ? 'New drip sequence' : 'New automation', context: NEW_CONTEXT + (kind === 'drip' ? ' It should be a drip sequence (kind drip): message steps with waits, a send window, and stop-on-reply.' : ''), prompt: kind === 'drip' ? 'Build a drip sequence: ' : undefined })
   const [blankBusy, setBlankBusy] = useState(false)
   const newBlank = async () => {
@@ -237,8 +235,8 @@ function AutomationList({ items, loading, error, kind }: { items: Automation[]; 
           <EmptyState
             icon={kind === 'drip' ? Droplets : Workflow}
             title={kind === 'drip' ? 'No drip sequences yet' : 'Nothing automated yet'}
-            description={kind === 'drip' ? 'Ask your agent for a welcome series, a reminder cadence or a win-back, and it will build the steps and waits for you.' : 'Describe a job above and your agent builds it. It can do pretty much anything it can do in chat, from texting missed callers to checking a website every Monday.'}
-            action={<><Button onClick={newOne}><Sparkles className="size-4" />Tell your agent</Button><Button variant="outline" onClick={() => void newBlank()} disabled={blankBusy}><PencilRuler className="size-4" />Build it myself</Button><Button variant="outline" nativeButton={false} render={<Link href="/app/agent-lab/automations?tab=suggestions" />}>See suggestions</Button></>}
+            description={kind === 'drip' ? 'Ask your agent for a welcome series, a reminder cadence or a win-back, and it will build the steps and waits for you.' : 'Describe a job above and your agent builds it, or start from a ready-made template in the gallery above. It can do pretty much anything it can do in chat, from texting missed callers to checking a website every Monday.'}
+            action={<><Button onClick={newOne}><Sparkles className="size-4" />Tell your agent</Button><Button variant="outline" onClick={() => document.getElementById('template-gallery')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}><LayoutTemplate className="size-4" />Browse the template gallery</Button><Button variant="outline" onClick={() => void newBlank()} disabled={blankBusy}><PencilRuler className="size-4" />Build it myself</Button><Button variant="outline" nativeButton={false} render={<Link href="/app/agent-lab/automations?tab=suggestions" />}>See suggestions</Button></>}
           />
         </div>
       ) : shown.length === 0 ? (
@@ -255,15 +253,7 @@ function AutomationList({ items, loading, error, kind }: { items: Automation[]; 
                   {g.list.map((a) => <Row key={a.id} a={a} onToggle={() => void toggle(a)} drip={a.kind === 'drip'} />)}
                 </ul>
               ) : (
-                <p className="text-[13px] text-muted-foreground">Nothing automated in this job yet — start from a playbook below or ask your agent.</p>
-              )}
-              {g.templates.length > 0 && (
-                <div className="flex flex-col gap-1.5">
-                  <h3 className="text-[12px] font-semibold text-muted-foreground">Playbooks</h3>
-                  <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
-                    {g.templates.map((t) => <TemplateRow key={t.slug} t={t} />)}
-                  </ul>
-                </div>
+                <p className="text-[13px] text-muted-foreground">Nothing automated in this job yet — start from a template in the gallery above or ask your agent.</p>
               )}
             </section>
           ))}
@@ -285,33 +275,176 @@ function WhatHappened() {
   )
 }
 
-/** One ready-made playbook for a job. "Use template" creates it as a draft; the list refreshes live. */
-function TemplateRow({ t }: { t: Template }) {
+/** The six jobs templates are organized by (the gallery's categories; Custom has no templates). */
+const GALLERY_JOBS = JOBS.filter((j) => j.value !== 'custom')
+
+const isReady = (t: Template) => t.ready === true
+const tplRequires = (t: Template): string[] => t.requires ?? []
+
+/** Flagships first, then the service's own ordering, then name. */
+function sortTemplates(list: Template[]): Template[] {
+  return [...list].sort((a, b) => Number(isReady(b)) - Number(isReady(a)) || (a.position ?? Number.MAX_SAFE_INTEGER) - (b.position ?? Number.MAX_SAFE_INTEGER) || a.name.localeCompare(b.name))
+}
+
+/** Plain-words fallback for a connected-app identifier, until its catalog name loads. */
+function humanizeApp(slug: string): string {
+  return slug.replace(/[_-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
+}
+
+/**
+ * The one template gallery for the page (replaces the old per-job Playbooks lists).
+ * Browse by job, search by name/outcome/category. "Ready to go" flagships are fully
+ * pre-set-up and always sort first; the rest are starting points you shape yourself.
+ * Picking any template creates a real draft in the shared store and opens it in the
+ * hand builder.
+ */
+function TemplateGallery() {
+  const tpl = useAuto<{ items: Template[] }>('templates', ['automation.updated'])
+  const templates = tpl.data?.items ?? []
+  const [job, setJob] = useState<string>('all')
+  const [q, setQ] = useState('')
+  const [need, setNeed] = useState<Record<string, AppRow>>({})
+  const requiresAll = useMemo(() => [...new Set(templates.flatMap(tplRequires))], [templates])
+  useEffect(() => { if (requiresAll.length) void appsBySlug(requiresAll).then((r) => setNeed(Object.fromEntries(r.map((a) => [a.slug, a])))).catch(() => {}) }, [requiresAll.join(',')]) // eslint-disable-line react-hooks/exhaustive-deps
+  const filtered = useMemo(() => {
+    const needle = q.trim().toLowerCase()
+    return sortTemplates(templates.filter((t) => (job === 'all' || t.job === job) && (!needle || `${t.name} ${t.outcome} ${t.category}`.toLowerCase().includes(needle))))
+  }, [templates, job, q])
+  const readyList = filtered.filter(isReady)
+  const rest = filtered.filter((t) => !isReady(t))
+  const restGroups = useMemo(() => {
+    const groups: { value: string; label: string; icon: (typeof JOBS)[number]['icon']; list: Template[] }[] = GALLERY_JOBS.map((j) => ({ value: j.value, label: j.label, icon: j.icon, list: rest.filter((t) => t.job === j.value) })).filter((g) => g.list.length)
+    const known = new Set<string>(GALLERY_JOBS.map((j) => j.value))
+    const other = rest.filter((t) => !known.has(t.job ?? ''))
+    if (other.length) groups.push({ value: 'other', label: 'More', icon: Shapes, list: other })
+    return groups
+  }, [rest])
+  const countFor = (value: string) => (value === 'all' ? templates.length : templates.filter((t) => t.job === value).length)
+  const grid = (list: Template[]) => (
+    <div className="grid grid-cols-1 gap-3 md:grid-cols-2 2xl:grid-cols-3">
+      {list.map((t) => <TemplateCard key={t.slug} t={t} need={need} />)}
+    </div>
+  )
+  return (
+    <section id="template-gallery" className="flex scroll-mt-6 flex-col gap-4">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 className="flex items-center gap-2 text-sm font-semibold"><LayoutTemplate className="size-4 text-primary" />Template gallery</h2>
+          <p className="mt-1 max-w-2xl text-[13px] text-muted-foreground">Ready-to-go templates are fully set up — the words are written, the timings and branches are decided. Pick one, glance it over in the builder, and turn it on. The rest are starting points you shape to fit.</p>
+        </div>
+        <div className="relative w-full max-w-xs">
+          <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search templates" aria-label="Search templates" className="h-9 w-full rounded-[var(--radius-control)] border border-border bg-background pr-3 pl-9 text-sm outline-none transition-colors focus:border-primary max-md:h-11 max-md:text-base" />
+        </div>
+      </div>
+      <div className="flex flex-wrap gap-2" role="tablist" aria-label="Template categories">
+        {[{ value: 'all', label: 'All' }, ...GALLERY_JOBS].map((j) => (
+          <button
+            key={j.value}
+            type="button"
+            role="tab"
+            aria-selected={job === j.value}
+            onClick={() => setJob(j.value)}
+            className={cn('flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[13px] transition-colors duration-300 max-md:min-h-11', job === j.value ? 'border-primary/50 bg-accent font-medium text-foreground' : 'border-border bg-card text-muted-foreground hover:border-primary/40 hover:text-foreground')}
+          >
+            {j.label}
+            <span className="rounded bg-muted px-1.5 text-[11px] tabular-nums">{countFor(j.value)}</span>
+          </button>
+        ))}
+      </div>
+      {tpl.loading && !tpl.data ? (
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 2xl:grid-cols-3">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-44 rounded-xl" />)}</div>
+      ) : tpl.error && !templates.length ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive" role="alert">
+          <span>Couldn’t load templates: {tpl.error}</span>
+          <Button variant="outline" size="sm" onClick={() => void tpl.reload()} className="max-md:h-11">Try again</Button>
+        </div>
+      ) : templates.length === 0 ? (
+        <p className="rounded-xl border border-dashed border-border px-4 py-8 text-center text-sm text-muted-foreground">No templates yet — describe what you want above and your agent will build it from scratch.</p>
+      ) : filtered.length === 0 ? (
+        <p className="py-8 text-center text-sm text-muted-foreground">No templates match{q.trim() ? ` “${q.trim()}”` : ''} in this category.</p>
+      ) : job === 'all' ? (
+        <>
+          {readyList.length > 0 && (
+            <div className="flex flex-col gap-2">
+              <h3 className="flex items-center gap-2 text-[13px] font-semibold text-muted-foreground"><Check className="size-4 text-primary" />Ready to go</h3>
+              {grid(readyList)}
+            </div>
+          )}
+          {restGroups.map((g) => (
+            <div key={g.value} className="flex flex-col gap-2">
+              <h3 className="flex items-center gap-2 text-[13px] font-semibold text-muted-foreground"><g.icon className="size-4" />{g.label} starting points</h3>
+              {grid(g.list)}
+            </div>
+          ))}
+        </>
+      ) : (
+        <>
+          {readyList.length > 0 && (
+            <div className="flex flex-col gap-2">
+              <h3 className="flex items-center gap-2 text-[13px] font-semibold text-muted-foreground"><Check className="size-4 text-primary" />Ready to go</h3>
+              {grid(readyList)}
+            </div>
+          )}
+          {rest.length > 0 && (
+            <div className="flex flex-col gap-2">
+              <h3 className="text-[13px] font-semibold text-muted-foreground">Starting points — shape these in the builder</h3>
+              {grid(rest)}
+            </div>
+          )}
+        </>
+      )}
+    </section>
+  )
+}
+
+/** One template in the gallery. Picking it creates a draft in the shared store and opens it in the hand builder. */
+function TemplateCard({ t, need }: { t: Template; need: Record<string, AppRow> }) {
   const [busy, setBusy] = useState(false)
+  const ready = isReady(t)
+  const req = tplRequires(t)
+  const jobMeta = JOBS.find((j) => j.value === t.job)
+  const JobIcon = jobMeta?.icon ?? Workflow
   const useIt = async () => {
     setBusy(true)
     try {
-      await auto(`templates/${t.slug}/use`, { method: 'POST', body: {} })
+      const r = await auto<{ automation: Automation }>(`templates/${t.slug}/use`, { method: 'POST', body: {} })
       toast.success(`“${t.name}” created as a draft.`)
+      window.location.href = `/app/agent-lab/automations/${r.automation.id}`
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'Could not use this playbook')
-    } finally {
+      toast.error(e instanceof Error ? e.message : 'Could not use this template')
       setBusy(false)
     }
   }
   return (
-    <li className="flex items-center gap-3 px-4 py-3 max-md:flex-wrap">
-      <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground"><Workflow className="size-4" /></span>
-      <span className="min-w-0 flex-1">
-        <span className="flex flex-wrap items-center gap-2">
-          <span className="truncate text-sm font-semibold">{t.name}</span>
-          {t.in_use > 0 && <span className="rounded bg-muted px-1.5 text-[11px] font-semibold text-muted-foreground">In use</span>}
+    <div className={cn('flex flex-col gap-3 rounded-xl border border-border bg-card p-4', ready && 'border-primary/40 shadow-xs')}>
+      <div className="flex items-start gap-3">
+        <span className={cn('grid size-10 shrink-0 place-items-center rounded-lg', ready ? 'bg-primary/10 text-primary' : 'bg-muted text-muted-foreground')}><JobIcon className="size-5" /></span>
+        <div className="min-w-0 flex-1">
+          <p className="flex flex-wrap items-center gap-2 text-sm font-semibold">
+            <span>{t.name}</span>
+            {ready ? (
+              <span className="inline-flex items-center gap-1 rounded bg-primary px-1.5 py-0.5 text-[11px] font-semibold text-primary-foreground"><Check className="size-3" />Ready to go</span>
+            ) : (
+              <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] font-semibold text-muted-foreground">Starting point</span>
+            )}
+            {t.in_use > 0 && <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] font-semibold text-muted-foreground">In use{t.in_use > 1 ? ` · ${t.in_use}` : ''}</span>}
+          </p>
+          <p className="mt-1 text-[13px] text-foreground/80">{t.outcome}</p>
+        </div>
+      </div>
+      {t.summary && t.summary !== t.outcome && <p className="line-clamp-3 text-meta text-muted-foreground">{t.summary}</p>}
+      {req.length > 0 && <p className="text-meta text-muted-foreground">Needs: {req.map((r) => need[r]?.name ?? humanizeApp(r)).join(', ')}</p>}
+      <div className="mt-auto flex items-center justify-between gap-2">
+        <span className="flex min-w-0 flex-wrap gap-1">
+          {(t.channels ?? []).map((c) => <span key={c} className="rounded bg-muted px-1.5 text-[11px] text-muted-foreground">{c}</span>)}
+          <span className="rounded bg-muted px-1.5 text-[11px] text-muted-foreground tabular-nums">{t.steps} {t.steps === 1 ? 'step' : 'steps'}</span>
+          {jobMeta && <span className="rounded bg-muted px-1.5 text-[11px] text-muted-foreground">{jobMeta.label}</span>}
+          {t.category && t.category !== jobMeta?.label && <span className="rounded bg-muted px-1.5 text-[11px] text-muted-foreground">{t.category}</span>}
         </span>
-        <span className="mt-0.5 line-clamp-2 block text-[13px] text-muted-foreground">{t.outcome}</span>
-        <span className="mt-1 block text-meta text-muted-foreground">{t.channels.join(' · ')} · {t.steps} {t.steps === 1 ? 'step' : 'steps'}</span>
-      </span>
-      <Button variant="outline" size="sm" onClick={() => void useIt()} disabled={busy} className="shrink-0 max-md:h-11">{busy ? 'Adding…' : 'Use template'}</Button>
-    </li>
+        <Button size="sm" variant={ready ? 'default' : 'outline'} onClick={() => void useIt()} disabled={busy} className="shrink-0 max-md:h-11">{busy ? 'Adding…' : ready ? 'Use template' : 'Start from this'}</Button>
+      </div>
+    </div>
   )
 }
 

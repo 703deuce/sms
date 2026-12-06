@@ -140,5 +140,21 @@ export type Catalog = {
   [k: string]: any
 }
 
-export type Template = { slug: string; name: string; outcome: string; category: string; job: string; channels: string[]; summary: string; steps: number; in_use: number }
+export type Template = {
+  slug: string
+  name: string
+  outcome: string
+  category: string
+  job: string
+  channels: string[]
+  definition?: unknown
+  position?: number
+  summary: string
+  steps: number
+  in_use: number
+  /** Flagship templates: fully pre-set-up (copy, timings, branches) — pick, glance, turn on. May be absent until the service deploy lands; treat missing as false. */
+  ready?: boolean
+  /** Connected-app identifiers the template's app steps need. May be absent; treat missing as []. */
+  requires?: string[]
+}
 export type Suggestion = { id: string; kind: string; title: string; outcome: string; summary: string; category: string; channels: string[]; requires?: string[]; ready?: boolean; prompt?: string; slug?: string }
