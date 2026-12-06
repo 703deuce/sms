@@ -2,13 +2,13 @@
 
 import {
   Bell, Bot, CalendarPlus, CircleStop, Clock, Filter, GitFork, Kanban, Mail, MessageSquare, Plug, Repeat, Sparkles, Split, SquareCheck, Tag, UserPen,
-  Variable, WandSparkles, Webhook, Workflow, Zap, Phone, Radar, Receipt, Users, CalendarDays, Globe, type LucideIcon,
+  Variable, StickyNote, WandSparkles, Webhook, Workflow, Zap, Phone, Radar, Receipt, Users, CalendarDays, Globe, type LucideIcon,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
 export const STEP_ICON: Record<string, LucideIcon> = {
   trigger: Zap, sms: MessageSquare, email: Mail, wait: Clock, branch: GitFork, split: Split, filter: Filter, tag: Tag, update_contact: UserPen,
-  task: SquareCheck, deal_stage: Kanban, notify: Bell, agent: Bot, book: CalendarPlus, webhook: Webhook, app_action: Plug, enroll: Workflow,
+  task: SquareCheck, note: StickyNote, deal_stage: Kanban, notify: Bell, agent: Bot, book: CalendarPlus, webhook: Webhook, app_action: Plug, enroll: Workflow,
   end: CircleStop, set_variable: Variable, formatter: WandSparkles, ai: Sparkles, loop: Repeat,
 }
 
@@ -18,7 +18,7 @@ export const APP_ICON: Record<string, LucideIcon> = {
 
 export const STEP_LABEL: Record<string, string> = {
   trigger: 'Starts when', sms: 'Text', email: 'Email', wait: 'Wait', branch: 'If / else', split: 'Split test', filter: 'Only continue if', tag: 'Tag', update_contact: 'Update contact',
-  task: 'Task', deal_stage: 'Deal stage', notify: 'Notify me', agent: 'Agent task', book: 'Book a time', webhook: 'Webhook', app_action: 'App action', enroll: 'Start another',
+  task: 'Task', note: 'CRM note', deal_stage: 'Deal stage', notify: 'Notify me', agent: 'Agent task', book: 'Book a time', webhook: 'Webhook', app_action: 'App action', enroll: 'Start another',
   end: 'End', set_variable: 'Save a value', formatter: 'Format', ai: 'AI step', loop: 'For each',
 }
 
