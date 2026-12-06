@@ -9,7 +9,7 @@ import { EmailDrawer, LogCallDrawer, MergeDrawer, TextDrawer } from './contact-a
 import { Button, buttonVariants } from '@/components/ui/button'
 import { crm, useCrm } from '@/lib/customers/client'
 import { useSmsEvents } from '@/components/agent-lab/sms/api'
-import { daysSince, fullTime, LIFECYCLE_LABEL, money, prettyPhone, relTime } from '@/lib/customers/format'
+import { daysSince, fullTime, LIFECYCLE_LABEL, money, prettyPhone, relTime, contactLabel } from '@/lib/customers/format'
 import type { ContactDetail, Pipeline } from '@/lib/customers/types'
 import { cn } from '@/lib/utils'
 import { EditableRow, type EditKind } from './editable'
@@ -76,14 +76,14 @@ export function ContactRecord({ id }: { id: string }) {
 
   return (
     <CrmPage>
-      <BackLink name={c.name ?? prettyPhone(c.phone)} />
+      <BackLink name={contactLabel(c)} />
 
       {/* Header: name, key facts and primary actions together (Attio record pattern). */}
       <header className="mt-5 flex flex-wrap items-start justify-between gap-5">
         <div className="flex min-w-0 items-center gap-4">
           <Avatar name={c.name} seed={c.id} size={56} />
           <div className="min-w-0">
-            <h1 className="truncate text-page-title tracking-tight">{c.name ?? prettyPhone(c.phone)}</h1>
+            <h1 className="truncate text-page-title tracking-tight">{contactLabel(c)}</h1>
             <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13.5px] text-muted-foreground">
               <LifecyclePill value={c.lifecycle} />
               {c.company_id ? (
@@ -92,14 +92,14 @@ export function ContactRecord({ id }: { id: string }) {
                   {c.company_name}
                 </Link>
               ) : null}
-              <span className="tabular-nums">{prettyPhone(c.phone)}</span>
+              {c.phone ? <span className="tabular-nums">{prettyPhone(c.phone)}</span> : c.email ? <span>{c.email}</span> : null}
               {c.opted_out ? <span className="font-medium text-destructive">Opted out of texts</span> : null}
               {c.archived_at ? <span className="font-medium text-warning">Archived</span> : null}
             </div>
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Button onClick={() => setAct('text')} disabled={c.opted_out} title={c.opted_out ? 'Opted out of texts' : undefined}>
+          <Button onClick={() => setAct('text')} disabled={c.opted_out || !c.phone} title={!c.phone ? 'No phone number on this contact. Add one to text.' : c.opted_out ? 'Opted out of texts' : undefined}>
             <MessageSquareText className="size-4" />
             Text
           </Button>
@@ -115,10 +115,12 @@ export function ContactRecord({ id }: { id: string }) {
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-52">
               <DropdownMenuGroup>
-                <DropdownMenuItem render={<a href={`tel:${c.phone}`} />}>
-                  <Phone className="size-3.5" />
-                  Call {prettyPhone(c.phone)}
-                </DropdownMenuItem>
+                {c.phone ? (
+                  <DropdownMenuItem render={<a href={`tel:${c.phone}`} />}>
+                    <Phone className="size-3.5" />
+                    Call {prettyPhone(c.phone)}
+                  </DropdownMenuItem>
+                ) : null}
                 <DropdownMenuItem onClick={() => setAct('call')}>
                   <PhoneOutgoing className="size-3.5" />
                   Log a call
@@ -161,7 +163,7 @@ export function ContactRecord({ id }: { id: string }) {
           <dl className="mt-1">
             <EditableRow label="First name" value={c.first_name ?? ''} onSave={save('first_name')} />
             <EditableRow label="Last name" value={c.last_name ?? ''} onSave={save('last_name')} />
-            <EditableRow label="Phone" kind="tel" value={c.phone} display={prettyPhone(c.phone)} onSave={save('phone')} />
+            <EditableRow label="Phone" kind="tel" value={c.phone} display={c.phone ? prettyPhone(c.phone) : undefined} onSave={save('phone')} />
             <EditableRow label="Email" kind="email" value={c.email ?? ''} onSave={save('email')} />
             <EditableRow label="Company" value={c.company_name ?? ''} onSave={save('company')} />
             <EditableRow label="Job title" value={c.title ?? ''} onSave={save('title')} />

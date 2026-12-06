@@ -93,7 +93,7 @@ export function ImportDrawer({ open, onClose, lists, onDone }: { open: boolean; 
   const [err, setErr] = useState<string | null>(null)
   const header = rows[0] ?? []
   const data = rows.slice(1)
-  const hasPhone = map.includes('phone')
+  const hasPhone = map.includes('phone') || map.includes('email') // a phone OR an email column is enough
 
   function reset() {
     setFile(null)
@@ -155,7 +155,7 @@ export function ImportDrawer({ open, onClose, lists, onDone }: { open: boolean; 
       open={open}
       onClose={() => (reset(), onClose())}
       title="Import contacts"
-      description="Upload a CSV. People you already have (same phone, then same email) are matched, never duplicated."
+      description="Upload a CSV. People you already have (same phone, or same email) are matched, never duplicated."
       width={620}
       footer={
         done ? (
@@ -203,7 +203,7 @@ export function ImportDrawer({ open, onClose, lists, onDone }: { open: boolean; 
               <FileSpreadsheet className="size-5" />
             </span>
             <span className="text-sm font-medium">{file ?? 'Choose a CSV file'}</span>
-            <span className="text-meta text-muted-foreground">{file ? `${data.length.toLocaleString()} rows, ${header.length} columns. Pick another file to replace it.` : 'First row = column names. A phone column is required.'}</span>
+            <span className="text-meta text-muted-foreground">{file ? `${data.length.toLocaleString()} rows, ${header.length} columns. Pick another file to replace it.` : 'First row = column names. Map a Phone or an Email column (either one is enough).'}</span>
             <input type="file" accept=".csv,text/csv" className="sr-only" onChange={(e) => void pick(e.target.files?.[0])} aria-label="CSV file" />
           </label>
           {err ? <p className="text-sm text-destructive">{err}</p> : null}
@@ -226,7 +226,7 @@ export function ImportDrawer({ open, onClose, lists, onDone }: { open: boolean; 
                     </div>
                   ))}
                 </div>
-                {!hasPhone ? <p className="mt-2 text-sm text-destructive">Match one column to Phone.</p> : null}
+                {!hasPhone ? <p className="mt-2 text-sm text-destructive">Match a column to Phone or Email (either one is enough).</p> : null}
               </div>
               <div>
                 <FieldLabel>People you already have</FieldLabel>

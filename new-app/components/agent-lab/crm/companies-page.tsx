@@ -6,7 +6,7 @@ import { useMemo, useState } from 'react'
 import { Building2, Plus, Search, Users } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { crm, useCrm } from '@/lib/customers/client'
-import { fullTime, money, prettyPhone, relTime } from '@/lib/customers/format'
+import { fullTime, money, prettyPhone, relTime, contactLabel } from '@/lib/customers/format'
 import type { Company, Contact, Deal, Field } from '@/lib/customers/types'
 import { cn } from '@/lib/utils'
 import { EditableRow } from './editable'
@@ -167,7 +167,7 @@ export function CompanyRecord({ id }: { id: string }) {
                   <Link href={`/app/agent-lab/contacts/${p.id}`} className="group flex items-center gap-3 py-3">
                     <Avatar name={p.name} seed={p.id} size={30} />
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate text-[13.5px] font-medium group-hover:text-primary">{p.name ?? prettyPhone(p.phone)}</span>
+                      <span className="block truncate text-[13.5px] font-medium group-hover:text-primary">{contactLabel(p)}</span>
                       <span className="block truncate text-[12px] text-muted-foreground">{[p.title, prettyPhone(p.phone)].filter(Boolean).join(', ')}</span>
                     </span>
                     <LifecyclePill value={p.lifecycle} />

@@ -13,6 +13,11 @@ export function prettyPhone(p: string | null | undefined): string {
   return n.length === 10 ? `(${n.slice(0, 3)}) ${n.slice(3, 6)}-${n.slice(6)}` : p
 }
 
+/** Display name for a contact: name, else phone, else email (email-only contacts have no phone). */
+export function contactLabel(c: { name?: string | null; phone?: string | null; email?: string | null }): string {
+  return c.name?.trim() || prettyPhone(c.phone) || c.email || 'Unnamed contact'
+}
+
 export function initials(name: string | null | undefined, fallback = '#'): string {
   const parts = (name ?? '').trim().split(/\s+/).filter(Boolean)
   if (!parts.length) return fallback
