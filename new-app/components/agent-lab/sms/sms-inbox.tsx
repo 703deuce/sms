@@ -3,13 +3,13 @@
 import Link from 'next/link'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  AlertCircle, Archive, ArrowUpRight, Bot, Check, CheckCheck, Clock, FileText, FlaskConical, Inbox, Loader2, MessageSquare,
-  MessageSquarePlus, Paperclip, Search, Send, Smile, StickyNote, Tag, UserRound, Workflow, X,
+  AlertCircle, Archive, ArrowUpRight, Bot, Check, CheckCheck, Clock, ExternalLink, FileText, FlaskConical, Inbox, Loader2, MailOpen, MessageSquare,
+  MessageSquarePlus, Paperclip, Pencil, Plus, Search, Send, Smile, Sparkles, StickyNote, Tag, UserRound, Workflow, X,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import {
-  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
+  DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { RequestPaymentButton } from '@/components/agent-lab/payments/request-sheet'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -24,10 +24,40 @@ type Conv = {
 type Msg = {
   id: string; conversation_id: string; direction: 'in' | 'out'; from: string; to: string; body: string; status: string; author: string
   error: string | null; segments: number; encoding: string | null; automation_id: string | null; campaign_id: string | null
-  created_at: string; scheduled_at?: string | null; sent_at?: string | null; delivered_at?: string | null
+  created_at: string; scheduled_at?: string | null; sent_at?: string | null; delivered_at?: string | null; media?: string[]
 }
 type Note = { id: string; author: string; body: string; created_at: string }
-type Detail = { conversation: Conv; messages: Msg[]; notes: Note[]; contact: any; counts: { in: number; out: number } }
+type Detail = { conversation: Conv; messages: Msg[]; notes: Note[]; contact: any; counts: { in: number; out: number }; convs: Conv[] }
+/** One person = one conversation. The service keeps a row per (contact, sending number); the page shows them as one thread. */
+type Group = { key: string; rep: Conv; ids: string[]; unread: number; numbers: string[] }
+type Suggestion = { ids: string[]; body: string; at: number }
+type Attachment = { url: string; preview: string }
+
+function groupConvs(items: Conv[]): Group[] {
+  const by = new Map<string, Group>()
+  for (const c of items) {
+    const g = by.get(c.contact_id)
+    if (!g) by.set(c.contact_id, { key: c.contact_id, rep: c, ids: [c.id], unread: c.unread, numbers: [c.our_number] })
+    else {
+      g.ids.push(c.id)
+      g.unread += c.unread
+      if (!g.numbers.includes(c.our_number)) g.numbers.push(c.our_number)
+      if ((c.last_message_at ?? c.created_at) > (g.rep.last_message_at ?? g.rep.created_at)) g.rep = c
+    }
+  }
+  return [...by.values()].sort((a, b) => (b.rep.last_message_at ?? b.rep.created_at).localeCompare(a.rep.last_message_at ?? a.rep.created_at))
+}
+
+/** Merge fields in saved templates ({{first_name|there}}, {{last_name}}, {{phone}}, legacy {first_name}) are filled in for this contact. */
+function fillMerge(body: string, name: string | null, phone: string): string {
+  const [first = '', ...rest] = (name ?? '').trim().split(/\s+/).filter(Boolean)
+  return body
+    .replace(/\{\{\s*(\w+)\s*(?:\|([^}]*))?\}\}/g, (_m, k: string, fb?: string) => {
+      const v = k === 'first_name' ? first : k === 'last_name' ? rest.join(' ') : k === 'phone' ? formatPhone(phone) : ''
+      return v || (fb?.trim() ?? (k === 'first_name' ? 'there' : ''))
+    })
+    .replace(/\{first_name\}/g, first || 'there')
+}
 type NumberRow = { phone_number: string; type: string; can_text: boolean; why: string; caution: string | null }
 
 const FILTERS = [
@@ -97,6 +127,13 @@ export function SmsInbox() {
   const [err, setErr] = useState<string | null>(null)
   const [newOpen, setNewOpen] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
+  const [suggestion, setSuggestion] = useState<Suggestion | null>(null)
+  const convsRef = useRef<Conv[]>([])
+  convsRef.current = convs ?? []
+  const groups = useMemo(() => groupConvs(convs ?? []), [convs])
+  const group = useMemo(() => groups.find((g) => sel != null && g.ids.includes(sel)) ?? null, [groups, sel])
+  const groupRef = useRef<Group | null>(null)
+  groupRef.current = group
 
   const loadList = useCallback(async () => {
     try {
@@ -109,9 +146,21 @@ export function SmsInbox() {
     }
   }, [filter, q])
 
+  /** Loads every conversation of the same contact and merges them into one thread (messages and notes in time order). */
   const loadDetail = useCallback(async (id: string) => {
     try {
-      setDetail(await smsApi<Detail>(`conversations/${id}`))
+      const g = groupRef.current
+      const ids = g && g.ids.includes(id) ? g.ids : [id]
+      const ds = await Promise.all(ids.map((i) => smsApi<Omit<Detail, 'convs'>>(`conversations/${i}`)))
+      const rep = ds.find((d) => d.conversation.id === g?.rep.id) ?? ds[0]!
+      setDetail({
+        conversation: { ...rep.conversation, unread: ds.reduce((n, d) => n + (d.conversation.unread ?? 0), 0) },
+        messages: ds.flatMap((d) => d.messages).sort((a, b) => (a.scheduled_at ?? a.created_at).localeCompare(b.scheduled_at ?? b.created_at)),
+        notes: ds.flatMap((d) => d.notes),
+        contact: rep.contact,
+        counts: { in: ds.reduce((n, d) => n + d.counts.in, 0), out: ds.reduce((n, d) => n + d.counts.out, 0) },
+        convs: ds.map((d) => d.conversation),
+      })
     } catch {
       setDetail(null)
     }
@@ -132,15 +181,21 @@ export function SmsInbox() {
   useEffect(() => {
     if (!sel) return setDetail(null)
     loadDetail(sel)
-    const c = convs?.find((x) => x.id === sel)
-    if (c && c.unread > 0) smsApi(`conversations/${sel}/read`, { method: 'POST', body: {} }).catch(() => {})
+    for (const c of groupRef.current?.ids.length ? convsRef.current.filter((x) => groupRef.current!.ids.includes(x.id)) : convsRef.current.filter((x) => x.id === sel)) {
+      if (c.unread > 0) smsApi(`conversations/${c.id}/read`, { method: 'POST', body: {} }).catch(() => {})
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sel, loadDetail])
 
   useSmsEvents((e) => {
     if (['message', 'conversation', 'contact'].includes(e.type)) loadList()
     const cid = e.data?.conversation_id ?? e.data?.id
-    if (sel && (cid === sel || e.type === 'note' || e.type === 'contact')) loadDetail(sel)
+    const mine = cid && (cid === sel || !!groupRef.current?.ids.includes(cid))
+    if (sel && (mine || e.type === 'note' || e.type === 'contact')) loadDetail(sel)
+    if (e.type === 'agent_event' && e.data?.kind === 'reply_suggestion' && typeof e.data.data?.body === 'string') {
+      const sc = e.data.data.conversation_id as string
+      setSuggestion({ ids: [sc], body: e.data.data.body, at: Date.now() })
+    }
   })
 
   const eligible = useMemo(() => (numbers ?? []).filter((n) => n.can_text), [numbers])
@@ -195,19 +250,20 @@ export function SmsInbox() {
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto">
             {convs === null && <ListSkeleton />}
-            {convs !== null && convs.length === 0 && (
+            {convs !== null && groups.length === 0 && (
               <div className="flex flex-col items-center px-6 py-14 text-center">
                 <span className="mb-3 inline-flex size-10 items-center justify-center rounded-full bg-accent text-primary"><Inbox className="size-5" /></span>
                 <p className="text-sm font-medium">{err ? 'SMS service unavailable' : q ? 'No matches' : filter === 'open' ? 'Inbox zero' : 'Nothing here'}</p>
                 <p className="mt-1 text-xs text-muted-foreground">{err ?? (filter === 'open' ? 'New texts from customers land here in real time.' : 'Try another filter.')}</p>
               </div>
             )}
-            {convs?.map((c) => {
-              const active = c.id === sel
+            {groups.map((g) => {
+              const c = { ...g.rep, unread: g.unread }
+              const active = g.ids.includes(sel ?? '')
               return (
                 <button
-                  key={c.id}
-                  onClick={() => setSel(c.id)}
+                  key={g.key}
+                  onClick={() => setSel(g.rep.id)}
                   className={cn(
                     'relative flex w-full gap-3 border-b border-border/70 px-3 py-3 text-left transition-colors',
                     active ? 'bg-accent' : 'hover:bg-muted',
@@ -261,6 +317,7 @@ export function SmsInbox() {
               templates={templates}
               automations={automations}
               defaultFrom={config?.default_from ?? null}
+              suggestion={suggestion}
               onChanged={() => { loadDetail(detail.conversation.id); loadList() }}
               flash={flash}
             />
@@ -326,12 +383,23 @@ function FromPicker({ eligible, value, onChange, numbersErr }: { eligible: Numbe
 }
 
 function Thread({
-  d, eligible, numbersErr, templates, automations, defaultFrom, onChanged, flash,
+  d, eligible, numbersErr, templates, automations, defaultFrom, suggestion, onChanged, flash,
 }: {
   d: Detail; eligible: NumberRow[]; numbersErr: string | null; templates: { id: string; name: string; body: string }[]; automations: any[]
-  defaultFrom: string | null; onChanged: () => void; flash: (t: string) => void
+  defaultFrom: string | null; suggestion: Suggestion | null; onChanged: () => void; flash: (t: string) => void
 }) {
   const c = d.conversation
+  const convIds = d.convs.map((x) => x.id)
+  const manyNumbers = new Set(d.messages.map((m) => (m.direction === 'out' ? m.from : m.to))).size > 1
+  const [tpls, setTpls] = useState(templates)
+  const [tplOpen, setTplOpen] = useState(false)
+  const [attachments, setAttachments] = useState<Attachment[]>([])
+  const [uploading, setUploading] = useState(false)
+  const [suggesting, setSuggesting] = useState(false)
+  const [pending, setPending] = useState<string | null>(null)
+  const fileRef = useRef<HTMLInputElement>(null)
+  const seenSuggestion = useRef<number>(0)
+  useEffect(() => setTpls(templates), [templates])
   const [body, setBody] = useState('')
   const [mode, setMode] = useState<'reply' | 'note'>('reply')
   const [from, setFrom] = useState<string | null>(c.our_number || defaultFrom)
@@ -354,19 +422,96 @@ function Thread({
     scroller.current?.scrollTo({ top: scroller.current.scrollHeight })
   }, [items.length])
 
+  // A suggested reply from the agent lands in the composer as an editable draft (never sent). Typed text is never overwritten.
+  useEffect(() => {
+    if (!suggestion || suggestion.at === seenSuggestion.current || !suggestion.ids.some((i) => convIds.includes(i))) return
+    seenSuggestion.current = suggestion.at
+    setSuggesting(false)
+    setMode('reply')
+    if (!body.trim()) {
+      setBody(suggestion.body)
+      flash('Suggested reply added. Edit it, then send.')
+    } else setPending(suggestion.body)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [suggestion])
+  useEffect(() => {
+    if (!suggesting) return
+    const t = setTimeout(() => { setSuggesting(false); flash('The agent did not answer in time. Try again.') }, 120_000)
+    return () => clearTimeout(t)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [suggesting])
+  useEffect(() => {
+    if (!tplOpen) return
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setTplOpen(false) }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [tplOpen])
+
+  async function suggestReply() {
+    if (suggesting) return
+    setSuggesting(true)
+    try {
+      await smsApi(`conversations/${c.id}/suggest_reply`, { method: 'POST', body: {} })
+      flash('The agent is drafting a reply…')
+    } catch (e) {
+      setSuggesting(false)
+      flash(e instanceof Error ? e.message : 'Could not ask the agent')
+    }
+  }
+
+  async function refreshTemplates() {
+    try { setTpls((await smsApi<{ items: any[] }>('templates')).items) } catch {}
+  }
+
+  async function saveAsTemplate() {
+    const text = body.trim()
+    const name = text && window.prompt('Template name')?.trim()
+    if (!text || !name) return
+    try {
+      await smsApi('templates', { body: { name, body: text } })
+      await refreshTemplates()
+      flash('Saved as a template')
+    } catch (e) {
+      flash(e instanceof Error ? e.message : 'Could not save the template')
+    }
+  }
+
+  async function attach(file: File) {
+    setError(null)
+    if (!['image/jpeg', 'image/png', 'image/gif'].includes(file.type)) return setError('Pictures must be JPG, PNG or GIF.')
+    if (file.size > 1_000_000) return setError('Pictures must be under 1 MB.')
+    setUploading(true)
+    try {
+      const r = await fetch('/api/agent-lab/sms/media', { method: 'POST', headers: { 'Content-Type': file.type }, body: file })
+      const j = await r.json().catch(() => ({}))
+      if (!r.ok) throw new Error(j.error ?? 'Upload failed')
+      setAttachments((a) => [...a, { url: j.url, preview: URL.createObjectURL(file) }].slice(0, 3))
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Upload failed')
+    } finally {
+      setUploading(false)
+    }
+  }
+
   async function submit() {
     const text = body.trim()
-    if (!text || busy) return
+    if ((!text && !(mode === 'reply' && attachments.length)) || busy) return
     setBusy(true)
     setError(null)
     try {
       if (mode === 'note') await smsApi(`conversations/${c.id}/notes`, { body: { body: text, author: 'owner' } })
       else
         await smsApi('messages', {
-          body: { conversation_id: c.id, body: text, from: from ?? undefined, author: 'owner', scheduled_at: when ? new Date(when).toISOString() : undefined },
+          body: {
+            conversation_id: convIds.length > 1 ? (d.convs.find((x) => x.our_number === from)?.id ?? c.id) : c.id,
+            body: text, from: from ?? undefined, author: 'owner', scheduled_at: when ? new Date(when).toISOString() : undefined,
+            media: attachments.length ? attachments.map((a) => a.url) : undefined,
+          },
         })
       setBody('')
       setWhen('')
+      setAttachments([])
+      setPending(null)
       onChanged()
       if (when) flash('Scheduled')
     } catch (e) {
@@ -378,7 +523,7 @@ function Thread({
 
   async function act(path: string, b: object, msg: string) {
     try {
-      await smsApi(`conversations/${c.id}/${path}`, { body: b })
+      await Promise.all(convIds.map((id) => smsApi(`conversations/${id}/${path}`, { body: b })))
       onChanged()
       flash(msg)
     } catch (e) {
@@ -403,20 +548,40 @@ function Thread({
         <div className="min-w-0">
           <p className="truncate text-[14px] font-semibold leading-tight">{c.contact.name || formatPhone(c.contact.phone)}</p>
           <p className="truncate text-[11.5px] text-muted-foreground">
-            {formatPhone(c.contact.phone)} · via {formatPhone(c.our_number)}
+            {formatPhone(c.contact.phone)} · via {manyNumbers ? `${new Set(d.convs.map((x) => x.our_number)).size} numbers` : formatPhone(c.our_number)}
           </p>
         </div>
         <div className="ml-auto flex items-center gap-1">
+          <Button
+            variant="ghost"
+            size="sm"
+            title={c.unread > 0 ? 'Mark as read' : 'Mark as unread'}
+            onClick={async () => {
+              try {
+                if (c.unread > 0) await Promise.all(convIds.map((id) => smsApi(`conversations/${id}/read`, { method: 'POST', body: {} })))
+                else await smsApi(`conversations/${c.id}/unread`, { method: 'POST', body: {} })
+                onChanged()
+                flash(c.unread > 0 ? 'Marked read' : 'Marked unread')
+              } catch (e) {
+                flash(e instanceof Error ? e.message : 'Failed')
+              }
+            }}
+          >
+            <MailOpen className="size-3.5" />
+            {c.unread > 0 ? 'Mark read' : 'Mark unread'}
+          </Button>
           <DropdownMenu>
             <DropdownMenuTrigger render={<Button variant="ghost" size="sm" />}>
               {c.assignee === 'agent' ? <Bot className="size-3.5" /> : <UserRound className="size-3.5" />}
               {c.assignee === 'agent' ? 'Agent' : c.assignee === 'owner' ? 'You' : 'Unassigned'}
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
-              <DropdownMenuLabel>Assign to</DropdownMenuLabel>
-              <DropdownMenuItem onClick={() => act('assign', { assignee: 'owner' }, 'Assigned to you: the agent will not auto-reply here')}>You</DropdownMenuItem>
-              <DropdownMenuItem onClick={() => act('assign', { assignee: 'agent' }, 'Assigned to the agent')}>Agent</DropdownMenuItem>
-              <DropdownMenuItem onClick={() => act('assign', { assignee: null }, 'Unassigned')}>Unassigned</DropdownMenuItem>
+              <DropdownMenuGroup>
+                <DropdownMenuLabel>Assign to</DropdownMenuLabel>
+                <DropdownMenuItem onClick={() => act('assign', { assignee: 'owner' }, 'Assigned to you: the agent will not auto-reply here')}>You</DropdownMenuItem>
+                <DropdownMenuItem onClick={() => act('assign', { assignee: 'agent' }, 'Assigned to the agent')}>Agent</DropdownMenuItem>
+                <DropdownMenuItem onClick={() => act('assign', { assignee: null }, 'Unassigned')}>Unassigned</DropdownMenuItem>
+              </DropdownMenuGroup>
             </DropdownMenuContent>
           </DropdownMenu>
           <AddToAutomation phone={c.contact.phone} automations={automations} flash={flash} />
@@ -453,7 +618,7 @@ function Thread({
                   </div>
                 </div>
               ) : (
-                <Bubble m={it.m} name={c.contact.name} phone={c.contact.phone} />
+                <Bubble m={it.m} name={c.contact.name} phone={c.contact.phone} showNumber={manyNumbers} onChanged={onChanged} flash={flash} />
               )}
             </div>
           )
@@ -481,20 +646,44 @@ function Thread({
             className="block w-full resize-none bg-transparent px-3 py-2 text-[13.5px] outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed"
             data-testid="composer"
           />
+          {pending && mode === 'reply' && (
+            <div className="mx-3 mb-2 flex items-start gap-2 rounded-md bg-accent px-2.5 py-1.5 text-[12.5px]">
+              <Sparkles className="mt-0.5 size-3.5 shrink-0 text-primary" />
+              <span className="min-w-0 flex-1"><span className="font-medium">Suggested reply:</span> {pending}</span>
+              <button className="shrink-0 font-medium text-primary hover:underline" onClick={() => { setBody(pending); setPending(null) }}>Use it</button>
+              <button className="shrink-0 text-muted-foreground hover:text-foreground" aria-label="Dismiss suggestion" onClick={() => setPending(null)}><X className="size-3.5" /></button>
+            </div>
+          )}
+          {mode === 'reply' && attachments.length > 0 && (
+            <div className="flex gap-2 px-3 pb-2">
+              {attachments.map((a, i) => (
+                <span key={a.url} className="relative">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={a.preview} alt="" className="size-14 rounded-md border border-border object-cover" />
+                  <button aria-label="Remove picture" onClick={() => setAttachments(attachments.filter((_, j) => j !== i))} className="absolute -right-1.5 -top-1.5 grid size-5 place-items-center rounded-full bg-foreground text-background shadow-sm"><X className="size-3" /></button>
+                </span>
+              ))}
+            </div>
+          )}
           <div className="flex items-center gap-0.5 px-2 pb-2">
             {mode === 'reply' && (
               <>
-                <Popover>
+                <Popover open={tplOpen} onOpenChange={(o) => { setTplOpen(o); if (o) void refreshTemplates() }}>
                   <PopoverTrigger render={<Button variant="ghost" size="icon-sm" title="Templates" aria-label="Templates" />}><FileText className="size-4" /></PopoverTrigger>
                   <PopoverContent align="start" className="w-72 p-1">
                     <p className="px-2 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Templates</p>
-                    {templates.length === 0 && <p className="px-2 pb-2 text-[12.5px] text-muted-foreground">No templates yet. Ask the agent to add one.</p>}
-                    {templates.map((t) => (
-                      <button key={t.id} onClick={() => insert(t.body.replace('{first_name}', (c.contact.name ?? '').split(' ')[0] || 'there'))} className="block w-full rounded-md px-2 py-1.5 text-left hover:bg-muted">
+                    {tpls.length === 0 && <p className="px-2 pb-2 text-[12.5px] text-muted-foreground">No templates yet. Type a text and save it below, or make one on the SMS page.</p>}
+                    {tpls.map((t) => (
+                      <button key={t.id} onClick={() => { insert(fillMerge(t.body, c.contact.name, c.contact.phone)); setTplOpen(false) }} className="block w-full rounded-md px-2 py-1.5 text-left hover:bg-muted">
                         <span className="block text-[13px] font-medium">{t.name}</span>
                         <span className="line-clamp-1 text-[12px] text-muted-foreground">{t.body}</span>
                       </button>
                     ))}
+                    <div className="mt-1 border-t border-border pt-1">
+                      <button disabled={!body.trim()} onClick={() => { setTplOpen(false); void saveAsTemplate() }} className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-[12.5px] hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50">
+                        <Plus className="size-3.5" />Save this text as a template
+                      </button>
+                    </div>
                   </PopoverContent>
                 </Popover>
                 <Popover>
@@ -503,7 +692,20 @@ function Thread({
                     {EMOJI.map((e) => <button key={e} onClick={() => insert(e)} className="size-8 rounded-md text-lg hover:bg-muted">{e}</button>)}
                   </PopoverContent>
                 </Popover>
-                <Button variant="ghost" size="icon-sm" disabled title="Picture messages (MMS) are not enabled yet" aria-label="Attach"><Paperclip className="size-4" /></Button>
+                <input ref={fileRef} type="file" accept="image/jpeg,image/png,image/gif" className="sr-only" tabIndex={-1} aria-hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void attach(f); e.target.value = '' }} />
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  onClick={() => fileRef.current?.click()}
+                  disabled={uploading || attachments.length >= 3 || c.contact.opted_out}
+                  title="Attach a picture (JPG, PNG or GIF, under 1 MB)"
+                  aria-label="Attach"
+                >
+                  {uploading ? <Loader2 className="size-4 animate-spin" /> : <Paperclip className="size-4" />}
+                </Button>
+                <Button variant="ghost" size="icon-sm" onClick={suggestReply} disabled={suggesting || c.contact.opted_out} title="Suggest a reply: the agent drafts one for you to edit" aria-label="Suggest reply" data-testid="suggest-reply">
+                  {suggesting ? <Loader2 className="size-4 animate-spin" /> : <Sparkles className="size-4" />}
+                </Button>
                 <Popover>
                   <PopoverTrigger render={<Button variant="ghost" size="icon-sm" title="Schedule" aria-label="Schedule" className={when ? 'text-primary' : undefined} />}><Clock className="size-4" /></PopoverTrigger>
                   <PopoverContent align="start" className="w-64 p-3">
@@ -520,7 +722,7 @@ function Thread({
             )}
             <span className="ml-auto flex items-center gap-2">
               {error && <span className="max-w-xs truncate text-[12px] text-destructive" title={error}>{error}</span>}
-              <Button size="sm" onClick={submit} disabled={!body.trim() || busy || (mode === 'reply' && c.contact.opted_out)} variant={mode === 'note' ? 'secondary' : 'default'}>
+              <Button size="sm" onClick={submit} disabled={(!body.trim() && !(mode === 'reply' && attachments.length > 0)) || busy || (mode === 'reply' && c.contact.opted_out)} variant={mode === 'note' ? 'secondary' : 'default'}>
                 {busy ? <Loader2 className="size-3.5 animate-spin" /> : mode === 'note' ? <StickyNote className="size-3.5" /> : when ? <Clock className="size-3.5" /> : <Send className="size-3.5" />}
                 {mode === 'note' ? 'Add note' : when ? 'Schedule' : 'Send'}
                 <kbd className="ml-1 hidden text-[10px] opacity-70 sm:inline">⌘↵</kbd>
@@ -533,8 +735,68 @@ function Thread({
   )
 }
 
-function Bubble({ m, name, phone }: { m: Msg; name: string | null; phone: string }) {
+/** ISO time -> value for <input type="datetime-local"> in the browser's zone. */
+function toLocalInput(iso?: string | null): string {
+  if (!iso) return ''
+  const d = new Date(iso)
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`
+}
+
+/** Cancel / Edit for a text that is still scheduled. */
+function ScheduledActions({ m, onChanged, flash }: { m: Msg; onChanged: () => void; flash: (t: string) => void }) {
+  const [editing, setEditing] = useState(false)
+  const [text, setText] = useState(m.body)
+  const [when, setWhen] = useState(toLocalInput(m.scheduled_at))
+  const [busy, setBusy] = useState(false)
+  async function cancel() {
+    setBusy(true)
+    try {
+      await smsApi(`messages/${m.id}`, { method: 'DELETE' })
+      flash('Scheduled text canceled')
+      onChanged()
+    } catch (e) {
+      flash(e instanceof Error ? e.message : 'Could not cancel')
+      onChanged()
+    } finally {
+      setBusy(false)
+    }
+  }
+  async function save() {
+    setBusy(true)
+    try {
+      await smsApi(`messages/${m.id}`, { method: 'PATCH', body: { body: text, scheduled_at: when ? new Date(when).toISOString() : undefined } })
+      flash('Scheduled text updated')
+      setEditing(false)
+      onChanged()
+    } catch (e) {
+      flash(e instanceof Error ? e.message : 'Could not save')
+    } finally {
+      setBusy(false)
+    }
+  }
+  if (editing)
+    return (
+      <div className="mt-1.5 flex w-72 max-w-full flex-col gap-1.5 rounded-lg border border-border bg-background p-2 text-left">
+        <textarea value={text} onChange={(e) => setText(e.target.value)} rows={3} aria-label="Scheduled text" className="w-full resize-none rounded-md border border-border bg-background px-2 py-1.5 text-[13px] outline-none focus:border-primary/50" />
+        <input type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} aria-label="Send at" className="h-8 w-full rounded-md border border-border px-2 text-[13px]" />
+        <div className="flex justify-end gap-1.5">
+          <Button size="sm" variant="ghost" onClick={() => { setEditing(false); setText(m.body); setWhen(toLocalInput(m.scheduled_at)) }} disabled={busy}>Close</Button>
+          <Button size="sm" onClick={save} disabled={busy || !text.trim()}>{busy && <Loader2 className="size-3.5 animate-spin" />}Save</Button>
+        </div>
+      </div>
+    )
+  return (
+    <div className="mt-0.5 flex items-center gap-2 px-1 text-[11px]">
+      <button className="inline-flex items-center gap-0.5 text-muted-foreground hover:text-foreground" onClick={() => setEditing(true)} disabled={busy}><Pencil className="size-3" />Edit</button>
+      <button className="inline-flex items-center gap-0.5 text-destructive hover:underline" onClick={cancel} disabled={busy}>{busy ? <Loader2 className="size-3 animate-spin" /> : <X className="size-3" />}Cancel send</button>
+    </div>
+  )
+}
+
+function Bubble({ m, name, phone, showNumber, onChanged, flash }: { m: Msg; name: string | null; phone: string; showNumber: boolean; onChanged: () => void; flash: (t: string) => void }) {
   const out = m.direction === 'out'
+  const via = out ? m.from : m.to
   return (
     <div className={cn('my-1.5 flex items-end gap-2', out ? 'justify-end' : 'justify-start')} data-testid={out ? 'bubble-out' : 'bubble-in'}>
       {!out && <Avatar name={name} phone={phone} size="sm" />}
@@ -547,9 +809,20 @@ function Bubble({ m, name, phone }: { m: Msg; name: string | null; phone: string
             out && m.status === 'scheduled' && 'bg-primary/10 text-foreground ring-1 ring-dashed ring-primary/40',
           )}
         >
+          {(m.media ?? []).length > 0 && (
+            <span className="mb-1 flex flex-wrap gap-1">
+              {m.media!.map((u) => (
+                <a key={u} href={u} target="_blank" rel="noreferrer">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={u} alt="Picture message" className="max-h-48 max-w-full rounded-lg object-cover" />
+                </a>
+              ))}
+            </span>
+          )}
           {m.body}
         </div>
         <div className="mt-1 flex items-center gap-1.5 px-1 text-[10.5px] text-muted-foreground">
+          {showNumber && <span className="rounded bg-muted px-1 tabular-nums" title={out ? 'Sent from this number' : 'Received on this number'}>{out ? 'from' : 'to'} {formatPhone(via)}</span>}
           {out && m.author === 'agent' && <span className="inline-flex items-center gap-0.5 text-primary"><Bot className="size-3" />Agent</span>}
           {out && m.automation_id && <span className="inline-flex items-center gap-0.5"><Workflow className="size-3" />Automation</span>}
           {out && m.campaign_id && <span>Campaign</span>}
@@ -558,6 +831,7 @@ function Bubble({ m, name, phone }: { m: Msg; name: string | null; phone: string
           {out && m.segments > 1 && <span>· {m.segments} seg</span>}
         </div>
         {out && (m.status === 'failed' || m.status === 'blocked') && m.error && <p className="max-w-full px-1 text-[11px] text-destructive">{m.error}</p>}
+        {out && m.status === 'scheduled' && <ScheduledActions key={m.id + (m.scheduled_at ?? '') + m.body} m={m} onChanged={onChanged} flash={flash} />}
       </div>
     </div>
   )
@@ -571,6 +845,7 @@ function AddToAutomation({ phone, automations, flash }: { phone: string; automat
         <Workflow className="size-3.5" />Add to automation
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-64">
+        <DropdownMenuGroup>
         <DropdownMenuLabel>Drips</DropdownMenuLabel>
         {drips.length === 0 && <p className="px-2 py-1.5 text-[12.5px] text-muted-foreground">No drips yet.</p>}
         {drips.map((a) => (
@@ -590,6 +865,7 @@ function AddToAutomation({ phone, automations, flash }: { phone: string; automat
             <span className="text-[11px] text-muted-foreground">{a.status === 'active' ? `${a.steps?.length ?? 0} steps` : a.status}</span>
           </DropdownMenuItem>
         ))}
+        </DropdownMenuGroup>
         <DropdownMenuSeparator />
         <DropdownMenuItem render={<Link href="/app/agent-lab/automations" />}>
           <ArrowUpRight className="size-3.5" />Open Automations
@@ -614,6 +890,19 @@ function ContactPane({ d, automations, onChanged, flash }: { d: Detail; automati
     }
   }
   const tags: string[] = ct.tags ?? []
+  // The CRM keeps its own contact record (ids differ from the SMS service); find it by phone number.
+  const [crmId, setCrmId] = useState<string | null | undefined>(undefined)
+  useEffect(() => {
+    const digits = String(ct.phone ?? '').replace(/\D/g, '').slice(-10)
+    if (digits.length < 10) return setCrmId(null)
+    let live = true
+    setCrmId(undefined)
+    fetch(`/api/agent-lab/crm/contacts?q=${digits}&limit=10`, { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : { items: [] }))
+      .then((j) => { if (live) setCrmId((j.items ?? []).find((x: any) => String(x.phone ?? '').replace(/\D/g, '').slice(-10) === digits)?.id ?? null) })
+      .catch(() => { if (live) setCrmId(null) })
+    return () => { live = false }
+  }, [ct.phone])
   return (
     <aside className="hidden w-[280px] shrink-0 flex-col overflow-y-auto border-l border-border xl:flex" aria-label="Contact">
       <div className="flex flex-col items-center border-b border-border px-5 py-6 text-center">
@@ -633,7 +922,19 @@ function ContactPane({ d, automations, onChanged, flash }: { d: Detail; automati
         )}
       </div>
       <dl className="divide-y divide-border text-[12.5px]">
+        <Row label="CRM">
+          {crmId ? (
+            <Link href={`/app/agent-lab/contacts/${encodeURIComponent(crmId)}`} className="inline-flex items-center gap-1 text-primary hover:underline" data-testid="crm-link">
+              Open contact record<ExternalLink className="size-3" />
+            </Link>
+          ) : crmId === null ? (
+            <Link href={`/app/agent-lab/contacts?q=${encodeURIComponent(ct.phone ?? '')}`} className="inline-flex items-center gap-1 text-primary hover:underline">
+              Find in Contacts<ExternalLink className="size-3" />
+            </Link>
+          ) : <span className="text-muted-foreground">Looking up…</span>}
+        </Row>
         <Row label="Messages">{d.counts.in} in · {d.counts.out} out</Row>
+        {d.convs.length > 1 && <Row label="Numbers">{[...new Set(d.convs.map((x) => formatPhone(x.our_number)))].join(' · ')}</Row>}
         <Row label="Source">{ct.source ?? '—'}</Row>
         <Row label="First seen">{fullTime(ct.created_at)}</Row>
         <div className="px-5 py-3">

@@ -22,6 +22,8 @@ export function NotificationsPopover() {
   const router = useRouter()
   const { items, unread, markRead } = useNotifications(() => {})
   const [open, setOpen] = useState(false)
+  // One count text for the badge, the label and the header, so they never disagree (1412 unread shows as 99+ everywhere).
+  const unreadText = unread > 99 ? '99+' : String(unread)
 
   const openItem = (n: AgentNotification) => {
     if (!n.read) void markRead([n.id])
@@ -34,11 +36,11 @@ export function NotificationsPopover() {
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
         render={
-          <Button variant="ghost" size="icon" className="relative text-muted-foreground max-md:size-11" aria-label={unread ? `Notifications, ${unread} unread` : 'Notifications'}>
+          <Button variant="ghost" size="icon" className="relative text-muted-foreground max-md:size-11" aria-label={unread ? `Notifications, ${unreadText} unread` : 'Notifications'}>
             <Bell />
             {unread > 0 && (
               <span aria-hidden className="absolute top-0.5 right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-semibold text-primary-foreground">
-                {unread > 99 ? '99+' : unread}
+                {unreadText}
               </span>
             )}
           </Button>
@@ -47,7 +49,7 @@ export function NotificationsPopover() {
       <PopoverContent align="end" className="w-[min(94vw,24rem)] p-0">
         <div className="flex items-center justify-between gap-2 border-b px-4 py-2">
           <p className="text-sm font-semibold">
-            Notifications{unread ? <span className="ml-1.5 font-normal text-muted-foreground">{unread} unread</span> : null}
+            Notifications{unread ? <span className="ml-1.5 font-normal text-muted-foreground">{unreadText} unread</span> : null}
           </p>
           <Button variant="link" size="sm" className="max-md:h-11" onClick={() => void markRead()} disabled={!unread}>
             Mark all read
