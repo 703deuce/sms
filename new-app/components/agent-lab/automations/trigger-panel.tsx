@@ -16,6 +16,18 @@ import type { VarOpt } from './vars'
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 
+// Same zone list as the texting pages (sms/campaign-shared TIMEZONES).
+const ZONES = [
+  { id: 'America/New_York', label: 'Eastern (ET)' },
+  { id: 'America/Chicago', label: 'Central (CT)' },
+  { id: 'America/Denver', label: 'Mountain (MT)' },
+  { id: 'America/Phoenix', label: 'Arizona (MST)' },
+  { id: 'America/Los_Angeles', label: 'Pacific (PT)' },
+  { id: 'America/Anchorage', label: 'Alaska (AKT)' },
+  { id: 'Pacific/Honolulu', label: 'Hawaii (HT)' },
+  { id: 'UTC', label: 'UTC' },
+]
+
 function cfgToSchema(fields: { name: string; type?: string; description?: string; default?: unknown }[] | undefined, required?: string[]): JsonSchema {
   const properties: JsonSchema['properties'] = {}
   for (const f of fields ?? []) properties![f.name] = { type: (f.type as string) ?? 'string', description: f.description, default: f.default, title: f.name }
@@ -176,7 +188,7 @@ export function TriggerPanel({ autoDef, label, cat, vars, onPatch, onChange, onA
 }
 
 export function SettingsPanel({ autoDef, cat, vars, onPatch, onClose }: { autoDef: Automation; cat: Catalog | null; vars: VarOpt[]; onPatch: (p: Record<string, unknown>) => Promise<unknown>; onClose: () => void }) {
-  const init = { reentry: autoDef.reentry, reentry_days: autoDef.reentry_days, freq_hours: autoDef.freq_hours, quiet: autoDef.quiet ?? {}, exit: autoDef.exit ?? [], description: autoDef.description ?? '', stop_on_response: autoDef.stop_on_response ?? false, concurrency: autoDef.concurrency ?? 'allow' }
+  const init = { reentry: autoDef.reentry, reentry_days: autoDef.reentry_days, freq_hours: autoDef.freq_hours, quiet: autoDef.quiet ?? {}, tz: autoDef.tz ?? '', exit: autoDef.exit ?? [], description: autoDef.description ?? '', stop_on_response: autoDef.stop_on_response ?? false, concurrency: autoDef.concurrency ?? 'allow' }
   const { val, update, state, flush } = useAutosave(init, (v) => onPatch(v))
   const exits = cat?.exit_events ?? []
   return (
@@ -212,6 +224,13 @@ export function SettingsPanel({ autoDef, cat, vars, onPatch, onClose }: { autoDe
             <Field label="Until"><input type="time" value={val.quiet.end ?? ''} onChange={(e) => update({ ...val, quiet: { ...val.quiet, end: e.target.value || undefined } })} className={inputCls} /></Field>
           </div>
           <Field label="At most one marketing text every" hint="Hours. 0 means no limit."><input type="number" min={0} value={val.freq_hours} onChange={(e) => update({ ...val, freq_hours: Number(e.target.value) })} className={cn(inputCls, 'w-24')} /></Field>
+          <Field label="Timezone" hint="Quiet hours and schedules for this automation use this zone.">
+            <select value={val.tz} onChange={(e) => update({ ...val, tz: e.target.value })} className={inputCls} aria-label="Timezone">
+              <option value="">Business default</option>
+              {ZONES.map((z) => <option key={z.id} value={z.id}>{z.label}</option>)}
+              {val.tz && !ZONES.some((z) => z.id === val.tz) && <option value={val.tz}>{val.tz}</option>}
+            </select>
+          </Field>
         </Block>
         <Block title="Stop when" hint="Anyone running this stops the moment one of these happens.">
           {val.exit.map((x, i) => (
