@@ -1,0 +1,119 @@
+export type Step = {
+  id: string
+  type: string
+  name?: string
+  enabled?: boolean
+  on_error?: 'stop' | 'continue' | 'fallback'
+  config: Record<string, any>
+  fallback?: { steps: Step[] }
+}
+
+export type Trigger = { type: string; [k: string]: any }
+
+export type Stats = { runs: number; active: number; completed: number; stopped: number; failed: number; last_run_at: string | null; sent: number }
+
+export type Issue = { step_id: string; level: 'error' | 'warning'; message: string }
+
+export type Automation = {
+  id: string
+  name: string
+  description: string
+  kind: 'automation' | 'drip'
+  status: 'draft' | 'active' | 'paused' | 'archived'
+  version: number
+  published_version: number
+  dirty: boolean
+  trigger: Trigger
+  steps: Step[]
+  exit: { event: string; label?: string; same_record?: boolean; when?: any }[]
+  reentry: 'once' | 'after_days' | 'always'
+  reentry_days: number
+  quiet: { start?: string; end?: string; tz?: string }
+  freq_hours: number
+  summary: string
+  stats: Stats
+  step_count: number
+  has_branches: boolean
+  marketing: boolean
+  template_id?: string | null
+  issues?: Issue[]
+  created_by: string
+  created_at: string
+  updated_at: string
+}
+
+export type GNode = {
+  id: string
+  type: string
+  label: string
+  summary: string
+  enabled: boolean
+  config: Record<string, any>
+  parent: string | null
+  index: number
+  container: boolean
+  on_error?: string
+}
+export type GEdge = { id: string; source: string; target: string; label?: string; kind?: "next" | "branch" | "else" | "loop" | "fallback" }
+export type GraphData = { nodes: GNode[]; edges: GEdge[]; exit: Automation['exit'] }
+
+export type StepRun = {
+  id?: string
+  step_id: string
+  type: string
+  path: string
+  status: string
+  attempt?: number
+  iter?: number
+  input: any
+  output: any
+  error?: string | null
+  started_at: string
+  duration_ms?: number
+}
+
+export type Run = {
+  id: string
+  automation_id: string
+  automation_name?: string
+  version: number
+  contact_id: string
+  contact?: { name?: string; phone?: string } | null
+  status: 'active' | 'waiting' | 'completed' | 'stopped' | 'failed'
+  step_path: string
+  trigger_type: string
+  is_test: boolean
+  stop_reason?: string | null
+  last_error?: string | null
+  next_run_at?: string | null
+  created_at: string
+  finished_at?: string | null
+  steps_done?: number
+  steps?: StepRun[]
+  graph?: GraphData
+  trigger_data?: any
+  waiting_for?: any
+  vars?: any
+}
+
+export type TriggerDef = { type: string; label: string; group: string; description: string; record?: string | null; variables?: { key: string; label: string }[] }
+export type StepDef = { type: string; label: string; group: string; icon: string; description: string; fields: { key: string; label: string; kind: string; options?: { value: string; label: string }[] }[]; defaults: Record<string, any>; outward: boolean }
+export type BuiltinApp = { id: string; label: string; icon: string; blurb: string; triggers: string[]; actions: string[] }
+export type Example = { kind: 'builtin' | 'app' | 'agent'; label: string; prompt: string }
+
+export type Catalog = {
+  triggers: TriggerDef[]
+  apps: BuiltinApp[]
+  examples: Example[]
+  steps: StepDef[]
+  variables: { key: string; label: string }[]
+  contact_fields: { key: string; label: string; kind: string; options?: string[] }[]
+  ops: { op: string; label: string }[]
+  format_ops: { value: string; label: string }[]
+  wait_modes: any[]
+  reentry: { value: string; label: string }[]
+  [k: string]: any
+}
+
+export type Template = { slug: string; name: string; outcome: string; category: string; channels: string[]; summary: string; steps: number; in_use: number }
+export type Suggestion = { id: string; kind: string; title: string; outcome: string; summary: string; category: string; channels: string[]; requires?: string[]; ready?: boolean; prompt?: string; slug?: string }

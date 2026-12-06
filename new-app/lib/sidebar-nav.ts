@@ -127,7 +127,7 @@ export const AGENT_PAGES: SidebarNavItem[] = [
   { id: 'agent-chat', label: 'Chat', href: '/app/agent-lab', icon: 'agentChat', group: 'agentSub' },
   { id: 'agent-needs-you', label: 'Needs you', href: '/app/agent-lab/needs-you', icon: 'agentNeeds', group: 'agentSub' },
   { id: 'agent-activity', label: 'Activity', href: '/app/agent-lab/activity', icon: 'agentActivity', group: 'agentSub' },
-  { id: 'agent-responsibilities', label: 'Responsibilities', href: '/app/agent-lab/responsibilities', icon: 'agentResponsibilities', group: 'agentSub', section: 'Work' },
+  { id: 'agent-responsibilities', label: 'Responsibilities', href: '/app/agent-lab/automations?tab=responsibilities', icon: 'agentResponsibilities', group: 'agentSub', section: 'Work' },
   { id: 'agent-assignments', label: 'Assignments', href: '/app/agent-lab/assignments', icon: 'agentAssignments', group: 'agentSub', section: 'Work' },
   { id: 'agent-goals', label: 'Goals', href: '/app/agent-lab/goals', icon: 'agentGoals', group: 'agentSub', section: 'Work' },
   { id: 'agent-team', label: 'Team', href: '/app/agent-lab/team', icon: 'agentTeam', group: 'agentSub', section: 'Team & knowledge' },
@@ -144,7 +144,7 @@ export const AGENT_PAGES: SidebarNavItem[] = [
 
 /**
  * Platform menu (Tony t2724u/t2726u), in order. Items with `planned` open a placeholder page until they are built.
- * The old Responsibilities / Assignments / Goals pages are not deleted; Automations links to them.
+ * Responsibilities moved into Automations (its Responsibilities tab); the Agent menu keeps a link to it. Assignments and Goals stay.
  */
 export const PLATFORM_NAV: SidebarNavItem[] = [
   { id: 'agent-home', label: 'Dashboard', href: '/app', icon: 'agentHome', group: 'top' },

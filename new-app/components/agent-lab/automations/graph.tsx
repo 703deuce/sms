@@ -1,0 +1,340 @@
+'use client'
+
+import '@xyflow/react/dist/style.css'
+import dagre from '@dagrejs/dagre'
+import {
+  BaseEdge, Background, BackgroundVariant, Controls, EdgeLabelRenderer, getSmoothStepPath, Handle, Position, ReactFlow, ReactFlowProvider, useReactFlow,
+  type Edge, type EdgeProps, type Node, type NodeProps,
+} from '@xyflow/react'
+import { createContext, memo, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { AlertTriangle, Plus, Sparkles } from 'lucide-react'
+import { cn } from '@/lib/utils'
+import type { GEdge, GNode, GraphData, Issue } from './types'
+import { STEP_ICON, STEP_LABEL } from './ui'
+
+export type InsertSpec = { after?: string; first?: boolean; into?: { node: string; path: number | 'else' | 'fallback' } }
+export type NodeStat = { reached?: number; failed?: number }
+
+type Actions = {
+  add: (spec: InsertSpec, where: string) => void
+  askNode: (n: GNode) => void
+  askEdge: (info: { source: string; target: string; label: string }) => void
+  selectNode: (id: string) => void
+  selectPath: (container: string, path: number | 'else' | 'fallback') => void
+  readonly: boolean
+}
+const Ctx = createContext<Actions | null>(null)
+const useActions = () => useContext(Ctx) as Actions
+
+const W = 288
+const H_STEP = 92
+const H_STAT = 112
+const SLOT = 32
+
+type StepData = { node: GNode; stat?: NodeStat; issues: Issue[]; state?: string; selected: boolean; trigger?: boolean }
+type SlotData = { spec: InsertSpec; where: string }
+type EdgeData = { label: string; kind: string; insert: InsertSpec | null; path?: { container: string; path: number | 'else' | 'fallback' } | null; on: boolean; source: string; target: string }
+
+const STATE_RING: Record<string, string> = {
+  sent: 'border-success ring-2 ring-success/20', ok: 'border-success ring-2 ring-success/20', completed: 'border-success ring-2 ring-success/20', dry_run: 'border-success ring-2 ring-success/20',
+  failed: 'border-destructive ring-2 ring-destructive/20', waiting: 'border-warning ring-2 ring-warning/25', running: 'border-primary ring-2 ring-primary/25 animate-pulse', active: 'border-primary ring-2 ring-primary/25 animate-pulse',
+  skipped: 'border-dashed opacity-70', filtered: 'border-dashed opacity-70', stopped: 'border-warning ring-2 ring-warning/25',
+}
+
+const StepNode = memo(function StepNode({ data }: NodeProps<Node<StepData>>) {
+  const a = useActions()
+  const { node, stat, issues, state, selected, trigger } = data
+  const Icon = STEP_ICON[node.type] ?? STEP_ICON.trigger
+  const err = issues.find((i) => i.level === 'error')
+  const warn = issues[0]
+  return (
+    <div
+      onClick={() => a.selectNode(node.id)}
+      className={cn(
+        'group relative cursor-pointer rounded-xl border bg-card p-3 text-left shadow-xs transition-all duration-300 ease-(--ease-out-soft) hover:border-primary/40 hover:shadow-sm',
+        selected ? 'border-primary shadow-glow' : 'border-border',
+        state && STATE_RING[state],
+        !node.enabled && 'opacity-60',
+      )}
+      style={{ width: W }}
+      data-testid={`node-${node.id}`}
+    >
+      <Handle id="t" type="target" position={Position.Top} className="!size-1 !border-0 !bg-transparent" />
+      <Handle id="r-in" type="target" position={Position.Right} className="!size-1 !border-0 !bg-transparent" />
+      <Handle id="r-out" type="source" position={Position.Right} className="!size-1 !border-0 !bg-transparent" />
+      <div className="flex items-start gap-2.5">
+        <span className={cn('grid size-8 shrink-0 place-items-center rounded-lg', trigger ? 'bg-primary text-primary-foreground' : 'bg-accent text-accent-foreground')}>
+          <Icon className="size-4" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="flex items-center gap-1.5 text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
+            {trigger ? 'Starts when' : STEP_LABEL[node.type] ?? node.type}
+            {!node.enabled && <span className="rounded bg-muted px-1 normal-case">Off</span>}
+            {node.on_error === 'continue' && <span className="rounded bg-muted px-1 normal-case">Keeps going on error</span>}
+          </p>
+          <p className="mt-0.5 line-clamp-2 text-[13px] leading-snug font-medium">{node.label}</p>
+        </div>
+        {(err || warn) && <AlertTriangle className={cn('size-4 shrink-0', err ? 'text-destructive' : 'text-warning')} aria-label={(err ?? warn)?.message} />}
+      </div>
+      {stat && (stat.reached ?? 0) > 0 && (
+        <div className="mt-2.5 flex items-center gap-3 border-t border-border pt-2 text-meta text-muted-foreground tabular-nums">
+          <span>{stat.reached?.toLocaleString()} reached</span>
+          {(stat.failed ?? 0) > 0 && <span className="text-destructive">{stat.failed} failed</span>}
+        </div>
+      )}
+      {!a.readonly && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation()
+            a.askNode(node)
+          }}
+          className="nodrag absolute -top-3 -right-2 flex h-6 items-center gap-1 rounded-full border border-border bg-card px-2 text-[11px] font-medium text-muted-foreground opacity-0 shadow-xs transition-all duration-300 group-hover:opacity-100 hover:text-primary focus-visible:opacity-100 max-md:h-8 max-md:opacity-100"
+          aria-label="Ask the agent about this step"
+        >
+          <Sparkles className="size-3" />
+          Ask agent
+        </button>
+      )}
+      <Handle id="b" type="source" position={Position.Bottom} className="!size-1 !border-0 !bg-transparent" />
+    </div>
+  )
+})
+
+const SlotNode = memo(function SlotNode({ data }: NodeProps<Node<SlotData>>) {
+  const a = useActions()
+  return (
+    <div style={{ width: SLOT, height: SLOT }}>
+      <Handle id="t" type="target" position={Position.Top} className="!size-1 !border-0 !bg-transparent" />
+      {!a.readonly && (
+        <button
+          type="button"
+          onClick={() => a.add(data.spec, data.where)}
+          aria-label="Add a step here"
+          className="nodrag grid size-8 place-items-center rounded-full border border-dashed border-primary/50 bg-card text-primary transition-all duration-300 hover:border-solid hover:bg-primary hover:text-primary-foreground max-md:size-11"
+        >
+          <Plus className="size-4" />
+        </button>
+      )}
+    </div>
+  )
+})
+
+const AddEdge = memo(function AddEdge({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, data, id }: EdgeProps<Edge<EdgeData>>) {
+  const a = useActions()
+  const d = data as EdgeData
+  const loop = d.kind === 'loop'
+  const [path, mx, my] = getSmoothStepPath({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, borderRadius: 16, offset: loop ? 40 : 20 })
+  const labelled = !!d.label && d.kind !== 'next'
+  const stroke = d.on ? 'var(--color-primary)' : 'var(--color-muted-foreground)'
+  const midX = loop ? Math.max(sourceX, targetX) + 40 : mx
+  const midY = my
+  const labelAtTarget = d.kind !== 'next' && !loop
+  return (
+    <>
+      <BaseEdge id={id} path={path} style={{ stroke, strokeWidth: d.on ? 2 : 1.25, opacity: d.on ? 1 : 0.45, strokeDasharray: loop || d.kind === 'fallback' ? '5 4' : undefined }} />
+      <EdgeLabelRenderer>
+        {(labelled || (loop && d.label)) && (
+          <button
+            type="button"
+            onClick={() => d.path && a.selectPath(d.path.container, d.path.path)}
+            style={{ transform: `translate(-50%,-50%) translate(${loop ? midX : labelAtTarget ? targetX : sourceX}px,${loop ? midY : labelAtTarget ? targetY - 26 : sourceY + 26}px)` }}
+            className={cn(
+              'nodrag nopan pointer-events-auto absolute max-w-44 truncate rounded-full border border-border bg-card px-2.5 py-0.5 text-[11px] font-medium shadow-xs transition-colors',
+              d.path && !a.readonly ? 'cursor-pointer text-foreground hover:border-primary/40 hover:text-primary' : 'cursor-default text-muted-foreground',
+              d.kind === 'fallback' && 'text-warning-foreground',
+            )}
+          >
+            {d.label}
+          </button>
+        )}
+        {!a.readonly && d.insert && !loop && (
+          <div
+            style={{ transform: `translate(-50%,-50%) translate(${mx}px,${labelled ? my + 14 : my}px)` }}
+            className="nodrag nopan pointer-events-auto absolute flex items-center gap-1 opacity-0 transition-opacity duration-300 hover:opacity-100 focus-within:opacity-100 max-md:opacity-100"
+          >
+            <button
+              type="button"
+              onClick={() => a.add(d.insert as InsertSpec, d.label ? `${d.label}` : '')}
+              aria-label="Add a step here"
+              className="grid size-6 place-items-center rounded-full border border-border bg-card text-muted-foreground shadow-xs transition-colors hover:border-primary hover:bg-primary hover:text-primary-foreground max-md:size-9"
+            >
+              <Plus className="size-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => a.askEdge({ source: d.source, target: d.target, label: d.label })}
+              aria-label="Ask the agent about this connection"
+              className="grid size-6 place-items-center rounded-full border border-border bg-card text-muted-foreground shadow-xs transition-colors hover:text-primary max-md:size-9"
+            >
+              <Sparkles className="size-3" />
+            </button>
+          </div>
+        )}
+      </EdgeLabelRenderer>
+    </>
+  )
+})
+
+const nodeTypes = { step: StepNode, slot: SlotNode }
+const edgeTypes = { add: AddEdge }
+
+function pathLabels(n: GNode): { label: string; path: number | 'else' }[] {
+  const out: { label: string; path: number | 'else' }[] = []
+  const paths = (n.config?.paths ?? []) as { name?: string; weight?: number }[]
+  if (n.type === 'loop') return [{ label: 'For each item', path: 0 }]
+  paths.forEach((p, i) => out.push({ label: n.type === 'split' && typeof p.weight === 'number' ? `${p.name ?? 'Path'} (${p.weight}%)` : p.name ?? 'Path', path: i }))
+  if (n.type === 'branch') out.push({ label: 'Otherwise', path: 'else' })
+  return out
+}
+
+/** Turn the service's nodes and edges into React Flow items, adding "+" slots for empty paths and open ends, then lay them out with dagre. */
+export function buildFlow(g: GraphData, opts: { stats?: Record<string, NodeStat>; issues?: Issue[]; states?: Record<string, string>; selected?: string | null }) {
+  const byId = new Map(g.nodes.map((n) => [n.id, n]))
+  const out = new Map<string, GEdge[]>()
+  for (const e of g.edges) out.set(e.source, [...(out.get(e.source) ?? []), e])
+  const nodes: Node[] = []
+  const edges: Edge[] = []
+  const heights = new Map<string, number>()
+  const on = (id: string) => !!opts.states?.[id] && !['skipped', 'filtered'].includes(opts.states[id] as string)
+
+  for (const n of g.nodes) {
+    const stat = opts.stats?.[n.id]
+    const h = stat && (stat.reached ?? 0) > 0 ? H_STAT : H_STEP
+    heights.set(n.id, h)
+    nodes.push({
+      id: n.id, type: 'step', position: { x: 0, y: 0 }, draggable: false,
+      data: { node: n, stat, issues: (opts.issues ?? []).filter((i) => i.step_id === n.id), state: opts.states?.[n.id], selected: opts.selected === n.id, trigger: n.type === 'trigger' } satisfies StepData,
+    })
+  }
+
+  const insertFor = (e: GEdge): { insert: InsertSpec | null; path: EdgeData['path'] } => {
+    const src = byId.get(e.source)
+    if (!src) return { insert: null, path: null }
+    if (e.kind === 'loop') return { insert: null, path: null }
+    if (e.kind === 'fallback') return { insert: { first: true, into: { node: e.source, path: 'fallback' } }, path: null }
+    if (e.kind === 'branch' || e.kind === 'else') {
+      const pl = pathLabels(src).find((p) => p.label === e.label && (e.kind === 'else' ? p.path === 'else' : p.path !== 'else'))
+      if (!pl) return { insert: null, path: null }
+      return { insert: { first: true, into: { node: e.source, path: pl.path } }, path: { container: e.source, path: pl.path } }
+    }
+    if (e.source === 'trigger') return { insert: { first: true }, path: null }
+    return { insert: { after: e.source }, path: null }
+  }
+  for (const e of g.edges) {
+    const { insert, path } = insertFor(e)
+    const loop = e.kind === 'loop'
+    edges.push({
+      id: e.id, source: e.source, target: e.target, type: 'add', sourceHandle: loop ? 'r-out' : 'b', targetHandle: loop ? 'r-in' : 't',
+      data: { label: e.label ?? '', kind: e.kind ?? 'next', insert, path, on: on(e.source) && on(e.target), source: e.source, target: e.target } satisfies EdgeData,
+    })
+  }
+
+  // open ends and empty paths get a "+" slot
+  const addSlot = (id: string, from: string, label: string, kind: string, spec: InsertSpec, where: string) => {
+    heights.set(id, SLOT)
+    nodes.push({ id, type: 'slot', position: { x: 0, y: 0 }, draggable: false, data: { spec, where } satisfies SlotData })
+    edges.push({ id: `${id}-e`, source: from, target: id, type: 'add', sourceHandle: 'b', targetHandle: 't', data: { label, kind: kind === 'next' ? 'next' : kind, insert: null, path: null, on: false, source: from, target: id } satisfies EdgeData })
+  }
+  for (const n of g.nodes) {
+    const oe = out.get(n.id) ?? []
+    if (n.type === 'end') continue
+    if (n.container) {
+      for (const pl of pathLabels(n)) {
+        const hasChild = oe.some((e) => e.label === pl.label && byId.get(e.target)?.parent === n.id && (e.kind === 'branch' || e.kind === 'else'))
+        const rejoins = oe.some((e) => e.label === pl.label && (e.kind === 'branch' || e.kind === 'else') && byId.get(e.target)?.parent !== n.id)
+        if (!hasChild && !rejoins) addSlot(`slot:${n.id}:${pl.path}`, n.id, pl.label, pl.path === 'else' ? 'else' : 'branch', { into: { node: n.id, path: pl.path } }, pl.label)
+      }
+      if (n.type === 'loop' && !oe.some((e) => e.kind === 'next')) addSlot(`slot:${n.id}:after`, n.id, 'When done', 'next', { after: n.id }, 'When done')
+      continue
+    }
+    if (!oe.some((e) => e.kind === 'next')) addSlot(`slot:${n.id}:after`, n.id, '', 'next', n.id === 'trigger' ? { first: true } : { after: n.id }, '')
+  }
+
+  const gr = new dagre.graphlib.Graph()
+  gr.setGraph({ rankdir: 'TB', nodesep: 56, ranksep: 68, marginx: 24, marginy: 24 })
+  gr.setDefaultEdgeLabel(() => ({}))
+  for (const n of nodes) gr.setNode(n.id, { width: n.type === 'slot' ? SLOT : W, height: heights.get(n.id) ?? H_STEP })
+  for (const e of edges) if ((e.data as EdgeData).kind !== 'loop') gr.setEdge(e.source, e.target)
+  dagre.layout(gr)
+  for (const n of nodes) {
+    const p = gr.node(n.id)
+    const w = n.type === 'slot' ? SLOT : W
+    n.position = { x: p.x - w / 2, y: p.y - (heights.get(n.id) ?? H_STEP) / 2 }
+  }
+  return { nodes, edges }
+}
+
+/** Fit the flow to the canvas, but never shrink a tall flow below readable size: it opens at the top instead. */
+function Fit({ sig, size }: { sig: string; size: string }) {
+  const rfApi = useReactFlow()
+  const rf = useRef(rfApi)
+  rf.current = rfApi
+  const last = useRef('')
+  useEffect(() => {
+    if (size === '0x0') return
+    const key = `${sig}|${size}`
+    if (last.current === key) return
+    last.current = key
+    const t = setTimeout(() => {
+      const nodes = rf.current.getNodes()
+      if (!nodes.length) return
+      const [cw, ch] = size.split('x').map(Number)
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
+      for (const n of nodes) {
+        const w = n.measured?.width ?? W, h = n.measured?.height ?? H_STEP
+        x0 = Math.min(x0, n.position.x); y0 = Math.min(y0, n.position.y); x1 = Math.max(x1, n.position.x + w); y1 = Math.max(y1, n.position.y + h)
+      }
+      const pad = 48
+      const fit = Math.min((cw - pad * 2) / (x1 - x0), (ch - pad * 2) / (y1 - y0), 1)
+      const z = Math.max(fit, 0.62)
+      const vx = (cw - (x1 - x0) * z) / 2 - x0 * z
+      const vy = fit >= 0.62 ? (ch - (y1 - y0) * z) / 2 - y0 * z : pad - y0 * z
+      void rf.current.setViewport({ x: vx, y: vy, zoom: z }, { duration: 250 })
+    }, 80)
+    return () => clearTimeout(t)
+  }, [sig, size])
+  return null
+}
+
+export function FlowCanvas({ graph, stats, issues, states, selected, readonly, actions, className }: {
+  graph: GraphData; stats?: Record<string, NodeStat>; issues?: Issue[]; states?: Record<string, string>; selected?: string | null; readonly?: boolean; actions: Omit<Actions, 'readonly'>; className?: string
+}) {
+  const flow = useMemo(() => buildFlow(graph, { stats, issues, states, selected }), [graph, stats, issues, states, selected])
+  const sig = useMemo(() => flow.nodes.map((n) => n.id).join('|'), [flow.nodes])
+  const value = useMemo(() => ({ ...actions, readonly: !!readonly }), [actions, readonly])
+  const box = useRef<HTMLDivElement>(null)
+  const [size, setSize] = useState('0x0')
+  useEffect(() => {
+    const el = box.current
+    if (!el) return
+    const ro = new ResizeObserver(() => setSize(`${Math.round(el.clientWidth)}x${Math.round(el.clientHeight)}`))
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+  return (
+    <Ctx.Provider value={value}>
+      <div ref={box} className={cn('relative overflow-hidden rounded-xl border border-border bg-muted/30', className)} data-testid="flow-canvas">
+        <ReactFlowProvider>
+          <ReactFlow
+            nodes={flow.nodes}
+            edges={flow.edges}
+            nodeTypes={nodeTypes}
+            edgeTypes={edgeTypes}
+            nodesDraggable={false}
+            nodesConnectable={false}
+            elementsSelectable
+            minZoom={0.3}
+            maxZoom={1.4}
+            proOptions={{ hideAttribution: true }}
+            zoomOnDoubleClick={false}
+          >
+            <Background variant={BackgroundVariant.Dots} gap={20} size={1} color="var(--color-border)" />
+            <Controls showInteractive={false} position="bottom-left" />
+            <Fit sig={sig} size={size} />
+          </ReactFlow>
+        </ReactFlowProvider>
+      </div>
+    </Ctx.Provider>
+  )
+}

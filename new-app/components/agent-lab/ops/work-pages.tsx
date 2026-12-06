@@ -2,7 +2,7 @@
 import { agentFileUrl } from '@/lib/agent-lab/file-url'
 
 import Link from 'next/link'
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import {
   Activity,
   BriefcaseBusiness,
@@ -49,7 +49,7 @@ import {
 } from '@/lib/agent-lab/ops'
 import { cn } from '@/lib/utils'
 import { fromUnix, gbPost, gbUrl, type Approval, type PendingChange, type Version } from './gb14'
-import { AgentTag, inAgentScope, useAgentScope } from './agent-scope'
+import { AgentScopeSwitcher, AgentTag, inAgentScope, useAgentScope } from './agent-scope'
 import { Dot, Drawer, Kpi, KpiGrid, Panel, PropList, SearchBox, Segmented, StackedColumns, TONE_BAR, Toolbar, dayHeading, plainError, plainSummary } from './ops-kit'
 import { useRunFlags, useWeekStats, type CalItem } from './use-week'
 import { OpsCard, OpsEmpty, OpsError, OpsLoading, OpsPage, Pill, SectionHeading } from './ops-ui'
@@ -578,7 +578,7 @@ function ResponsibilityCard({ r, status, lastRun, onChanged }: { r: OpsRoutine; 
   )
 }
 
-export function ResponsibilitiesPage() {
+export function ResponsibilitiesPage({ embedded }: { embedded?: boolean } = {}) {
   const { data, error, loading, reload } = useOverview()
   const week = useWeekStats()
   const [filter, setFilter] = useState<StatusFilter>('all')
@@ -607,14 +607,32 @@ export function ResponsibilitiesPage() {
   const next = rows
     .filter((x) => !x.r.paused && !x.r.done && x.r.nextRunAt)
     .sort((a, b) => String(a.r.nextRunAt).localeCompare(String(b.r.nextRunAt)))[0]
-  return (
-    <OpsPage
-      agentScoped
-      icon={ListChecks}
-      title="Responsibilities"
-      description="The ongoing work your agent owns, written in plain English. Pause one here, change it in words, or ask in chat."
-      actions={<NewResponsibilityButton />}
-    >
+  // Embedded in the Automations page (where responsibilities now live) it drops its own page header.
+  const shell = (body: ReactNode) =>
+    embedded ? (
+      <div className="flex flex-col gap-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="max-w-2xl text-sm text-muted-foreground">The ongoing work your agent owns, written in plain English. Pause one here, change it in words, or ask in chat.</p>
+          <div className="flex items-center gap-2">
+            <AgentScopeSwitcher />
+            <NewResponsibilityButton />
+          </div>
+        </div>
+        {body}
+      </div>
+    ) : (
+      <OpsPage
+        agentScoped
+        icon={ListChecks}
+        title="Responsibilities"
+        description="The ongoing work your agent owns, written in plain English. Pause one here, change it in words, or ask in chat."
+        actions={<NewResponsibilityButton />}
+      >
+        {body}
+      </OpsPage>
+    )
+  return shell(
+    <>
       {error && !data && <OpsError message={error} onRetry={reload} />}
       {data && <NeedsYouStrip questions={questions.length} failures={recentFailures(runs).length} />}
       {loading && !data ? (
@@ -651,7 +669,7 @@ export function ResponsibilitiesPage() {
           )}
         </>
       )}
-    </OpsPage>
+    </>,
   )
 }
 

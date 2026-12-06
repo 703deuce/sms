@@ -1,12 +1,8 @@
-import { Page } from '@/components/app/page-primitives'
-import { AutomationsPage } from '@/components/agent-lab/sms/automations-page'
+import { AutomationsHome } from '@/components/agent-lab/automations/home'
 
 export const metadata = { title: 'Automations' }
+export const dynamic = 'force-dynamic'
 
-export default function Page_() {
-  return (
-    <Page fluid>
-      <AutomationsPage />
-    </Page>
-  )
+export default function Page() {
+  return <AutomationsHome />
 }

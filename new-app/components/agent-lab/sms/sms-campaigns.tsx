@@ -5,7 +5,7 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   CalendarDays, ChevronLeft, ChevronRight, Copy, FileText, FlaskConical, Hash, Inbox, ListChecks, Loader2, Megaphone, MoreHorizontal,
-  Pencil, Plus, Repeat, Search, Trash2, Users, X,
+  Pencil, Plus, Repeat, Search, Trash2, Users, Workflow, X,
 } from 'lucide-react'
 import { HeroHeader, StatStrip } from '@/components/app/hero-header'
 import { EmptyState } from '@/components/app/page-primitives'
@@ -85,6 +85,9 @@ export function SmsCampaigns() {
         description="Text a list or a segment now, at a set time, or on repeat. Replies land in Inbox; multi-step drips live in Automations."
         actions={
           <>
+            <Link href="/app/agent-lab/automations?tab=drips" className={cn(buttonVariants({ variant: 'outline' }), 'max-md:h-11')} data-testid="sms-to-automations">
+              <Workflow className="size-4" /> Drips and automations
+            </Link>
             <Link href="/app/agent-lab/inbox" className={cn(buttonVariants({ variant: 'outline' }), 'max-md:h-11')}>
               <Inbox className="size-4" /> Inbox
             </Link>
