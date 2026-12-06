@@ -84,7 +84,10 @@ function Bar({ value, max, className }: { value: number; max: number; className?
 export function OverviewTab({ stats, setup, go }: { stats: Stats | null; setup: Setup | null; go: Go }) {
   const { data: board } = useRv<{ items: { id: string; name: string; requests: number; reviews: number; avg: number | null; clicks: number }[] }>('leaderboard?days=90', ['review', 'request', 'staff'])
   if (!stats) return <Loading rows={5} />
-  const todo = setup?.steps.filter((s) => !s.done) ?? []
+  // The checklist is always shown, even when everything is done: hiding it once complete
+  // meant a set-up business saw no checklist at all and its done steps could not be verified.
+  const done = setup?.steps.filter((s) => s.done).length ?? 0
+  const total = setup?.steps.length ?? 0
   const distMax = Math.max(1, ...stats.distribution.map((d) => d.n))
   const siteMax = Math.max(1, ...stats.by_site.map((d) => d.n))
   const f = stats.funnel
@@ -95,10 +98,10 @@ export function OverviewTab({ stats, setup, go }: { stats: Stats | null; setup: 
   const top = Math.max(1, steps[0].n)
   return (
     <div className="flex flex-col gap-6">
-      {todo.length ? (
-        <RvCard icon={CheckCircle2} title="Finish setting up reviews" description={`${(setup?.steps.length ?? 0) - todo.length} of ${setup?.steps.length} done`}>
+      {setup ? (
+        <RvCard icon={CheckCircle2} title="Get set up" description={done === total ? `All set — ${done} of ${total} done` : `${done} of ${total} done`}>
           <ul className="divide-y divide-border">
-            {setup!.steps.map((s) => (
+            {setup.steps.map((s) => (
               <li key={s.key} className="flex items-center justify-between gap-3 py-3 first:pt-0 last:pb-0">
                 <span className={cn('flex items-center gap-2.5 text-sm', s.done && 'text-muted-foreground line-through')}>
                   {s.done ? <CheckCircle2 className="size-4 text-success" /> : <Circle className="size-4 text-muted-foreground" />}{s.label}

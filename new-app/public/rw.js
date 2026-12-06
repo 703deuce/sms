@@ -25,7 +25,7 @@
     '.nm{font-size:14px;font-weight:600}.meta{font-size:12px;color:var(--mut)}.src{margin-left:auto;font-size:11px;font-weight:600;color:#fff;border-radius:6px;padding:2px 6px}' +
     '.body{font-size:14px;line-height:1.55;margin:0;display:-webkit-box;-webkit-line-clamp:6;-webkit-box-orient:vertical;overflow:hidden}' +
     '.reply{font-size:12.5px;color:var(--mut);border-left:2px solid var(--bd);padding-left:10px;margin:0}' +
-    '.row{display:flex;gap:14px;overflow-x:auto;scroll-snap-type:x mandatory;padding:2px 2px 10px;scrollbar-width:thin}.row .card{flex:0 0 300px;scroll-snap-align:start}' +
+    '.row{display:flex;gap:14px;overflow-x:auto;scroll-snap-type:x mandatory;padding:2px 2px 10px;scrollbar-width:thin}.row .card{flex:0 0 100%;scroll-snap-align:start}' +
     '.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:14px}.list{display:flex;flex-direction:column;gap:12px;max-width:720px}' +
     '.nav{display:flex;gap:6px;margin-left:auto}.nav button{width:34px;height:34px;border-radius:50%;border:1px solid var(--bd);background:var(--card);color:var(--fg);cursor:pointer;font-size:16px}' +
     '.foot{margin-top:10px;font-size:12px;color:var(--mut);display:flex;gap:6px;flex-wrap:wrap}.foot a{color:var(--acc);text-decoration:none}' +
@@ -58,17 +58,20 @@
     var showHead = cfg.show_badge !== false
     if (kind === 'badge') html += badge(d)
     else if (kind === 'floating') html += '<div class="float">' + badge(d, 'button') + '<div class="panel" hidden><button class="x" aria-label="Close">×</button><div class="head"><span class="big">' + (d.summary.avg ? Number(d.summary.avg).toFixed(1) : '–') + '</span>' + stars(d.summary.avg, 16) + '</div><div class="list">' + d.reviews.map(card).join('') + '</div>' + foot(d) + '</div></div>'
-    else if (kind === 'carousel') html += (showHead ? head(d).replace('%NAV%', '<div class="nav"><button aria-label="Previous">‹</button><button aria-label="Next">›</button></div>') : '') + '<div class="row">' + d.reviews.map(card).join('') + '</div>' + foot(d)
+    else if (kind === 'carousel') html += (showHead ? head(d).replace('%NAV%', d.reviews.length > 1 ? '<div class="nav"><button aria-label="Previous">‹</button><button aria-label="Next">›</button></div>' : '') : '') + '<div class="row">' + d.reviews.map(card).join('') + '</div>' + foot(d)
     else html += (showHead ? head(d).replace('%NAV%', '') : '') + '<div class="' + (kind === 'grid' ? 'grid' : 'list') + '">' + d.reviews.map(card).join('') + '</div>' + foot(d)
     root.innerHTML = html + '</div>'
     var row = root.querySelector('.row'), nav = root.querySelectorAll('.nav button')
     if (row && nav.length) {
-      // Index-based navigation: scrollBy alone never moves when there is only one
-      // card in view, and never disables at the ends.
+      // One card per view, paged by the visible width: with 300px cards in a row wider
+      // than one card, scrolling by a card width never changed the visible set (both
+      // cards already fit, so Next only shifted them a few pixels). Index-based paging
+      // by the row's own width always swaps the card in view, and the buttons disable
+      // at the ends.
       var cards = row.querySelectorAll('.card'), idx = 0
       var go = function (i) {
         idx = Math.max(0, Math.min(cards.length - 1, i))
-        row.scrollTo({ left: idx * 314, behavior: 'smooth' })
+        row.scrollTo({ left: idx * row.clientWidth, behavior: 'smooth' })
         nav[0].disabled = idx === 0; nav[1].disabled = idx >= cards.length - 1
         nav[0].style.opacity = idx === 0 ? '0.4' : '1'; nav[1].style.opacity = idx >= cards.length - 1 ? '0.4' : '1'
       }
@@ -87,7 +90,12 @@
     s.parentNode.insertBefore(host, s.nextSibling)
     var v = s.getAttribute('data-v')
     // Previews from the Widgets tab carry data-preview="1" and must not count as real views.
+    // The version cache-buster rides along: preview used to drop ?v=, so a rating/source
+    // change in the tab kept showing the cached widget (up to 5 minutes) in the preview.
     var preview = s.getAttribute('data-preview') === '1'
-    fetch(origin + '/api/rv/widget/' + key + (preview ? '?preview=1' : (v ? '?v=' + encodeURIComponent(v) : ''))).then(function (r) { return r.ok ? r.json() : null }).then(function (d) { if (d) render(host, d) }).catch(function () {})
+    var qs = []
+    if (preview) qs.push('preview=1')
+    if (v) qs.push('v=' + encodeURIComponent(v))
+    fetch(origin + '/api/rv/widget/' + key + (qs.length ? '?' + qs.join('&') : '')).then(function (r) { return r.ok ? r.json() : null }).then(function (d) { if (d) render(host, d) }).catch(function () {})
   })
 })()

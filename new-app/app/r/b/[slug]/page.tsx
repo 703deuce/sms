@@ -108,7 +108,7 @@ export default async function Page({ params }: { params: Promise<{ slug: string 
         ))}
       </section>
       {!d.reviews.length ? <p className="mt-10 text-center text-muted-foreground">No reviews yet. Be the first!</p> : null}
-      <p className="mt-10 text-center text-xs text-muted-foreground">Every review is shown, good or bad. Reviews from Google, Facebook and others are copied from those sites. Powered by Transovo.</p>
+      <p className="mt-10 text-center text-xs text-muted-foreground">Every genuine review is shown, good or bad. Reviews flagged as suspicious are held for review. Reviews from Google, Facebook and others are copied from those sites. Powered by Transovo.</p>
     </main>
   )
 }

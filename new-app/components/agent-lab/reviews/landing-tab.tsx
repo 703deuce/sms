@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { ArrowDown, ArrowUp, Download, ExternalLink, Globe, LayoutTemplate, Link2, Nfc, Plus, QrCode, ShieldCheck, Trash2, Users } from 'lucide-react'
 import { toast } from 'sonner'
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { rv, useRv } from '@/lib/reviews/client'
 import { cn } from '@/lib/utils'
@@ -66,7 +67,15 @@ function PageEditor({ s, sites, onSaved }: { s: SettingsResp; sites: Site[]; onS
 
 function SitesCard({ sites, reload }: { sites: Site[]; reload: () => void }) {
   const [adding, setAdding] = useState('')
+  const [removeSite, setRemoveSite] = useState<Site | null>(null)
   const patch = async (id: string, body: Record<string, unknown>) => { try { await rv(`sites/${id}`, { method: 'PATCH', body }); reload() } catch (e) { toast.error(e instanceof Error ? e.message : 'Could not save') } }
+  // Removal asks in the app, not with window.confirm: native dialogs are swallowed by
+  // some browsers/automation, so the click looked dead (no dialog, no removal, no error).
+  const remove = async (s: Site) => {
+    setRemoveSite(null)
+    try { await rv(`sites/${s.id}`, { method: 'PATCH', body: { archived: true } }); reload(); toast.success(`Removed ${s.name} — its reviews stay in the inbox.`) }
+    catch (e) { toast.error(e instanceof Error ? e.message : 'Could not remove it') }
+  }
   const ordered = [...sites].sort((a, b) => a.position - b.position)
   const missing = KINDS.filter((k) => k === 'custom' || !sites.some((s) => s.kind === k))
   return (
@@ -88,12 +97,24 @@ function SitesCard({ sites, reload }: { sites: Site[]; reload: () => void }) {
               <Button size="icon" variant="ghost" aria-label="Move up" disabled={i === 0} onClick={() => { const p = ordered[i - 1]; void patch(s.id, { position: p.position }); void patch(p.id, { position: s.position }) }}><ArrowUp className="size-4" /></Button>
               <Button size="icon" variant="ghost" aria-label="Move down" disabled={i === ordered.length - 1} onClick={() => { const n = ordered[i + 1]; void patch(s.id, { position: n.position }); void patch(n.id, { position: s.position }) }}><ArrowDown className="size-4" /></Button>
               <Toggle checked={s.enabled && s.show_on_landing} onChange={(v) => patch(s.id, { enabled: v || s.enabled, show_on_landing: v })} label={`Show ${s.name} on the review page`} />
-              <Button size="icon" variant="ghost" aria-label={`Remove ${s.name}`} onClick={() => { if (window.confirm(`Remove ${s.name} from your review page? Its reviews stay in the inbox.`)) void patch(s.id, { archived: true }) }}><Trash2 className="size-4" /></Button>
+              <Button size="icon" variant="ghost" aria-label={`Remove ${s.name}`} onClick={() => setRemoveSite(s)}><Trash2 className="size-4" /></Button>
             </div>
             {!s.review_url && s.enabled ? <span className="w-full pl-11 text-xs text-warning">Add the link so customers can reach this site.</span> : null}
           </li>
         ))}
       </ul>
+      <AlertDialog open={!!removeSite} onOpenChange={(o) => !o && setRemoveSite(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Remove {removeSite?.name}?</AlertDialogTitle>
+            <AlertDialogDescription>It leaves your review page. Its reviews stay in the inbox.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep it</AlertDialogCancel>
+            <AlertDialogAction onClick={() => removeSite && void remove(removeSite)}>Remove</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </RvCard>
   )
 }
@@ -119,6 +140,12 @@ function QrTile({ title, sub, url, code, onRemove }: { title: string; sub?: stri
 function CardsCard({ base, slug }: { base: string; slug: string }) {
   const { data, reload } = useRv<{ items: Staff[] }>('staff', ['staff'])
   const [name, setName] = useState('')
+  const [removeStaff, setRemoveStaff] = useState<Staff | null>(null)
+  const remove = async (s: Staff) => {
+    setRemoveStaff(null)
+    try { await rv(`staff/${s.id}`, { method: 'PATCH', body: { archived: true } }); reload(); toast.success(`Removed ${s.name}'s review card — their reviews stay in the inbox.`) }
+    catch (e) { toast.error(e instanceof Error ? e.message : 'Could not remove it') }
+  }
   return (
     <RvCard icon={QrCode} title="QR codes and tap cards" description="Print on receipts and counter signs, or write the link to an NFC tap card. Team cards credit reviews to that person on the leaderboard.">
       <div className="mb-5 flex flex-wrap items-center gap-2">
@@ -132,9 +159,21 @@ function CardsCard({ base, slug }: { base: string; slug: string }) {
           {slug ? <QrTile title="Business QR" sub="For signs, receipts and invoices" url={`${base}/r/${slug}`} code={slug} /> : (
             <div className="grid place-items-center rounded-xl border border-dashed border-border p-6 text-center text-sm text-muted-foreground"><Link2 className="mb-2 size-5" />Set a page address in Settings to get your business QR.</div>
           )}
-          {data.items.filter((s) => s.active).map((s) => <QrTile key={s.id} title={s.name} sub="Personal review card" url={s.card_url} code={s.code} onRemove={() => { if (window.confirm(`Remove ${s.name}'s review card? Their reviews stay in the inbox.`)) void (async () => { try { await rv(`staff/${s.id}`, { method: 'PATCH', body: { archived: true } }); reload() } catch (e) { toast.error(e instanceof Error ? e.message : 'Could not remove it') } })() }} />)}
+          {data.items.filter((s) => s.active).map((s) => <QrTile key={s.id} title={s.name} sub="Personal review card" url={s.card_url} code={s.code} onRemove={() => setRemoveStaff(s)} />)}
         </div>
       )}
+      <AlertDialog open={!!removeStaff} onOpenChange={(o) => !o && setRemoveStaff(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Remove {removeStaff?.name}&apos;s review card?</AlertDialogTitle>
+            <AlertDialogDescription>Their reviews stay in the inbox.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep it</AlertDialogCancel>
+            <AlertDialogAction onClick={() => removeStaff && void remove(removeStaff)}>Remove</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </RvCard>
   )
 }

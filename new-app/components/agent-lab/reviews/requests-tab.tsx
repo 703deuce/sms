@@ -148,6 +148,10 @@ function Campaigns() {
           {data.items.map((c) => {
             const steps = draft[c.id] ?? c.steps
             const isOpen = open === c.id
+            // The Hours field lives in its own draft, so editing Hours alone left the
+            // Save button disabled (it only watched the steps draft) — the change could
+            // only land via blur. One Save now covers both.
+            const delayChanged = delayDraft[c.id] !== undefined && delayDraft[c.id] !== c.delay_hours
             return (
               <li key={c.id}>
                 <div className="flex flex-wrap items-center gap-4 px-5 py-4 sm:px-6">
@@ -172,7 +176,14 @@ function Campaigns() {
                     <StepsEditor steps={steps} templates={tpl.items} onChange={(s) => setDraft({ ...draft, [c.id]: s })} />
                     <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
                       <label className="flex items-center gap-2 text-sm"><Toggle checked={c.stop_on_click} onChange={(v) => save(c.id, { stop_on_click: v })} label="Stop when they open a review site" />Stop follow-ups once they open a review site</label>
-                      <Button size="sm" disabled={!draft[c.id]} onClick={async () => { await save(c.id, { steps }); setDraft(({ [c.id]: _, ...rest }) => rest) }}>Save sequence</Button>
+                      <Button size="sm" disabled={!draft[c.id] && !delayChanged} onClick={async () => {
+                        const body: Record<string, unknown> = {}
+                        if (delayChanged) body.delay_hours = delayDraft[c.id]
+                        if (draft[c.id]) body.steps = draft[c.id]
+                        await save(c.id, body)
+                        setDraft(({ [c.id]: _, ...rest }) => rest)
+                        setDelayDraft(({ [c.id]: _, ...rest }) => rest)
+                      }}>Save sequence</Button>
                     </div>
                   </div>
                 ) : null}

@@ -32,10 +32,17 @@ export function InboxTab() {
     router.replace(`${path}?${n}`, { scroll: false })
   }
   const items = data?.items ?? []
+  // The detail must follow the list: when the filter, site or search changes, a selected
+  // review that is no longer listed (e.g. a Facebook review after filtering Site = Google,
+  // or an archived review after switching back to All) must not stay on screen. Select
+  // the first listed review on desktop instead; on mobile show the list.
   useEffect(() => {
-    if (!sel && items.length && typeof window !== 'undefined' && window.innerWidth >= 1024) select(items[0].id)
+    if (!data) return
+    if (sel && items.some((r) => r.id === sel)) return
+    if (items.length && typeof window !== 'undefined' && window.innerWidth >= 1024) select(items[0].id)
+    else if (sel) select(null)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [items.length])
+  }, [data, sel, filter, source, q])
   // Site filter options come from the connected sites, not from the reviews on this page —
   // otherwise "Google" only appears once a Google review already exists.
   const { data: sitesData } = useRv<{ items: Site[] }>('sites', ['site'])
@@ -89,6 +96,10 @@ function ReviewDetail({ id, onBack }: { id: string; onBack: () => void }) {
   const [busy, setBusy] = useState<string | null>(null)
   useEffect(() => { setText(data?.review.reply_body ?? data?.review.draft_reply ?? '') }, [data?.review.id, data?.review.reply_body, data?.review.draft_reply])
   if (!data) return <div className="p-6"><Loading rows={4} /></div>
+  // While the newly selected review loads, the previous review's data is still in state —
+  // show a loader instead of a detail whose heading belongs to one review and whose body
+  // belongs to another.
+  if (data.review.id !== id) return <div className="p-6"><Loading rows={4} /></div>
   const r = data.review
   const act = async (name: string, fn: () => Promise<unknown>) => {
     setBusy(name)
