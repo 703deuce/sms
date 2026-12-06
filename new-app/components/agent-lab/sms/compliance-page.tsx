@@ -1,7 +1,7 @@
 'use client'
 
-import { useEffect, useState } from 'react'
-import { BadgeCheck, Building2, Loader2, MessageSquareOff, PhoneCall, ShieldCheck } from 'lucide-react'
+import { useCallback, useEffect, useState } from 'react'
+import { BadgeCheck, Building2, Loader2, MessageSquareOff, PhoneCall, ShieldCheck, PhoneIncoming, ToggleLeft } from 'lucide-react'
 import { HeroHeader, StatStrip } from '@/components/app/hero-header'
 import { cn } from '@/lib/utils'
 import { formatPhone, fullTime, smsApi } from './api'
@@ -87,9 +87,69 @@ export function CompliancePage() {
           </div>
         ))}
       </Section>
+
+      <SubmissionStatus />
+      <CallHandlingSection />
       <Section icon={MessageSquareOff} title="Opt-out handling" hint="How STOP and START are handled.">
         <p className="px-4 py-3 text-[13px]">{d.opt_out.summary}</p>
       </Section>
     </div>
+  )
+}
+
+function SubmissionStatus() {
+  const [d, setD] = useState<any>(null)
+  useEffect(() => { smsApi('compliance/status').then(setD).catch(() => setD(null)) }, [])
+  if (!d) return null
+  return (
+    <Section icon={PhoneIncoming} title="Submission status & texting gate" hint="A number can text only after its registration is approved. Approvals and rejections arrive from Telnyx by webhook and land here.">
+      {d.numbers.length === 0 && <p className="px-4 py-3 text-[13px] text-muted-foreground">No numbers provisioned yet.</p>}
+      {d.numbers.map((n: any) => (
+        <div key={n.phone_number} className="flex flex-wrap items-center gap-3 px-4 py-3 text-[13px]">
+          <span className="font-medium tabular-nums">{formatPhone(n.phone_number)}</span>
+          <span className="text-muted-foreground">{n.why}</span>
+          <span className={cn('ml-auto inline-flex h-5 items-center rounded px-1.5 text-[11px] font-semibold uppercase tracking-wide', n.can_text ? 'bg-success/10 text-success' : 'bg-warning/15 text-warning-foreground')}>{n.can_text ? 'Can text' : 'Texting blocked'}</span>
+        </div>
+      ))}
+      {d.registrations.map((r: any) => (
+        <div key={r.id} className="flex flex-wrap items-center gap-3 px-4 py-3 text-[13px]">
+          <span className="font-medium">{r.kind === 'a2p' ? 'A2P 10DLC' : 'Toll-free verification'}{r.phone_number ? ` · ${formatPhone(r.phone_number)}` : ''}</span>
+          {r.rejection_reason && <span className="text-destructive">{r.rejection_reason}</span>}
+          <span className="ml-auto"><Status value={r.telnyx_status ?? r.status} /></span>
+        </div>
+      ))}
+    </Section>
+  )
+}
+
+function CallHandlingSection() {
+  const [scopes, setScopes] = useState<Record<string, any>>({})
+  const [busy, setBusy] = useState(false)
+  const load = useCallback(async () => {
+    const out: Record<string, any> = {}
+    for (const sc of ['receptionist', 'calltracking']) { try { out[sc] = await smsApi(`call-handling?scope=${sc}`) } catch {} }
+    setScopes(out)
+  }, [])
+  useEffect(() => { load() }, [load])
+  const flip = async (scope: string, key: string, val: boolean) => {
+    setBusy(true)
+    try { const r = await smsApi('call-handling', { method: 'PUT', body: { scope, [key]: val } }); setScopes((s) => ({ ...s, [scope]: r })) } catch {} finally { setBusy(false) }
+  }
+  return (
+    <Section icon={ToggleLeft} title="Call handling (Telnyx)" hint="Transcription, call recording and voicemail — set separately for the AI receptionist and for call tracking. Changes apply to new calls.">
+      {(['receptionist', 'calltracking'] as const).map((sc) => (
+        <div key={sc} className="px-4 py-3">
+          <p className="mb-2 text-[13px] font-medium">{sc === 'receptionist' ? 'AI receptionist' : 'Call tracking'}</p>
+          <div className="flex flex-wrap gap-4">
+            {(['transcription', 'recording', 'voicemail'] as const).map((k) => (
+              <label key={k} className="flex items-center gap-2 text-[13px]">
+                <input type="checkbox" disabled={busy || !scopes[sc]} checked={!!scopes[sc]?.[k]} onChange={(e) => flip(sc, k, e.target.checked)} />
+                <span className="capitalize">{k}</span>
+              </label>
+            ))}
+          </div>
+        </div>
+      ))}
+    </Section>
   )
 }

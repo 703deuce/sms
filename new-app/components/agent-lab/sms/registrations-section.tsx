@@ -38,7 +38,7 @@ const TF_FIELDS: { key: string; label: string; placeholder?: string; area?: bool
   { key: 'monthly_volume', label: 'Expected monthly messages', placeholder: '500' },
 ]
 
-type Reg = { id: string; kind: string; status: string; test_mode: boolean; payload: Record<string, string>; notes: string; updated_at: string; ready_at?: string | null }
+type Reg = { id: string; kind: string; status: string; test_mode: boolean; payload: Record<string, string>; notes: string; updated_at: string; ready_at?: string | null; phone_number?: string | null; telnyx_status?: string | null; rejection_reason?: string | null }
 
 export function RegistrationsSection() {
   const [regs, setRegs] = useState<Reg[] | null>(null)
@@ -72,6 +72,19 @@ export function RegistrationsSection() {
       await load()
     } catch (e) { setErr(e instanceof Error ? e.message : 'Not ready yet') } finally { setBusy(false) }
   }
+  const submitTelnyx = async (id: string) => {
+    setBusy(true); setErr(null); setMsg(null)
+    try {
+      const r = await smsApi<any>(`registrations/${id}/submit-telnyx`, { body: {} })
+      setMsg(r.submitted_to_telnyx ? 'Submitted to Telnyx — watch the status below; approval opens texting for the number.' : 'Dry check passed: the Telnyx payload was built and stored, and nothing was sent (test mode).')
+      await load()
+    } catch (e) { setErr(e instanceof Error ? e.message : 'Submission failed') } finally { setBusy(false) }
+  }
+  const resubmit = async (id: string) => {
+    setBusy(true); setErr(null); setMsg(null)
+    try { await smsApi(`registrations/${id}/resubmit`, { body: {} }); setMsg('Back to draft — fix the fields named in the rejection reason, save, then submit again.'); await load() }
+    catch (e) { setErr(e instanceof Error ? e.message : 'Could not reset') } finally { setBusy(false) }
+  }
   const startEdit = (r: Reg) => { setEditing(r.id); setKind(r.kind as 'a2p' | 'tollfree'); setPayload(r.payload ?? {}); setMsg(null); setErr(null) }
 
   return (
@@ -83,7 +96,7 @@ export function RegistrationsSection() {
           <p className="text-[12.5px] text-muted-foreground">Fill in your business details once — for local numbers (A2P 10DLC) or a toll-free number (toll-free verification). Your agent can fill this in from chat too; it lands in the same place.</p>
         </div>
       </div>
-      <p className="flex items-center gap-2 border-b border-border bg-warning/10 px-4 py-2 text-[12.5px] text-warning-foreground"><FlaskConical className="size-4 shrink-0" />Test mode: registrations are collected and checked here, but not submitted to Telnyx yet — submitting switches on with the Compliance center. Your existing registrations are never changed from here.</p>
+      <p className="flex items-center gap-2 border-b border-border bg-warning/10 px-4 py-2 text-[12.5px] text-warning-foreground"><FlaskConical className="size-4 shrink-0" />Test mode: submissions are built and checked here in dry mode — the exact Telnyx payload is prepared and stored, but nothing is sent to Telnyx and no number can text until a registration is approved. Your existing registrations are never changed from here.</p>
 
       <div className="px-4 py-4">
         <div className="mb-3 flex gap-2">
@@ -92,6 +105,10 @@ export function RegistrationsSection() {
           ))}
         </div>
         <div className="grid gap-3 sm:grid-cols-2">
+          <label className="flex flex-col gap-1">
+            <span className="text-[12px] font-medium">Phone number this registration is for</span>
+            <input className={inputCls} value={payload.phone_number ?? ''} onChange={(e) => setPayload({ ...payload, phone_number: e.target.value })} placeholder="+1…" />
+          </label>
           {fields.map((fld) => (
             <label key={fld.key} className={cn('flex flex-col gap-1', fld.area && 'sm:col-span-2')}>
               <span className="text-[12px] font-medium">{fld.label}</span>
@@ -116,10 +133,13 @@ export function RegistrationsSection() {
             <div key={r.id} className="flex flex-wrap items-center gap-3 px-4 py-3 text-[13px]">
               <span className="font-medium">{r.kind === 'a2p' ? 'A2P 10DLC' : 'Toll-free verification'}</span>
               <span className="text-muted-foreground">{r.payload.business_legal_name || r.payload.business_name || 'Untitled draft'} · updated {fullTime(r.updated_at)}</span>
-              <span className={cn('inline-flex h-5 items-center rounded px-1.5 text-[11px] font-semibold uppercase tracking-wide', r.status === 'ready_to_submit' ? 'bg-success/10 text-success' : 'bg-warning/15 text-warning-foreground')}>{r.status.replace(/_/g, ' ')}</span>
+              <span className={cn('inline-flex h-5 items-center rounded px-1.5 text-[11px] font-semibold uppercase tracking-wide', r.status === 'approved' ? 'bg-success/10 text-success' : r.status === 'rejected' ? 'bg-destructive/10 text-destructive' : 'bg-warning/15 text-warning-foreground')}>{r.status.replace(/_/g, ' ')}</span>
+              {r.rejection_reason && <span className="w-full text-[12.5px] text-destructive">{r.rejection_reason}</span>}
               <span className="ml-auto flex gap-2">
                 <Button variant="ghost" size="sm" onClick={() => startEdit(r)}>Edit</Button>
-                {r.status !== 'ready_to_submit' && <Button variant="outline" size="sm" onClick={() => submit(r.id)} disabled={busy}>Mark ready</Button>}
+                {r.status !== 'ready_to_submit' && r.status !== 'approved' && <Button variant="outline" size="sm" onClick={() => submit(r.id)} disabled={busy}>Mark ready</Button>}
+                {(r.status === 'ready_to_submit' || r.status === 'submitted_dry') && <Button variant="outline" size="sm" onClick={() => submitTelnyx(r.id)} disabled={busy}>Submit to Telnyx</Button>}
+                {r.status === 'rejected' && <Button variant="outline" size="sm" onClick={() => resubmit(r.id)} disabled={busy}>Fix &amp; resubmit</Button>}
               </span>
             </div>
           ))}
