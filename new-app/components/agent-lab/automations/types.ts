@@ -50,6 +50,8 @@ export type Automation = {
   /** Full-engine run controls (service stores them on the def; older defs may not carry them yet). */
   stop_on_response?: boolean
   concurrency?: 'one_per_contact' | 'allow' | string
+  /** Per-automation timezone (IANA name); '' or absent = the business timezone. */
+  tz?: string
   from_number?: string
   error_notify?: boolean
   summary: string
