@@ -7,7 +7,7 @@ import { toast } from 'sonner'
 import { Check, Copy, ExternalLink, Plus, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { cal, useCal } from '@/lib/calendar/client'
-import type { BookingType, Schedule, Settings } from '@/lib/calendar/types'
+import type { BookingType, Host, Schedule, Settings } from '@/lib/calendar/types'
 import { cn } from '@/lib/utils'
 import { CalFrame, inputCls } from './cal-frame'
 import { ConfirmDialog } from './cal-dialogs'
@@ -76,6 +76,9 @@ export function BookingTypesPage() {
                   <div className="font-medium">{t.title}</div>
                   <div className="text-meta text-muted-foreground">
                     {t.duration_min} min{t.price_cents ? ` · $${(t.price_cents / 100).toFixed(2).replace(/\.00$/, '')}` : ''} · {t.location_kind.replaceAll('_', ' ')} · /{t.slug}
+                    {t.deposit_kind && t.deposit_kind !== 'none' ? ` · deposit ${t.deposit_kind === 'fixed' ? `$${((t.deposit_value ?? 0) / 100).toFixed(2).replace(/\.00$/, '')}` : t.deposit_kind === 'percent' ? `${t.deposit_value ?? 0}%` : 'full price'}` : ''}
+                    {t.seat_capacity ? ` · ${t.seat_capacity} seats` : ''}
+                    {t.team_mode === 'round_robin' ? ' · round robin' : t.team_mode === 'pick' ? ' · booker picks the host' : ''}
                   </div>
                 </div>
                 <span className={cn('text-meta', t.active ? 'text-success' : 'text-muted-foreground')}>{t.active ? 'On' : 'Off'}</span>
@@ -133,9 +136,12 @@ export function BookingTypeEditor() {
   const router = useRouter()
   const { data, error } = useCal<BookingType>(id ? `booking-types/${id}` : null, ['booking_type'])
   const schedules = useCal<{ items: Schedule[] }>('schedules', ['schedule'])
+  const hostsList = useCal<{ items: Host[] }>('hosts?all=1', ['host'])
   const settings = useCal<Settings>('settings', ['settings'])
   const [t, setT] = useState<Partial<BookingType> | null>(null)
   const [price, setPrice] = useState('')
+  const [depDollars, setDepDollars] = useState('')
+  const [depPct, setDepPct] = useState('')
   const [state, setState] = useState<SaveState>('idle')
   const [errMsg, setErrMsg] = useState('')
   const [confirmArchive, setConfirmArchive] = useState(false)
@@ -155,6 +161,8 @@ export function BookingTypeEditor() {
     loadedFor.current = data.id
     setT(data)
     setPrice(data.price_cents != null ? (data.price_cents / 100).toFixed(2).replace(/\.00$/, '') : '')
+    setDepDollars(data.deposit_kind === 'fixed' && data.deposit_value ? (data.deposit_value / 100).toFixed(2).replace(/\.00$/, '') : '')
+    setDepPct(data.deposit_kind === 'percent' && data.deposit_value ? String(data.deposit_value) : '')
   }, [data])
 
   function send(field: string) {
@@ -214,6 +222,29 @@ export function BookingTypeEditor() {
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Could not archive')
       setArchiving(false)
+    }
+  }
+
+  // Deposit kind and value must travel together (a percent is not a cent
+  // amount), so these save with one PATCH instead of the per-field autosave.
+  async function saveDeposit(kind: string, value: number) {
+    setT((cur) => (cur ? { ...cur, deposit_kind: kind, deposit_value: value } : cur))
+    try {
+      await cal(`booking-types/${id}`, { method: 'PATCH', body: { deposit_kind: kind, deposit_value: value } })
+      setState('saved')
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Could not save the deposit')
+      setState('error')
+    }
+  }
+  async function saveTeam(mode: string, hostIds: string[]) {
+    setT((cur) => (cur ? { ...cur, team_mode: mode, team_host_ids: hostIds } : cur))
+    try {
+      await cal(`booking-types/${id}`, { method: 'PATCH', body: { team_mode: mode, team_host_ids: hostIds } })
+      setState('saved')
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Could not save team scheduling')
+      setState('error')
     }
   }
 
@@ -296,6 +327,116 @@ export function BookingTypeEditor() {
               ))}
             </select>
           </Field>
+          <Field label="Host">
+            <select className={inputCls} value={t.host_id ?? 'ht_owner'} onChange={(e) => edit('host_id', e.target.value, 'now')}>
+              {(hostsList.data?.items ?? []).filter((h) => h.active).map((h) => (
+                <option key={h.id} value={h.id}>{h.name}</option>
+              ))}
+            </select>
+          </Field>
+          <div className="border-t border-border pt-5">
+            <p className="text-section-title">Deposit at booking</p>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Collected when the booking is made, through your Stripe account. The calendar service works out the exact amount — a percentage is taken from the price above.
+            </p>
+            <div className="mt-3 grid gap-4 sm:grid-cols-2">
+              <Field label="Deposit">
+                <select
+                  className={inputCls}
+                  value={t.deposit_kind ?? 'none'}
+                  onChange={(e) => {
+                    const kind = e.target.value
+                    if (kind === 'fixed') void saveDeposit('fixed', depDollars ? Math.round(parseFloat(depDollars) * 100) || 0 : 2500)
+                    else if (kind === 'percent') void saveDeposit('percent', depPct ? Number(depPct) || 25 : 25)
+                    else void saveDeposit(kind, 0)
+                  }}
+                >
+                  <option value="none">No deposit</option>
+                  <option value="fixed">Fixed amount</option>
+                  <option value="percent">Percent of the price</option>
+                  <option value="full">Full price at booking</option>
+                </select>
+              </Field>
+              {t.deposit_kind === 'fixed' && (
+                <Field label="Deposit amount (USD)">
+                  <input
+                    type="number" min={0} step="0.01" inputMode="decimal" className={inputCls} value={depDollars} placeholder="25.00"
+                    onChange={(e) => setDepDollars(e.target.value)}
+                    onBlur={() => void saveDeposit('fixed', depDollars ? Math.max(0, Math.round(parseFloat(depDollars) * 100) || 0) : 0)}
+                  />
+                </Field>
+              )}
+              {t.deposit_kind === 'percent' && (
+                <Field label="Deposit percent">
+                  <input
+                    type="number" min={1} max={100} className={inputCls} value={depPct} placeholder="25"
+                    onChange={(e) => setDepPct(e.target.value)}
+                    onBlur={() => void saveDeposit('percent', Math.min(100, Math.max(1, Number(depPct) || 25)))}
+                  />
+                </Field>
+              )}
+            </div>
+            {(t.deposit_kind === 'percent' || t.deposit_kind === 'full') && !t.price_cents && (
+              <p className="mt-2 text-sm text-muted-foreground">Set a price above — a percentage or full-price deposit needs one.</p>
+            )}
+            {t.deposit_kind === 'percent' && t.price_cents ? (
+              <p className="mt-2 text-sm text-muted-foreground">Due at booking: ${(((t.price_cents * (t.deposit_value ?? 0)) / 100) / 100).toFixed(2)} of the ${((t.price_cents ?? 0) / 100).toFixed(2)} price.</p>
+            ) : null}
+          </div>
+          <div className="border-t border-border pt-5">
+            <p className="text-section-title">Group / class</p>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Give the session a seat capacity and several people can book the same time. When every seat is taken, the time closes. Leave blank for one-to-one bookings.
+            </p>
+            <div className="mt-3 max-w-55">
+              <Field label="Seats per session (blank = one-to-one)">
+                <input {...num('seat_capacity', null, true)} min={1} placeholder="e.g. 12" />
+              </Field>
+            </div>
+          </div>
+          <div className="border-t border-border pt-5">
+            <p className="text-section-title">Who takes the booking</p>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Round robin shares bookings fairly across the team — each new booking goes to the member with the fewest bookings who is free at that time. Or let the booker pick their person.
+            </p>
+            <div className="mt-3">
+              <Field label="Assignment">
+                <select
+                  className={inputCls}
+                  value={t.team_mode ?? 'single'}
+                  onChange={(e) => void saveTeam(e.target.value, t.team_host_ids ?? [])}
+                >
+                  <option value="single">Just the host</option>
+                  <option value="round_robin">Round robin across the team</option>
+                  <option value="pick">Let the booker choose</option>
+                </select>
+              </Field>
+            </div>
+            {(t.team_mode === 'round_robin' || t.team_mode === 'pick') && (
+              <div className="mt-3 flex flex-col gap-2">
+                {(hostsList.data?.items ?? []).filter((h) => h.active).map((h) => {
+                  const on = (t.team_host_ids ?? []).includes(h.id)
+                  return (
+                    <label key={h.id} className="flex items-center gap-2 text-sm">
+                      <input
+                        type="checkbox"
+                        checked={on}
+                        onChange={(e) => {
+                          const next = e.target.checked ? [...(t.team_host_ids ?? []), h.id] : (t.team_host_ids ?? []).filter((x) => x !== h.id)
+                          void saveTeam(t.team_mode ?? 'single', next)
+                        }}
+                      />
+                      {h.name}
+                      {typeof h.assignments_count === 'number' && <span className="text-meta text-muted-foreground">· {h.assignments_count} assigned</span>}
+                    </label>
+                  )
+                })}
+                {(hostsList.data?.items ?? []).filter((h) => h.active).length === 0 && (
+                  <p className="text-sm text-muted-foreground">No team members yet — add them with the agent (`cal hosts add`) or the API.</p>
+                )}
+              </div>
+            )}
+          </div>
           <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={Boolean(t.requires_confirmation)} onChange={(e) => edit('requires_confirmation', e.target.checked, 'now')} /> Requires confirmation</label>
           <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={Boolean(t.bot_default)} onChange={(e) => edit('bot_default', e.target.checked, 'now')} /> Send the meeting bot by default</label>
           <div className="grid gap-4 sm:grid-cols-2">

@@ -46,6 +46,14 @@ export type Appointment = {
   outlook_event_id?: string | null
   notices?: { id: string; name: string; fire_at: string; status: string; offset_min: number }[]
   reminder_enrollments?: { id: string; name: string; fire_at: string; status: string; offset_min: number }[]
+  // deposits / group bookings (booking gaps build)
+  payment_status?: 'none' | 'deposit_pending' | 'deposit_paid' | 'paid' | string
+  deposit_due_cents?: number | null
+  deposit_paid_cents?: number
+  payment_request_id?: string | null
+  checkout_url?: string | null
+  seats_booked?: number
+  is_group?: boolean
 }
 
 export type Guest = { email: string; name?: string; status?: 'needs_action' | 'invited' | 'accepted' | 'declined' | 'tentative' | string; optional?: boolean; invited_at?: string | null; invite_error?: string | null }
@@ -83,11 +91,40 @@ export type BookingType = {
   bot_default: boolean
   color: string
   price_cents?: number | null
+  deposit_cents?: number | null
+  deposit_kind?: 'none' | 'fixed' | 'percent' | 'full' | string
+  deposit_value?: number
+  seat_capacity?: number | null
+  team_mode?: 'single' | 'round_robin' | 'pick' | string
+  team_host_ids?: string[]
   active: boolean
   position: number
   cancel_min?: number | null
   reschedule_min?: number | null
   archived_at?: string | null
+}
+
+export type Host = {
+  id: string
+  name: string
+  email?: string | null
+  phone?: string | null
+  tz: string
+  color: string
+  active: boolean
+  assignments_count?: number
+  last_assigned_at?: string | null
+}
+
+export type CalConnection = {
+  id: string
+  kind: 'composio' | 'code' | 'none' | string
+  wired: boolean
+  status: string
+  uses: string
+  note?: string
+  connect_url?: string | null
+  pay_live?: boolean
 }
 
 export type Question = { id?: string; label: string; type?: 'text' | 'textarea' | 'select' | 'checkbox'; required?: boolean; options?: string[] }

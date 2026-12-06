@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { cal, useCal } from '@/lib/calendar/client'
-import type { Settings } from '@/lib/calendar/types'
+import type { CalConnection, Settings } from '@/lib/calendar/types'
 import { CalFrame, inputCls } from './cal-frame'
 import { NotificationsSettings } from './notifications-settings'
 
@@ -165,8 +165,55 @@ export function SettingsPage() {
             )}
           </div>
         </div>
+        <ConnectionsSection />
         <NotificationsSettings />
       </div>
     </CalFrame>
+  )
+}
+
+const CONNECTION_LABELS: Record<string, string> = {
+  googlecalendar: 'Google Calendar',
+  outlook: 'Outlook Calendar',
+  stripe: 'Stripe — deposits & payments',
+  mailchimp: 'Mailchimp',
+  calendly: 'Calendly',
+  calcom: 'Cal.com',
+  acuity: 'Acuity Scheduling',
+  paypal: 'PayPal',
+  square: 'Square',
+  zoom: 'Zoom',
+  microsoftteams: 'Microsoft Teams',
+  hubspot: 'HubSpot',
+  salesforce: 'Salesforce',
+  googletasks: 'Google Tasks',
+  slack: 'Slack',
+  applecalendar: 'Apple Calendar',
+}
+
+function ConnectionsSection() {
+  const { data } = useCal<{ items: CalConnection[] }>('connections', ['settings'])
+  const items = data?.items ?? []
+  if (!items.length) return null
+  return (
+    <div className="border-t border-border pt-6">
+      <h2 className="text-section-title">Connections for Calendar</h2>
+      <p className="mt-1 text-sm text-muted-foreground">
+        The apps Calendar works with. Google, Outlook, Stripe and Mailchimp are wired into the back end; the rest connect on the Connections page, and your agent can use anything you connect — if a direct call ever fails, the agent does it and the result lands here in Calendar.
+      </p>
+      <ul className="mt-3 divide-y divide-border border-y border-border">
+        {items.map((c) => (
+          <li key={c.id} className="flex items-center gap-4 px-2 py-3">
+            <div className="min-w-0 flex-1">
+              <div className="text-sm font-medium">{CONNECTION_LABELS[c.id] ?? c.id}</div>
+              <div className="text-meta text-muted-foreground">{c.uses}</div>
+            </div>
+            <span className={`text-meta ${c.status === 'connected' || c.status === 'active' ? 'text-success' : 'text-muted-foreground'}`}>
+              {c.status === 'connected' || c.status === 'active' ? 'Connected' : c.status === 'unsupported' ? 'Not available' : c.status === 'pending' ? 'Pending' : 'Not connected'}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
   )
 }

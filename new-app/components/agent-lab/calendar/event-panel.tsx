@@ -210,6 +210,14 @@ function EventForm({
           </p>
           {rrLabel(appointment.rrule) && <p className="mt-0.5 text-meta text-primary">{rrLabel(appointment.rrule)}</p>}
           {bookedBy && bookedBy !== appointment.contact_name && <p className="mt-0.5 text-meta text-muted-foreground">Booked by {bookedBy}</p>}
+          {appointment.payment_status && appointment.payment_status !== 'none' && (
+            <p className="mt-0.5 text-meta text-muted-foreground">
+              {appointment.payment_status === 'deposit_pending' && <>Deposit due: ${((appointment.deposit_due_cents ?? 0) / 100).toFixed(2)} — waiting for payment{appointment.checkout_url && <> · <a className="text-primary hover:underline" href={appointment.checkout_url} target="_blank" rel="noreferrer">Payment link</a></>}</>}
+              {appointment.payment_status === 'deposit_paid' && <>Deposit paid: ${((appointment.deposit_paid_cents ?? 0) / 100).toFixed(2)}</>}
+              {appointment.payment_status === 'paid' && <>Paid in full: ${((appointment.deposit_paid_cents ?? 0) / 100).toFixed(2)}</>}
+              {appointment.is_group ? ` · ${appointment.seats_booked ?? 1} seat${(appointment.seats_booked ?? 1) === 1 ? '' : 's'} booked` : ''}
+            </p>
+          )}
         </div>
       </div>
 

@@ -17,8 +17,14 @@ type BookingType = {
   location_kind: string
   questions?: Question[]
   requires_confirmation?: boolean
+  price_cents?: number | null
+  deposit_kind?: string
+  deposit_value?: number
+  seat_capacity?: number | null
+  team_mode?: string
 }
-type Slot = { start: string; end: string }
+type Slot = { start: string; end: string; host_id?: string; host_name?: string; hosts?: { id: string; name: string }[]; seats_remaining?: number | null }
+type HostOption = { id: string; name: string }
 
 async function bookApi<T>(path: string, init?: { method?: string; body?: unknown }): Promise<T> {
   const r = await fetch(`/api/book/${path.replace(/^\//, '')}`, {
@@ -75,19 +81,21 @@ export function PublicBookPage({ business, slug }: { business: string; slug: str
   const params = useSearchParams()
   const embed = params.get('embed') === '1'
   const root = useRef<HTMLDivElement>(null)
-  const [info, setInfo] = useState<{ type: BookingType; branding: Branding } | null>(null)
+  const [info, setInfo] = useState<{ type: BookingType; branding: Branding; hosts?: HostOption[]; deposit_due_cents?: number } | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [cursor, setCursor] = useState(() => monthOf(new Date(), 'America/New_York'))
   const [day, setDay] = useState<string | null>(null)
   const [slots, setSlots] = useState<Slot[]>([])
   const [slot, setSlot] = useState<Slot | null>(null)
+  const [hostId, setHostId] = useState<string>('')
+  const [seats, setSeats] = useState(1)
   const [form, setForm] = useState({ name: '', email: '', phone: '' })
   const [answers, setAnswers] = useState<Record<string, string>>({})
-  const [done, setDone] = useState<{ title: string; start_at: string; tz: string; meet_url?: string | null; manage_token?: string; status?: string } | null>(null)
+  const [done, setDone] = useState<{ title: string; start_at: string; tz: string; meet_url?: string | null; manage_token?: string; status?: string; payment_status?: string; deposit_due_cents?: number | null; checkout_url?: string | null } | null>(null)
   const [busy, setBusy] = useState(false)
 
   useEffect(() => {
-    bookApi<{ type: BookingType; branding: Branding }>(`public/${business}/${slug}`)
+    bookApi<{ type: BookingType; branding: Branding; hosts?: HostOption[]; deposit_due_cents?: number }>(`public/${business}/${slug}`)
       .then(setInfo)
       .catch((e) => setError(e instanceof Error ? e.message : 'This booking page is not available'))
   }, [business, slug])
@@ -101,9 +109,10 @@ export function PublicBookPage({ business, slug }: { business: string; slug: str
     const from = `${date}T00:00:00.000Z`
     const to = new Date(`${date}T00:00:00.000Z`)
     to.setUTCDate(to.getUTCDate() + 1)
-    const r = await bookApi<{ items: Slot[]; tz: string }>(`public/${business}/${slug}/slots?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to.toISOString())}`)
+    const hostQ = hostId ? `&host_id=${encodeURIComponent(hostId)}` : ''
+    const r = await bookApi<{ items: Slot[]; tz: string }>(`public/${business}/${slug}/slots?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to.toISOString())}${hostQ}`)
     setSlots(r.items ?? [])
-  }, [business, slug])
+  }, [business, slug, hostId])
 
   useEffect(() => {
     if (day) void loadSlots(day).catch((e) => setError(e instanceof Error ? e.message : 'Could not load times'))
@@ -132,7 +141,13 @@ export function PublicBookPage({ business, slug }: { business: string; slug: str
     try {
       const booked = await bookApi<typeof done & { id: string }>(`public/${business}/${slug}/book`, {
         method: 'POST',
-        body: { name: form.name, email: form.email, phone: form.phone, start_at: slot.start, answers },
+        body: {
+          name: form.name, email: form.email, phone: form.phone, start_at: slot.start, answers,
+          // Only pick-mode sends a host: round-robin types let the service
+          // assign (and advance the rotation) itself.
+          ...(info?.type.team_mode === 'pick' && hostId ? { host_id: hostId } : {}),
+          ...(info?.type.seat_capacity ? { seats } : {}),
+        },
       })
       setDone(booked)
       if (embed) window.parent?.postMessage({ type: 'transovo:book:booked', appointment: { start_at: booked.start_at, status: booked.status } }, '*')
@@ -167,7 +182,14 @@ export function PublicBookPage({ business, slug }: { business: string; slug: str
           <h1 className="mt-1 text-page-title tracking-tight">{t.title}</h1>
           <p className="mt-2 text-sm text-muted-foreground">
             {t.duration_min} minutes · {t.location_kind.replaceAll('_', ' ')}
+            {t.price_cents ? ` · $${(t.price_cents / 100).toFixed(2).replace(/\.00$/, '')}` : ''}
+            {t.seat_capacity ? ` · class of ${t.seat_capacity}` : ''}
           </p>
+          {info.deposit_due_cents ? (
+            <p className="mt-2 text-sm">
+              A deposit of <span className="font-medium">${(info.deposit_due_cents / 100).toFixed(2)}</span> is due when you book — you will get a secure payment link with your confirmation.
+            </p>
+          ) : null}
           {t.description && <p className="mt-4 text-sm leading-relaxed">{t.description}</p>}
           <p className="mt-4 text-meta text-muted-foreground">All times are in {tzLabel(tz)}.</p>
         </aside>
@@ -183,6 +205,15 @@ export function PublicBookPage({ business, slug }: { business: string; slug: str
               </p>
               {done.meet_url && <a className="mt-3 inline-block text-sm text-primary" href={done.meet_url}>Join video call</a>}
               {done.status === 'pending' && <p className="mt-3 text-sm text-muted-foreground">This time needs confirmation. You will hear from us shortly.</p>}
+              {done.payment_status === 'deposit_pending' && done.checkout_url && (
+                <div className="mt-4 rounded-[var(--radius-control)] border border-border bg-surface-raised px-4 py-3">
+                  <p className="text-sm font-medium">Deposit due: ${((done.deposit_due_cents ?? 0) / 100).toFixed(2)}</p>
+                  <p className="mt-1 text-sm text-muted-foreground">Pay the deposit to complete your booking — the same link is in your confirmation.</p>
+                  <a className="mt-3 inline-block rounded-[var(--radius-control)] bg-primary px-4 py-2 text-sm font-medium text-primary-foreground" href={done.checkout_url}>
+                    Pay deposit
+                  </a>
+                </div>
+              )}
               {done.manage_token && (
                 <a className="mt-4 inline-block text-sm text-primary" href={`/book/manage/${done.manage_token}`}>
                   Manage this booking
@@ -200,6 +231,30 @@ export function PublicBookPage({ business, slug }: { business: string; slug: str
               <button type="button" className="self-start text-sm text-primary" onClick={() => setSlot(null)}>
                 ← {pretty(slot.start, tz)} · {hm(slot.start, tz)} {tzLabel(tz, slot.start).replace(/^.*\((.*)\)$/, '$1')}
               </button>
+              {t.team_mode === 'pick' && (
+                <label className="flex flex-col gap-1.5 text-sm">
+                  <span className="text-meta font-medium text-muted-foreground">Who would you like to book with?</span>
+                  <select required className={inputCls} value={hostId} onChange={(e) => setHostId(e.target.value)}>
+                    <option value="">Choose…</option>
+                    {(slot.hosts ?? info.hosts ?? []).map((h) => (
+                      <option key={h.id} value={h.id}>{h.name}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              {t.team_mode === 'round_robin' && slot.host_name && (
+                <p className="text-sm text-muted-foreground">You will be booked with {slot.host_name}.</p>
+              )}
+              {t.seat_capacity ? (
+                <label className="flex flex-col gap-1.5 text-sm">
+                  <span className="text-meta font-medium text-muted-foreground">Seats</span>
+                  <input
+                    type="number" min={1} max={slot.seats_remaining ?? t.seat_capacity} className={inputCls} value={seats}
+                    onChange={(e) => setSeats(Math.max(1, Math.min(slot.seats_remaining ?? t.seat_capacity ?? 1, Number(e.target.value) || 1)))}
+                  />
+                  {slot.seats_remaining != null && <span className="text-meta text-muted-foreground">{slot.seats_remaining} of {t.seat_capacity} seats left at this time</span>}
+                </label>
+              ) : null}
               <label className="flex flex-col gap-1.5 text-sm">
                 <span className="text-meta font-medium text-muted-foreground">Name</span>
                 <input required className={inputCls} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
@@ -279,10 +334,12 @@ export function PublicBookPage({ business, slug }: { business: string; slug: str
                     <button
                       key={s.start}
                       type="button"
-                      onClick={() => setSlot(s)}
+                      onClick={() => { setSlot(s); setSeats(1); if (t.team_mode === 'pick') setHostId(s.hosts?.[0]?.id ?? '') }}
                       className="rounded-[var(--radius-control)] border border-border px-3 py-2.5 text-left text-sm hover:border-primary max-md:min-h-11"
                     >
                       {hm(s.start, tz)}
+                      {s.seats_remaining != null && <span className="block text-meta text-muted-foreground">{s.seats_remaining} {s.seats_remaining === 1 ? 'seat' : 'seats'} left</span>}
+                      {t.team_mode === 'round_robin' && s.host_name && <span className="block text-meta text-muted-foreground">with {s.host_name}</span>}
                     </button>
                   ))}
                 </div>
@@ -299,6 +356,7 @@ export function ManageBookingPage({ token }: { token: string }) {
   const [info, setInfo] = useState<{
     title: string; start_at: string; end_at: string; tz: string; status: string; meet_url?: string | null
     type_title?: string; branding?: Branding; type?: BookingType; duration_min?: number
+    payment_status?: string; deposit_due_cents?: number | null; deposit_paid_cents?: number; checkout_url?: string | null; seats_booked?: number
   } | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [mode, setMode] = useState<'view' | 'reschedule'>('view')
@@ -353,6 +411,15 @@ export function ManageBookingPage({ token }: { token: string }) {
         <p className="mt-2 text-sm">{canceled ? 'Canceled' : `${pretty(info.start_at, tz)} · ${hm(info.start_at, tz)}`}</p>
         {!canceled && <p className="mt-1 text-meta text-muted-foreground">Times are in {tzLabel(tz, info.start_at)}.</p>}
         {notice && <p role="status" className="mt-4 rounded-[var(--radius-control)] border border-border bg-surface-raised px-3 py-2 text-sm">{notice}</p>}
+        {!canceled && info.payment_status === 'deposit_pending' && info.checkout_url && (
+          <div className="mt-4 rounded-[var(--radius-control)] border border-border bg-surface-raised px-3 py-2 text-sm">
+            <p className="font-medium">Deposit due: ${((info.deposit_due_cents ?? 0) / 100).toFixed(2)}</p>
+            <a className="mt-1 inline-block text-primary" href={info.checkout_url}>Pay the deposit</a>
+          </div>
+        )}
+        {!canceled && (info.payment_status === 'deposit_paid' || info.payment_status === 'paid') && (
+          <p className="mt-4 text-sm text-muted-foreground">Deposit paid: ${((info.deposit_paid_cents ?? info.deposit_due_cents ?? 0) / 100).toFixed(2)}. Thank you.</p>
+        )}
         {info.meet_url && !canceled && <a className="mt-3 inline-block text-sm text-primary" href={info.meet_url}>Join video call</a>}
         {error && <p className="mt-3 text-sm text-destructive">{error}</p>}
         {!canceled && confirm && (
