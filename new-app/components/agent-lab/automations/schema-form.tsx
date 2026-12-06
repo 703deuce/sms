@@ -79,7 +79,7 @@ export function TagInput({ value, onChange, vars, multiline, placeholder, rows =
   )
 }
 
-type Prop = { type?: string | string[]; title?: string; description?: string; default?: unknown; enum?: unknown[]; items?: Prop; properties?: Record<string, Prop>; format?: string; maxLength?: number }
+type Prop = { type?: string | string[]; title?: string; description?: string; default?: unknown; enum?: unknown[]; items?: Prop; properties?: Record<string, Prop>; required?: string[]; format?: string; maxLength?: number }
 export type JsonSchema = { properties?: Record<string, Prop>; required?: string[] }
 
 const primary = (p: Prop) => (Array.isArray(p.type) ? p.type.find((t) => t !== 'null') : p.type) ?? 'string'
@@ -94,6 +94,14 @@ function toText(v: unknown, p: Prop): string {
 function fromText(text: string, p: Prop): unknown {
   const t = primary(p)
   if (text === '') return undefined
+  // Structured values are stored parsed, even when merge tags sit inside them as plain
+  // string values — the engines render the tags later, per run.
+  if (t === 'object') {
+    try { return JSON.parse(text) } catch { return text }
+  }
+  if (t === 'array' && text.trim().startsWith('[')) {
+    try { return JSON.parse(text) } catch { return text }
+  }
   if (/\{\{/.test(text)) return text
   if (t === 'integer' || t === 'number') {
     const n = Number(text)
@@ -101,14 +109,8 @@ function fromText(text: string, p: Prop): unknown {
   }
   if (t === 'array') {
     const it = primary(p.items ?? {})
-    if (text.trim().startsWith('[')) {
-      try { return JSON.parse(text) } catch { return text }
-    }
     const parts = text.split(/\n|,/).map((x) => x.trim()).filter(Boolean)
     return it === 'integer' || it === 'number' ? parts.map(Number) : parts
-  }
-  if (t === 'object') {
-    try { return JSON.parse(text) } catch { return text }
   }
   return text
 }
@@ -161,6 +163,30 @@ export function SchemaForm({ schema, value, onChange, vars, showErrors, skip = [
         <div className="flex h-9 items-center gap-2">
           <Switch checked={v === true} onCheckedChange={(c) => set(k, c)} />
           <span className="text-sm text-muted-foreground">{v === true ? 'Yes' : 'No'}</span>
+        </div>
+      )
+    } else if (t === 'object' && p.properties) {
+      const sub = (v && typeof v === 'object' && !Array.isArray(v) ? v : {}) as Record<string, unknown>
+      control = (
+        <div className="rounded-lg border border-border p-3">
+          <SchemaForm schema={{ properties: p.properties, required: p.required }} value={sub} onChange={(nv) => set(k, Object.keys(nv).length ? nv : undefined)} vars={vars} showErrors={showErrors} />
+        </div>
+      )
+    } else if (t === 'array' && p.items && primary(p.items) === 'object' && p.items.properties) {
+      const rows = (Array.isArray(v) ? v : []) as Record<string, unknown>[]
+      const itemSchema: JsonSchema = { properties: p.items.properties, required: p.items.required }
+      control = (
+        <div className="flex flex-col gap-2">
+          {rows.map((row, i) => (
+            <div key={i} className="rounded-lg border border-border p-3">
+              <div className="mb-2 flex items-center justify-between">
+                <span className="text-meta text-muted-foreground">Item {i + 1}</span>
+                <button type="button" onClick={() => set(k, rows.filter((_, j) => j !== i))} className="text-[13px] font-medium text-muted-foreground transition-colors hover:text-foreground max-md:min-h-11">Remove</button>
+              </div>
+              <SchemaForm schema={itemSchema} value={row && typeof row === 'object' ? row : {}} onChange={(nv) => set(k, rows.map((r, j) => (j === i ? nv : r)))} vars={vars} showErrors={showErrors} />
+            </div>
+          ))}
+          <button type="button" onClick={() => set(k, [...rows, {}])} className="self-start text-[13px] font-medium text-muted-foreground transition-colors hover:text-foreground max-md:min-h-11">+ Add item</button>
         </div>
       )
     } else {

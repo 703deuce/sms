@@ -16,33 +16,22 @@ import type { VarOpt } from './vars'
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 
-/** The per-automation timezone choices ('' = the business timezone). Same zones the texting pages offer. */
-const TIMEZONES = [
-  { value: '', label: 'Business default' },
-  { value: 'America/New_York', label: 'Eastern' },
-  { value: 'America/Chicago', label: 'Central' },
-  { value: 'America/Denver', label: 'Mountain' },
-  { value: 'America/Phoenix', label: 'Arizona' },
-  { value: 'America/Los_Angeles', label: 'Pacific' },
-  { value: 'America/Anchorage', label: 'Alaska' },
-  { value: 'Pacific/Honolulu', label: 'Hawaii' },
-  { value: 'UTC', label: 'UTC' },
-]
-
-function cfgToSchema(fields: { name: string; type?: string; description?: string; default?: unknown }[] | undefined): JsonSchema {
+function cfgToSchema(fields: { name: string; type?: string; description?: string; default?: unknown }[] | undefined, required?: string[]): JsonSchema {
   const properties: JsonSchema['properties'] = {}
   for (const f of fields ?? []) properties![f.name] = { type: (f.type as string) ?? 'string', description: f.description, default: f.default, title: f.name }
-  return { properties, required: [] }
+  return { properties, required: Array.isArray(required) ? required : [] }
 }
 
 function AppEvent({ t, set, vars }: { t: Trigger; set: (p: Trigger) => void; vars: VarOpt[] }) {
   const conn = useConnected()
   const appRow = useApp(String(t.toolkit ?? ''))
   const [pollSchema, setPollSchema] = useState<JsonSchema | null>(null)
-  const [trigs, setTrigs] = useState<{ slug: string; name: string; description: string; config_fields?: any[] }[]>([])
+  const [trigs, setTrigs] = useState<{ slug: string; name: string; description: string; config_fields?: any[]; required?: string[] }[]>([])
+  const [notSup, setNotSup] = useState<{ slug: string; name: string }[]>([])
+  const [sugg, setSugg] = useState<{ poll_tool: string; items_path: string; id_path: string } | null>(null)
   useEffect(() => {
     if (t.mode === 'poll' && t.poll_tool) auto<{ schema: { input_parameters?: JsonSchema } }>(`composio/schema?tool=${encodeURIComponent(t.poll_tool)}`).then((d) => setPollSchema(d.schema?.input_parameters ?? null)).catch(() => setPollSchema(null))
-    if (t.mode === 'native' && t.toolkit) auto<{ items: typeof trigs }>(`composio/triggers?toolkit=${encodeURIComponent(t.toolkit)}`).then((d) => setTrigs(d.items)).catch(() => setTrigs([]))
+    if (t.toolkit) auto<{ items: typeof trigs; not_supported?: typeof notSup; poll_suggestion?: typeof sugg }>(`composio/triggers?toolkit=${encodeURIComponent(t.toolkit)}`).then((d) => { setTrigs(d.items ?? []); setNotSup(d.not_supported ?? []); setSugg(d.poll_suggestion ?? null) }).catch(() => { setTrigs([]); setNotSup([]); setSugg(null) })
   }, [t.mode, t.poll_tool, t.toolkit])
   const cur = trigs.find((x) => x.slug === t.trigger_slug)
   const contact = (t.contact ?? {}) as Record<string, string>
@@ -56,12 +45,23 @@ function AppEvent({ t, set, vars }: { t: Trigger; set: (p: Trigger) => void; var
         </Block>
       )}
       {t.mode === 'native' ? (
-        <Block title={cur?.name ?? String(t.trigger_slug)} hint={cur?.description || 'The app tells us the moment this happens.'}>
-          <SchemaForm schema={cfgToSchema(cur?.config_fields)} value={(t.trigger_config ?? {}) as Record<string, unknown>} onChange={(c) => set({ ...t, trigger_config: c })} vars={vars} />
-        </Block>
+        <>
+          <Block title={cur?.name ?? String(t.trigger_slug)} hint={cur?.description || 'The app tells us the moment this happens.'}>
+            <SchemaForm schema={cfgToSchema(cur?.config_fields, cur?.required)} value={(t.trigger_config ?? {}) as Record<string, unknown>} onChange={(c) => set({ ...t, trigger_config: c })} vars={vars} />
+          </Block>
+          {notSup.length > 0 && (
+            <p className="text-meta text-muted-foreground">Not supported yet: {notSup.map((x) => x.name).join(', ')} — these need setup on the provider’s side.</p>
+          )}
+        </>
       ) : (
         <>
           <Block title="What to watch" hint="This app has no live event for this, so your agent checks the list every few minutes and starts for each new item. The first check only remembers what is already there.">
+            {sugg && !t.poll_tool && (
+              <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border p-3">
+                <p className="flex-1 text-sm text-muted-foreground">Suggested check for this app: <span className="font-medium text-foreground">{sugg.poll_tool}</span></p>
+                <Button type="button" size="sm" variant="outline" onClick={() => set({ ...t, poll_tool: sugg.poll_tool, items_path: sugg.items_path, id_path: sugg.id_path })}>Use this check</Button>
+              </div>
+            )}
             {pollSchema && <SchemaForm schema={pollSchema} value={(t.poll_args ?? {}) as Record<string, unknown>} onChange={(c) => set({ ...t, poll_args: c })} vars={vars} />}
             <Field label="Check every">
               <select value={t.interval_minutes ?? 5} onChange={(e) => set({ ...t, interval_minutes: Number(e.target.value) })} className={inputCls}>
@@ -176,7 +176,7 @@ export function TriggerPanel({ autoDef, label, cat, vars, onPatch, onChange, onA
 }
 
 export function SettingsPanel({ autoDef, cat, vars, onPatch, onClose }: { autoDef: Automation; cat: Catalog | null; vars: VarOpt[]; onPatch: (p: Record<string, unknown>) => Promise<unknown>; onClose: () => void }) {
-  const init = { reentry: autoDef.reentry, reentry_days: autoDef.reentry_days, freq_hours: autoDef.freq_hours, quiet: autoDef.quiet ?? {}, exit: autoDef.exit ?? [], description: autoDef.description ?? '', stop_on_response: autoDef.stop_on_response ?? false, concurrency: autoDef.concurrency ?? 'allow', tz: autoDef.tz ?? '' }
+  const init = { reentry: autoDef.reentry, reentry_days: autoDef.reentry_days, freq_hours: autoDef.freq_hours, quiet: autoDef.quiet ?? {}, exit: autoDef.exit ?? [], description: autoDef.description ?? '', stop_on_response: autoDef.stop_on_response ?? false, concurrency: autoDef.concurrency ?? 'allow' }
   const { val, update, state, flush } = useAutosave(init, (v) => onPatch(v))
   const exits = cat?.exit_events ?? []
   return (
@@ -212,7 +212,6 @@ export function SettingsPanel({ autoDef, cat, vars, onPatch, onClose }: { autoDe
             <Field label="Until"><input type="time" value={val.quiet.end ?? ''} onChange={(e) => update({ ...val, quiet: { ...val.quiet, end: e.target.value || undefined } })} className={inputCls} /></Field>
           </div>
           <Field label="At most one marketing text every" hint="Hours. 0 means no limit."><input type="number" min={0} value={val.freq_hours} onChange={(e) => update({ ...val, freq_hours: Number(e.target.value) })} className={cn(inputCls, 'w-24')} /></Field>
-          <Field label="Timezone" hint="This automation's schedules and date triggers read in this zone, unless the trigger carries its own."><select value={val.tz} onChange={(e) => update({ ...val, tz: e.target.value })} className={inputCls}>{TIMEZONES.map((z) => <option key={z.value} value={z.value}>{z.label}</option>)}</select></Field>
         </Block>
         <Block title="Stop when" hint="Anyone running this stops the moment one of these happens.">
           {val.exit.map((x, i) => (
