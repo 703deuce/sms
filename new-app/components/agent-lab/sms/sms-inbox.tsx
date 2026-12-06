@@ -178,6 +178,17 @@ export function SmsInbox() {
     smsApi<{ items: NumberRow[] }>('numbers').then((r) => setNumbers(r.items)).catch((e) => setNumbersErr(e.message))
   }, [])
 
+  // Deep link from a CRM contact (?contact=ct_…): open that person's thread once the list has loaded.
+  const deepLinked = useRef(false)
+  useEffect(() => {
+    if (deepLinked.current || !convs?.length || typeof window === 'undefined') return
+    const want = new URLSearchParams(window.location.search).get('contact')
+    if (!want) return
+    deepLinked.current = true
+    const hit = convs.find((c) => c.contact_id === want)
+    if (hit) setSel(hit.id)
+  }, [convs])
+
   useEffect(() => {
     if (!sel) return setDetail(null)
     loadDetail(sel)
@@ -463,13 +474,17 @@ function Thread({
     try { setTpls((await smsApi<{ items: any[] }>('templates')).items) } catch {}
   }
 
-  async function saveAsTemplate() {
+  // Template name is asked inline in the Templates popover (no native prompt()).
+  const [tplName, setTplName] = useState<string | null>(null)
+  async function saveAsTemplate(nameIn: string) {
     const text = body.trim()
-    const name = text && window.prompt('Template name')?.trim()
+    const name = nameIn.trim()
     if (!text || !name) return
     try {
       await smsApi('templates', { body: { name, body: text } })
       await refreshTemplates()
+      setTplName(null)
+      setTplOpen(false)
       flash('Saved as a template')
     } catch (e) {
       flash(e instanceof Error ? e.message : 'Could not save the template')
@@ -668,7 +683,7 @@ function Thread({
           <div className="flex items-center gap-0.5 px-2 pb-2">
             {mode === 'reply' && (
               <>
-                <Popover open={tplOpen} onOpenChange={(o) => { setTplOpen(o); if (o) void refreshTemplates() }}>
+                <Popover open={tplOpen} onOpenChange={(o) => { setTplOpen(o); if (o) void refreshTemplates(); else setTplName(null) }}>
                   <PopoverTrigger render={<Button variant="ghost" size="icon-sm" title="Templates" aria-label="Templates" />}><FileText className="size-4" /></PopoverTrigger>
                   <PopoverContent align="start" className="w-72 p-1">
                     <p className="px-2 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Templates</p>
@@ -680,9 +695,29 @@ function Thread({
                       </button>
                     ))}
                     <div className="mt-1 border-t border-border pt-1">
-                      <button disabled={!body.trim()} onClick={() => { setTplOpen(false); void saveAsTemplate() }} className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-[12.5px] hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50">
-                        <Plus className="size-3.5" />Save this text as a template
-                      </button>
+                      {tplName === null ? (
+                        <button disabled={!body.trim()} onClick={() => setTplName('')} className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-[12.5px] hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50">
+                          <Plus className="size-3.5" />Save this text as a template
+                        </button>
+                      ) : (
+                        <form onSubmit={(e) => { e.preventDefault(); void saveAsTemplate(tplName) }} className="space-y-1.5 p-1.5">
+                          <label htmlFor="tpl-name" className="block text-[12px] font-medium">Template name</label>
+                          <input
+                            id="tpl-name"
+                            autoFocus
+                            value={tplName}
+                            onChange={(e) => setTplName(e.target.value)}
+                            onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); setTplName(null) } }}
+                            placeholder="e.g. Running late"
+                            maxLength={80}
+                            className="h-8 w-full rounded-md border border-input bg-transparent px-2 text-[13px] outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40"
+                          />
+                          <div className="flex justify-end gap-1">
+                            <Button type="button" variant="ghost" size="sm" onClick={() => setTplName(null)}>Cancel</Button>
+                            <Button type="submit" size="sm" disabled={!tplName.trim()}>Save</Button>
+                          </div>
+                        </form>
+                      )}
                     </div>
                   </PopoverContent>
                 </Popover>

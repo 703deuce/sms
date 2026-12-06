@@ -27,7 +27,17 @@ export async function crmFetch(path: string, init: RequestInit & { timeoutMs?: n
   const { timeoutMs = 30_000, ...rest } = init
   try {
     return await fetch(`${base}${path}`, { ...rest, headers, cache: 'no-store', signal: timeoutMs > 0 ? AbortSignal.timeout(timeoutMs) : rest.signal })
-  } catch {
+  } catch (e) {
+    // Log the real cause (test pass Dec 6: one intermittent 502 on POST notes during a container swap). A GET is safe to retry once.
+    const cause = (e as { cause?: { code?: string } })?.cause?.code ?? (e instanceof Error ? e.name : 'error')
+    console.warn(`[crm] ${init.method ?? 'GET'} ${path} failed: ${cause}`)
+    if ((init.method ?? 'GET') === 'GET' && timeoutMs !== 0) {
+      try {
+        return await fetch(`${base}${path}`, { ...rest, headers, cache: 'no-store', signal: AbortSignal.timeout(timeoutMs) })
+      } catch {
+        /* fall through */
+      }
+    }
     return Response.json({ error: 'The CRM service is unreachable' }, { status: 502 })
   }
 }

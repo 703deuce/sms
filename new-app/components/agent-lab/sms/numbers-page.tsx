@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react'
 import { AlertTriangle, ArrowUpRight, Bot, ChevronDown, Hash, Headphones, Radar, CheckCircle2, Loader2, MessageSquare, Phone, Search, Server, Star, XCircle } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { HeroHeader, StatStrip } from '@/components/app/hero-header'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { cn } from '@/lib/utils'
 import { formatPhone, smsApi } from './api'
 
@@ -132,6 +132,7 @@ export function NumbersPage() {
               <DropdownMenu>
                 <DropdownMenuTrigger render={<Button variant="outline" size="sm" data-testid="assign-number" />}>Assign<ChevronDown className="size-3" /></DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="w-64">
+                  <DropdownMenuGroup>
                   <DropdownMenuLabel>Use this number for</DropdownMenuLabel>
                   {FEATURES.map((f) => {
                     if (f.id === 'sms')
@@ -153,6 +154,7 @@ export function NumbersPage() {
                       </DropdownMenuItem>
                     )
                   })}
+                  </DropdownMenuGroup>
                   {!r.can_text && (
                     <>
                       <DropdownMenuSeparator />

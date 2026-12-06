@@ -4,7 +4,8 @@ import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useMemo, useState } from 'react'
 import { toast } from 'sonner'
-import { Bot, KanbanSquare, Plus, Rows3, Search, Timer } from 'lucide-react'
+import { Bot, KanbanSquare, Plus, Rows3, Search, Settings2, SlidersHorizontal, Timer, X } from 'lucide-react'
+import { PipelineSettingsDrawer } from './pipeline-settings'
 import { Button } from '@/components/ui/button'
 import { crm, useCrm } from '@/lib/customers/client'
 import { daysSince, fullTime, money, relTime } from '@/lib/customers/format'
@@ -24,6 +25,10 @@ export function DealsPage() {
   const [mode, setMode] = useState<'board' | 'table'>('board')
   const [q, setQ] = useState('')
   const [newIn, setNewIn] = useState<string | null>(null)
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [showFilters, setShowFilters] = useState(false)
+  const [f, setF] = useState({ stage: '', min: '', max: '', owner: '', from: '', to: '' })
+  const activeFilters = Object.values(f).filter(Boolean).length
   const pipes = useCrm<{ items: Pipeline[] }>('pipelines', ['deal'])
   const deals = useCrm<{ items: Deal[] }>('deals', ['deal', 'contact'])
   const stats = useCrm<Stats>('stats', ['deal'])
@@ -32,8 +37,21 @@ export function DealsPage() {
   const items = useMemo(() => {
     const all = deals.data?.items ?? []
     const t = q.trim().toLowerCase()
-    return t ? all.filter((d) => [d.name, d.contact_name, d.company_name].some((x) => x?.toLowerCase().includes(t))) : all
-  }, [deals.data, q])
+    const min = f.min ? Math.round(Number(f.min) * 100) : null
+    const max = f.max ? Math.round(Number(f.max) * 100) : null
+    return all.filter((d) => {
+      if (t && ![d.name, d.contact_name, d.company_name].some((x) => x?.toLowerCase().includes(t))) return false
+      if (f.stage && d.stage_id !== f.stage) return false
+      if (min !== null && d.amount_cents < min) return false
+      if (max !== null && d.amount_cents > max) return false
+      if (f.owner === 'agent' && d.owner !== 'agent') return false
+      if (f.owner === 'me' && d.owner === 'agent') return false
+      const close = d.expected_close?.slice(0, 10) ?? ''
+      if (f.from && (!close || close < f.from)) return false
+      if (f.to && (!close || close > f.to)) return false
+      return true
+    })
+  }, [deals.data, q, f])
   const setOpen = (id: string | null) => router.replace(id ? `/app/agent-lab/deals?deal=${id}` : '/app/agent-lab/deals', { scroll: false })
 
   return (
@@ -42,10 +60,16 @@ export function DealsPage() {
       subtitle="Every job you're quoting or working, from first call to paid."
       wide={mode === 'board'}
       actions={
-        <Button onClick={() => setNewIn(pipeline?.stages[0]?.id ?? '')}>
-          <Plus className="size-4" />
-          New deal
-        </Button>
+        <>
+          <Button variant="outline" onClick={() => setSettingsOpen(true)}>
+            <Settings2 className="size-4" />
+            Pipeline settings
+          </Button>
+          <Button onClick={() => setNewIn(pipeline?.stages[0]?.id ?? '')}>
+            <Plus className="size-4" />
+            New deal
+          </Button>
+        </>
       }
     >
       <StatRow>
@@ -68,7 +92,54 @@ export function DealsPage() {
           <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search deals" className={`${inputCls} pl-9`} aria-label="Search deals" />
         </div>
+        <Button variant={activeFilters ? 'default' : 'outline'} size="sm" onClick={() => setShowFilters((v) => !v)} aria-expanded={showFilters}>
+          <SlidersHorizontal className="size-3.5" />
+          Filters{activeFilters ? ` · ${activeFilters}` : ''}
+        </Button>
       </div>
+      {showFilters ? (
+        <div className="mb-5 grid grid-cols-2 gap-3 rounded-xl border border-border bg-gradient-to-br from-primary/[0.04] via-transparent to-chart-2/[0.05] p-4 sm:grid-cols-3 lg:grid-cols-6">
+          <label className="text-[12px] font-medium text-muted-foreground">
+            Stage
+            <select value={f.stage} onChange={(e) => setF({ ...f, stage: e.target.value })} className={cn(inputCls, 'mt-1')}>
+              <option value="">Any stage</option>
+              {pipeline?.stages.map((st) => (
+                <option key={st.id} value={st.id}>{st.name}</option>
+              ))}
+            </select>
+          </label>
+          <label className="text-[12px] font-medium text-muted-foreground">
+            Value from ($)
+            <input type="number" min={0} value={f.min} onChange={(e) => setF({ ...f, min: e.target.value })} className={cn(inputCls, 'mt-1')} placeholder="0" />
+          </label>
+          <label className="text-[12px] font-medium text-muted-foreground">
+            Value to ($)
+            <input type="number" min={0} value={f.max} onChange={(e) => setF({ ...f, max: e.target.value })} className={cn(inputCls, 'mt-1')} placeholder="Any" />
+          </label>
+          <label className="text-[12px] font-medium text-muted-foreground">
+            Owner
+            <select value={f.owner} onChange={(e) => setF({ ...f, owner: e.target.value })} className={cn(inputCls, 'mt-1')}>
+              <option value="">Anyone</option>
+              <option value="me">Me</option>
+              <option value="agent">My agent</option>
+            </select>
+          </label>
+          <label className="text-[12px] font-medium text-muted-foreground">
+            Closes after
+            <input type="date" value={f.from} onChange={(e) => setF({ ...f, from: e.target.value })} className={cn(inputCls, 'mt-1')} />
+          </label>
+          <label className="text-[12px] font-medium text-muted-foreground">
+            Closes before
+            <input type="date" value={f.to} onChange={(e) => setF({ ...f, to: e.target.value })} className={cn(inputCls, 'mt-1')} />
+          </label>
+          {activeFilters ? (
+            <button type="button" onClick={() => setF({ stage: '', min: '', max: '', owner: '', from: '', to: '' })} className="col-span-full inline-flex items-center gap-1 justify-self-start text-[12.5px] text-muted-foreground hover:text-foreground">
+              <X className="size-3" />
+              Clear filters ({items.length} of {deals.data?.items.length ?? 0} deals shown)
+            </button>
+          ) : null}
+        </div>
+      ) : null}
       {pipes.error || deals.error ? <ErrorLine message={pipes.error ?? deals.error ?? ''} onRetry={() => (void pipes.reload(), void deals.reload())} /> : null}
       {!pipeline ? (
         <div className="flex gap-4">
@@ -95,6 +166,7 @@ export function DealsPage() {
       )}
       <NewDealDrawer open={newIn !== null} onClose={() => setNewIn(null)} pipeline={pipeline} stageId={newIn ?? undefined} />
       <DealDrawer id={openId} pipeline={pipeline} onClose={() => setOpen(null)} />
+      <PipelineSettingsDrawer open={settingsOpen} onClose={() => setSettingsOpen(false)} pipeline={pipeline} onChanged={() => void pipes.reload()} />
     </CrmFrame>
   )
 }

@@ -3,7 +3,9 @@
 import Link from 'next/link'
 import { useState } from 'react'
 import { toast } from 'sonner'
-import { Archive, ArchiveRestore, Bot, Building2, CheckSquare, ChevronRight, CircleDollarSign, MessageSquareText, Phone, Plus, UserX } from 'lucide-react'
+import { Archive, ArchiveRestore, Bot, Building2, CheckSquare, ChevronDown, ChevronRight, CircleDollarSign, Mail, Merge, MessageSquareText, Phone, PhoneOutgoing, Plus, UserX } from 'lucide-react'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { EmailDrawer, LogCallDrawer, MergeDrawer, TextDrawer } from './contact-actions'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { crm, useCrm } from '@/lib/customers/client'
 import { useSmsEvents } from '@/components/agent-lab/sms/api'
@@ -14,10 +16,10 @@ import { EditableRow, type EditKind } from './editable'
 import { NewDealDrawer, NewTaskDrawer } from './forms'
 import { RequestPaymentButton } from '@/components/agent-lab/payments/request-sheet'
 import { TaskRow } from './task-row'
-import { NoteComposer, Timeline } from './timeline'
+import { inTab, NoteComposer, Timeline, type TimelineFilter } from './timeline'
 import { Avatar, CrmPage, Empty, ErrorLine, LifecyclePill, Segmented, Tag } from './ui'
 
-type Tab = 'all' | 'sms' | 'call' | 'note'
+type Tab = TimelineFilter
 
 export function ContactRecord({ id }: { id: string }) {
   const { data, error, loading, reload } = useCrm<ContactDetail>(`contacts/${id}`)
@@ -27,6 +29,7 @@ export function ContactRecord({ id }: { id: string }) {
   useSmsEvents((e) => { if (e.type === 'message' || e.type === 'conversation') reload() })
   const [dealOpen, setDealOpen] = useState(false)
   const [taskOpen, setTaskOpen] = useState(false)
+  const [act, setAct] = useState<null | 'text' | 'email' | 'call' | 'merge'>(null)
 
   if (loading && !data) {
     return (
@@ -64,9 +67,10 @@ export function ContactRecord({ id }: { id: string }) {
   const openDeals = data.deals.filter((d) => d.status === 'open')
   const openTasks = data.tasks.filter((t) => !t.done_at)
   const counts = {
-    sms: data.timeline.filter((t) => t.type === 'sms').length,
-    call: data.timeline.filter((t) => t.type === 'call').length,
-    note: data.timeline.filter((t) => t.type === 'note').length,
+    sms: data.timeline.filter((t) => inTab(t, 'sms')).length,
+    call: data.timeline.filter((t) => inTab(t, 'call')).length,
+    note: data.timeline.filter((t) => inTab(t, 'note')).length,
+    email: data.timeline.filter((t) => inTab(t, 'email')).length,
   }
   const pipeline = pipes.data?.items[0] ?? null
 
@@ -95,18 +99,33 @@ export function ContactRecord({ id }: { id: string }) {
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Link
-            href={`/app/agent-lab/sms?to=${encodeURIComponent(c.phone)}`}
-            aria-disabled={c.opted_out}
-            className={cn(buttonVariants({ variant: 'default' }), c.opted_out && 'pointer-events-none opacity-50')}
-          >
+          <Button onClick={() => setAct('text')} disabled={c.opted_out} title={c.opted_out ? 'Opted out of texts' : undefined}>
             <MessageSquareText className="size-4" />
             Text
-          </Link>
-          <a href={`tel:${c.phone}`} className={buttonVariants({ variant: 'outline' })}>
-            <Phone className="size-4" />
-            Call
-          </a>
+          </Button>
+          <Button variant="outline" onClick={() => setAct('email')} title={c.email ? `Email ${c.email}` : 'Add an email address first'}>
+            <Mail className="size-4" />
+            Email
+          </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger render={<Button variant="outline" />}>
+              <Phone className="size-4" />
+              Call
+              <ChevronDown className="size-3" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-52">
+              <DropdownMenuGroup>
+                <DropdownMenuItem render={<a href={`tel:${c.phone}`} />}>
+                  <Phone className="size-3.5" />
+                  Call {prettyPhone(c.phone)}
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => setAct('call')}>
+                  <PhoneOutgoing className="size-3.5" />
+                  Log a call
+                </DropdownMenuItem>
+              </DropdownMenuGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
           <Button variant="outline" onClick={() => setDealOpen(true)}>
             <CircleDollarSign className="size-4" />
             Add deal
@@ -116,6 +135,9 @@ export function ContactRecord({ id }: { id: string }) {
             Add task
           </Button>
           <RequestPaymentButton size="default" contact={{ id: c.id, name: c.name, phone: c.phone, email: c.email }} label="Request payment" />
+          <Button variant="ghost" size="icon" aria-label="Merge a duplicate" title="Merge a duplicate" onClick={() => setAct('merge')}>
+            <Merge className="size-4" />
+          </Button>
           <Button
             variant="ghost"
             size="icon"
@@ -231,6 +253,7 @@ export function ContactRecord({ id }: { id: string }) {
                 { value: 'all', label: 'All' },
                 { value: 'sms', label: 'Texts', count: counts.sms },
                 { value: 'call', label: 'Calls', count: counts.call },
+                { value: 'email', label: 'Emails', count: counts.email },
                 { value: 'note', label: 'Notes', count: counts.note },
               ]}
             />
@@ -312,6 +335,10 @@ export function ContactRecord({ id }: { id: string }) {
 
       <NewDealDrawer open={dealOpen} onClose={() => setDealOpen(false)} pipeline={pipeline} contact={{ id: c.id, name: c.name }} />
       <NewTaskDrawer open={taskOpen} onClose={() => setTaskOpen(false)} contact={{ id: c.id, name: c.name }} />
+      <TextDrawer contact={c} open={act === 'text'} onClose={() => setAct(null)} />
+      <EmailDrawer contact={c} open={act === 'email'} onClose={() => setAct(null)} />
+      <LogCallDrawer contact={c} open={act === 'call'} onClose={() => setAct(null)} />
+      <MergeDrawer contact={c} open={act === 'merge'} onClose={() => setAct(null)} onMerged={reload} />
     </CrmPage>
   )
 }

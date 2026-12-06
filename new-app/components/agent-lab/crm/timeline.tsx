@@ -2,7 +2,7 @@
 
 import { useState } from 'react'
 import { toast } from 'sonner'
-import { ArrowRightLeft, Bot, CalendarCheck, CheckCircle2, CircleDot, FileText, Loader2, MessageSquareText, PhoneIncoming, Sparkles, StickyNote, UserPlus } from 'lucide-react'
+import { ArrowRightLeft, Bot, CalendarCheck, CheckCircle2, CircleDot, FileText, Loader2, Mail, Merge, MessageSquareText, PhoneIncoming, PhoneOutgoing, Sparkles, StickyNote, UserPlus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { crm } from '@/lib/customers/client'
 import { dayLabel, fullTime, prettyPhone } from '@/lib/customers/format'
@@ -15,6 +15,12 @@ function iconFor(it: TimelineItem) {
   if (it.type === 'note') return StickyNote
   if (it.type === 'task') return CheckCircle2
   switch (it.kind) {
+    case 'email':
+      return Mail
+    case 'call':
+      return PhoneOutgoing
+    case 'merged':
+      return Merge
     case 'stage_changed':
       return ArrowRightLeft
     case 'deal_created':
@@ -87,8 +93,17 @@ export function NoteComposer({ target }: { target: { contact_id?: string; deal_i
   )
 }
 
-export function Timeline({ items, filter = 'all' }: { items: TimelineItem[]; filter?: 'all' | 'sms' | 'call' | 'note' }) {
-  const list = filter === 'all' ? items : items.filter((i) => i.type === filter)
+export type TimelineFilter = 'all' | 'sms' | 'call' | 'note' | 'email'
+/** Which tab an item belongs to: logged calls and sent emails are CRM activities with kind call/email. */
+export function inTab(i: TimelineItem, f: TimelineFilter) {
+  if (f === 'all') return true
+  if (f === 'email') return i.type === 'activity' && i.kind === 'email'
+  if (f === 'call') return i.type === 'call' || (i.type === 'activity' && i.kind === 'call')
+  return i.type === f
+}
+
+export function Timeline({ items, filter = 'all' }: { items: TimelineItem[]; filter?: TimelineFilter }) {
+  const list = items.filter((i) => inTab(i, filter))
   if (!list.length) {
     return <p className="py-10 text-center text-[13.5px] text-muted-foreground">Nothing here yet. Texts, calls, notes and changes show up as they happen.</p>
   }
@@ -157,6 +172,19 @@ function Row({ it }: { it: TimelineItem }) {
           </div>
         ) : it.type === 'note' ? (
           <p className="mt-1.5 whitespace-pre-wrap border-l-2 border-warning/40 pl-3 text-[13.5px] leading-relaxed text-foreground/90">{it.body}</p>
+        ) : it.kind === 'email' && it.data ? (
+          <div className="mt-1.5 rounded-lg border border-border bg-muted/30 px-3 py-2 text-[13px]">
+            <p className="text-meta text-muted-foreground">
+              To {String(it.data.to ?? '')}
+              {it.data.status === 'failed' ? <span className="ml-2 font-medium text-destructive">Not sent{it.data.error ? `: ${String(it.data.error).slice(0, 120)}` : ''}</span> : null}
+            </p>
+            <p className="mt-1 whitespace-pre-wrap leading-relaxed text-foreground/90">{String(it.data.body ?? '')}</p>
+          </div>
+        ) : it.kind === 'call' && it.data && (it.data.outcome || it.data.minutes || it.data.notes) ? (
+          <p className="mt-1 text-[13px] text-muted-foreground">
+            {[it.data.outcome ? String(it.data.outcome).replace('_', ' ') : null, it.data.minutes ? `${String(it.data.minutes)} min` : null].filter(Boolean).join(', ')}
+            {it.data.notes ? <span className="mt-1 block whitespace-pre-wrap text-foreground/85">{String(it.data.notes)}</span> : null}
+          </p>
         ) : it.body ? (
           <p className="mt-1 text-[13px] text-muted-foreground">{it.body}</p>
         ) : null}
