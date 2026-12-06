@@ -108,11 +108,11 @@ describe('agent lab work pages', () => {
       'Dashboard', 'Agent',
       'Chat', 'Needs you', 'Activity', 'Responsibilities', 'Assignments', 'Goals', 'Team', 'Business brain', 'Rules', 'Improvements', 'Permissions', 'Skills', 'Computer', 'Vault',
       'Inbox', 'SMS', 'AI Receptionist', 'Calls', 'Automations', 'Phone numbers', 'Compliance',
-      'Contacts', 'Calendar', 'Reviews',
+      'Contacts', 'Deals', 'Tasks', 'Calendar', 'Reviews',
       'Estimates', 'Invoices', 'Payments',
       'Builder', 'Connections',
     ])
-    expect(AGENT_NAV.filter((i) => i.planned).map((i) => i.id)).toEqual(['receptionist', 'contacts', 'reviews', 'estimates', 'invoices', 'payments'])
+    expect(AGENT_NAV.filter((i) => i.planned).map((i) => i.id)).toEqual(['receptionist', 'reviews', 'estimates', 'invoices', 'payments'])
     if (VIDEO_NAV_HIDDEN) {
       for (const v of ['clips', 'editor', 'motion-studio', 'streamer', 'templates']) expect(ids).not.toContain(v)
     }

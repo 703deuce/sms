@@ -15,7 +15,7 @@ export type SidebarNavIcon =
   | 'agentChat' | 'agentNeeds' | 'agentResponsibilities' | 'agentActivity' | 'agentCalendar' | 'agentCalls'
   | 'agentAssignments' | 'agentPermissions' | 'agentConnections' | 'agentComputer' | 'agentFiles' | 'agentHome' | 'agentMemory'
   | 'agentGoals' | 'agentTeam' | 'agentBrain' | 'agentVault' | 'agentSkills' | 'agentRules' | 'agentImprovements' | 'agentBuilder'
-  | 'inbox' | 'sms' | 'receptionist' | 'phoneNumbers' | 'contacts' | 'reviews' | 'estimates' | 'invoices' | 'payments' | 'automations' | 'compliance'
+  | 'inbox' | 'sms' | 'receptionist' | 'phoneNumbers' | 'contacts' | 'deals' | 'crmTasks' | 'reviews' | 'estimates' | 'invoices' | 'payments' | 'automations' | 'compliance'
 export type SidebarNavItem = {
   id: string
   label: string
@@ -156,7 +156,9 @@ export const PLATFORM_NAV: SidebarNavItem[] = [
   { id: 'automations', label: 'Automations', href: '/app/agent-lab/automations', icon: 'automations', group: 'communication' },
   { id: 'phone-numbers', label: 'Phone numbers', href: '/app/agent-lab/phone-numbers', icon: 'phoneNumbers', group: 'communication' },
   { id: 'compliance', label: 'Compliance', href: '/app/agent-lab/compliance', icon: 'compliance', group: 'communication' },
-  { id: 'contacts', label: 'Contacts', href: '/app/agent-lab/contacts', icon: 'contacts', group: 'customers', planned: true },
+  { id: 'contacts', label: 'Contacts', href: '/app/agent-lab/contacts', icon: 'contacts', group: 'customers' },
+  { id: 'deals', label: 'Deals', href: '/app/agent-lab/deals', icon: 'deals', group: 'customers' },
+  { id: 'crm-tasks', label: 'Tasks', href: '/app/agent-lab/tasks', icon: 'crmTasks', group: 'customers' },
   { id: 'agent-calendar', label: 'Calendar', href: '/app/agent-lab/calendar', icon: 'agentCalendar', group: 'customers' },
   { id: 'reviews', label: 'Reviews', href: '/app/agent-lab/reviews', icon: 'reviews', group: 'customers', planned: true },
   { id: 'estimates', label: 'Estimates', href: '/app/agent-lab/estimates', icon: 'estimates', group: 'business', planned: true },
