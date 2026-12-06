@@ -6,9 +6,9 @@ import { useRouter } from "next/navigation"
 import { PageHeader } from "@/components/app/page-primitives"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { FileText, Plus, Receipt, Repeat } from "lucide-react"
+import { FileText, Plus, Receipt, Repeat, Wallet } from "lucide-react"
 import { billing, useBillingLive } from "@/lib/billing/client"
-import type { Estimate, Invoice, RecurringSchedule, Stats } from "@/lib/billing/types"
+import type { Estimate, Expense, ExpenseSummary, Invoice, RecurringSchedule, Stats } from "@/lib/billing/types"
 import { money, relativeTime, shortDate } from "@/lib/billing/format"
 import { AgentMark, BillingPage, Empty, ErrorLine, StatBand, StatusPill, inputCls } from "./ui"
 
@@ -33,6 +33,7 @@ const INV_TABS = [
   { id: "void", label: "Void" },
   { id: "archived", label: "Archived" },
   { id: "recurring", label: "Recurring" },
+  { id: "expenses", label: "Expenses" },
 ]
 
 export function ListPage({ kind }: { kind: Kind }) {
@@ -48,13 +49,41 @@ export function ListPage({ kind }: { kind: Kind }) {
   const [recTemplates, setRecTemplates] = useState<Invoice[] | null>(null)
   const [recBusy, setRecBusy] = useState(false)
   const [recForm, setRecForm] = useState({ invoice: "", interval: "month", every: "1", next: "", autoSend: false, endAfter: "", endOn: "" })
+  const [expenses, setExpenses] = useState<Expense[] | null>(null)
+  const [expSummary, setExpSummary] = useState<ExpenseSummary | null>(null)
+  const [showExpForm, setShowExpForm] = useState(false)
+  const [expContacts, setExpContacts] = useState<{ id: string; name?: string | null; phone: string }[] | null>(null)
+  const [expInvoices, setExpInvoices] = useState<Invoice[] | null>(null)
+  const [expBusy, setExpBusy] = useState(false)
+  const [expContactFilter, setExpContactFilter] = useState("")
+  const [expStatus, setExpStatus] = useState("active")
+  const [expExport, setExpExport] = useState<string | null>(null)
+  const [expExportUrl, setExpExportUrl] = useState<string | null>(null)
+  const [expForm, setExpForm] = useState({ amount: "", category: "materials", vendor: "", description: "", date: new Date().toISOString().slice(0, 10), contact: "", deal: "", invoice: "", receipt: "" })
   const isEst = kind === "estimate"
   const isRecurring = !isEst && view === "recurring"
+  const isExpenses = !isEst && view === "expenses"
   const tabs = isEst ? EST_TABS : INV_TABS
   const href = isEst ? "/app/agent-lab/estimates" : "/app/agent-lab/invoices"
 
   const load = async () => {
     try {
+      if (isExpenses) {
+        const [list, sum] = await Promise.all([
+          billing<{ items: Expense[] }>(`expenses?status=${encodeURIComponent(expStatus)}&contact_id=${encodeURIComponent(expContactFilter)}&q=${encodeURIComponent(q)}`),
+          billing<ExpenseSummary>(`expenses/summary?contact_id=${encodeURIComponent(expContactFilter)}`),
+        ])
+        setExpenses(list.items)
+        setExpSummary(sum)
+        setItems([])
+        setErr(null)
+        if (expContacts === null) {
+          billing<{ items: { id: string; name?: string | null; phone: string }[] }>("contacts?limit=100")
+            .then((c) => setExpContacts(c.items))
+            .catch(() => setExpContacts([]))
+        }
+        return
+      }
       if (isRecurring) {
         const [list, s] = await Promise.all([
           billing<{ items: RecurringSchedule[] }>("recurring"),
@@ -124,13 +153,80 @@ export function ListPage({ kind }: { kind: Kind }) {
     }
   }
 
+  const openExpForm = async () => {
+    setShowExpForm(true)
+    try {
+      const [contacts, invs] = await Promise.all([
+        billing<{ items: { id: string; name?: string | null; phone: string }[] }>("contacts?limit=100"),
+        billing<{ items: Invoice[] }>("invoices?view=open"),
+      ])
+      setExpContacts(contacts.items)
+      setExpInvoices(invs.items)
+    } catch { setExpContacts([]); setExpInvoices([]) }
+  }
+
+  const createExpense = async () => {
+    if (!expForm.amount || expBusy) return
+    setExpBusy(true)
+    try {
+      const body: Record<string, unknown> = {
+        amount: parseFloat(expForm.amount),
+        category: expForm.category,
+        expense_date: expForm.date || undefined,
+        vendor: expForm.vendor || undefined,
+        description: expForm.description || undefined,
+        contact_id: expForm.contact || undefined,
+        deal_id: expForm.deal || undefined,
+        invoice_id: expForm.invoice || undefined,
+        receipt_url: expForm.receipt || undefined,
+      }
+      await billing("expenses", { method: "POST", body })
+      setShowExpForm(false)
+      setExpForm({ amount: "", category: "materials", vendor: "", description: "", date: new Date().toISOString().slice(0, 10), contact: "", deal: "", invoice: "", receipt: "" })
+      await load()
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Could not record expense")
+    } finally {
+      setExpBusy(false)
+    }
+  }
+
+  const setExpenseStatus = async (id: string, status: string) => {
+    try {
+      if (status === "archived") await billing(`expenses/${id}/archive`, { method: "POST" })
+      else await billing(`expenses/${id}`, { method: "PATCH", body: { status } })
+      await load()
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Could not update expense")
+    }
+  }
+
+  const exportExpenses = async (dest: "sheets" | "gmail") => {
+    setExpExport(null)
+    setExpExportUrl(null)
+    try {
+      const r = await billing<{ status: string; url?: string; error?: string; to?: string }>("expenses/export", {
+        method: "POST",
+        body: dest === "sheets" ? { destination: "sheets" } : { destination: "gmail", to: "anthony@transovo.ai" },
+      })
+      if (r.status === "exported") {
+        if (r.url) setExpExportUrl(r.url)
+        setExpExport(dest === "sheets" ? "Exported to Google Sheets." : "Report emailed to anthony@transovo.ai.")
+      } else {
+        setExpExport(r.error ?? "Export failed.")
+      }
+    } catch (e) {
+      setExpExport(e instanceof Error ? e.message : "Export failed.")
+    }
+  }
+
   const shownSchedules = useMemo(() => {
     const needle = q.trim().toLowerCase()
     if (!needle) return schedules ?? []
     return (schedules ?? []).filter((s) => `${s.template_number ?? ""} ${s.contact_name ?? ""}`.toLowerCase().includes(needle))
   }, [schedules, q])
 
-  useEffect(() => { void load() }, [view, q, kind])
+  useEffect(() => { void load() }, [view, q, kind, expContactFilter, expStatus])
   useBillingLive(() => { void load() })
 
   useEffect(() => {
@@ -193,7 +289,152 @@ export function ListPage({ kind }: { kind: Kind }) {
         <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search name, number, or title" className="h-11 max-w-xs sm:h-9" />
       </div>
 
-      {isRecurring ? (
+      {isExpenses ? (
+        <>
+          <div className="mb-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <p className="text-sm text-muted-foreground">What each job cost — record it against the customer and the invoice, and the service shows what the job made.</p>
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" variant="outline" className="max-md:h-11" onClick={() => void exportExpenses("sheets")}>Export to Sheets</Button>
+              <Button size="sm" variant="outline" className="max-md:h-11" onClick={() => void exportExpenses("gmail")}>Email report</Button>
+              <Button size="sm" className="max-md:h-11" onClick={() => void openExpForm()}>
+                <Plus className="size-4" /> New expense
+              </Button>
+            </div>
+          </div>
+          {expExport ? (
+            <p className="mb-3 text-sm text-muted-foreground">
+              {expExport}{" "}
+              {expExportUrl ? <a className="underline" href={expExportUrl} target="_blank" rel="noreferrer">Open the sheet</a> : null}
+            </p>
+          ) : null}
+          {expSummary ? (
+            <div className="mb-3 flex flex-wrap gap-x-6 gap-y-1 text-sm">
+              <span>Total <span className="font-medium tabular-nums">{money(expSummary.total_cents)}</span> <span className="text-muted-foreground">({expSummary.count} expense{expSummary.count === 1 ? "" : "s"})</span></span>
+              {expSummary.by_category[0] ? <span className="text-muted-foreground">Mostly {expSummary.by_category[0].category} · {money(expSummary.by_category[0].total_cents)}</span> : null}
+              {expSummary.revenue_cents !== undefined ? (
+                <span>Revenue <span className="font-medium tabular-nums">{money(expSummary.revenue_cents)}</span> · Profit <span className="font-medium tabular-nums">{money(expSummary.profit_cents ?? 0)}</span></span>
+              ) : <span className="text-muted-foreground">Pick a customer below to see revenue and profit.</span>}
+            </div>
+          ) : null}
+          <div className="mb-3 flex flex-wrap gap-2">
+            <select className={inputCls} value={expContactFilter} onChange={(e) => setExpContactFilter(e.target.value)}>
+              <option value="">All customers</option>
+              {(expContacts ?? []).map((c) => (
+                <option key={c.id} value={c.id}>{c.name || c.phone}</option>
+              ))}
+            </select>
+            <select className={inputCls} value={expStatus} onChange={(e) => setExpStatus(e.target.value)}>
+              <option value="active">Active</option>
+              <option value="archived">Archived</option>
+            </select>
+          </div>
+          {showExpForm ? (
+            <div className="mb-4 rounded-[var(--radius-panel)] border border-border p-4">
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                <label className="block text-sm">
+                  <span className="mb-1 block text-muted-foreground">Amount ($)</span>
+                  <input type="number" min={0} step="0.01" placeholder="0.00" className={inputCls} value={expForm.amount} onChange={(e) => setExpForm((f) => ({ ...f, amount: e.target.value }))} />
+                </label>
+                <label className="block text-sm">
+                  <span className="mb-1 block text-muted-foreground">Category</span>
+                  <select className={inputCls} value={expForm.category} onChange={(e) => setExpForm((f) => ({ ...f, category: e.target.value }))}>
+                    {["materials", "labor", "subcontractor", "travel", "meals", "supplies", "software", "marketing", "rent", "utilities", "other"].map((c) => (
+                      <option key={c} value={c}>{c}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="block text-sm">
+                  <span className="mb-1 block text-muted-foreground">Date</span>
+                  <input type="date" className={inputCls} value={expForm.date} onChange={(e) => setExpForm((f) => ({ ...f, date: e.target.value }))} />
+                </label>
+                <label className="block text-sm">
+                  <span className="mb-1 block text-muted-foreground">Vendor</span>
+                  <input placeholder="Who was paid" className={inputCls} value={expForm.vendor} onChange={(e) => setExpForm((f) => ({ ...f, vendor: e.target.value }))} />
+                </label>
+                <label className="block text-sm">
+                  <span className="mb-1 block text-muted-foreground">What was it for</span>
+                  <input placeholder="Copper fittings, install labor…" className={inputCls} value={expForm.description} onChange={(e) => setExpForm((f) => ({ ...f, description: e.target.value }))} />
+                </label>
+                <label className="block text-sm">
+                  <span className="mb-1 block text-muted-foreground">Customer</span>
+                  <select className={inputCls} value={expForm.contact} onChange={(e) => setExpForm((f) => ({ ...f, contact: e.target.value }))}>
+                    <option value="">{expContacts === null ? "Loading…" : "No customer"}</option>
+                    {(expContacts ?? []).map((c) => (
+                      <option key={c.id} value={c.id}>{c.name || c.phone}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="block text-sm">
+                  <span className="mb-1 block text-muted-foreground">Invoice (optional)</span>
+                  <select className={inputCls} value={expForm.invoice} onChange={(e) => setExpForm((f) => ({ ...f, invoice: e.target.value }))}>
+                    <option value="">{expInvoices === null ? "Loading…" : "No invoice"}</option>
+                    {(expInvoices ?? []).map((inv) => (
+                      <option key={inv.id} value={inv.id}>{inv.number} — {inv.contact?.name || inv.contact?.phone || ""} · {money(inv.total_cents, inv.currency)}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="block text-sm">
+                  <span className="mb-1 block text-muted-foreground">Deal ID (optional)</span>
+                  <input placeholder="dl_…" className={inputCls} value={expForm.deal} onChange={(e) => setExpForm((f) => ({ ...f, deal: e.target.value }))} />
+                </label>
+                <label className="block text-sm">
+                  <span className="mb-1 block text-muted-foreground">Receipt link (optional)</span>
+                  <input placeholder="https://…" className={inputCls} value={expForm.receipt} onChange={(e) => setExpForm((f) => ({ ...f, receipt: e.target.value }))} />
+                </label>
+              </div>
+              <div className="mt-3 flex gap-2">
+                <Button size="sm" disabled={!expForm.amount || expBusy} onClick={() => void createExpense()}>Record expense</Button>
+                <Button size="sm" variant="outline" onClick={() => setShowExpForm(false)}>Cancel</Button>
+              </div>
+            </div>
+          ) : null}
+          {expenses === null ? (
+            <div className="skeleton-shimmer h-64 rounded-[var(--radius-panel)]" />
+          ) : expenses.length === 0 ? (
+            <Empty icon={Wallet}
+              title={q ? `Nothing matches "${q}"` : "No expenses yet"}
+              description={q ? "Try another search." : "Record what a job cost and the profit shows up here."}
+              action={<Button onClick={() => void openExpForm()}>New expense</Button>} />
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[640px] text-sm">
+                <thead className="sticky top-0 bg-background text-left text-meta text-muted-foreground">
+                  <tr className="border-b border-border">
+                    <th className="h-11 pr-6 font-medium">Date</th>
+                    <th className="pr-6 font-medium">Vendor</th>
+                    <th className="pr-6 font-medium">What</th>
+                    <th className="pr-6 font-medium">Category</th>
+                    <th className="pr-6 font-medium">Customer</th>
+                    <th className="pr-6 font-medium">Job</th>
+                    <th className="pr-6 text-right font-medium">Amount</th>
+                    <th className="font-medium" />
+                  </tr>
+                </thead>
+                <tbody>
+                  {expenses.map((e) => (
+                    <tr key={e.id} className="h-12 border-b border-border">
+                      <td className="pr-6 text-muted-foreground">{shortDate(e.expense_date)}</td>
+                      <td className="pr-6 font-medium">{e.vendor || "—"}</td>
+                      <td className="max-w-[14rem] truncate pr-6 text-muted-foreground">{e.description || "—"}</td>
+                      <td className="pr-6 text-muted-foreground">{e.category}</td>
+                      <td className="pr-6">{e.contact_name || "—"}</td>
+                      <td className="pr-6">{e.invoice_number ? <Link className="hover:underline" href={`/app/agent-lab/invoices/${e.invoice_id}`}>{e.invoice_number}</Link> : "—"}</td>
+                      <td className="pr-6 text-right tabular-nums">{money(e.amount_cents)}</td>
+                      <td className="whitespace-nowrap text-right">
+                        {e.status === "active" ? (
+                          <Button variant="ghost" size="sm" onClick={() => void setExpenseStatus(e.id, "archived")}>Archive</Button>
+                        ) : (
+                          <Button variant="ghost" size="sm" onClick={() => void setExpenseStatus(e.id, "active")}>Restore</Button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      ) : isRecurring ? (
         <>
           <div className="mb-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <p className="text-sm text-muted-foreground">Bill the same customer on a schedule — a fresh invoice is generated from the template invoice each time, with the same lines and totals.</p>

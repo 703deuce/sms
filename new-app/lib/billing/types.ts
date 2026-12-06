@@ -166,6 +166,39 @@ export type Invoice = {
 /** One channel result from a send, remind or receipt call. status "sent" means it really went out. */
 export type Delivery = { channel: "sms" | "email"; status: string; to?: string; error?: string | null; dry_run?: boolean }
 
+/** An expense: what a job cost. Totals are exact integer-cent sums computed by the service. */
+export type Expense = {
+  id: string
+  contact_id?: string | null
+  deal_id?: string | null
+  invoice_id?: string | null
+  appointment_id?: string | null
+  category: string
+  vendor?: string | null
+  description: string
+  amount_cents: number
+  tax_cents: number
+  expense_date: string
+  receipt_url?: string | null
+  status: "active" | "archived"
+  source: string
+  external_id?: string | null
+  created_by: string
+  created_at: string
+  updated_at: string
+  contact_name?: string | null
+  invoice_number?: string | null
+}
+
+export type ExpenseSummary = {
+  total_cents: number
+  tax_cents: number
+  count: number
+  by_category: { category: string; total_cents: number; count: number }[]
+  revenue_cents?: number
+  profit_cents?: number
+}
+
 /** A repeating invoice schedule: the service generates a fresh invoice from the template each run. */
 export type RecurringSchedule = {
   id: string
