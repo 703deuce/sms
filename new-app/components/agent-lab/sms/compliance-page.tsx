@@ -127,7 +127,12 @@ function SubmissionStatus() {
         <div key={r.id} className="flex flex-wrap items-center gap-3 px-4 py-3 text-[13px]">
           <span className="font-medium">{r.kind === 'a2p' ? 'A2P 10DLC' : 'Toll-free verification'}{r.phone_number ? ` · ${formatPhone(r.phone_number)}` : ''}</span>
           {r.rejection_reason && <span className="text-destructive">{r.rejection_reason}</span>}
-          <span className="ml-auto"><Status value={r.telnyx_status ?? r.status} /></span>
+          <span className="ml-auto flex items-center gap-2">
+            {(r.status === 'rejected' || (!!r.rejection_reason && r.status === 'draft')) && (
+              <button type="button" className="inline-flex h-7 items-center rounded-md border border-border px-2.5 text-[12px] font-medium hover:bg-muted" onClick={() => window.dispatchEvent(new CustomEvent('transovo:fix-registration', { detail: { id: r.id } }))}>Fix &amp; resubmit</button>
+            )}
+            <Status value={r.telnyx_status ?? r.status} />
+          </span>
         </div>
       ))}
     </Section>

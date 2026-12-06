@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { ClipboardList, FlaskConical, Loader2, Send } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
@@ -48,6 +48,9 @@ export function RegistrationsSection() {
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState<string | null>(null)
   const [err, setErr] = useState<string | null>(null)
+  const sectionRef = useRef<HTMLElement | null>(null)
+  const regsRef = useRef<Reg[] | null>(null)
+  useEffect(() => { regsRef.current = regs }, [regs])
 
   const load = useCallback(async () => {
     try { const d = await smsApi<{ items: Reg[] }>('registrations'); setRegs(d.items) } catch { setRegs([]) }
@@ -93,8 +96,26 @@ export function RegistrationsSection() {
   }
   const startEdit = (r: Reg) => { setEditing(r.id); setKind(r.kind as 'a2p' | 'tollfree'); setPayload(r.payload ?? {}); setMsg(null); setErr(null) }
 
+  // The "Submission status & texting gate" section lower on this page lists
+  // the same registrations read-only; its Fix & resubmit button fires this
+  // event so the fix always happens here, in the one editor.
+  useEffect(() => {
+    const onFix = (e: Event) => {
+      const id = (e as CustomEvent<{ id?: string }>).detail?.id
+      const r = regsRef.current?.find((x) => x.id === id)
+      if (!r) return
+      void fixResubmit(r)
+      sectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }
+    window.addEventListener('transovo:fix-registration', onFix)
+    return () => window.removeEventListener('transovo:fix-registration', onFix)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  const editingReg = editing ? regs?.find((r) => r.id === editing) ?? null : null
+
   return (
-    <section className="overflow-hidden rounded-card border border-border bg-card">
+    <section ref={sectionRef} className="overflow-hidden rounded-card border border-border bg-card">
       <div className="flex items-start gap-3 border-b border-border px-4 py-3">
         <span className="mt-0.5 inline-flex size-7 items-center justify-center rounded-md bg-accent text-primary"><ClipboardList className="size-4" /></span>
         <div>
@@ -105,6 +126,9 @@ export function RegistrationsSection() {
       <p className="flex items-center gap-2 border-b border-border bg-warning/10 px-4 py-2 text-[12.5px] text-warning-foreground"><FlaskConical className="size-4 shrink-0" />Test mode: submissions are built and checked here in dry mode — the exact Telnyx payload is prepared and stored, but nothing is sent to Telnyx and no number can text until a registration is approved. Your existing registrations are never changed from here.</p>
 
       <div className="px-4 py-4">
+        {editingReg?.rejection_reason && (
+          <p className="mb-3 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-[12.5px] text-destructive">{editingReg.rejection_reason} — fix the fields it names, save your changes, then check &amp; mark ready and submit again.</p>
+        )}
         <div className="mb-3 flex gap-2">
           {([['a2p', 'Local number — A2P 10DLC'], ['tollfree', 'Toll-free verification']] as const).map(([k, label]) => (
             <button key={k} onClick={() => { setKind(k); setEditing(null); setPayload({}) }} className={cn('h-8 rounded-md border px-3 text-[12.5px] font-medium', kind === k && !editing ? 'border-primary bg-accent text-primary' : 'border-border hover:bg-muted')}>{label}</button>
