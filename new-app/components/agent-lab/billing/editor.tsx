@@ -17,6 +17,7 @@ import { ItemsTab, emptyLine } from "./editor-items"
 import { ProposalTab } from "./editor-proposal"
 import { EstimateInsights, InvoiceJourney } from "./editor-insights"
 import { TemplateGallery } from "./template-gallery"
+import { CustomerPicker } from "./customer-picker"
 import { Link2, FileDown } from "lucide-react"
 import { toast } from "sonner"
 
@@ -205,18 +206,9 @@ export function Editor({ kind, id }: { kind: Kind; id?: string }) {
             <TabsContent value="details" className="space-y-6">
               <section className="space-y-3">
                 <label className="text-section-title" htmlFor="billing-customer">Customer</label>
-                <input id="billing-customer" list="billing-contacts" className={`${inputCls} h-11`} placeholder="Search name or +phone"
-                  value={contact?.name ? `${contact.name}  ${contact.phone}` : q || doc.contact_id}
-                  onChange={(e) => {
-                    const v = e.target.value
-                    setQ(v)
-                    const hit = contacts.find((c) => v.includes(c.id) || v.includes(c.phone) || (c.name && v.startsWith(c.name)))
-                    if (hit) patch({ contact_id: hit.id, contact: hit })
-                    else patch({ contact_id: v })
-                  }} />
-                <datalist id="billing-contacts">
-                  {contacts.map((c) => <option key={c.id} value={`${c.name || c.phone}  ${c.phone}`}>{c.email}</option>)}
-                </datalist>
+                <CustomerPicker contacts={contacts} selected={contact?.id ? contact : null} text={q || (contact?.id ? "" : doc.contact_id || "")}
+                  onText={(v) => { setQ(v); patch({ contact_id: "", contact: undefined }) }}
+                  onPick={(c) => { setQ(""); patch({ contact_id: c.id, contact: c }) }} />
                 <Input className="h-11" value={doc.title || ""} onChange={(e) => patch({ title: e.target.value })} placeholder="Title (optional)" aria-label="Title" />
                 {contact?.id ? <p className="text-sm"><Link className="text-primary underline-offset-4 hover:underline" href={`/app/agent-lab/contacts/${contact.id}`}>Open in CRM</Link></p> : null}
               </section>

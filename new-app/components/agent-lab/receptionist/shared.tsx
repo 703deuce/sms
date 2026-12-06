@@ -1,5 +1,6 @@
 'use client'
 
+import { toast } from 'sonner'
 import { useCallback, useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
@@ -32,8 +33,12 @@ export function useReceptionistConfig() {
       const r = await rtApi<{ config: Cfg }>('config', { method: 'PATCH', body: { ...partial, note: note || 'page save', changed_by: 'owner' } })
       setCfg(r.config)
       setErr(null)
+      // Page and chat write the same phone config file, which the live receptionist reads at the start of every call: nothing else to push.
+      toast.success('Updated, live now. Your receptionist uses this on the next call.')
     } catch (e) {
-      setErr(e instanceof Error ? e.message : 'Could not save')
+      const msg = e instanceof Error ? e.message : 'Could not save'
+      setErr(msg)
+      toast.error(`Not saved: ${msg}`)
     } finally {
       setSaving(false)
     }

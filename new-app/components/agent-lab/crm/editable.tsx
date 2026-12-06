@@ -36,8 +36,12 @@ export function EditableRow({
   useEffect(() => {
     if (editing) ref.current?.focus()
   }, [editing])
+  // One save per edit: Enter disables the input, which blurs it and used to save a second time (two "Updated tags" entries).
+  const inFlight = useRef(false)
   async function commit(v = draft) {
+    if (inFlight.current) return
     if (v === value) return setEditing(false)
+    inFlight.current = true
     setBusy(true)
     setErr(null)
     try {
@@ -48,6 +52,7 @@ export function EditableRow({
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Could not save')
     } finally {
+      inFlight.current = false
       setBusy(false)
     }
   }
@@ -85,6 +90,8 @@ export function EditableRow({
               onKeyDown={(e) => {
                 if (e.key === 'Enter') void commit()
                 if (e.key === 'Escape') {
+                  inFlight.current = true // the blur that follows must not save the cancelled edit
+                  setTimeout(() => { inFlight.current = false }, 0)
                   setDraft(value)
                   setEditing(false)
                 }

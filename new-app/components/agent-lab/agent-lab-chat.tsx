@@ -1428,12 +1428,6 @@ export function AgentLabChat() {
     setMobileList(false)
   }
 
-  function openFreshChat() {
-    startNewConversation()
-    freshChat.current = Boolean(currentAgent?.conversation_id)
-    setMobileList(false)
-  }
-
   // GB-18 (Tony t365u): navigation is by agent only (sidebar). Each agent has ONE direct chat; its older runs stay
   // reachable here, in that agent's history, and nothing is deleted.
   const historyBody = (
@@ -1477,11 +1471,6 @@ export function AgentLabChat() {
         <Link href={`/app/agent-lab/activity${currentAgent ? `?agent=${encodeURIComponent(currentAgent.id)}` : ''}`} className="rounded-lg px-3 py-1.5 text-xs text-primary hover:bg-muted max-md:py-3">
           All of {agentName}&apos;s activity
         </Link>
-        {currentAgent?.conversation_id ? (
-          <button type="button" onClick={openFreshChat} className="rounded-lg px-3 py-1.5 text-left text-xs text-muted-foreground hover:bg-muted hover:text-foreground">
-            Start a fresh conversation (same agent, same memory)
-          </button>
-        ) : null}
       </div>
     </>
   )
@@ -1595,9 +1584,7 @@ export function AgentLabChat() {
             </div>
             <div className="border-t border-border p-3">
               <div className="flex items-center gap-2">
-                <Button className="h-11 min-w-0 flex-1 gap-2 rounded-full" onClick={() => { openFreshChat(); setMobileAgents(false) }}>
-                  <Plus className="size-4" /> <span className="truncate">New chat with {agentName}</span>
-                </Button>
+                <p className="min-w-0 flex-1 truncate text-xs text-muted-foreground">One conversation per agent. Use + above to add an agent.</p>
                 <Button size="icon" variant="ghost" className="size-11 shrink-0 rounded-full" aria-label="Close agents list" onClick={() => setMobileAgents(false)}>
                   <X className="size-5" />
                 </Button>
