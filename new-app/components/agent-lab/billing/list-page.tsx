@@ -58,6 +58,17 @@ export function ListPage({ kind }: { kind: Kind }) {
   const [expContactFilter, setExpContactFilter] = useState("")
   const [expStatus, setExpStatus] = useState("active")
   const [expExport, setExpExport] = useState<string | null>(null)
+  // Connector choices live in context, at the point of the decision: the
+  // expense-export destinations below are populated from the Billing
+  // connector set's live status and only connected apps are offered.
+  // Connecting happens only on the Connections page — no connect actions here.
+  const [connectedApps, setConnectedApps] = useState<Set<string> | null>(null)
+  useEffect(() => {
+    if (kind === "estimate" || view !== "expenses" || connectedApps) return
+    void billing<{ integrations: { id: string; status: string }[] }>("integrations")
+      .then((r) => setConnectedApps(new Set(r.integrations.filter((i) => i.status === "connected").map((i) => i.id))))
+      .catch(() => setConnectedApps(new Set()))
+  }, [connectedApps, kind, view])
   const [expExportUrl, setExpExportUrl] = useState<string | null>(null)
   const [expForm, setExpForm] = useState({ amount: "", category: "materials", vendor: "", description: "", date: new Date().toISOString().slice(0, 10), contact: "", deal: "", invoice: "", receipt: "" })
   const [expReceiptBusy, setExpReceiptBusy] = useState(false)
@@ -204,17 +215,17 @@ export function ListPage({ kind }: { kind: Kind }) {
     }
   }
 
-  const exportExpenses = async (dest: "sheets" | "gmail") => {
+  const exportExpenses = async (dest: "sheets" | "gmail" | "quickbooks") => {
     setExpExport(null)
     setExpExportUrl(null)
     try {
       const r = await billing<{ status: string; url?: string; error?: string; to?: string }>("expenses/export", {
         method: "POST",
-        body: dest === "sheets" ? { destination: "sheets" } : { destination: "gmail", to: "anthony@transovo.ai" },
+        body: dest === "sheets" ? { destination: "sheets" } : dest === "quickbooks" ? { destination: "quickbooks" } : { destination: "gmail", to: "anthony@transovo.ai" },
       })
       if (r.status === "exported") {
         if (r.url) setExpExportUrl(r.url)
-        setExpExport(dest === "sheets" ? "Exported to Google Sheets." : "Report emailed to anthony@transovo.ai.")
+        setExpExport(dest === "sheets" ? "Exported to Google Sheets." : dest === "quickbooks" ? "Posted to QuickBooks." : "Report emailed to anthony@transovo.ai.")
       } else {
         setExpExport(r.error ?? "Export failed.")
       }
@@ -297,8 +308,9 @@ export function ListPage({ kind }: { kind: Kind }) {
           <div className="mb-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <p className="text-sm text-muted-foreground">What each job cost — record it against the customer and the invoice, and the service shows what the job made.</p>
             <div className="flex flex-wrap gap-2">
-              <Button size="sm" variant="outline" className="max-md:h-11" onClick={() => void exportExpenses("sheets")}>Export to Sheets</Button>
-              <Button size="sm" variant="outline" className="max-md:h-11" onClick={() => void exportExpenses("gmail")}>Email report</Button>
+              {connectedApps?.has("googlesheets") ? <Button size="sm" variant="outline" className="max-md:h-11" onClick={() => void exportExpenses("sheets")}>Export to Sheets</Button> : null}
+              {connectedApps?.has("gmail") ? <Button size="sm" variant="outline" className="max-md:h-11" onClick={() => void exportExpenses("gmail")}>Email report</Button> : null}
+              {connectedApps?.has("quickbooks") ? <Button size="sm" variant="outline" className="max-md:h-11" onClick={() => void exportExpenses("quickbooks")}>Post to QuickBooks</Button> : null}
               <Button size="sm" className="max-md:h-11" onClick={() => void openExpForm()}>
                 <Plus className="size-4" /> New expense
               </Button>

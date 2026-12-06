@@ -90,8 +90,14 @@ export function InboxTab() {
   )
 }
 
+type Conn = { id: string; name: string; status: string }
+
 function ReviewDetail({ id, onBack }: { id: string; onBack: () => void }) {
   const { data, reload } = useRv<Detail>(`reviews/${id}`, ['review', 'share'])
+  const { data: conns } = useRv<{ items: Conn[] }>('connections', [])
+  // Share destinations are chosen here, where the share happens: only the
+  // destinations this business has actually connected are offered.
+  const shareTargets = (conns?.items ?? []).filter((c) => (c.id === 'facebook' || c.id === 'instagram') && c.status === 'connected')
   const [text, setText] = useState('')
   const [busy, setBusy] = useState<string | null>(null)
   useEffect(() => { setText(data?.review.reply_body ?? data?.review.draft_reply ?? '') }, [data?.review.id, data?.review.reply_body, data?.review.draft_reply])
@@ -149,7 +155,9 @@ function ReviewDetail({ id, onBack }: { id: string; onBack: () => void }) {
         </section>
         <section className="space-y-2">
           <h4 className="text-xs font-medium text-muted-foreground">Actions</h4>
-          <Button variant="outline" size="sm" className="w-full justify-start" onClick={() => act('share', async () => { await rv(`reviews/${id}/share`, { method: 'POST', body: { network: 'facebook' } }); toast.success('Social post draft created') })}><Share2 className="size-4" />Share to Facebook</Button>
+          {shareTargets.length ? shareTargets.map((t) => (
+            <Button key={t.id} variant="outline" size="sm" className="w-full justify-start" onClick={() => act(`share-${t.id}`, async () => { await rv(`reviews/${id}/share`, { method: 'POST', body: { network: t.id } }); toast.success('Social post draft created') })}><Share2 className="size-4" />Share to {t.name}</Button>
+          )) : <p className="text-xs text-muted-foreground">Sharing turns on here once Facebook or Instagram is connected on the Connections page.</p>}
           <Button variant="outline" size="sm" className="w-full justify-start" onClick={() => act('feature', () => rv(`reviews/${id}`, { method: 'PATCH', body: { featured: !r.featured } }))}><Star className="size-4" />{r.featured ? 'Unfeature in widgets' : 'Feature in widgets'}</Button>
           <Button variant="outline" size="sm" className="w-full justify-start" onClick={() => act('flag', () => rv(`reviews/${id}`, { method: 'PATCH', body: { flagged: !r.flagged, flag_reason: r.flagged ? null : 'Looks fake or breaks the site rules' } }))}><Flag className="size-4" />{r.flagged ? 'Unflag' : 'Flag as suspicious'}</Button>
           {r.archived_at ? (

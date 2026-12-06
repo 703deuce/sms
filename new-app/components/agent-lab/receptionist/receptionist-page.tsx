@@ -60,6 +60,7 @@ export function ReceptionistPage() {
   const [tab, setTab] = useState<'setup' | 'calls'>('setup')
   const [cfg, setCfg] = useState<Cfg | null>(null)
   const [voices, setVoices] = useState<any[]>([])
+  const [integrations, setIntegrations] = useState<any[]>([])
   const [calls, setCalls] = useState<any[] | null>(null)
   const [open, setOpen] = useState<any | null>(null)
   const [err, setErr] = useState<string | null>(null)
@@ -88,6 +89,7 @@ export function ReceptionistPage() {
 
   useEffect(() => { loadCfg() }, [loadCfg])
   useEffect(() => { rtApi<{ items: any[] }>('voices').then((r) => setVoices(r.items)).catch(() => {}) }, [])
+  useEffect(() => { rtApi<{ items: any[] }>('integrations').then((r) => setIntegrations(r.items)).catch(() => {}) }, [])
   useEffect(() => { if (tab === 'calls') loadCalls() }, [tab, loadCalls])
   useEffect(() => {
     return rtEvents((ev) => {
@@ -359,6 +361,22 @@ export function ReceptionistPage() {
               </Row>
               <Row label="Appointments" hint="Live books on the connected calendar (via cal / the business’s Composio connection). Request only collects a time. Link texts a booking URL.">
                 <Seg value={cfg.options?.appointments || 'off'} options={[{ id: 'off', label: 'Off' }, { id: 'request', label: 'Request' }, { id: 'live', label: 'Live book' }, { id: 'link', label: 'Send link' }]} onChange={(appointments) => patch({ options: { ...cfg.options, appointments } })} />
+                {(cfg.options?.appointments === 'live') && (() => {
+                  const calendars = integrations.filter((i) => i.group === 'booking' && i.status === 'connected')
+                  if (!calendars.length) {
+                    return <p className="mt-2 text-[13px] text-muted-foreground">No calendar is connected yet, so there is nothing to book into. Live booking turns on as soon as a calendar is connected on the Connections page.</p>
+                  }
+                  return (
+                    <div className="mt-3 flex flex-wrap items-center gap-3">
+                      <span className="text-[13px] text-muted-foreground">Book into</span>
+                      <Seg
+                        value={cfg.booking?.calendar_toolkit || calendars[0].toolkit}
+                        options={calendars.map((c) => ({ id: c.toolkit as string, label: c.name as string }))}
+                        onChange={(calendar_toolkit) => patch({ booking: { ...cfg.booking, calendar_toolkit } })}
+                      />
+                    </div>
+                  )
+                })()}
                 {(cfg.options?.appointments === 'link') && (
                   <div className="mt-2"><Field value={cfg.booking?.booking_link} onSave={(booking_link) => patch({ booking: { ...cfg.booking, booking_link } })} placeholder="https://" /></div>
                 )}

@@ -3,7 +3,7 @@
 import Link from 'next/link'
 import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
-import { Flame, Link2, RefreshCw } from 'lucide-react'
+import { Flame, RefreshCw } from 'lucide-react'
 import { BarsChart, Funnel, TrendChart } from '@/components/app/charts'
 import type { ChartConfig } from '@/components/ui/chart'
 import { Button } from '@/components/ui/button'
@@ -71,15 +71,6 @@ export function ReportsPage() {
     } catch (e) {
       setRefreshing(false)
       toast.error(e instanceof Error ? e.message : 'Could not refresh scores')
-    }
-  }
-
-  const connect = async (toolkit: string, name: string) => {
-    try {
-      const d = await crm<{ url: string }>(`integrations/${toolkit}/connect`, { method: 'POST', body: {} })
-      window.open(d.url, '_blank', 'noopener,noreferrer')
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : `Could not connect ${name}`)
     }
   }
 
@@ -317,14 +308,18 @@ export function ReportsPage() {
             )}
           </Section>
 
-          <Section title="Connected apps" hint="The CRM page's connections — Gmail, Calendar, Outlook, Mailchimp, Instagram, Stripe, Shopify and Brevo">
+          <Section title="Connected apps" hint="The CRM apps you have connected — apps are connected on the Connections page, and newly connected ones show up here automatically">
             {integrations.error ? (
               <ErrorLine message={integrations.error} onRetry={integrations.reload} />
             ) : !integrations.data ? (
               <p className="text-[13px] text-muted-foreground">Checking connections…</p>
+            ) : integrations.data.apps.filter((a) => a.status === 'connected').length === 0 ? (
+              <p className="text-[13px] text-muted-foreground">No CRM apps connected yet.</p>
             ) : (
               <ul className="divide-y divide-border">
-                {integrations.data.apps.map((a) => (
+                {integrations.data.apps
+                  .filter((a) => a.status === 'connected')
+                  .map((a) => (
                   <li key={a.toolkit} className="flex flex-wrap items-center justify-between gap-3 py-3">
                     <div className="min-w-0">
                       <p className="flex items-center gap-2 text-[13.5px] font-medium">
@@ -332,28 +327,32 @@ export function ReportsPage() {
                         <span
                           className={cn(
                             'rounded-full px-2 py-0.5 text-[11.5px] font-medium',
-                            a.status === 'connected' ? 'bg-success/10 text-success' : a.status === 'unknown' ? 'bg-muted text-muted-foreground' : 'bg-warning/10 text-warning',
+                            a.status === 'connected'
+                              ? 'bg-success/10 text-success'
+                              : a.status === 'unknown'
+                                ? 'bg-muted text-muted-foreground'
+                                : a.status === 'unsupported'
+                                  ? 'bg-muted text-muted-foreground'
+                                  : 'bg-warning/10 text-warning',
                           )}
                         >
-                          {a.status === 'connected' ? 'Connected' : a.status === 'unknown' ? 'Unknown' : 'Not connected'}
+                          {a.status === 'connected' ? 'Connected' : a.status === 'unknown' ? 'Unknown' : a.status === 'unsupported' ? 'Not available' : 'Not connected'}
                         </span>
                       </p>
                       <p className="mt-0.5 text-[12.5px] text-muted-foreground">{a.purpose}</p>
+                      {a.note ? <p className="mt-0.5 text-[12.5px] text-muted-foreground">{a.note}</p> : null}
                     </div>
-                    {a.status === 'not_connected' ? (
-                      <Button variant="outline" size="sm" onClick={() => void connect(a.toolkit, a.name)}>
-                        <Link2 className="size-3.5" />
-                        Connect
-                      </Button>
-                    ) : a.status === 'unknown' ? (
-                      <Link href="/app/agent-lab/connections" className="text-[13px] text-primary hover:underline">
-                        Check in Connections
-                      </Link>
-                    ) : null}
                   </li>
                 ))}
               </ul>
             )}
+            <p className="mt-3 text-[12.5px] leading-relaxed text-muted-foreground">
+              Connect and manage these apps on the{' '}
+              <Link href="/app/agent-lab/connections" className="text-primary hover:underline">
+                Connections page
+              </Link>
+              .
+            </p>
             <p className="mt-3 flex items-start gap-2 text-[12.5px] leading-relaxed text-muted-foreground">
               <Flame className="mt-0.5 size-3.5 shrink-0" />
               Payment and order history from Stripe and Shopify, and recent Gmail threads, show on each contact&apos;s record — pulled live from these connections.

@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { Bell, Building2, CheckCircle2, Clock, ExternalLink, Loader2, MapPin, Plug, RefreshCw, Send, Sparkles, Store } from 'lucide-react'
+import { Bell, Building2, CheckCircle2, Clock, ExternalLink, Loader2, MapPin, RefreshCw, Send, Sparkles, Store } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { rv, useRv } from '@/lib/reviews/client'
@@ -12,7 +12,7 @@ import type { Settings, Site } from './types'
 
 type SettingsResp = { settings: Settings; live: boolean; sms_live: boolean; email_live: boolean; test_mode: boolean; public_base: string }
 type Loc = { account: string; location: string; title: string; review_url: string | null; maps_url: string | null; place_id: string | null }
-type Conn = { toolkit: string; name: string; description: string; connected: boolean }
+type Conn = { id: string; toolkit: string | null; name: string; description: string; status: string; connected: boolean; supported: boolean; note?: string }
 
 function useSaver(reload: () => void) {
   return async (patch: Record<string, unknown>, msg = 'Saved') => {
@@ -31,7 +31,7 @@ function GoogleCard({ sites, reloadSites }: { sites: Site[]; reloadSites: () => 
   const [locs, setLocs] = useState<Loc[] | null>(null)
   const [busy, setBusy] = useState<'load' | 'sync' | null>(null)
   const { data: conns } = useRv<{ items: Conn[]; note: string }>('connections', [])
-  const gbp = conns?.items.find((c) => c.toolkit === 'google_business_profile')
+  const gbp = conns?.items.find((c) => c.id === 'google_business_profile')
   const load = async () => { setBusy('load'); try { setLocs((await rv<{ items: Loc[] }>('google/locations')).items) } catch (e) { toast.error(e instanceof Error ? e.message : 'Could not load listings') } finally { setBusy(null) } }
   const pick = async (l: Loc) => {
     if (!g) return
@@ -39,7 +39,6 @@ function GoogleCard({ sites, reloadSites }: { sites: Site[]; reloadSites: () => 
     reloadSites(); toast.success(`Linked ${l.title}`)
   }
   const sync = async (id: string) => { setBusy('sync'); try { const r = await rv<{ fetched?: number; new?: number }>(`sites/${id}/sync`, { method: 'POST', body: {} }); toast.success(`Checked: ${r.new ?? 0} new review${r.new === 1 ? '' : 's'}`); reloadSites() } catch (e) { toast.error(e instanceof Error ? e.message : 'Could not check') } finally { setBusy(null) } }
-  const connect = async (toolkit: string) => { try { const r = await rv<{ url: string }>(`connections/link?toolkit=${toolkit}`); window.open(r.url, '_blank', 'noopener') } catch (e) { toast.error(e instanceof Error ? e.message : 'Could not start the connection') } }
   return (
     <RvCard icon={Store} title="Google Business Profile" description="Your own Google listing. Reviews come in automatically and replies post back to Google."
       actions={gbp ? (gbp.connected ? <Pill tone="success"><CheckCircle2 className="size-3" />Connected</Pill> : <Pill tone="warning">Not connected</Pill>) : undefined}>
@@ -67,14 +66,7 @@ function GoogleCard({ sites, reloadSites }: { sites: Site[]; reloadSites: () => 
           )) : <li className="p-4 text-sm text-muted-foreground">No listings found on your connected Google account.</li>}
         </ul>
       ) : null}
-      {conns ? (
-        <div className="mt-5 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-          {conns.items.filter((c) => c.toolkit !== 'google_business_profile').map((c) => (
-            <div key={c.toolkit} className="flex items-start gap-2.5 rounded-lg border border-border p-3"><Plug className="mt-0.5 size-4 text-muted-foreground" /><div className="min-w-0 flex-1"><div className="flex items-center gap-1.5 text-sm font-medium">{c.name}{c.connected ? <CheckCircle2 className="size-3.5 text-success" /> : <Button size="sm" variant="outline" className="ml-auto h-7 px-2 text-xs" onClick={() => connect(c.toolkit)}>Connect</Button>}</div><div className="text-xs text-muted-foreground">{c.description}</div></div></div>
-          ))}
-        </div>
-      ) : null}
-      <p className="mt-3 text-xs text-muted-foreground">{conns?.note} <a href="/app/agent-lab/connections" className="text-primary hover:underline">Manage connections</a></p>
+      <p className="mt-3 text-xs text-muted-foreground">Other review sites and apps appear where you use them — sharing a review, sending a request — showing only the ones this business has connected. Manage connections on the Connections page.</p>
     </RvCard>
   )
 }

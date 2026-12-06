@@ -4,7 +4,7 @@ export const dynamic = 'force-dynamic'
 
 /** /api/agent-lab/receptionist/<path> -> transovo-receptionist /v1/<path>. */
 const SEGMENT = /^[A-Za-z0-9_.+-]{1,120}$/
-const ROOTS = new Set(['config', 'voices', 'test-session', 'calls', 'numbers', 'agent'])
+const ROOTS = new Set(['config', 'voices', 'test-session', 'calls', 'numbers', 'agent', 'integrations'])
 
 async function proxy(req: Request, ctx: { params: Promise<{ path: string[] }> }) {
   const { path } = await ctx.params

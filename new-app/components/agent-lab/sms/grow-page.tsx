@@ -117,14 +117,14 @@ export function GrowPage() {
         )
       })}
 
-      {integrations && integrations.length > 0 && (
+      {integrations && integrations.filter((i: any) => i.status === 'connected' || i.status === 'native').length > 0 && (
         <section className="overflow-hidden rounded-card border border-border bg-card">
-          <div className="border-b border-border px-4 py-3"><h2 className="text-sm font-semibold">Connected apps your list can use</h2><p className="text-[12.5px] text-muted-foreground">Connected on the Connections page and wired to SMS through the broker. If a direct call ever fails, your agent does it instead and the result lands back here.</p></div>
+          <div className="border-b border-border px-4 py-3"><h2 className="text-sm font-semibold">Connected apps your list can use</h2><p className="text-[12.5px] text-muted-foreground">The apps you have connected, wired to SMS through the broker. Manage connections on the Connections page. If a direct call ever fails, your agent does it instead and the result lands back here.</p></div>
           <div className="divide-y divide-border">
-            {integrations.map((i: any) => (
-              <div key={i.toolkit} className="flex flex-wrap items-center gap-3 px-4 py-3 text-[13px]">
+            {integrations.filter((i: any) => i.status === 'connected' || i.status === 'native').map((i: any) => (
+              <div key={i.id || i.toolkit} className="flex flex-wrap items-center gap-3 px-4 py-3 text-[13px]">
                 <span className="font-medium">{i.name}</span><span className="text-muted-foreground">{i.for}</span>
-                <span className="ml-auto inline-flex h-5 items-center rounded bg-success/10 px-1.5 text-[11px] font-semibold uppercase tracking-wide text-success">Connected</span>
+                <span className="ml-auto inline-flex h-5 items-center rounded bg-success/10 px-1.5 text-[11px] font-semibold uppercase tracking-wide text-success">{i.status === 'native' ? 'Built in' : 'Connected'}</span>
               </div>
             ))}
           </div>

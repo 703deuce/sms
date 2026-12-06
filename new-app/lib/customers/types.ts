@@ -216,7 +216,11 @@ export type CrmIntegration = {
   name: string
   purpose: string
   connected: boolean | null
-  status: 'connected' | 'not_connected' | 'unknown'
+  status: 'connected' | 'not_connected' | 'unknown' | 'unsupported'
+  supported?: boolean
+  connectable?: boolean
+  source?: string
+  note?: string
 }
 
 export type ExternalHistory = {

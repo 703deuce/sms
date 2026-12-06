@@ -3,7 +3,7 @@
 import { cn } from '@/lib/utils'
 import Link from 'next/link'
 import { useEffect, useState } from 'react'
-import { Plug, Target } from 'lucide-react'
+import { Target } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { EmptyState } from '@/components/app/page-primitives'
@@ -15,7 +15,8 @@ import { Chip, ErrorLine, Loading, SettingRow, SettingsCard, Toggle, inputCls, s
 
 const STATUS: Record<string, string> = { pending: 'Queued', uploaded: 'Sent', validated: 'Tested', failed: 'Failed', skipped: 'Skipped' }
 const PROVIDER = { google_ads: 'Google Ads', meta: 'Meta', ga4: 'Google Analytics', gbp: 'Google Business Profile' } as const
-const KIND_LABEL: Record<string, string> = { click: 'Click conversion', call: 'Call conversion', capi: 'Phone call event', form: 'Form event' }
+const PROVIDER_LABEL: Record<string, string> = { ...PROVIDER, hubspot: 'HubSpot', salesforce: 'Salesforce', zoho: 'Zoho', slack: 'Slack', servicetitan: 'ServiceTitan', housecall: 'Housecall Pro', whatconverts: 'WhatConverts' }
+const KIND_LABEL: Record<string, string> = { click: 'Click conversion', call: 'Call conversion', capi: 'Phone call event', form: 'Form event', crm_record: 'CRM record', alert: 'Alert', conversion: 'Offline conversion', lead: 'Lead sync' }
 const DESCRIPTION: Record<string, string> = {
   google_ads: 'Send each qualified call back to Google Ads as an offline conversion, so Smart Bidding learns which clicks become customers. Sent through the Data Manager API — the legacy Google Ads API upload path is closed to new integrations.',
   meta: 'Send each qualified call to Meta as a phone call event with a hashed phone number.',
@@ -51,20 +52,10 @@ function ProviderCard({ a, live }: { a: AdSetting; live: boolean }) {
       toast.error(e instanceof Error ? e.message : 'Could not run the test')
     }
   }
-  async function connect() {
-    try {
-      const r = await ct<{ url?: string | null; note?: string }>(`ads/${a.provider}/connect`, { method: 'POST' })
-      if (r.url) window.open(r.url, '_blank', 'noopener')
-      else toast.message(r.note ?? 'Already connected')
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'Could not start the connection')
-    }
-  }
   return (
     <SettingsCard
       title={PROVIDER[a.provider]}
       description={DESCRIPTION[a.provider]}
-      actions={<Button variant="outline" size="sm" onClick={() => void connect()}><Plug className="size-3.5" />Connect</Button>}
     >
       {!gbp && (
         <SettingRow label="Send qualified calls" hint={live ? 'Live: conversions are uploaded to your ad account.' : 'Dry run: uploads are validated only and nothing changes in your ad account.'}>
@@ -164,7 +155,7 @@ function GbpCard({ live }: { live: boolean }) {
     >
       <ErrorLine error={gbp.error} />
       {gbp.loading ? <Loading rows={2} /> : locs.length === 0 ? (
-        <p className="px-5 py-4 text-sm text-muted-foreground">No locations found on the connected Google Business Profile account. Connect it above first.</p>
+        <p className="px-5 py-4 text-sm text-muted-foreground">No locations found on the connected Google Business Profile account.</p>
       ) : (
         <>
           <div className="flex flex-wrap items-end gap-3 px-5 py-4">
@@ -211,6 +202,13 @@ function GbpCard({ live }: { live: boolean }) {
 
 export function ConversionsPage() {
   const ads = useCt<{ items: AdSetting[]; live: boolean }>('ad-settings', ['conversion'])
+  // Destinations are chosen here, at the send-back decision point — but only
+  // the ones this customer actually has connected (connecting happens on the
+  // Connections page, never here). A destination that is not connected simply
+  // does not appear as a send option.
+  const integ = useCt<{ items: { key: string; connected: boolean }[] }>('integrations', ['conversion'])
+  const connectedKeys = integ.data ? new Set(integ.data.items.filter((i) => i.connected).map((i) => i.key)) : null
+  const showProvider = (provider: string) => connectedKeys === null || connectedKeys.has(provider)
   const [status, setStatus] = useState('')
   const up = useCt<{ items: ConversionUpload[]; counts: { status: string; n: number }[]; live: boolean }>(`conversions?limit=100${status ? `&status=${status}` : ''}`, ['conversion'])
   const live = !!ads.data?.live
@@ -235,8 +233,8 @@ export function ConversionsPage() {
             <Link href="/app/agent-lab/call-tracking/settings?tab=qualification" className="text-primary">Settings</Link>.
           </p>
         </div>
-        {!ads.data ? <Loading rows={3} /> : ads.data.items.map((a) => <ProviderCard key={a.provider} a={a} live={live} />)}
-        <GbpCard live={live} />
+        {!ads.data ? <Loading rows={3} /> : ads.data.items.filter((a) => showProvider(a.provider)).map((a) => <ProviderCard key={a.provider} a={a} live={live} />)}
+        {showProvider('gbp') && <GbpCard live={live} />}
 
         <section aria-labelledby="queue">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
@@ -263,7 +261,7 @@ export function ConversionsPage() {
                     <tr key={u.id}>
                       <td className="px-4 py-2.5 text-muted-foreground">{relTime(u.created_at)}</td>
                       <td className="px-4 py-2.5">{u.call_id ? <Link href={`/app/agent-lab/call-tracking/calls?call=${u.call_id}`} className="font-medium hover:text-primary tabular">{phoneFmt(u.caller ?? u.form_phone ?? '')}</Link> : <span className="font-medium tabular">{phoneFmt(u.form_phone ?? '')}</span>}<span className="block text-xs text-muted-foreground">{[u.source_label, u.campaign].filter(Boolean).join(' · ')}{u.form_name ? ` · ${u.form_name}` : ''}</span></td>
-                      <td className="px-4 py-2.5">{PROVIDER[u.provider as keyof typeof PROVIDER] ?? u.provider}<span className="block text-xs text-muted-foreground">{KIND_LABEL[u.kind] ?? u.kind}</span></td>
+                      <td className="px-4 py-2.5">{PROVIDER_LABEL[u.provider] ?? u.provider}<span className="block text-xs text-muted-foreground">{KIND_LABEL[u.kind] ?? u.kind}</span></td>
                       <td className="px-4 py-2.5"><Chip tone={statusTone(u.status)}>{STATUS[u.status] ?? u.status}</Chip>{u.error && <span className={cn('mt-1 block max-w-64 truncate text-xs', u.status === 'failed' ? 'text-destructive' : 'text-muted-foreground')} title={u.error}>{u.error}</span>}</td>
                       <td className="px-4 py-2.5 text-right tabular">{money(u.value_cents)}</td>
                       <td className="px-4 py-2.5 text-right">{u.status === 'failed' && <button type="button" className="text-sm text-primary max-md:min-h-11" onClick={() => void retry(u.id)}>Retry</button>}</td>

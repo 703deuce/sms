@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
-import { BadgeCheck, Building2, Loader2, MessageSquareOff, PhoneCall, ShieldCheck, PhoneIncoming, ToggleLeft } from 'lucide-react'
+import { BadgeCheck, Building2, Loader2, MessageSquareOff, PhoneCall, Plug, ShieldCheck, PhoneIncoming, ToggleLeft } from 'lucide-react'
 import { HeroHeader, StatStrip } from '@/components/app/hero-header'
 import { cn } from '@/lib/utils'
 import { formatPhone, fullTime, smsApi } from './api'
@@ -34,7 +34,9 @@ function Section({ icon: I, title, hint, children }: { icon: React.ComponentType
 export function CompliancePage() {
   const [d, setD] = useState<any>(null)
   const [err, setErr] = useState<string | null>(null)
+  const [integrations, setIntegrations] = useState<any[] | null>(null)
   useEffect(() => { smsApi('compliance').then(setD).catch((e) => setErr(e.message)) }, [])
+  useEffect(() => { smsApi<{ items: any[] }>('compliance/integrations').then((r) => setIntegrations(r.items)).catch(() => setIntegrations([])) }, [])
   const hero = (
     <HeroHeader icon={ShieldCheck} kicker="Compliance" title="Carrier registrations" description="What lets your numbers text: A2P 10DLC brand and campaigns, toll-free verification, and opt-outs. Register below; live carrier records are shown underneath.">
       {d && (
@@ -93,6 +95,16 @@ export function CompliancePage() {
       <Section icon={MessageSquareOff} title="Opt-out handling" hint="How STOP and START are handled.">
         <p className="px-4 py-3 text-[13px]">{d.opt_out.summary}</p>
       </Section>
+      {integrations && integrations.filter((i: any) => i.status === 'connected' || i.status === 'native').length > 0 && (
+        <Section icon={Plug} title="Connected apps compliance uses" hint="The apps you have connected that this page works through. Manage connections on the Connections page. If a direct call ever fails, your agent does it instead and the result lands back here.">
+          {integrations.filter((i: any) => i.status === 'connected' || i.status === 'native').map((i: any) => (
+            <div key={i.id || i.toolkit} className="flex flex-wrap items-center gap-3 px-4 py-3 text-[13px]">
+              <span className="font-medium">{i.name}</span><span className="text-muted-foreground">{i.for}</span>
+              <span className="ml-auto inline-flex h-5 items-center rounded bg-success/10 px-1.5 text-[11px] font-semibold uppercase tracking-wide text-success">{i.status === 'native' ? 'Built in' : 'Connected'}</span>
+            </div>
+          ))}
+        </Section>
+      )}
     </div>
   )
 }

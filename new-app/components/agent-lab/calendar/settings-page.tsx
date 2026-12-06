@@ -49,25 +49,6 @@ export function SettingsPage() {
       </CalFrame>
     )
   }
-  async function connect() {
-    try {
-      const r = await cal<{ url?: string }>('google/connect', { method: 'POST', body: {} })
-      if (r.url) window.location.href = r.url
-      else toast.message('Connect your Google Calendar in Composio, then come back.')
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'Could not start a Google connection')
-    }
-  }
-  async function connectOutlook() {
-    try {
-      const r = await cal<{ url?: string }>('outlook/connect', { method: 'POST', body: {} })
-      if (r.url) window.open(r.url, '_blank', 'noopener')
-      else toast.message('Connect your Outlook calendar in Composio, then come back.')
-      reload()
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'Could not start an Outlook connection')
-    }
-  }
   const google = s.google?.status === 'connected'
   const googlePending = s.google?.status === 'pending'
   const outlook = s.outlook?.status === 'connected'
@@ -109,27 +90,16 @@ export function SettingsPage() {
           <span className="text-meta font-medium text-muted-foreground">Logo URL</span>
           <input className={inputCls} value={s.logo_url ?? ''} onChange={(e) => setS({ ...s, logo_url: e.target.value })} onBlur={() => void save()} />
         </label>
+        {(google || googlePending) && (
         <div className="border-t border-border pt-6">
           <h2 className="text-section-title">Google Calendar</h2>
           <p className="mt-1 text-sm text-muted-foreground">
-            Meet links and busy times use the business’s own Google account, connected through Composio. We never use a platform-owned Google login.
+            Meet links and busy times use the business’s own Google account, connected through Composio. We never use a platform-owned Google login. Connections are managed on the Connections page.
           </p>
           <p className="mt-3 text-sm">
-            {google ? `Connected${s.google?.account_email ? ` as ${s.google.account_email}` : ''}` : googlePending ? 'Waiting for you to finish signing in to Google' : 'Not connected'}
+            {google ? `Connected${s.google?.account_email ? ` as ${s.google.account_email}` : ''}` : 'Waiting for you to finish signing in to Google'}
           </p>
           <div className="mt-3 flex flex-wrap gap-2">
-            <Button onClick={() => void connect()}>{google ? 'Reconnect' : googlePending ? 'Open sign-in again' : 'Connect Google Calendar'}</Button>
-            {googlePending && (
-              <Button
-                variant="outline"
-                onClick={async () => {
-                  await cal('google/mark', { method: 'POST', body: {} })
-                  reload()
-                }}
-              >
-                I finished signing in
-              </Button>
-            )}
             {(google || googlePending) && (
               <Button variant="outline" onClick={async () => { await cal('google', { method: 'DELETE' }); reload() }}>
                 Disconnect
@@ -137,27 +107,17 @@ export function SettingsPage() {
             )}
           </div>
         </div>
+        )}
+        {(outlook || outlookPending) && (
         <div className="border-t border-border pt-6">
           <h2 className="text-section-title">Outlook Calendar</h2>
           <p className="mt-1 text-sm text-muted-foreground">
-            New and canceled bookings are copied to your own Microsoft account, connected through Composio. We never use a platform-owned Microsoft login.
+            New and canceled bookings are copied to your own Microsoft account, connected through Composio. We never use a platform-owned Microsoft login. Connections are managed on the Connections page.
           </p>
           <p className="mt-3 text-sm">
-            {outlook ? `Connected${s.outlook?.account_email ? ` as ${s.outlook.account_email}` : ''}` : outlookPending ? 'Waiting for you to finish signing in to Microsoft' : 'Not connected'}
+            {outlook ? `Connected${s.outlook?.account_email ? ` as ${s.outlook.account_email}` : ''}` : 'Waiting for you to finish signing in to Microsoft'}
           </p>
           <div className="mt-3 flex flex-wrap gap-2">
-            <Button onClick={() => void connectOutlook()}>{outlook ? 'Reconnect' : outlookPending ? 'Open sign-in again' : 'Connect Outlook Calendar'}</Button>
-            {outlookPending && (
-              <Button
-                variant="outline"
-                onClick={async () => {
-                  await cal('outlook/mark', { method: 'POST', body: {} })
-                  reload()
-                }}
-              >
-                I finished signing in
-              </Button>
-            )}
             {(outlook || outlookPending) && (
               <Button variant="outline" onClick={async () => { await cal('outlook', { method: 'DELETE' }); reload() }}>
                 Disconnect
@@ -165,6 +125,7 @@ export function SettingsPage() {
             )}
           </div>
         </div>
+        )}
         <ConnectionsSection />
         <NotificationsSettings />
       </div>
@@ -188,18 +149,31 @@ const CONNECTION_LABELS: Record<string, string> = {
   salesforce: 'Salesforce',
   googletasks: 'Google Tasks',
   slack: 'Slack',
+  microsoftbookings: 'Microsoft Bookings',
+  zohobookings: 'Zoho Bookings',
+  googlemeet: 'Google Meet',
+  zoho: 'Zoho CRM',
+  googleanalytics: 'Google Analytics',
   applecalendar: 'Apple Calendar',
+  zapier: 'Zapier',
+  marketo: 'Marketo',
+  gotomeeting: 'GoToMeeting',
+  powerautomate: 'Power Automate',
 }
 
 function ConnectionsSection() {
   const { data } = useCal<{ items: CalConnection[] }>('connections', ['settings'])
-  const items = data?.items ?? []
-  if (!items.length) return null
+  // Visibility rule: the page only ever shows the connectors this customer has
+  // connected. The back end returns the full Calendar set with live status;
+  // connecting happens only on the Connections page, never here.
+  const items = (data?.items ?? []).filter((c) => c.status === 'connected' || c.status === 'active')
   return (
     <div className="border-t border-border pt-6">
       <h2 className="text-section-title">Connections for Calendar</h2>
       <p className="mt-1 text-sm text-muted-foreground">
-        The apps Calendar works with. Google, Outlook, Stripe and Mailchimp are wired into the back end; the rest connect on the Connections page, and your agent can use anything you connect — if a direct call ever fails, the agent does it and the result lands here in Calendar.
+        {items.length
+          ? 'The connected apps Calendar is working with. Your agent can use anything you connect — if a direct call ever fails, the agent does it and the result lands here in Calendar. Manage connections on the Connections page.'
+          : 'No Calendar connectors are connected yet. Connect apps on the Connections page and they will show up here automatically.'}
       </p>
       <ul className="mt-3 divide-y divide-border border-y border-border">
         {items.map((c) => (
