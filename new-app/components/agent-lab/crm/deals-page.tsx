@@ -1,0 +1,338 @@
+'use client'
+
+import Link from 'next/link'
+import { useRouter, useSearchParams } from 'next/navigation'
+import { useMemo, useState } from 'react'
+import { toast } from 'sonner'
+import { Bot, KanbanSquare, Plus, Rows3, Search, Timer } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { crm, useCrm } from '@/lib/customers/client'
+import { daysSince, fullTime, money, relTime } from '@/lib/customers/format'
+import type { Deal, Pipeline, Stage, Task } from '@/lib/customers/types'
+import { cn } from '@/lib/utils'
+import { EditableRow } from './editable'
+import { NewDealDrawer, NewTaskDrawer } from './forms'
+import { TaskRow } from './task-row'
+import { NoteComposer } from './timeline'
+import { Avatar, CrmFrame, Drawer, Empty, ErrorLine, inputCls, Segmented, Stat, StatRow } from './ui'
+
+type Stats = { pipeline_cents: number; weighted_cents: number; won_month_cents: number; open_deals: number }
+
+export function DealsPage() {
+  const router = useRouter()
+  const sp = useSearchParams()
+  const [mode, setMode] = useState<'board' | 'table'>('board')
+  const [q, setQ] = useState('')
+  const [newIn, setNewIn] = useState<string | null>(null)
+  const pipes = useCrm<{ items: Pipeline[] }>('pipelines', ['deal'])
+  const deals = useCrm<{ items: Deal[] }>('deals', ['deal', 'contact'])
+  const stats = useCrm<Stats>('stats', ['deal'])
+  const pipeline = pipes.data?.items[0] ?? null
+  const openId = sp?.get('deal') ?? null
+  const items = useMemo(() => {
+    const all = deals.data?.items ?? []
+    const t = q.trim().toLowerCase()
+    return t ? all.filter((d) => [d.name, d.contact_name, d.company_name].some((x) => x?.toLowerCase().includes(t))) : all
+  }, [deals.data, q])
+  const setOpen = (id: string | null) => router.replace(id ? `/app/agent-lab/deals?deal=${id}` : '/app/agent-lab/deals', { scroll: false })
+
+  return (
+    <CrmFrame
+      title="Deals"
+      subtitle="Every job you're quoting or working, from first call to paid."
+      wide={mode === 'board'}
+      actions={
+        <Button onClick={() => setNewIn(pipeline?.stages[0]?.id ?? '')}>
+          <Plus className="size-4" />
+          New deal
+        </Button>
+      }
+    >
+      <StatRow>
+        <Stat label="Open pipeline" value={stats.data ? money(stats.data.pipeline_cents) : '–'} hint={stats.data ? `${stats.data.open_deals} open deals` : undefined} />
+        <Stat label="Weighted forecast" value={stats.data ? money(stats.data.weighted_cents) : '–'} hint="Value × stage probability" />
+        <Stat label="Won this month" value={stats.data ? money(stats.data.won_month_cents) : '–'} />
+        <Stat label="Average deal" value={items.length ? money(items.reduce((s, d) => s + d.amount_cents, 0) / items.length) : '–'} />
+      </StatRow>
+      <div className="flex flex-wrap items-center gap-3 pb-5">
+        <Segmented
+          label="View"
+          value={mode}
+          onChange={setMode}
+          options={[
+            { value: 'board', label: 'Board', icon: KanbanSquare },
+            { value: 'table', label: 'Table', icon: Rows3 },
+          ]}
+        />
+        <div className="relative ml-auto w-full sm:w-72">
+          <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search deals" className={`${inputCls} pl-9`} aria-label="Search deals" />
+        </div>
+      </div>
+      {pipes.error || deals.error ? <ErrorLine message={pipes.error ?? deals.error ?? ''} onRetry={() => (void pipes.reload(), void deals.reload())} /> : null}
+      {!pipeline ? (
+        <div className="flex gap-4">
+          {Array.from({ length: 5 }, (_, i) => (
+            <div key={i} className="h-72 w-[280px] shrink-0 animate-pulse rounded-lg bg-muted" />
+          ))}
+        </div>
+      ) : (deals.data?.items.length ?? 0) === 0 ? (
+        <Empty
+          icon={KanbanSquare}
+          title="No deals yet"
+          body="A deal is a job you're trying to win: a quote, an install, a contract. Add one here, or ask your agent to create deals from new leads."
+          action={
+            <Button onClick={() => setNewIn(pipeline.stages[0]?.id ?? '')}>
+              <Plus className="size-4" />
+              Add your first deal
+            </Button>
+          }
+        />
+      ) : mode === 'board' ? (
+        <Board pipeline={pipeline} deals={items} onOpen={setOpen} onNew={setNewIn} onMoved={() => void pipes.reload()} />
+      ) : (
+        <DealTable deals={items} onOpen={setOpen} />
+      )}
+      <NewDealDrawer open={newIn !== null} onClose={() => setNewIn(null)} pipeline={pipeline} stageId={newIn ?? undefined} />
+      <DealDrawer id={openId} pipeline={pipeline} onClose={() => setOpen(null)} />
+    </CrmFrame>
+  )
+}
+
+function Board({ pipeline, deals, onOpen, onNew, onMoved }: { pipeline: Pipeline; deals: Deal[]; onOpen: (id: string) => void; onNew: (stage: string) => void; onMoved: () => void }) {
+  const [local, setLocal] = useState<Record<string, { stage_id: string; position: number }>>({})
+  const [over, setOver] = useState<string | null>(null)
+  const [drag, setDrag] = useState<string | null>(null)
+  const view = deals.map((d) => (local[d.id] ? { ...d, ...local[d.id] } : d))
+  const byStage = (s: Stage) => view.filter((d) => d.stage_id === s.id).sort((a, b) => a.position - b.position)
+
+  async function drop(stage: Stage, beforeId: string | null) {
+    const id = drag
+    setDrag(null)
+    setOver(null)
+    if (!id) return
+    const col = byStage(stage).filter((d) => d.id !== id)
+    const idx = beforeId ? col.findIndex((d) => d.id === beforeId) : col.length
+    const prev = col[idx - 1]?.position
+    const next = col[idx]?.position
+    const position = prev === undefined && next === undefined ? 0 : prev === undefined ? (next as number) - 1 : next === undefined ? prev + 1 : (prev + next) / 2
+    const deal = view.find((d) => d.id === id)
+    setLocal((l) => ({ ...l, [id]: { stage_id: stage.id, position } }))
+    try {
+      await crm(`deals/${id}/move`, { method: 'POST', body: { stage_id: stage.id, position } })
+      if (deal && deal.stage_id !== stage.id) toast.success(`Moved to ${stage.name}`, { description: stage.kind === 'won' ? 'Nice. The contact is now a customer.' : undefined })
+      onMoved()
+    } catch (e) {
+      setLocal((l) => {
+        const n = { ...l }
+        delete n[id]
+        return n
+      })
+      toast.error(e instanceof Error ? e.message : 'Could not move the deal')
+    }
+  }
+
+  return (
+    <div className="-mx-5 overflow-x-auto px-5 pb-4 md:-mx-10 md:px-10">
+      <div className="flex min-w-max gap-3">
+        {pipeline.stages.map((s) => {
+          const col = byStage(s)
+          const total = col.reduce((sum, d) => sum + d.amount_cents, 0)
+          return (
+            <section
+              key={s.id}
+              aria-label={s.name}
+              onDragOver={(e) => {
+                e.preventDefault()
+                setOver(s.id)
+              }}
+              onDragLeave={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget as Node)) setOver(null)
+              }}
+              onDrop={(e) => {
+                e.preventDefault()
+                void drop(s, null)
+              }}
+              className={cn('flex w-[284px] shrink-0 flex-col rounded-card transition-colors duration-300', over === s.id ? 'bg-accent' : 'bg-muted')}
+            >
+              <header className="px-3.5 pb-2 pt-3">
+                <div className="flex items-center gap-2">
+                  <span className={cn('size-2 rounded-full', stageDot(s, pipeline.stages))} />
+                  <h3 className="text-sm font-medium text-foreground">{s.name}</h3>
+                  <span className="text-[12px] tabular-nums text-muted-foreground">{col.length}</span>
+                  <button type="button" onClick={() => onNew(s.id)} aria-label={`Add deal in ${s.name}`} className="ml-auto rounded p-0.5 text-muted-foreground hover:bg-white hover:text-foreground">
+                    <Plus className="size-3.5" />
+                  </button>
+                </div>
+                <p className="mt-1 text-[12px] tabular-nums text-muted-foreground">
+                  {money(total)}
+                  {s.kind === 'open' && total ? <span className="text-muted-foreground/70">, {money((total * s.probability) / 100)} weighted</span> : null}
+                </p>
+              </header>
+              <div className="flex min-h-24 flex-1 flex-col gap-2 px-2 pb-2">
+                {col.map((d) => {
+                  const days = daysSince(d.stage_changed_at)
+                  const rotting = s.kind === 'open' && s.rot_days != null && days > s.rot_days
+                  return (
+                    <article
+                      key={d.id}
+                      draggable
+                      onDragStart={(e) => {
+                        setDrag(d.id)
+                        e.dataTransfer.effectAllowed = 'move'
+                      }}
+                      onDragEnd={() => setDrag(null)}
+                      onDragOver={(e) => {
+                        e.preventDefault()
+                        e.stopPropagation()
+                        setOver(s.id)
+                      }}
+                      onDrop={(e) => {
+                        e.preventDefault()
+                        e.stopPropagation()
+                        void drop(s, d.id)
+                      }}
+                      onClick={() => onOpen(d.id)}
+                      onKeyDown={(e) => e.key === 'Enter' && onOpen(d.id)}
+                      tabIndex={0}
+                      className={cn(
+                        'cursor-pointer rounded-panel border border-border bg-card px-3.5 py-3 shadow-xs outline-none transition-[border-color,box-shadow,transform] duration-300 ease-(--ease-out-soft) hover:-translate-y-px hover:border-primary/25 hover:shadow-sm focus-visible:ring-3 focus-visible:ring-ring/50',
+                        drag === d.id && 'opacity-40',
+                      )}
+                    >
+                      <p className="text-[13.5px] font-medium leading-snug text-foreground">{d.name}</p>
+                      <div className="mt-2 flex items-center gap-2 text-[12.5px] text-muted-foreground">
+                        {d.contact_name ? <Avatar name={d.contact_name} seed={d.contact_id ?? d.id} size={18} /> : null}
+                        <span className="truncate">{d.company_name ?? d.contact_name ?? 'No contact'}</span>
+                      </div>
+                      <div className="mt-2.5 flex items-center justify-between">
+                        <span className={cn('text-[13.5px] font-semibold tabular-nums', s.kind === 'lost' ? 'text-muted-foreground line-through' : 'text-foreground')}>{money(d.amount_cents)}</span>
+                        {s.kind === 'open' ? (
+                          <span className={cn('inline-flex items-center gap-1 text-[11.5px] tabular-nums', rotting ? 'font-medium text-destructive' : 'text-muted-foreground')} title={rotting ? `No movement for ${days} days` : `${days} days in stage`}>
+                            <Timer className="size-3" />
+                            {days}d
+                          </span>
+                        ) : (
+                          <span className="text-[11.5px] text-muted-foreground">{relTime(d.updated_at)}</span>
+                        )}
+                      </div>
+                    </article>
+                  )
+                })}
+              </div>
+            </section>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
+/** Stage dots from Harbor tokens (S1/S2): open stages step from sky to accent ink; won success; lost muted. */
+const OPEN_DOTS = ['bg-chart-4', 'bg-chart-5', 'bg-chart-2', 'bg-primary', 'bg-accent-foreground']
+function stageDot(s: Stage, all: Stage[]) {
+  if (s.kind === 'won') return 'bg-success'
+  if (s.kind === 'lost') return 'bg-muted-foreground/40'
+  const i = all.filter((x) => x.kind === 'open').findIndex((x) => x.id === s.id)
+  return OPEN_DOTS[Math.min(Math.max(i, 0), OPEN_DOTS.length - 1)]
+}
+
+function DealTable({ deals, onOpen }: { deals: Deal[]; onOpen: (id: string) => void }) {
+  return (
+    <div className="-mx-2 overflow-x-auto">
+      <table className="w-full min-w-[820px] border-separate border-spacing-0 text-[13.5px]">
+        <thead>
+          <tr className="text-left text-[12px] text-muted-foreground">
+            {['Deal', 'Stage', 'Contact', 'Value', 'Expected close', 'In stage', 'Updated'].map((h, i) => (
+              <th key={h} className={cn('border-b border-border px-2 py-2.5 font-medium', i === 3 && 'text-right')}>
+                {h}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {deals.map((d) => (
+            <tr key={d.id} onClick={() => onOpen(d.id)} className="cursor-pointer hover:bg-muted/50">
+              <td className="border-b border-border px-2 py-3 font-medium">{d.name}</td>
+              <td className="border-b border-border px-2 py-3">{d.stage_name}</td>
+              <td className="border-b border-border px-2 py-3 text-muted-foreground">{[d.contact_name, d.company_name].filter(Boolean).join(', ') || '—'}</td>
+              <td className="border-b border-border px-2 py-3 text-right tabular-nums">{money(d.amount_cents)}</td>
+              <td className="border-b border-border px-2 py-3 text-muted-foreground">{d.expected_close ? new Date(`${d.expected_close}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '—'}</td>
+              <td className="border-b border-border px-2 py-3 tabular-nums text-muted-foreground">{d.status === 'open' ? `${daysSince(d.stage_changed_at)}d` : d.status === 'won' ? 'Won' : 'Lost'}</td>
+              <td className="border-b border-border px-2 py-3 text-muted-foreground">{relTime(d.updated_at)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+type DealDetail = { deal: Deal; activities: { id: string; title: string; actor: string; at: string }[]; notes: { id: string; body: string; author: string; created_at: string }[]; tasks: Task[] }
+
+function DealDrawer({ id, pipeline, onClose }: { id: string | null; pipeline: Pipeline | null; onClose: () => void }) {
+  const { data } = useCrm<DealDetail>(id ? `deals/${id}` : null, ['deal', 'note', 'task'])
+  const [taskOpen, setTaskOpen] = useState(false)
+  const d = data?.deal && data.deal.id === id ? data.deal : null
+  const save = (field: string) => async (v: string) => {
+    await crm(`deals/${id}`, { method: 'PATCH', body: { [field]: v } })
+  }
+  return (
+    <Drawer open={!!id} onClose={onClose} title={d?.name ?? 'Deal'} description={d ? `${money(d.amount_cents)} in ${d.stage_name}` : undefined} width={520}>
+      {!d ? (
+        <div className="h-40 animate-pulse rounded bg-muted/50" />
+      ) : (
+        <div>
+          <dl>
+            <EditableRow label="Name" value={d.name} onSave={save('name')} />
+            <EditableRow label="Value" kind="number" value={String(d.amount_cents / 100)} display={money(d.amount_cents)} onSave={save('amount')} />
+            <EditableRow label="Stage" kind="select" value={d.stage_id} display={d.stage_name ?? ''} options={pipeline?.stages.map((s) => ({ value: s.id, label: s.name })) ?? []} onSave={save('stage_id')} />
+            <EditableRow label="Expected close" kind="date" value={d.expected_close ?? ''} display={d.expected_close ? new Date(`${d.expected_close}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : undefined} onSave={save('expected_close')} />
+            <EditableRow
+              label="Contact"
+              value={d.contact_name ?? ''}
+              readOnly
+              display={d.contact_id ? <Link href={`/app/agent-lab/contacts/${d.contact_id}`} className="text-primary hover:underline">{d.contact_name}</Link> : undefined}
+            />
+            {d.company_name ? <EditableRow label="Company" value={d.company_name} readOnly display={<Link href={`/app/agent-lab/companies/${d.company_id}`} className="text-primary hover:underline">{d.company_name}</Link>} /> : null}
+            <EditableRow label="Probability" value={`${d.probability ?? 0}%`} readOnly />
+          </dl>
+          <div className="mt-6 flex items-center justify-between border-t border-border pt-5">
+            <h3 className="text-section-title font-semibold">Tasks</h3>
+            <button type="button" onClick={() => setTaskOpen(true)} aria-label="Add task" className="text-muted-foreground hover:text-primary">
+              <Plus className="size-4" />
+            </button>
+          </div>
+          <div className="divide-y divide-border">
+            {data?.tasks.length ? data.tasks.map((t) => <TaskRow key={t.id} task={t} showContact={false} />) : <p className="py-3 text-[13px] text-muted-foreground">No tasks on this deal.</p>}
+          </div>
+          <h3 className="mt-6 border-t border-border pt-5 text-section-title font-semibold">Notes</h3>
+          <div className="mt-3">
+            <NoteComposer target={{ deal_id: d.id }} />
+          </div>
+          <ul className="mt-4 space-y-3">
+            {data?.notes.map((n) => (
+              <li key={n.id} className="border-l-2 border-warning/40 pl-3 text-[13.5px] leading-relaxed">
+                {n.body}
+                <span className="mt-0.5 block text-[12px] text-muted-foreground">
+                  {n.author === 'agent' ? 'Agent' : 'You'}, {fullTime(n.created_at)}
+                </span>
+              </li>
+            ))}
+          </ul>
+          <h3 className="mt-6 border-t border-border pt-5 text-section-title font-semibold">History</h3>
+          <ol className="mt-3 space-y-2.5">
+            {data?.activities.map((a) => (
+              <li key={a.id} className="flex gap-2 text-[13px]">
+                {a.actor === 'agent' ? <Bot className="mt-0.5 size-3.5 shrink-0 text-primary" /> : <span className="mt-1.5 size-1.5 shrink-0 rounded-full bg-border" />}
+                <span className="min-w-0 flex-1 text-foreground/85">{a.title}</span>
+                <span className="shrink-0 text-[12px] text-muted-foreground">{relTime(a.at)}</span>
+              </li>
+            ))}
+          </ol>
+          <NewTaskDrawer open={taskOpen} onClose={() => setTaskOpen(false)} contact={d.contact_id ? { id: d.contact_id, name: d.contact_name } : null} dealId={d.id} />
+        </div>
+      )}
+    </Drawer>
+  )
+}
