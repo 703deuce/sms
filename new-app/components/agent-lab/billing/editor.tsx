@@ -91,6 +91,15 @@ export function Editor({ kind, id }: { kind: Kind; id?: string }) {
     if (id || !isEst) return
     void Promise.all([billing<{ items: Estimate[] }>("estimates?view=all"), billing<{ templates: SavedTemplate[] }>("estimate-templates")]).then(([p, s]) => { setPast(p.items.slice(0, 30)); setSaved(s.templates) }).catch(() => {})
   }, [id, isEst])
+  // E6: "Save as template" happens on an open estimate's Activity tab, not on this /new page.
+  // It fires this event when a template is saved, so the picker here refetches instead of
+  // keeping the list it loaded on mount.
+  useEffect(() => {
+    if (id || !isEst) return
+    const onSaved = () => { void billing<{ templates: SavedTemplate[] }>("estimate-templates").then((s) => setSaved(s.templates)).catch(() => {}) }
+    window.addEventListener("billing:templates-changed", onSaved)
+    return () => window.removeEventListener("billing:templates-changed", onSaved)
+  }, [id, isEst])
   useBillingLive(() => { if (id) void load() })
 
   const patch = (p: Partial<Doc>) => setDoc((d) => (d ? ({ ...d, ...p } as Doc) : d))
@@ -153,6 +162,16 @@ export function Editor({ kind, id }: { kind: Kind; id?: string }) {
         }
         setDoc(r.invoice as Doc)
       }
+      // A 200 without the updated document is not a success: the page would keep showing the old
+      // state (I4: Void on a Draft looked like it did nothing). Only confirm when we have the doc.
+      if (path.endsWith("/void")) {
+        const inv = r.invoice as Invoice | undefined
+        if (!inv || inv.status !== "void") {
+          setErr("Void did not complete — please reload and try again")
+          toast.error("Void did not complete — please reload and try again")
+          return false
+        }
+      }
       if (okMsg) toast.success(okMsg)
       setErr(null)
       return true
@@ -165,11 +184,14 @@ export function Editor({ kind, id }: { kind: Kind; id?: string }) {
   }
 
   const contact = useMemo(() => contacts.find((c) => c.id === doc?.contact_id) || doc?.contact, [contacts, doc])
-  // keep the document's money in step while typing; the saved numbers come back from the service on save
+  // keep the document's money in step while typing; the saved numbers come back from the service on save.
+  // The preview is always recomputed from the lines, even on a locked document: the stored subtotal on
+  // old records was post-discount (E1), and the preview must show the lines as they are. Save itself
+  // stays disabled for locked documents.
   const live = useMemo(() => doc ? computeTotals(doc.lines, taxRates, doc.discount_cents, doc.deposit_kind, doc.deposit_value, (doc as Estimate).chosen_option_group) : null, [doc, taxRates])
   const preview = doc ? ({
     ...doc, contact,
-    ...(live && !locked0(doc) ? {
+    ...(live ? {
       subtotal_cents: live.subtotal_cents, discount_cents: live.discount_cents, tax_cents: live.tax_cents, total_cents: live.total_cents,
       ...(isEst ? { deposit_cents: live.deposit_cents } : { amount_due_cents: Math.max(0, live.total_cents - ((doc as Invoice).amount_paid_cents || 0) - ((doc as Invoice).deposit_credit_cents || 0)) }),
       lines: doc.lines.map((l, i) => ({ ...l, amount_cents: live.line_amounts[i] ?? l.amount_cents })),
@@ -211,6 +233,7 @@ export function Editor({ kind, id }: { kind: Kind; id?: string }) {
                 </Button>
                 {isEst && doc.status === "accepted" ? <Button size="sm" className="h-11 sm:h-9" disabled={busy} onClick={() => act(`estimates/${doc.id}/convert`, {}, "Converted")}>Convert to invoice</Button> : null}
                 {!isEst ? <Button variant="outline" size="sm" className="h-11 sm:h-9" disabled={busy} onClick={() => act(`invoices/${doc.id}/duplicate`)}>Duplicate</Button> : null}
+                {!isEst && doc.status !== "paid" && doc.status !== "void" ? <Button variant="outline" size="sm" className="h-11 sm:h-9" disabled={busy} onClick={() => { if (confirm("Void this invoice? It cannot be deleted.")) void act(`invoices/${doc.id}/void`, {}, "Voided") }}>Void</Button> : null}
                 {canSend ? <Button size="sm" className="h-11 sm:h-9" disabled={busy} onClick={async () => { if (!locked && !(await save())) return; setSendOpen(true) }}>{doc.sent_at ? "Send again" : "Send"}</Button> : null}
               </>
             ) : (
@@ -220,6 +243,17 @@ export function Editor({ kind, id }: { kind: Kind; id?: string }) {
         }
       />
       <ErrorLine>{err}</ErrorLine>
+
+      {locked ? (
+        <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-card)] border border-border bg-muted/40 p-4">
+          <p className="text-sm">
+            {isEst
+              ? `This estimate is ${doc.status} — it can't be edited. Duplicate it to make changes.`
+              : `This invoice is ${doc.status} — it can't be edited.`}
+          </p>
+          {isEst ? <Button type="button" variant="outline" size="sm" className="h-11" disabled={busy} onClick={async () => { const r = await billing<{ estimate: Estimate }>(`estimates/${doc.id}/duplicate`, { method: "POST", body: {} }).catch((x: Error) => { toast.error(x.message); return null }); if (r?.estimate) router.push(`${listHref}/${r.estimate.id}`) }}>Duplicate</Button> : null}
+        </div>
+      ) : null}
 
       {!id && isEst && (saved.length > 0 || pastEstimates.length > 0) ? (
         <div className="mb-6 grid gap-3 rounded-[var(--radius-card)] border border-border p-4 sm:grid-cols-2">
@@ -246,10 +280,10 @@ export function Editor({ kind, id }: { kind: Kind; id?: string }) {
             <TabsContent value="details" className="space-y-6">
               <section className="space-y-3">
                 <label className="text-section-title" htmlFor="billing-customer">Customer</label>
-                <CustomerPicker contacts={contacts} selected={contact?.id ? contact : null} text={q || (contact?.id ? "" : doc.contact_id || "")}
+                <CustomerPicker contacts={contacts} selected={contact?.id ? contact : null} text={q || (contact?.id ? "" : doc.contact_id || "")} disabled={locked}
                   onText={(v) => { setQ(v); patch({ contact_id: "", contact: undefined }) }}
                   onPick={(c) => { setQ(""); patch({ contact_id: c.id, contact: c }) }} />
-                <Input className="h-11" value={doc.title || ""} onChange={(e) => patch({ title: e.target.value })} placeholder="Title (optional)" aria-label="Title" />
+                <Input className="h-11" value={doc.title || ""} disabled={locked} onChange={(e) => patch({ title: e.target.value })} placeholder="Title (optional)" aria-label="Title" />
                 {contact?.id ? <p className="text-sm"><Link className="text-primary underline-offset-4 hover:underline" href={`/app/agent-lab/contacts/${contact.id}`}>Open in CRM</Link></p> : null}
               </section>
               <section className="grid gap-3 sm:grid-cols-2">
@@ -257,21 +291,21 @@ export function Editor({ kind, id }: { kind: Kind; id?: string }) {
                   <>
                     <label className="text-sm">Deposit
                       <div className="mt-1 flex gap-2">
-                        <select className={`${inputCls} h-11`} value={doc.deposit_kind} onChange={(e) => patch({ deposit_kind: e.target.value })}>
+                        <select className={`${inputCls} h-11`} value={doc.deposit_kind} disabled={locked} onChange={(e) => patch({ deposit_kind: e.target.value })}>
                           <option value="none">None</option><option value="percent">Percent</option><option value="fixed">Fixed</option>
                         </select>
-                        {doc.deposit_kind === "percent" ? <MoneyInput className="h-11" decimals={0} placeholder="25" value={doc.deposit_value ?? 0} onValue={(v) => patch({ deposit_value: Math.min(100, v ?? 0) })} aria-label="Deposit percent" /> : null}
-                        {doc.deposit_kind === "fixed" ? <MoneyInput className="h-11" value={doc.deposit_value ?? 0} onValue={(v) => patch({ deposit_value: v ?? 0 })} aria-label="Deposit amount in dollars" /> : null}
+                        {doc.deposit_kind === "percent" ? <MoneyInput className="h-11" decimals={0} placeholder="25" value={doc.deposit_value ?? 0} disabled={locked} onValue={(v) => patch({ deposit_value: Math.min(100, v ?? 0) })} aria-label="Deposit percent" /> : null}
+                        {doc.deposit_kind === "fixed" ? <MoneyInput className="h-11" value={doc.deposit_value ?? 0} disabled={locked} onValue={(v) => patch({ deposit_value: v ?? 0 })} aria-label="Deposit amount in dollars" /> : null}
                       </div>
                     </label>
                     <label className="text-sm">Expires
-                      <Input className="mt-1 h-11" type="date" value={(estDoc.expires_at || "").slice(0, 10)} onChange={(e) => patch({ expires_at: e.target.value ? `${e.target.value}T00:00:00Z` : null } as Partial<Doc>)} />
+                      <Input className="mt-1 h-11" type="date" value={(estDoc.expires_at || "").slice(0, 10)} disabled={locked} onChange={(e) => patch({ expires_at: e.target.value ? `${e.target.value}T00:00:00Z` : null } as Partial<Doc>)} />
                     </label>
                   </>
                 ) : (
                   <>
                     <label className="text-sm">Payment terms
-                      <select className={`${inputCls} mt-1 h-11`} value={invDoc.terms || "custom"} onChange={(e) => {
+                      <select className={`${inputCls} mt-1 h-11`} value={invDoc.terms || "custom"} disabled={locked} onChange={(e) => {
                         const t = e.target.value
                         const days = termsDays(t)
                         if (days == null) { patch({ terms: t } as Partial<Doc>); return }
@@ -284,27 +318,27 @@ export function Editor({ kind, id }: { kind: Kind; id?: string }) {
                       </select>
                     </label>
                     <label className="text-sm">Due date
-                      <Input className="mt-1 h-11" type="date" value={(invDoc.due_date || "").slice(0, 10)} onChange={(e) => patch({ due_date: e.target.value || null, terms: "custom" } as Partial<Doc>)} />
+                      <Input className="mt-1 h-11" type="date" value={(invDoc.due_date || "").slice(0, 10)} disabled={locked} onChange={(e) => patch({ due_date: e.target.value || null, terms: "custom" } as Partial<Doc>)} />
                     </label>
                     <label className="text-sm">Appointment
-                      <Input className="mt-1 h-11" value={invDoc.appointment_id || ""} onChange={(e) => patch({ appointment_id: e.target.value || null } as Partial<Doc>)} placeholder="ap_..." />
+                      <Input className="mt-1 h-11" value={invDoc.appointment_id || ""} disabled={locked} onChange={(e) => patch({ appointment_id: e.target.value || null } as Partial<Doc>)} placeholder="ap_..." />
                     </label>
                   </>
                 )}
                 <label className="text-sm sm:col-span-2">Notes
-                  <textarea className={`${areaCls} mt-1`} value={doc.notes || ""} onChange={(e) => patch({ notes: e.target.value })} />
+                  <textarea className={`${areaCls} mt-1`} value={doc.notes || ""} disabled={locked} onChange={(e) => patch({ notes: e.target.value })} />
                 </label>
                 {isEst ? (
                   <label className="text-sm sm:col-span-2">Terms
-                    <textarea className={`${areaCls} mt-1`} value={doc.terms || ""} onChange={(e) => patch({ terms: e.target.value })} />
+                    <textarea className={`${areaCls} mt-1`} value={doc.terms || ""} disabled={locked} onChange={(e) => patch({ terms: e.target.value })} />
                   </label>
                 ) : (
                   <>
                     <label className="text-sm sm:col-span-2">Terms
-                      <textarea className={`${areaCls} mt-1`} value={invDoc.terms_text || ""} placeholder="Warranty, cancellation, anything the customer agrees to" onChange={(e) => patch({ terms_text: e.target.value } as Partial<Doc>)} />
+                      <textarea className={`${areaCls} mt-1`} value={invDoc.terms_text || ""} disabled={locked} placeholder="Warranty, cancellation, anything the customer agrees to" onChange={(e) => patch({ terms_text: e.target.value } as Partial<Doc>)} />
                     </label>
                     <label className="text-sm sm:col-span-2">Footer
-                      <textarea className={`${areaCls} mt-1`} value={invDoc.footer || ""} placeholder="A thank-you line or how to reach you" onChange={(e) => patch({ footer: e.target.value } as Partial<Doc>)} />
+                      <textarea className={`${areaCls} mt-1`} value={invDoc.footer || ""} disabled={locked} placeholder="A thank-you line or how to reach you" onChange={(e) => patch({ footer: e.target.value } as Partial<Doc>)} />
                     </label>
                   </>
                 )}
@@ -317,12 +351,12 @@ export function Editor({ kind, id }: { kind: Kind; id?: string }) {
             </TabsContent>
 
             <TabsContent value="items">
-              <ItemsTab lines={doc.lines} catalog={catalog} taxRates={taxRates} isEst={isEst} discountCents={doc.discount_cents} currency={doc.currency} onChange={(lines) => patch({ lines })} onDiscount={(c) => patch({ discount_cents: c })} />
+              <ItemsTab lines={doc.lines} catalog={catalog} taxRates={taxRates} isEst={isEst} discountCents={doc.discount_cents} currency={doc.currency} disabled={locked} onChange={(lines) => patch({ lines })} onDiscount={(c) => patch({ discount_cents: c })} />
             </TabsContent>
 
             {isEst ? (
               <TabsContent value="proposal">
-                <ProposalTab sections={(estDoc.sections ?? []) as Section[]} title={doc.title || ""} financingOn={estDoc.financing_on ?? true}
+                <ProposalTab sections={(estDoc.sections ?? []) as Section[]} title={doc.title || ""} financingOn={estDoc.financing_on ?? true} disabled={locked}
                   onChange={(s) => patch({ sections: s } as Partial<Doc>)} onFinancing={(v) => patch({ financing_on: v } as Partial<Doc>)} />
               </TabsContent>
             ) : null}
@@ -359,8 +393,8 @@ export function Editor({ kind, id }: { kind: Kind; id?: string }) {
             {doc.id && isEst && doc.status !== "converted" && doc.status !== "archived" ? (
               <Button type="button" variant="ghost" className="h-11" disabled={busy} onClick={() => act(`estimates/${doc.id}/archive`, {}, "Archived")}>Archive</Button>
             ) : null}
-            {doc.id && !isEst && doc.status !== "paid" && doc.status !== "void" ? (
-              <Button type="button" variant="ghost" className="h-11" disabled={busy} onClick={() => { if (confirm("Void this invoice? It cannot be deleted.")) act(`invoices/${doc.id}/void`, {}, "Voided") }}>Void</Button>
+            {doc.id && !isEst && doc.status !== "paid" && doc.status !== "void" && doc.status !== "archived" ? (
+              <Button type="button" variant="ghost" className="h-11" disabled={busy} onClick={() => act(`invoices/${doc.id}/archive`, {}, "Archived")}>Archive</Button>
             ) : null}
           </div>
         </div>

@@ -26,10 +26,17 @@ export async function billing<T = unknown>(path: string, init?: { method?: strin
   let data: unknown = null
   try { data = text ? JSON.parse(text) : null } catch { data = null }
   if (!r.ok) {
-    const msg = data && typeof data === "object" && "error" in data && typeof (data as { error: unknown }).error === "string"
+    const raw = data && typeof data === "object" && "error" in data && typeof (data as { error: unknown }).error === "string"
       ? (data as { error: string }).error
       : `Request failed (${r.status})`
-    throw new BillingError(msg, r.status)
+    // Never show a raw database error to the user (I4: "duplicate key value violates unique
+    // constraint \"line_items_pkey\"" was shown word-for-word). The raw string still goes to the
+    // console so it is not lost.
+    if (/duplicate key|unique constraint|_pkey|violates/i.test(raw)) {
+      console.error("billing request failed:", raw)
+      throw new BillingError("That record already exists — please try again", r.status)
+    }
+    throw new BillingError(raw, r.status)
   }
   return data as T
 }

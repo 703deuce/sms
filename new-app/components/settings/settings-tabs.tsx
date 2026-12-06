@@ -1,5 +1,6 @@
 'use client'
 
+import { useEffect, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { toast } from 'sonner'
 import { UserPlus } from 'lucide-react'
@@ -12,7 +13,9 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Panel } from '@/components/app/page-primitives'
 import { StatusBadge } from '@/components/app/status'
-import { BUSINESS, TEAM } from '@/lib/data'
+import { TEAM } from '@/lib/data'
+import { billing } from '@/lib/billing/client'
+import Link from 'next/link'
 import { featuresAllUnlocked } from '@/lib/billing/entitlements'
 import { T2vVoicesSettings } from '@/components/t2v/t2v-voices-settings'
 import { isT2vFeatureEnabled } from '@/lib/features/t2v'
@@ -32,12 +35,71 @@ const USAGE = [
   { label: 'Clips exported', used: 0, limit: 100, unit: 'clips' },
 ]
 
-function Field({ id, label, defaultValue, type = 'text' }: { id: string; label: string; defaultValue: string; type?: string }) {
+function BusinessProfileForm() {
+  // P-NEW2: this page used to show hardcoded demo data ("Harbor & Pine Dental", Chicago) while the
+  // real business lives in the billing settings. It now reads and writes the same billing settings
+  // the Invoices settings page uses (GET/PATCH /v1/settings), so the two pages can never disagree.
+  const [name, setName] = useState('')
+  const [email, setEmail] = useState('')
+  const [phone, setPhone] = useState('')
+  const [address, setAddress] = useState('')
+  const [loaded, setLoaded] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+  useEffect(() => {
+    billing<{ settings: Record<string, string> }>('settings')
+      .then((r) => {
+        setName(r.settings.business_name || '')
+        setEmail(r.settings.business_email || '')
+        setPhone(r.settings.business_phone || '')
+        setAddress(r.settings.business_address || '')
+        setLoaded(true)
+      })
+      .catch((e: Error) => setErr(e.message))
+  }, [])
   return (
-    <div className="flex flex-col gap-1.5">
-      <Label htmlFor={id}>{label}</Label>
-      <Input id={id} type={type} defaultValue={defaultValue} />
-    </div>
+    <Panel title="Business profile" description="Shown on exports and team invites.">
+      {err ? <p className="mb-4 text-sm text-destructive">{err}</p> : null}
+      {!loaded && !err ? <p className="text-sm text-muted-foreground">Loading…</p> : (
+        <form
+          className="grid grid-cols-1 gap-4 md:grid-cols-2"
+          onSubmit={async (e) => {
+            e.preventDefault()
+            try {
+              await billing('settings', { method: 'PATCH', body: { business_name: name, business_email: email, business_phone: phone, business_address: address } })
+              toast.success('Business profile saved')
+            } catch (err) {
+              toast.error(err instanceof Error ? err.message : 'Save failed')
+            }
+          }}
+        >
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="biz-name">Business name</Label>
+            <Input id="biz-name" value={name} onChange={(e) => setName(e.target.value)} />
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="biz-email">Email</Label>
+            <Input id="biz-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="biz-phone">Phone</Label>
+            <Input id="biz-phone" value={phone} onChange={(e) => setPhone(e.target.value)} />
+          </div>
+          <div className="md:col-span-2">
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="biz-address">Address</Label>
+              <Input id="biz-address" value={address} onChange={(e) => setAddress(e.target.value)} />
+            </div>
+          </div>
+          <div className="md:col-span-2">
+            <Button type="submit">Save profile</Button>
+          </div>
+          <p className="text-sm text-muted-foreground md:col-span-2">
+            The full business settings — documents, templates, taxes, catalog — live under{' '}
+            <Link className="text-primary underline-offset-4 hover:underline" href="/app/agent-lab/invoices/settings">Invoices settings</Link>.
+          </p>
+        </form>
+      )}
+    </Panel>
   )
 }
 
@@ -82,24 +144,7 @@ export function SettingsTabs() {
       </div>
 
       <TabsContent value="business" className="flex flex-col gap-6">
-        <Panel title="Business profile" description="Shown on exports and team invites.">
-          <form
-            className="grid grid-cols-1 gap-4 md:grid-cols-2"
-            onSubmit={(e) => {
-              e.preventDefault()
-              toast.success('Business profile saved')
-            }}
-          >
-            <Field id="biz-name" label="Business name" defaultValue={BUSINESS.name} />
-            <Field id="biz-tz" label="Time zone" defaultValue={BUSINESS.timezoneLabel} />
-            <div className="md:col-span-2">
-              <Field id="biz-address" label="Address" defaultValue={BUSINESS.address} />
-            </div>
-            <div className="md:col-span-2">
-              <Button type="submit">Save profile</Button>
-            </div>
-          </form>
-        </Panel>
+        <BusinessProfileForm />
       </TabsContent>
 
       <TabsContent value="team">

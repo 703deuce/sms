@@ -140,8 +140,11 @@ export function EstimateInsights({ doc, onDoc }: { doc: Estimate; onDoc: (e: Est
             const name = window.prompt("Name this template", doc.title?.trim() || `${doc.number} template`)
             if (name == null) return
             void run(async () => {
-              await billing(`estimates/${doc.id}/save-as-template`, { method: "POST", body: { name: name.trim() } })
-              toast.success(`Saved the template "${name.trim() || doc.number}"`, { description: "Pick it under Start from a saved template on a new estimate.", action: { label: "New estimate", onClick: () => router.push("/app/agent-lab/estimates/new") } })
+              const r = await billing<{ template?: { id: string; name: string } }>(`estimates/${doc.id}/save-as-template`, { method: "POST", body: { name: name.trim() } })
+              if (!r.template?.id) throw new Error("The template was not saved — please try again")
+              // the template picker lives on the New estimate page; tell it to refetch
+              window.dispatchEvent(new Event("billing:templates-changed"))
+              toast.success(`Saved the template "${r.template.name || name.trim() || doc.number}"`, { description: "Pick it under Start from a saved template on a new estimate.", action: { label: "New estimate", onClick: () => router.push("/app/agent-lab/estimates/new") } })
             })
           }}>Save as template</Button>
           {doc.deposit_invoice_id ? <Button variant="outline" className="h-11" render={<Link href={`/app/agent-lab/invoices/${doc.deposit_invoice_id}`} />}>Open deposit invoice</Button> : null}

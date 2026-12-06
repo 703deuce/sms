@@ -22,6 +22,7 @@ const EST_TABS = [
   { id: "accepted", label: "Accepted" },
   { id: "declined", label: "Declined" },
   { id: "expired", label: "Expired" },
+  { id: "archived", label: "Archived" },
 ]
 const INV_TABS = [
   { id: "all", label: "All" },
@@ -30,6 +31,7 @@ const INV_TABS = [
   { id: "paid", label: "Paid" },
   { id: "past_due", label: "Past due" },
   { id: "void", label: "Void" },
+  { id: "archived", label: "Archived" },
 ]
 
 export function ListPage({ kind }: { kind: Kind }) {

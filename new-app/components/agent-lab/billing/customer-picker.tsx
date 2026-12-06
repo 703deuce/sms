@@ -6,12 +6,13 @@ import type { Contact } from "@/lib/billing/types"
 import { inputCls } from "./ui"
 
 /** Customer combobox: lists CRM contacts on focus, filters as you type (name, phone, email), and searches the CRM for more. */
-export function CustomerPicker({ contacts, selected, text, onText, onPick }: {
+export function CustomerPicker({ contacts, selected, text, onText, onPick, disabled }: {
   contacts: Contact[]
   selected?: Contact | null
   text: string
   onText: (v: string) => void
   onPick: (c: Contact) => void
+  disabled?: boolean
 }) {
   const [open, setOpen] = useState(false)
   const [remote, setRemote] = useState<Contact[]>([])
@@ -43,7 +44,7 @@ export function CustomerPicker({ contacts, selected, text, onText, onPick }: {
   return (
     <div ref={box} className="relative">
       <input id="billing-customer" role="combobox" aria-expanded={open} aria-controls="billing-customer-list" aria-autocomplete="list" autoComplete="off"
-        className={`${inputCls} h-11`} placeholder="Search name, email or +phone"
+        className={`${inputCls} h-11`} placeholder="Search name, email or +phone" disabled={disabled}
         value={selected ? `${selected.name || selected.phone}  ${selected.phone}` : text}
         onFocus={() => setOpen(true)}
         onChange={(e) => { onText(e.target.value); setOpen(true) }}

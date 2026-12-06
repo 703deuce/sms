@@ -19,13 +19,14 @@ export function emptyLine(): Line {
 
 const KINDS = [["material", "Material"], ["labor", "Labor"], ["other", "Other"]] as const
 
-export function ItemsTab({ lines, catalog, taxRates = [], isEst, discountCents, currency, onChange, onDiscount }: {
+export function ItemsTab({ lines, catalog, taxRates = [], isEst, discountCents, currency, disabled, onChange, onDiscount }: {
   lines: Line[]
   catalog: CatalogItem[]
   taxRates?: TaxRate[]
   isEst: boolean
   discountCents: number
   currency: string
+  disabled?: boolean
   onChange: (lines: Line[]) => void
   onDiscount: (cents: number) => void
 }) {
@@ -62,7 +63,7 @@ export function ItemsTab({ lines, catalog, taxRates = [], isEst, discountCents, 
     <section className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
         {catalog.length > 0 ? (
-          <select className={`${inputCls} h-11 max-w-xs flex-1`} defaultValue="" aria-label="Add from catalog" onChange={(e) => {
+          <select className={`${inputCls} h-11 max-w-xs flex-1`} defaultValue="" aria-label="Add from catalog" disabled={disabled} onChange={(e) => {
             const item = catalog.find((c) => c.id === e.target.value)
             e.currentTarget.selectedIndex = 0
             if (!item) return
@@ -72,47 +73,47 @@ export function ItemsTab({ lines, catalog, taxRates = [], isEst, discountCents, 
             {catalog.map((c) => <option key={c.id} value={c.id}>{c.name}, {money(c.unit_price_cents, currency)}</option>)}
           </select>
         ) : null}
-        <Button type="button" variant="outline" className="h-11" onClick={() => onChange([...lines, emptyLine()])}><Plus className="size-4" /> Add line</Button>
+        <Button type="button" variant="outline" className="h-11" disabled={disabled} onClick={() => onChange([...lines, emptyLine()])}><Plus className="size-4" /> Add line</Button>
       </div>
 
       <ul className="divide-y divide-border border-y border-border">
         {lines.map((l, i) => (
           <li key={l.id ?? i} className="space-y-2 py-3">
             <div className="flex gap-2">
-              <Input className="h-11 flex-1" value={l.name} placeholder="Name" aria-label="Line name" onChange={(e) => setLine(i, { name: e.target.value })} />
+              <Input className="h-11 flex-1" value={l.name} placeholder="Name" aria-label="Line name" disabled={disabled} onChange={(e) => setLine(i, { name: e.target.value })} />
               <div className="flex">
-                <button type="button" className="inline-flex size-11 items-center justify-center text-muted-foreground transition-colors hover:text-foreground disabled:opacity-30" disabled={i === 0} aria-label="Move up" onClick={() => move(i, -1)}>↑</button>
-                <button type="button" className="inline-flex size-11 items-center justify-center text-muted-foreground transition-colors hover:text-foreground disabled:opacity-30" disabled={i === lines.length - 1} aria-label="Move down" onClick={() => move(i, 1)}>↓</button>
-                <button type="button" className="inline-flex size-11 items-center justify-center text-muted-foreground transition-colors hover:text-destructive" aria-label="Remove line" onClick={() => onChange(lines.filter((_, n) => n !== i))}><Trash2 className="size-4" /></button>
+                <button type="button" className="inline-flex size-11 items-center justify-center text-muted-foreground transition-colors hover:text-foreground disabled:opacity-30" disabled={disabled || i === 0} aria-label="Move up" onClick={() => move(i, -1)}>↑</button>
+                <button type="button" className="inline-flex size-11 items-center justify-center text-muted-foreground transition-colors hover:text-foreground disabled:opacity-30" disabled={disabled || i === lines.length - 1} aria-label="Move down" onClick={() => move(i, 1)}>↓</button>
+                <button type="button" className="inline-flex size-11 items-center justify-center text-muted-foreground transition-colors hover:text-destructive" disabled={disabled} aria-label="Remove line" onClick={() => onChange(lines.filter((_, n) => n !== i))}><Trash2 className="size-4" /></button>
               </div>
             </div>
-            <Input className="h-11" value={l.description || ""} placeholder="Description" aria-label="Line description" onChange={(e) => setLine(i, { description: e.target.value })} />
+            <Input className="h-11" value={l.description || ""} placeholder="Description" aria-label="Line description" disabled={disabled} onChange={(e) => setLine(i, { description: e.target.value })} />
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
-              <label className="text-meta text-muted-foreground">Quantity<QtyInput className="mt-1 h-11" value={l.quantity_milli} onValue={(m) => setLine(i, { quantity_milli: m })} aria-label="Quantity" /></label>
-              <label className="text-meta text-muted-foreground">Price<MoneyInput className="mt-1 h-11" value={l.unit_price_cents} onValue={(c) => setLine(i, { unit_price_cents: c ?? 0 })} aria-label="Price" /></label>
+              <label className="text-meta text-muted-foreground">Quantity<QtyInput className="mt-1 h-11" value={l.quantity_milli} disabled={disabled} onValue={(m) => setLine(i, { quantity_milli: m })} aria-label="Quantity" /></label>
+              <label className="text-meta text-muted-foreground">Price<MoneyInput className="mt-1 h-11" value={l.unit_price_cents} disabled={disabled} onValue={(c) => setLine(i, { unit_price_cents: c ?? 0 })} aria-label="Price" /></label>
               <label className="text-meta text-muted-foreground">Tax
-                <select className={`${inputCls} mt-1 h-11`} value={l.tax_rate_id || ""} aria-label="Tax" onChange={(e) => setLine(i, { tax_rate_id: e.target.value || null })}>
+                <select className={`${inputCls} mt-1 h-11`} value={l.tax_rate_id || ""} aria-label="Tax" disabled={disabled} onChange={(e) => setLine(i, { tax_rate_id: e.target.value || null })}>
                   <option value="">No tax</option>
                   {taxRates.filter((r) => r.active || r.id === l.tax_rate_id).map((r) => <option key={r.id} value={r.id}>{taxLabel(r)}</option>)}
                 </select>
               </label>
               <label className="text-meta text-muted-foreground">Type
-                <select className={`${inputCls} mt-1 h-11`} value={l.kind || "other"} onChange={(e) => setLine(i, { kind: e.target.value })}>{KINDS.map(([v, n]) => <option key={v} value={v}>{n}</option>)}</select>
+                <select className={`${inputCls} mt-1 h-11`} value={l.kind || "other"} disabled={disabled} onChange={(e) => setLine(i, { kind: e.target.value })}>{KINDS.map(([v, n]) => <option key={v} value={v}>{n}</option>)}</select>
               </label>
               <div className="flex items-end text-right text-sm tabular-nums"><span className="ml-auto pb-3 font-medium">{money(l.amount_cents, currency)}</span></div>
             </div>
-            <button type="button" className="text-meta text-primary underline-offset-4 hover:underline" aria-expanded={open === i} onClick={() => setOpen(open === i ? null : i)}>{open === i ? "Fewer options" : "More options"}</button>
+            <button type="button" className="text-meta text-primary underline-offset-4 hover:underline" disabled={disabled} aria-expanded={open === i} onClick={() => setOpen(open === i ? null : i)}>{open === i ? "Fewer options" : "More options"}</button>
             {open === i ? (
               <div className="grid gap-3 rounded-[var(--radius-card)] bg-muted/40 p-3 sm:grid-cols-2">
                 {isEst ? (
                   <>
-                    <label className="text-meta text-muted-foreground">Package or option group<Input className="mt-1 h-11" value={l.option_group || ""} placeholder="Good, Better, Best" onChange={(e) => setLine(i, { option_group: e.target.value })} /></label>
-                    <label className="flex h-11 items-center justify-between gap-2 self-end text-sm"><span>Optional add-on</span><Switch checked={!!l.optional} onCheckedChange={(v) => setLine(i, { optional: v, selected: v ? !!l.selected : true })} /></label>
-                    <label className="flex h-11 items-center justify-between gap-2 text-sm"><span>Customer can change quantity</span><Switch checked={!!l.qty_editable} onCheckedChange={(v) => setLine(i, { qty_editable: v })} /></label>
+                    <label className="text-meta text-muted-foreground">Package or option group<Input className="mt-1 h-11" value={l.option_group || ""} placeholder="Good, Better, Best" disabled={disabled} onChange={(e) => setLine(i, { option_group: e.target.value })} /></label>
+                    <label className="flex h-11 items-center justify-between gap-2 self-end text-sm"><span>Optional add-on</span><Switch checked={!!l.optional} disabled={disabled} onCheckedChange={(v) => setLine(i, { optional: v, selected: v ? !!l.selected : true })} /></label>
+                    <label className="flex h-11 items-center justify-between gap-2 text-sm"><span>Customer can change quantity</span><Switch checked={!!l.qty_editable} disabled={disabled} onCheckedChange={(v) => setLine(i, { qty_editable: v })} /></label>
                   </>
                 ) : null}
-                <label className="text-meta text-muted-foreground">Line discount<MoneyInput className="mt-1 h-11" value={l.discount_cents ?? 0} onValue={(c) => setLine(i, { discount_cents: c ?? 0 })} aria-label="Line discount" /></label>
-                <label className="text-meta text-muted-foreground">Your cost per unit (never shown to the customer)<MoneyInput className="mt-1 h-11" allowEmpty value={l.cost_cents ?? null} onValue={(c) => setLine(i, { cost_cents: c })} aria-label="Your cost per unit" /></label>
+                <label className="text-meta text-muted-foreground">Line discount<MoneyInput className="mt-1 h-11" value={l.discount_cents ?? 0} disabled={disabled} onValue={(c) => setLine(i, { discount_cents: c ?? 0 })} aria-label="Line discount" /></label>
+                <label className="text-meta text-muted-foreground">Your cost per unit (never shown to the customer)<MoneyInput className="mt-1 h-11" allowEmpty value={l.cost_cents ?? null} disabled={disabled} onValue={(c) => setLine(i, { cost_cents: c })} aria-label="Your cost per unit" /></label>
                 <div className="sm:col-span-2">
                   <div className="text-meta text-muted-foreground">Photo</div>
                   <div className="mt-1 flex items-center gap-3">
@@ -132,7 +133,7 @@ export function ItemsTab({ lines, catalog, taxRates = [], isEst, discountCents, 
       </ul>
 
       <div className="grid gap-3 sm:grid-cols-2">
-        <label className="text-sm">Discount<MoneyInput className="mt-1 h-11" value={discountCents} onValue={(c) => onDiscount(c ?? 0)} aria-label="Discount" /></label>
+        <label className="text-sm">Discount<MoneyInput className="mt-1 h-11" value={discountCents} disabled={disabled} onValue={(c) => onDiscount(c ?? 0)} aria-label="Discount" /></label>
         {taxRates.length === 0 ? <p className="self-end text-meta text-muted-foreground">Add tax rates in settings to charge tax on a line.</p> : null}
       </div>
 
