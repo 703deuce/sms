@@ -1,12 +1,8 @@
-import { Page } from '@/components/app/page-primitives'
-import { ReceptionistPage } from '@/components/agent-lab/receptionist/receptionist-page'
+import { OverviewPage } from '@/components/agent-lab/receptionist/overview-page'
 
 export const metadata = { title: 'AI Receptionist' }
+export const dynamic = 'force-dynamic'
 
-export default function Page_() {
-  return (
-    <Page fluid>
-      <ReceptionistPage />
-    </Page>
-  )
+export default function Page() {
+  return <OverviewPage />
 }
