@@ -275,13 +275,16 @@ export function NeedsYouPage() {
   const total = questions.length + problems.length + approvals.length + pendingChanges.length
   const handled = week.stats ? week.stats.totals.done + week.stats.totals.warning : null
   return (
-    <OpsPage agentScoped icon={Inbox} title="Needs you" description="Only what your agent can't decide or couldn't fix. Work you've already authorized never waits here.">
-      <KpiGrid cols={4}>
+    <OpsPage agentScoped icon={Inbox} title="Needs you" description="Only what your agent can't decide or couldn't fix. Work you've already authorized never waits here."
+      stats={
+        <KpiGrid cols={4}>
         <Kpi label="Approvals" value={approvals.length + pendingChanges.length} icon={ShieldCheck} tone={approvals.length + pendingChanges.length ? 'warning' : 'neutral'} sub={approvals.length + pendingChanges.length ? 'Waiting for your OK' : 'Nothing to approve'} loading={appr.loading && !appr.data} />
         <Kpi label="Questions" value={questions.length} icon={MessageCircleQuestion} tone={questions.length ? 'warning' : 'neutral'} sub={questions.length ? 'Your agent asked you' : 'None open'} loading={loading && !data} />
         <Kpi label="Problems" value={problems.length} icon={CircleAlert} tone={problems.length ? 'danger' : 'neutral'} sub={problems.length ? "Couldn't finish on its own" : 'Nothing stuck'} loading={loading && !data} />
         <Kpi label="Handled without you" value={handled ?? '—'} icon={Sparkles} tone="success" sub="This week" loading={handled === null} spark={week.stats ? week.stats.done : undefined} />
       </KpiGrid>
+      }
+    >
       {error && !data && <OpsError message={error} onRetry={reload} />}
       {loading && !data ? (
         <OpsLoading />
@@ -810,13 +813,16 @@ export function ActivityPage() {
   const files = items.reduce((n, i) => n + (i.evidence?.files?.length ?? 0), 0)
   const t = week.stats?.totals
   return (
-    <OpsPage agentScoped icon={Activity} title="Activity" description="Your agent's work log: every run, what came of it, and what it tried when something failed.">
-      <KpiGrid cols={4}>
+    <OpsPage agentScoped icon={Activity} title="Activity" description="Your agent's work log: every run, what came of it, and what it tried when something failed."
+      stats={
+        <KpiGrid cols={4}>
         <Kpi label="Completed, 7 days" value={t ? t.done : '—'} icon={CheckCircle2} tone="success" loading={!t} spark={week.stats?.done} />
         <Kpi label="With a warning" value={t ? t.warning : '—'} icon={TriangleAlert} tone={t?.warning ? 'warning' : 'neutral'} loading={!t} sub="Finished, with a note" />
         <Kpi label="Couldn't finish" value={t ? t.failed : '—'} icon={CircleAlert} tone={t?.failed ? 'danger' : 'neutral'} loading={!t} sub="Last 7 days" />
         <Kpi label="Files made" value={feed.data ? files : '—'} icon={FileText} loading={!feed.data} sub="In the latest 100 runs" />
       </KpiGrid>
+      }
+    >
       {week.stats && (
         <Panel title="Work per day" action={<span className="text-xs text-muted-foreground">Last 7 days</span>}>
           <StackedColumns

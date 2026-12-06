@@ -16,6 +16,7 @@ import {
 import { CustomerThread } from '@/components/agent-lab/agent-lab-chat'
 import { ProgressDock } from '@/components/agent-lab/agent-lab-progress'
 import { previewBase } from '@/components/agent-lab/agent-lab-preview-card'
+import { GradientIcon, HeroBand } from '@/components/agent-lab/ops/agent-hero'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { cn } from '@/lib/utils'
@@ -128,17 +129,20 @@ function BuilderHome() {
   const submit = () => void start(draft, files, planFirst)
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto" data-builder="home">
-      <div className="relative isolate">
-        <div className="pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(60%_80%_at_50%_0%,hsl(var(--primary)/0.18),transparent_70%)]" />
-        <div className="mx-auto flex w-full max-w-3xl flex-col items-center px-4 pb-8 pt-14 text-center md:pt-24">
-          <span className="mb-4 inline-flex items-center gap-1.5 rounded-full border border-border bg-background/70 px-3 py-1 text-xs text-muted-foreground">
-            <Sparkles className="size-3.5 text-primary" /> AgentLab Builder
+      <div className="relative isolate overflow-hidden">
+        {/* REA study: the Harbor band cut across the top right (the page's one signature moment), fading into the page */}
+        <HeroBand className="-z-10" />
+        <div aria-hidden className="pointer-events-none absolute inset-0 -z-10 bg-gradient-to-b from-transparent via-background/60 to-background" />
+        <div aria-hidden className="pointer-events-none absolute inset-0 -z-10 bg-grid-fade" />
+        <div className="mx-auto flex w-full max-w-3xl flex-col items-center px-4 pb-10 pt-14 text-center md:pt-24">
+          <span className="mb-5 inline-flex items-center gap-2 rounded-full border border-border bg-card/80 py-1 pr-3 pl-1 text-xs font-medium text-primary shadow-xs backdrop-blur">
+            <GradientIcon icon={Sparkles} size="sm" className="size-6 rounded-full" /> AgentLab Builder
           </span>
-          <h1 className="text-3xl font-semibold tracking-tight md:text-5xl">What do you want to build?</h1>
-          <p className="mt-3 max-w-xl text-sm text-muted-foreground md:text-base">
+          <h1 className="text-4xl font-light tracking-[-0.03em] text-foreground md:text-[3.5rem] md:leading-[1.05]">What do you want to build?</h1>
+          <p className="mt-4 max-w-xl text-[15px] leading-relaxed text-muted-foreground md:text-base">
             Websites, web apps and SaaS with logins and a database, phone apps, 3D sites and online stores. Describe it and watch it come to life.
           </p>
-          <div className="mt-8 w-full rounded-2xl border border-border bg-background p-3 text-left shadow-sm focus-within:ring-2 focus-within:ring-primary/40">
+          <div className="mt-9 w-full rounded-xl border border-border bg-card p-3 text-left shadow-md transition-shadow duration-300 focus-within:shadow-glow">
             <Textarea
               ref={area}
               value={draft}
@@ -177,7 +181,7 @@ function BuilderHome() {
                   aria-checked={planFirst}
                   onClick={() => setPlanFirst((v) => !v)}
                   title="See and approve a plan before anything is built"
-                  className={cn('rounded-full border px-3 py-1 text-xs', planFirst ? 'border-primary bg-primary/10 text-primary' : 'border-border text-muted-foreground hover:bg-muted')}
+                  className={cn('rounded-full border px-3 py-1 text-xs transition-colors duration-300 max-md:min-h-9', planFirst ? 'border-primary bg-accent text-accent-foreground' : 'border-border text-muted-foreground hover:bg-muted')}
                   data-builder-plan-first={planFirst ? 'on' : 'off'}
                 >
                   Plan first
@@ -202,7 +206,7 @@ function BuilderHome() {
                     area.current?.setSelectionRange(s.prompt.length, s.prompt.length)
                   })
                 }}
-                className="rounded-full border border-border bg-background px-3.5 py-1.5 text-sm hover:bg-muted"
+                className="rounded-full border border-border bg-card px-3.5 py-1.5 text-sm text-muted-foreground shadow-xs transition-[color,border-color,transform] duration-300 hover:-translate-y-px hover:border-primary/30 hover:text-foreground max-md:min-h-11"
               >
                 {s.label}
               </button>
@@ -211,25 +215,33 @@ function BuilderHome() {
         </div>
       </div>
       <div className="mx-auto w-full max-w-5xl px-4 pb-16">
-        <h2 className="mb-3 text-sm font-medium text-muted-foreground">Your projects</h2>
+        <div className="mb-4 flex items-center justify-between border-t border-border pt-8">
+          <h2 className="text-section-title font-semibold">Your projects</h2>
+          {projects?.length ? <span className="rounded-md bg-accent px-1.5 py-0.5 text-[11px] font-medium text-accent-foreground tabular-nums">{projects.length}</span> : null}
+        </div>
         {projects === null ? (
           <div className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin" /> Loading…</div>
         ) : projects.length === 0 ? (
           <p className="text-sm text-muted-foreground">No projects yet. Describe one above to start.</p>
         ) : (
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {projects.map((p) => (
               <Link
                 key={p.id}
                 href={`/app/agent-lab/builder?p=${encodeURIComponent(p.id)}`}
-                className="group rounded-xl border border-border bg-card p-4 transition hover:border-primary/50 hover:shadow-sm"
+                className="group flex items-center gap-3.5 rounded-xl border border-border bg-card p-4 transition-[border-color,box-shadow,transform] duration-300 hover:-translate-y-px hover:border-primary/25 hover:shadow-md"
                 data-project={p.id}
               >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="truncate font-medium">{p.title}</span>
-                  {RUNNING.has(p.status) ? <Loader2 className="size-3.5 shrink-0 animate-spin text-primary" /> : null}
-                </div>
-                <div className="mt-1 text-xs text-muted-foreground">{when(p.updatedAt)}</div>
+                <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-accent text-accent-foreground transition-colors duration-300 group-hover:bg-brand-gradient group-hover:text-white">
+                  <Globe className="size-4" aria-hidden />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-center justify-between gap-2">
+                    <span className="truncate text-sm font-medium">{p.title}</span>
+                    {RUNNING.has(p.status) ? <Loader2 className="size-3.5 shrink-0 animate-spin text-primary" /> : null}
+                  </span>
+                  <span className="mt-0.5 block text-xs text-muted-foreground">{when(p.updatedAt)}</span>
+                </span>
               </Link>
             ))}
           </div>
@@ -728,8 +740,8 @@ function BuilderWorkspace({ id }: { id: string }) {
 
   const base = current ? previewBase(current) : null
   const right = (
-    <div className="flex min-h-0 flex-1 flex-col bg-muted/30" data-builder="right">
-      <div className="flex flex-wrap items-center gap-1 border-b border-border bg-background px-2 py-1.5">
+    <div className="flex min-h-0 flex-1 flex-col bg-surface-raised" data-builder="right">
+      <div className="flex flex-wrap items-center gap-1 border-b border-border bg-card px-2 py-1.5">
         <PaneTab active={pane === 'preview'} onClick={() => setPane('preview')} icon={Globe} label="Preview" />
         {codeMode ? <PaneTab active={pane === 'code'} onClick={() => setPane('code')} icon={Code2} label="Code" /> : null}
         <PaneTab active={pane === 'database'} onClick={() => setPane('database')} icon={Database} label="Database" />
@@ -801,12 +813,14 @@ function BuilderWorkspace({ id }: { id: string }) {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-builder="workspace" data-project={id}>
-      <header className="flex items-center gap-2 border-b border-border bg-background px-2 py-1.5">
-        <Link href="/app/agent-lab/builder" aria-label="All projects" className="inline-flex size-9 items-center justify-center rounded-md hover:bg-muted">
+      <header className="relative flex items-center gap-2.5 border-b border-border bg-card px-3 py-2">
+        <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-[-1px] h-px bg-brand-gradient opacity-60" />
+        <Link href="/app/agent-lab/builder" aria-label="All projects" className="inline-flex size-9 items-center justify-center rounded-md text-muted-foreground transition-colors duration-300 hover:bg-muted hover:text-foreground">
           <ArrowLeft className="size-4" />
         </Link>
+        <GradientIcon icon={Globe} size="sm" className="max-sm:hidden" />
         <div className="min-w-0 flex-1">
-          <div className="truncate text-sm font-medium" data-builder="title">{title}</div>
+          <div className="truncate text-[15px] font-semibold tracking-[-0.01em]" data-builder="title">{title}</div>
           <div className="flex items-center gap-1 text-[11px] text-muted-foreground">
             {running && !questions.length ? <Loader2 className="size-3 animate-spin" /> : null}
             <span data-builder="status">{headerStatus(running, questions.some((q) => q.questions.some((x) => x.intent?.kind === 'plan-review')), questions.length > 0, versions.length)}</span>
@@ -847,7 +861,7 @@ function BuilderWorkspace({ id }: { id: string }) {
       {/* Phone: Chat / Preview tabs. Desktop: chat left, preview right. */}
       <div className="flex border-b border-border md:hidden">
         {(['chat', 'preview'] as const).map((t) => (
-          <button key={t} type="button" onClick={() => setMobileTab(t)} className={cn('flex-1 py-2 text-sm', mobileTab === t ? 'border-b-2 border-primary font-medium' : 'text-muted-foreground')} data-mobile-tab={t}>
+          <button key={t} type="button" onClick={() => setMobileTab(t)} className={cn('min-h-11 flex-1 border-b-2 py-2 text-sm transition-colors duration-300', mobileTab === t ? 'border-primary font-medium text-foreground' : 'border-transparent text-muted-foreground')} data-mobile-tab={t}>
             {t === 'chat' ? 'Chat' : 'Preview'}
           </button>
         ))}
@@ -879,7 +893,7 @@ function ApprovedPlanStrip({ plan }: { plan: ApprovedPlan }) {
 
 function PaneTab({ active, onClick, icon: Icon, label }: { active: boolean; onClick: () => void; icon: typeof Globe; label: string }) {
   return (
-    <button type="button" onClick={onClick} className={cn('inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs', active ? 'bg-muted font-medium' : 'text-muted-foreground hover:bg-muted/60')} data-pane={label.toLowerCase()}>
+    <button type="button" onClick={onClick} className={cn('inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs transition-colors duration-300', active ? 'bg-accent font-medium text-accent-foreground' : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground')} data-pane={label.toLowerCase()}>
       <Icon className="size-3.5" /> <span className="max-sm:hidden">{label}</span>
     </button>
   )

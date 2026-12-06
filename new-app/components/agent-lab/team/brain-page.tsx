@@ -215,6 +215,13 @@ export function BrainPage() {
       icon={BookOpen}
       title="Business brain"
       description="Everything your agents know about your business: who you are, hours, services and prices, policies, FAQs, your team, and anything else. Your phone agent answers callers from it too, instantly, with no lookup. Fill it in here, or just tell any agent in chat and it saves it for the whole team."
+      stats={
+      <KpiGrid cols={3}>
+        <Kpi label="Basics filled in" value={done == null ? '—' : `${done} of ${basics.length}`} icon={BookOpen} />
+        <Kpi label="Things saved" value={brain.data ? items.length : '—'} />
+        <Kpi label="Last updated" value={items.length ? when(Math.max(...items.map((b) => b.updated_at))) : '—'} />
+      </KpiGrid>
+      }
     >
       <p className="text-xs text-muted-foreground">
         Standing instructions such as &quot;always reply in Spanish&quot; or &quot;never ask me to ..., just do it&quot; live on the{' '}
@@ -223,11 +230,6 @@ export function BrainPage() {
         </Link>{' '}
         page.
       </p>
-      <KpiGrid cols={3}>
-        <Kpi label="Basics filled in" value={done == null ? '—' : `${done} of ${basics.length}`} icon={BookOpen} />
-        <Kpi label="Things saved" value={brain.data ? items.length : '—'} />
-        <Kpi label="Last updated" value={items.length ? when(Math.max(...items.map((b) => b.updated_at))) : '—'} />
-      </KpiGrid>
 
       {error ? <p className="text-sm text-destructive">{error}</p> : null}
 

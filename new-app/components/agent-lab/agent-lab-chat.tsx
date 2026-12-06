@@ -18,6 +18,7 @@ import {
 import { displayName, formatWhen } from '@/lib/agent-lab/ops'
 import { FILES_ONLY_TEXT, duplicateAgentReplyReason, messageKey, withAttachmentLine } from '@/lib/agent-lab/repeat'
 import { Badge } from '@/components/ui/badge'
+import { GradientIcon } from '@/components/agent-lab/ops/agent-hero'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { cn } from '@/lib/utils'
@@ -1710,11 +1711,15 @@ export function AgentLabChat() {
           <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
             <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-4 px-4 py-5 sm:px-6">
               {items.length === 0 ? (
-                <p className="m-auto max-w-md text-center text-sm text-muted-foreground">
-                  {activeId ? 'Loading…' : currentAgent
-                    ? `This is your direct chat with ${currentAgent.name}${currentAgent.role ? ` (${currentAgent.role.replace(/\.$/, '')})` : ''}. Ask for anything, or have it work with your other agents.`
-                    : 'Ask for anything.'}
-                </p>
+                <div className="m-auto flex max-w-md flex-col items-center text-center">
+                  {activeId ? null : <GradientIcon icon={MessageSquare} size="lg" className="mb-4" />}
+                  {!activeId && currentAgent ? <p className="mb-2 text-2xl font-light tracking-[-0.02em] text-foreground">{currentAgent.name}</p> : null}
+                  <p className="text-sm leading-relaxed text-muted-foreground">
+                    {activeId ? 'Loading…' : currentAgent
+                      ? `This is your direct chat with ${currentAgent.name}${currentAgent.role ? ` (${currentAgent.role.replace(/\.$/, '')})` : ''}. Ask for anything, or have it work with your other agents.`
+                      : 'Ask for anything.'}
+                  </p>
+                </div>
               ) : (
                 <ChatAgentContext.Provider value={{ agent: currentAgent, agents }}>
                   {showDetail ? <ChatThread items={detailItems} live={running} /> : <CustomerThread items={items} live={running} />}
@@ -1744,7 +1749,7 @@ export function AgentLabChat() {
             </div>
           ) : null}
           <div className="shrink-0 border-t border-border p-2 sm:p-3">
-          <div className="mx-auto flex w-full max-w-3xl items-end gap-1 rounded-3xl border border-input bg-muted/40 p-1 shadow-xs transition-colors focus-within:border-ring dark:bg-input/30">
+          <div className="mx-auto flex w-full max-w-3xl items-end gap-1 rounded-xl border border-border bg-card p-1 shadow-sm transition-shadow duration-300 focus-within:shadow-glow dark:bg-input/30">
             <input
               ref={fileInput}
               type="file"
