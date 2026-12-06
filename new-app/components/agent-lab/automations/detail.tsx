@@ -4,7 +4,7 @@ import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import { Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import { toast } from 'sonner'
-import { Archive, ArrowLeft, Copy, FlaskConical, Loader2, MoreHorizontal, Pause, Play, Rocket, Settings2, Sparkles, Undo2, X } from 'lucide-react'
+import { Archive, ArrowLeft, Copy, FlaskConical, LayoutTemplate, Loader2, MoreHorizontal, Pause, Play, Plus, Rocket, Settings2, Sparkles, Undo2, X } from 'lucide-react'
 import { Page } from '@/components/app/page-primitives'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
@@ -14,11 +14,13 @@ import { cn } from '@/lib/utils'
 import { AgentPanelProvider, useAgentPanel } from './agent-panel'
 import { auto, AutoError, useAuto } from './api'
 import { PublishDialog } from './diff-dialog'
-import { FlowCanvas, type InsertSpec, type NodeStat } from './graph'
+import { FlowCanvas, type InsertSpec, type NodeRun, type NodeStat } from './graph'
 import { NodePanel, type NodeActions } from './node-panel'
+import { Palette } from './palette'
 import { Picker, type Pick } from './picker'
 import { ApprovalBar, RunDrawer, RunSteps, RunsTable, stepStates } from './runs'
-import type { Automation, GraphData, Run, Step } from './types'
+import { SlotCard } from './slots'
+import type { Automation, GraphData, Run, Step, Template } from './types'
 import { SettingsPanel, TriggerPanel } from './trigger-panel'
 import { StatusPill, stepLabel, ago } from './ui'
 import { useCatalog } from './use-catalog'
@@ -53,6 +55,14 @@ function Inner({ id }: { id: string }) {
   const [testing, setTesting] = useState(false)
   const [drawer, setDrawer] = useState<string | null>(null)
   const [tab, setTab] = useState<'flow' | 'runs'>('flow')
+  const [slotsOpen, setSlotsOpen] = useState(false)
+  const [dragType, setDragType] = useState<string | null>(null)
+  const [dropAfter, setDropAfter] = useState<string | null>(null)
+  // Which model the AI steps run on, for the node faces: the customer's own
+  // provider key when they saved one (BYOK), otherwise the platform default.
+  const aiKeyQ = useAuto<{ set?: boolean; provider?: string }>('settings/ai-key')
+  // The template this automation came from (for its fill-in slots), if any.
+  const tplQ = useAuto<{ items: Template[] }>(au?.template_id ? 'templates' : null)
 
   const runParam = sp?.get('run')
   useEffect(() => {
@@ -92,10 +102,32 @@ function Inner({ id }: { id: string }) {
     return m
   }, [f.data])
 
+  // The latest run's per-step outcome, for the node faces (status chip,
+  // duration, visible error). Run steps are chronological, so the last
+  // entry for a step id is its latest state.
+  const runInfo = useMemo(() => {
+    const m: Record<string, NodeRun> = {}
+    for (const s of view?.run.steps ?? []) m[s.step_id] = { status: s.status, error: s.error, duration_ms: s.duration_ms }
+    return m
+  }, [view])
+
+  const aiChip = aiKeyQ.data?.set
+    ? `Your ${{ openai: 'OpenAI', anthropic: 'Anthropic', google: 'Google AI', deepseek: 'DeepSeek', xai: 'xAI', mistral: 'Mistral', openrouter: 'OpenRouter' }[aiKeyQ.data.provider ?? ''] ?? aiKeyQ.data.provider} key`
+    : 'Ember'
+
   const askCtx = (extra: string) => `Automation ${id} "${au?.name ?? ''}" (${au?.status}). ${extra}`
   const ask = panel.ask
 
   const add = (spec: InsertSpec) => setPicker({ mode: 'step', spec })
+
+  // The palette's add: click (or a canvas drop) creates the step right away
+  // with its working defaults and opens it for editing. Default landing
+  // spot: after the step you have selected, else the end of the main line.
+  const addStepType = async (type: string, spec?: InsertSpec) => {
+    const s = spec ?? (sel?.kind === 'step' ? { after: sel.id } : steps.length ? { after: steps[steps.length - 1].id } : { first: true })
+    const r = await call<{ node_id: string }>('nodes', 'POST', { type, ...s }).catch(() => null)
+    if (r?.node_id) setSel({ kind: 'step', id: r.node_id })
+  }
 
   // Whole-definition writes for the places the node endpoints don't address
   // yet (a wait's outcome exits). Same store, same draft: PATCH /automations
@@ -243,7 +275,9 @@ function Inner({ id }: { id: string }) {
 
   const neverPublished = (au.version ?? 0) < 1
   const live = au.status === 'active'
+  const tpl = au.template_id ? (tplQ.data?.items ?? []).find((t) => t.slug === au.template_id) : undefined
   const showReplay = view?.mode === 'replay'
+  const showSlotCard = tab === 'flow' && !showReplay && !!tpl?.slots?.length && (!!au.slots_pending || slotsOpen)
   const graph = showReplay && view?.run.graph ? view.run.graph : g.data.graph
   const states = view ? { trigger: 'ok', ...stepStates(view.run.steps) } : undefined
   const selStep = sel?.kind === 'step' ? findStep(sel.id) : null
@@ -306,6 +340,7 @@ function Inner({ id }: { id: string }) {
             <DropdownMenu>
               <DropdownMenuTrigger render={<Button variant="outline" size="icon" aria-label="More" className="max-md:size-11" />}><MoreHorizontal className="size-4" /></DropdownMenuTrigger>
               <DropdownMenuContent align="end">
+                {!!tpl?.slots?.length && <DropdownMenuItem onClick={() => { setTab('flow'); setSlotsOpen(true) }}><LayoutTemplate className="size-4" />Template choices</DropdownMenuItem>}
                 <DropdownMenuItem onClick={() => void call('duplicate').then((r) => { const n = (r as unknown as { automation?: Automation }).automation; if (n) window.location.href = `/app/agent-lab/automations/${n.id}` })}><Copy className="size-4" />Duplicate</DropdownMenuItem>
                 <DropdownMenuItem onClick={() => void call('archive').then(() => { window.location.href = '/app/agent-lab/automations' })}><Archive className="size-4" />Archive</DropdownMenuItem>
               </DropdownMenuContent>
@@ -355,25 +390,81 @@ function Inner({ id }: { id: string }) {
 
       {view && tab === 'flow' && view.run.status === 'waiting' && <ApprovalBar run={view.run} onDone={() => setView(null)} />}
 
+      {showSlotCard && tpl && (
+        <SlotCard
+          template={tpl}
+          initial={au.slot_choices ?? {}}
+          pending={!!au.slots_pending}
+          onApply={async (choices) => { await call('slots', 'POST', { slots: choices }); setSlotsOpen(false); toast.success('Choices saved — the flow below is updated.') }}
+          onDismiss={() => setSlotsOpen(false)}
+        />
+      )}
+
       {tab === 'flow' ? (
-        <div className="relative">
-          <FlowCanvas
-            graph={graph}
-            stats={showReplay ? undefined : stats}
-            issues={showReplay ? [] : issues}
-            states={states}
-            selected={sel?.kind === 'step' ? sel.id : sel?.kind === 'trigger' ? 'trigger' : null}
-            readonly={!!showReplay}
-            actions={graphActions}
-            className="h-[calc(100vh-18rem)] min-h-[34rem]"
-          />
-          {steps.length === 0 && !showReplay && (
-            <div className="pointer-events-none absolute top-4 left-4 max-w-xs rounded-lg border border-border bg-card/95 p-3 text-sm shadow-xs">
-              <p className="font-medium">Start with what happens first</p>
-              <p className="mt-1 text-meta text-muted-foreground">Press the + under the trigger, or tell your agent what you want and it builds the steps.</p>
-            </div>
+        <div className="flex items-start gap-3">
+          {!showReplay && (
+            <Palette
+              cat={cat}
+              onAdd={(t) => void addStepType(t)}
+              onOpenApps={() => add(steps.length ? { after: steps[steps.length - 1].id } : { first: true })}
+              onDragType={setDragType}
+            />
           )}
-          {sidePanel}
+          <div
+            className="relative min-w-0 flex-1"
+            onDragOver={(e) => {
+              if (!dragType) return
+              e.preventDefault()
+              // Highlight the step the drop would land after: the nearest
+              // node whose middle is at or above the pointer.
+              let best: string | null = null
+              let bestDy = Infinity
+              e.currentTarget.querySelectorAll('[data-testid^="node-"]').forEach((el) => {
+                const r = el.getBoundingClientRect()
+                const dy = e.clientY - (r.top + r.height / 2)
+                if (dy >= -12 && dy < bestDy) { bestDy = dy; best = el.getAttribute('data-testid')!.slice(5) }
+              })
+              setDropAfter(best)
+            }}
+            onDragLeave={() => setDropAfter(null)}
+            onDrop={(e) => {
+              e.preventDefault()
+              if (dragType) void addStepType(dragType, dropAfter === 'trigger' ? { first: true } : dropAfter ? { after: dropAfter } : undefined)
+              setDragType(null)
+              setDropAfter(null)
+            }}
+          >
+            <FlowCanvas
+              graph={graph}
+              stats={showReplay ? undefined : stats}
+              runInfo={view ? runInfo : undefined}
+              nextRunAt={au.stats?.next_run_at}
+              aiChip={aiChip}
+              issues={showReplay ? [] : issues}
+              states={states}
+              selected={dropAfter ?? (sel?.kind === 'step' ? sel.id : sel?.kind === 'trigger' ? 'trigger' : null)}
+              readonly={!!showReplay}
+              actions={{ ...graphActions, testRun: () => void runTest() }}
+              className="h-[calc(100vh-18rem)] min-h-[34rem] max-lg:h-[calc(100dvh-16rem)] max-lg:min-h-[28rem]"
+            />
+            {steps.length === 0 && !showReplay && (
+              <div className="absolute top-4 left-4 max-w-xs rounded-lg border border-primary/30 bg-card/95 p-3.5 text-sm shadow-sm">
+                <p className="font-medium">Now add what happens next</p>
+                <p className="mt-1 text-meta leading-relaxed text-muted-foreground">Pick a step from the panel, tap the + under the trigger, or tell your agent and it builds the steps for you.</p>
+                <Button size="sm" onClick={() => add({ first: true })} className="mt-2.5 max-md:h-10"><Plus className="size-4" />Add your first step</Button>
+              </div>
+            )}
+            {!showReplay && (
+              <button
+                type="button"
+                onClick={() => add(sel?.kind === 'step' ? { after: sel.id } : steps.length ? { after: steps[steps.length - 1].id } : { first: true })}
+                className="absolute bottom-4 left-1/2 z-10 flex -translate-x-1/2 items-center gap-1.5 rounded-full bg-primary px-4 py-2.5 text-sm font-medium whitespace-nowrap text-primary-foreground shadow-lg transition-transform hover:scale-[1.03] lg:hidden"
+              >
+                <Plus className="size-4" />Add a step
+              </button>
+            )}
+            {sidePanel}
+          </div>
         </div>
       ) : (
         <div className="relative">

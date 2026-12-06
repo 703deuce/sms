@@ -60,6 +60,10 @@ export type Automation = {
   has_branches: boolean
   marketing: boolean
   template_id?: string | null
+  /** Fill-in slot choices this automation was created with (slot id → option value); present on from-template automations. */
+  slot_choices?: Record<string, string>
+  /** True when a slotted template was used without choices: the builder asks the owner to confirm the defaults first. */
+  slots_pending?: boolean
   issues?: Issue[]
   created_by: string
   created_at: string
@@ -140,6 +144,11 @@ export type Catalog = {
   [k: string]: any
 }
 
+/** One option of a fill-in slot: the patch is applied by the service, never the page. */
+export type TemplateSlotOption = { value: string; label: string; description?: string; requires?: string[]; patch?: unknown }
+/** A fill-in slot on a template: the one decision the customer makes; everything else is built. */
+export type TemplateSlot = { id: string; label: string; help?: string; kind: string; default: string; options: TemplateSlotOption[] }
+
 export type Template = {
   slug: string
   name: string
@@ -152,6 +161,8 @@ export type Template = {
   summary: string
   steps: number
   in_use: number
+  /** Fill-in slots (flagship templates); absent/empty for the rest. */
+  slots?: TemplateSlot[]
   /** Flagship templates: fully pre-set-up (copy, timings, branches) — pick, glance, turn on. May be absent until the service deploy lands; treat missing as false. */
   ready?: boolean
   /** Connected-app identifiers the template's app steps need. May be absent; treat missing as []. */

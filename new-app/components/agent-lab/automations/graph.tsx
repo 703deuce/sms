@@ -7,13 +7,14 @@ import {
   type Edge, type EdgeProps, type Node, type NodeProps,
 } from '@xyflow/react'
 import { Component, createContext, memo, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { AlertTriangle, Maximize, Plus, Sparkles } from 'lucide-react'
+import { AlertTriangle, Maximize, Pencil, Play, Plus, Sparkles } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import type { GEdge, GNode, GraphData, Issue } from './types'
-import { STEP_ICON, stepLabel } from './ui'
+import { STEP_ICON, stepFace, stepLabel, triggerFace, when } from './ui'
 
 export type InsertSpec = { after?: string; first?: boolean; into?: { node: string; path: number | 'else' | 'fallback' } }
 export type NodeStat = { reached?: number; failed?: number }
+export type NodeRun = { status: string; error?: string | null; duration_ms?: number }
 
 type Actions = {
   add: (spec: InsertSpec, where: string) => void
@@ -21,17 +22,32 @@ type Actions = {
   askEdge: (info: { source: string; target: string; label: string }) => void
   selectNode: (id: string) => void
   selectPath: (container: string, path: number | 'else' | 'fallback') => void
+  /** Whole-flow test run on a sample record (the trigger node's Run affordance). */
+  testRun?: () => void
   readonly: boolean
 }
 const Ctx = createContext<Actions | null>(null)
 const useActions = () => useContext(Ctx) as Actions
 
-const W = 288
-const H_STEP = 92
-const H_STAT = 112
+const W = 304
+const H_STEP = 178
+const H_STAT = 218
 const SLOT = 32
 
-type StepData = { node: GNode; stat?: NodeStat; issues: Issue[]; state?: string; selected: boolean; trigger?: boolean }
+type StepData = { node: GNode; stat?: NodeStat; run?: NodeRun; nextRunAt?: string | null; aiChip?: string; issues: Issue[]; state?: string; selected: boolean; trigger?: boolean }
+
+const RUN_WORD: Record<string, string> = { ok: 'Done', completed: 'Done', sent: 'Sent', dry_run: 'Test send', failed: 'Failed', skipped: 'Skipped', filtered: 'Filtered', waiting: 'Waiting', running: 'Running', active: 'Running', stopped: 'Stopped' }
+function runTone(status: string): string {
+  if (status === 'failed') return 'bg-destructive/10 text-destructive'
+  if (['ok', 'completed', 'sent', 'dry_run'].includes(status)) return 'bg-success/10 text-success'
+  if (['waiting', 'running', 'active', 'stopped'].includes(status)) return 'bg-warning/15 text-warning-foreground'
+  return 'bg-muted text-muted-foreground'
+}
+function fmtDur(ms: number): string {
+  if (ms < 1000) return `${ms}ms`
+  if (ms < 60000) return `${(ms / 1000).toFixed(1)}s`
+  return `${Math.round(ms / 60000)}m`
+}
 type SlotData = { spec: InsertSpec; where: string }
 type EdgeData = { label: string; kind: string; insert: InsertSpec | null; path?: { container: string; path: number | 'else' | 'fallback' } | null; on: boolean; source: string; target: string }
 
@@ -43,14 +59,19 @@ const STATE_RING: Record<string, string> = {
 
 const StepNode = memo(function StepNode({ data }: NodeProps<Node<StepData>>) {
   const a = useActions()
-  const { node, stat, issues, state, selected, trigger } = data
+  const { node, stat, run, nextRunAt, aiChip, issues, state, selected, trigger } = data
   const Icon = STEP_ICON[node.type] ?? STEP_ICON.trigger
   const err = issues.find((i) => i.level === 'error')
   const warn = issues[0]
   // The label is a short summary; an agent/AI prompt or a note can be long, so the full text is one click away (not cut off).
-  const cfg = ((node as unknown as { config?: Record<string, unknown> }).config ?? {}) as Record<string, unknown>
+  const cfg = ((node as unknown as { config?: Record<string, unknown> }).config ?? {}) as Record<string, any>
   const fullRaw = node.type === 'agent' || node.type === 'ai' ? cfg.prompt : node.type === 'note' ? cfg.body : undefined
   const full = typeof fullRaw === 'string' && fullRaw.trim().length > 50 ? fullRaw : null
+  // The face: the node's own configuration in plain words (message preview, wait
+  // timing, branch names, app + action), computed from the config itself.
+  const face = trigger ? { preview: triggerFace(cfg) } : stepFace(node.type, cfg)
+  const faceChips = trigger ? [] : stepFace(node.type, cfg).chips
+  const modelChip = node.type === 'ai' ? (aiChip ?? 'Ember') : node.type === 'agent' ? 'Your agent · Ember' : null
   return (
     <div
       onClick={() => a.selectNode(node.id)}
@@ -77,6 +98,14 @@ const StepNode = memo(function StepNode({ data }: NodeProps<Node<StepData>>) {
             {node.on_error === 'continue' && <span className="rounded bg-muted px-1 normal-case">Keeps going on error</span>}
           </p>
           <p className="mt-0.5 line-clamp-2 text-[13px] leading-snug font-medium" title={full ?? node.label}>{node.label}</p>
+          {face.preview && <p className="mt-1 line-clamp-2 text-[12px] leading-snug text-muted-foreground">{face.preview}</p>}
+          {(faceChips.length > 0 || modelChip) && (
+            <p className="mt-1.5 flex flex-wrap gap-1">
+              {faceChips.slice(0, 3).map((c) => <span key={c} className="rounded bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">{c}</span>)}
+              {faceChips.length > 3 && <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">+{faceChips.length - 3} more</span>}
+              {modelChip && <span className="inline-flex items-center gap-1 rounded bg-primary/10 px-1.5 py-0.5 text-[11px] font-medium text-primary"><Sparkles className="size-3" />{modelChip}</span>}
+            </p>
+          )}
           {full ? (
             <details className="nodrag mt-1 text-[12px] leading-snug text-muted-foreground" onClick={(e) => e.stopPropagation()}>
               <summary className="cursor-pointer text-primary">{node.type === 'note' ? 'Show full note' : 'Show full prompt'}</summary>
@@ -85,11 +114,36 @@ const StepNode = memo(function StepNode({ data }: NodeProps<Node<StepData>>) {
           ) : null}
         </div>
         {(err || warn) && <AlertTriangle className={cn('size-4 shrink-0', err ? 'text-destructive' : 'text-warning')} aria-label={(err ?? warn)?.message} />}
+        {!a.readonly && <Pencil className="size-3.5 shrink-0 text-muted-foreground/50 transition-opacity duration-300 group-hover:text-primary md:opacity-0 md:group-hover:opacity-100" aria-label="Tap to edit this step" />}
       </div>
-      {stat && (stat.reached ?? 0) > 0 && (
+      {run ? (
+        <div className="mt-2.5 border-t border-border pt-2">
+          <p className="flex items-center gap-2 text-meta">
+            <span className={cn('rounded px-1.5 py-0.5 text-[11px] font-semibold', runTone(run.status))}>{RUN_WORD[run.status] ?? run.status}</span>
+            {run.duration_ms != null && <span className="text-muted-foreground tabular-nums">{fmtDur(run.duration_ms)}</span>}
+            {run.status === 'failed' && !run.error && <span className="text-destructive">Open the step to see why</span>}
+          </p>
+          {run.error && <p className="mt-1.5 line-clamp-2 rounded-md bg-destructive/10 px-2 py-1 text-[11.5px] leading-snug text-destructive" title={run.error}>{run.error}</p>}
+        </div>
+      ) : stat && (stat.reached ?? 0) > 0 ? (
         <div className="mt-2.5 flex items-center gap-3 border-t border-border pt-2 text-meta text-muted-foreground tabular-nums">
           <span>{stat.reached?.toLocaleString()} reached</span>
           {(stat.failed ?? 0) > 0 && <span className="text-destructive">{stat.failed} failed</span>}
+        </div>
+      ) : null}
+      {trigger && (nextRunAt || (!a.readonly && a.testRun)) && (
+        <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-border pt-2">
+          {nextRunAt ? <span className="text-meta text-muted-foreground">Next run {when(nextRunAt)}</span> : <span />}
+          {!a.readonly && a.testRun && (
+            <button
+              type="button"
+              onClick={(e) => { e.stopPropagation(); a.testRun?.() }}
+              className="nodrag flex items-center gap-1.5 rounded-md border border-border bg-card px-2 py-1 text-[11.5px] font-medium text-muted-foreground transition-colors hover:border-primary/50 hover:text-primary max-md:min-h-8"
+              aria-label="Run a test of this automation"
+            >
+              <Play className="size-3" />Test run
+            </button>
+          )}
         </div>
       )}
       {!a.readonly && (
@@ -99,7 +153,7 @@ const StepNode = memo(function StepNode({ data }: NodeProps<Node<StepData>>) {
             e.stopPropagation()
             a.askNode(node)
           }}
-          className="nodrag absolute -top-3 -right-2 flex h-6 items-center gap-1 rounded-full border border-border bg-card px-2 text-[11px] font-medium text-muted-foreground opacity-0 shadow-xs transition-all duration-300 group-hover:opacity-100 hover:text-primary focus-visible:opacity-100 max-md:h-8 max-md:opacity-100"
+          className="nodrag absolute -top-3 -right-2 flex h-6 items-center gap-1 rounded-full border border-border bg-card px-2 text-[11px] font-medium text-muted-foreground opacity-0 shadow-xs transition-all duration-300 group-hover:opacity-100 hover:text-primary focus-visible:opacity-100 max-md:hidden"
           aria-label="Ask the agent about this step"
         >
           <Sparkles className="size-3" />
@@ -161,13 +215,14 @@ const AddEdge = memo(function AddEdge({ sourceX, sourceY, targetX, targetY, sour
         {!a.readonly && d.insert && !loop && (
           <div
             style={{ transform: `translate(-50%,-50%) translate(${mx}px,${labelled ? my + 14 : my}px)` }}
-            className="nodrag nopan pointer-events-auto absolute flex items-center gap-1 opacity-0 transition-opacity duration-300 hover:opacity-100 focus-within:opacity-100 max-md:opacity-100"
+            className="nodrag nopan pointer-events-auto absolute flex items-center gap-1"
           >
             <button
               type="button"
               onClick={() => a.add(d.insert as InsertSpec, d.label ? `${d.label}` : '')}
               aria-label="Add a step here"
-              className="grid size-6 place-items-center rounded-full border border-border bg-card text-muted-foreground shadow-xs transition-colors hover:border-primary hover:bg-primary hover:text-primary-foreground max-md:size-9"
+              title="Add a step here"
+              className="grid size-6 place-items-center rounded-full border border-primary/40 bg-card text-primary shadow-xs transition-colors hover:border-primary hover:bg-primary hover:text-primary-foreground max-md:size-9"
             >
               <Plus className="size-3.5" />
             </button>
@@ -205,7 +260,7 @@ function pathLabels(n: GNode): { label: string; path: number | 'else' }[] {
 }
 
 /** Turn the service's nodes and edges into React Flow items, adding "+" slots for empty paths and open ends, then lay them out with dagre. */
-export function buildFlow(g: GraphData, opts: { stats?: Record<string, NodeStat>; issues?: Issue[]; states?: Record<string, string>; selected?: string | null }) {
+export function buildFlow(g: GraphData, opts: { stats?: Record<string, NodeStat>; runInfo?: Record<string, NodeRun>; nextRunAt?: string | null; aiChip?: string; issues?: Issue[]; states?: Record<string, string>; selected?: string | null }) {
   const byId = new Map(g.nodes.map((n) => [n.id, n]))
   const out = new Map<string, GEdge[]>()
   for (const e of g.edges) out.set(e.source, [...(out.get(e.source) ?? []), e])
@@ -216,11 +271,12 @@ export function buildFlow(g: GraphData, opts: { stats?: Record<string, NodeStat>
 
   for (const n of g.nodes) {
     const stat = opts.stats?.[n.id]
-    const h = stat && (stat.reached ?? 0) > 0 ? H_STAT : H_STEP
+    const run = opts.runInfo?.[n.id]
+    const h = run || (stat && (stat.reached ?? 0) > 0) ? H_STAT : H_STEP
     heights.set(n.id, h)
     nodes.push({
       id: n.id, type: 'step', position: { x: 0, y: 0 }, draggable: false,
-      data: { node: n, stat, issues: (opts.issues ?? []).filter((i) => i.step_id === n.id), state: opts.states?.[n.id], selected: opts.selected === n.id, trigger: n.type === 'trigger' } satisfies StepData,
+      data: { node: n, stat, run, nextRunAt: n.type === 'trigger' ? opts.nextRunAt : undefined, aiChip: opts.aiChip, issues: (opts.issues ?? []).filter((i) => i.step_id === n.id), state: opts.states?.[n.id], selected: opts.selected === n.id, trigger: n.type === 'trigger' } satisfies StepData,
     })
   }
 
@@ -315,9 +371,14 @@ function Fit({ sig, size, tick }: { sig: string; size: string; tick: number }) {
       }
       const pad = 48
       const fit = Math.min((cw - pad * 2) / (x1 - x0), (ch - pad * 2) / (y1 - y0), 1)
-      const z = Math.max(fit, 0.62)
+      // On a phone the readable floor would crop the branches off the right
+      // edge (the flow is wider than the screen): fit means EVERYTHING fits,
+      // so the floor scales down with the container and the owner can pinch
+      // or pan in from there.
+      const floor = cw < 640 ? 0.25 : 0.62
+      const z = Math.max(fit, floor)
       const vx = (cw - (x1 - x0) * z) / 2 - x0 * z
-      const vy = fit >= 0.62 ? (ch - (y1 - y0) * z) / 2 - y0 * z : pad - y0 * z
+      const vy = fit >= floor ? (ch - (y1 - y0) * z) / 2 - y0 * z : pad - y0 * z
       void rf.current.setViewport({ x: vx, y: vy, zoom: z }, { duration: 250 })
     }, 80)
     return () => clearTimeout(t)
@@ -358,10 +419,10 @@ class FlowBoundary extends Component<{ children: ReactNode; onReset: () => void 
   }
 }
 
-export function FlowCanvas({ graph, stats, issues, states, selected, readonly, actions, className }: {
-  graph: GraphData; stats?: Record<string, NodeStat>; issues?: Issue[]; states?: Record<string, string>; selected?: string | null; readonly?: boolean; actions: Omit<Actions, 'readonly'>; className?: string
+export function FlowCanvas({ graph, stats, runInfo, nextRunAt, aiChip, issues, states, selected, readonly, actions, className }: {
+  graph: GraphData; stats?: Record<string, NodeStat>; runInfo?: Record<string, NodeRun>; nextRunAt?: string | null; aiChip?: string; issues?: Issue[]; states?: Record<string, string>; selected?: string | null; readonly?: boolean; actions: Omit<Actions, 'readonly'>; className?: string
 }) {
-  const flow = useMemo(() => buildFlow(graph, { stats, issues, states, selected }), [graph, stats, issues, states, selected])
+  const flow = useMemo(() => buildFlow(graph, { stats, runInfo, nextRunAt, aiChip, issues, states, selected }), [graph, stats, runInfo, nextRunAt, aiChip, issues, states, selected])
   const sig = useMemo(() => flow.nodes.map((n) => n.id).join('|'), [flow.nodes])
   const value = useMemo(() => ({ ...actions, readonly: !!readonly }), [actions, readonly])
   const box = useRef<HTMLDivElement>(null)
@@ -394,7 +455,7 @@ export function FlowCanvas({ graph, stats, issues, states, selected, readonly, a
             zoomOnDoubleClick={false}
           >
             <Background variant={BackgroundVariant.Dots} gap={20} size={1} color="var(--color-border)" />
-            <Controls showInteractive={false} position="bottom-left" />
+            <Controls showInteractive={false} position="bottom-right" className="!m-3 overflow-hidden !rounded-lg !border !border-border !bg-card !shadow-xs [&>button]:!size-9 [&>button]:!border-border [&>button]:!bg-card" />
             <Fit sig={sig} size={size} tick={fitTick} />
           </ReactFlow>
         </ReactFlowProvider>
