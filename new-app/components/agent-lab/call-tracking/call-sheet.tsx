@@ -317,7 +317,7 @@ function OtherBody({ row }: { row: CallRow }) {
           <ol className="flex flex-col gap-3">
             {full.segments.map((s, i) => (
               <li key={i} className="grid grid-cols-[4.5rem_1fr] gap-3 text-sm">
-                <span className="pt-0.5 text-xs font-medium text-muted-foreground">{s.track === 'inbound' ? 'Caller' : row.origin === 'agent' ? 'Agent' : 'Receptionist'}</span>
+                <span className="pt-0.5 text-xs font-medium text-muted-foreground">{s.track === 'inbound' ? 'Caller' : row.origin === 'agent' ? 'Agent' : 'Business'}</span>
                 <p className="leading-relaxed">{s.text}</p>
               </li>
             ))}
