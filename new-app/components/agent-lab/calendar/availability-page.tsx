@@ -136,12 +136,17 @@ export function AvailabilityPage() {
 }
 
 function fmtSpan(startAt: string, endAt: string, tz: string) {
-  const sd = ymd(startAt, tz)
-  const ed = ymd(endAt, tz)
   const st = hm(startAt, tz)
   const et = hm(endAt, tz)
-  const whole = (st === '12 AM' || st === '12:00 AM') && (et === '11:59 PM' || et === '12 AM')
-  if (whole) return sd === ed ? prettyDate(startAt, tz) : `${prettyDate(startAt, tz)} – ${prettyDate(endAt, tz)}`
+  // All-day rows are stored as an exclusive end at the next midnight, so "Dec 17 through Dec 17"
+  // is 00:00 on the 17th to 00:00 on the 18th. Label the last included day, not the exclusive end.
+  const startsMidnight = st === '12 AM' || st === '12:00 AM'
+  const endsMidnight = et === '12 AM' || et === '12:00 AM'
+  const endForLabel = startsMidnight && endsMidnight ? new Date(new Date(endAt).getTime() - 1000).toISOString() : endAt
+  const sd = ymd(startAt, tz)
+  const ed = ymd(endForLabel, tz)
+  const whole = startsMidnight && (endsMidnight || et === '11:59 PM')
+  if (whole) return sd === ed ? prettyDate(startAt, tz) : `${prettyDate(startAt, tz)} – ${prettyDate(endForLabel, tz)}`
   return sd === ed ? `${prettyDate(startAt, tz)}, ${st} – ${et}` : `${prettyDate(startAt, tz)} ${st} – ${prettyDate(endAt, tz)} ${et}`
 }
 

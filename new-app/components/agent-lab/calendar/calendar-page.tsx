@@ -63,7 +63,7 @@ export function CalendarPage() {
     'appointment',
     'hold',
   ])
-  const types = useCal<{ items: { id: string; name: string }[] }>('booking-types', ['booking_type'])
+  const types = useCal<{ items: { id: string; title: string }[] }>('booking-types', ['booking_type'])
   const hosts = useCal<{ items: Host[] }>('hosts', ['host'])
   const cals = useMemo(() => calendars.data?.items ?? [], [calendars.data])
   // A calendar is hidden when its saved "visible" flag is off, unless the user just toggled it here.
@@ -326,7 +326,7 @@ export function CalendarPage() {
               <option value="__none">Plain events</option>
               {(types.data?.items ?? []).map((t) => (
                 <option key={t.id} value={t.id}>
-                  {t.name}
+                  {t.title}
                 </option>
               ))}
             </select>

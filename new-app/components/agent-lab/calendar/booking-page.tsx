@@ -14,14 +14,30 @@ import { ConfirmDialog } from './cal-dialogs'
 
 export function BookingTypesPage() {
   const { data, error, loading, reload } = useCal<{ items: BookingType[] }>('booking-types', ['booking_type'])
+  const archived = useCal<{ items: BookingType[] }>('booking-types?archived=1', ['booking_type'])
   const items = data?.items ?? []
+  const archivedItems = archived.data?.items ?? []
   const router = useRouter()
+  const [restoring, setRestoring] = useState<string | null>(null)
   async function add() {
     try {
       const t = await cal<BookingType>('booking-types', { method: 'POST', body: { title: 'New booking type', duration_min: 30, location_kind: 'google_meet' } })
       router.push(`/app/agent-lab/calendar/booking/${t.id}`)
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Could not create')
+    }
+  }
+  async function restore(t: BookingType) {
+    setRestoring(t.id)
+    try {
+      await cal(`booking-types/${t.id}`, { method: 'PATCH', body: { archived: false, active: true } })
+      toast.success(`Restored “${t.title}”`)
+      reload()
+      archived.reload()
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Could not restore')
+    } finally {
+      setRestoring(null)
     }
   }
   return (
@@ -57,6 +73,28 @@ export function BookingTypesPage() {
             </li>
           ))}
         </ul>
+      )}
+      {archivedItems.length > 0 && (
+        <section className="mt-10">
+          <h2 className="text-section-title">Archived</h2>
+          <p className="mt-1 text-sm text-muted-foreground">Taken off the booking page. Appointments already booked are kept. Restore puts a type back on the list, set to Active.</p>
+          <ul className="mt-3 divide-y divide-border border-y border-border">
+            {archivedItems.map((t) => (
+              <li key={t.id} className="flex items-center gap-4 px-2 py-3.5">
+                <span className="size-2.5 rounded-sm opacity-50" style={{ background: t.color }} />
+                <div className="min-w-0 flex-1">
+                  <div className="font-medium text-muted-foreground">{t.title}</div>
+                  <div className="text-meta text-muted-foreground">
+                    {t.duration_min} min · {t.location_kind.replaceAll('_', ' ')} · /{t.slug}
+                  </div>
+                </div>
+                <Button variant="outline" size="sm" disabled={restoring === t.id} onClick={() => void restore(t)}>
+                  {restoring === t.id ? 'Restoring…' : 'Restore'}
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
     </CalFrame>
   )

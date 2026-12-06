@@ -87,6 +87,7 @@ export type BookingType = {
   position: number
   cancel_min?: number | null
   reschedule_min?: number | null
+  archived_at?: string | null
 }
 
 export type Question = { id?: string; label: string; type?: 'text' | 'textarea' | 'select' | 'checkbox'; required?: boolean; options?: string[] }
