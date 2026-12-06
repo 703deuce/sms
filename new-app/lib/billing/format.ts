@@ -1,11 +1,21 @@
-/** Display helpers. No middle-dot meta strings (frontend-design). */
-
+/**
+ * Display helpers. No middle-dot meta strings (frontend-design).
+ * Money is formatted from integer cents only — never (cents / 100) as a float:
+ * a float division can render a cent off ($279.25 for 27926 cents) in some
+ * paths, and every total on the page must read exactly what the service stored.
+ */
 export function money(cents: number | null | undefined, currency = 'usd') {
-  const n = (cents ?? 0) / 100
+  const c = Math.trunc(cents ?? 0)
+  const sign = c < 0 ? '-' : ''
+  const abs = Math.abs(c)
+  const dollars = Math.floor(abs / 100)
+  const rem = abs % 100
   try {
-    return new Intl.NumberFormat('en-US', { style: 'currency', currency: currency.toUpperCase(), currencyDisplay: 'narrowSymbol' }).format(n)
+    const parts = new Intl.NumberFormat('en-US', { style: 'currency', currency: currency.toUpperCase(), currencyDisplay: 'narrowSymbol' }).formatToParts(0)
+    const sym = parts.find((p) => p.type === 'currency')?.value ?? '$'
+    return `${sign}${sym}${new Intl.NumberFormat('en-US').format(dollars)}.${String(rem).padStart(2, '0')}`
   } catch {
-    return `$${n.toFixed(2)}`
+    return `${sign}$${dollars}.${String(rem).padStart(2, '0')}`
   }
 }
 

@@ -8,20 +8,20 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet"
-import { billing, useBillingLive } from "@/lib/billing/client"
+import { billing, BillingError, useBillingLive } from "@/lib/billing/client"
 import type { Branding, CatalogItem, Contact, Estimate, Invoice, Line, Section, TaxRate } from "@/lib/billing/types"
 import { PAYMENT_TERMS, money, shortDate, termsDays } from "@/lib/billing/format"
 import { computeTotals } from "@/lib/billing/totals"
 import { MoneyInput } from "./money-input"
 import { SendSheet } from "./send-sheet"
-import { AgentMark, BillingPage, ErrorLine, areaCls, inputCls } from "./ui"
+import { AgentMark, BillingPage, Empty, ErrorLine, areaCls, inputCls } from "./ui"
 import { Document, type DocShape } from "./document"
 import { ItemsTab, emptyLine } from "./editor-items"
 import { ProposalTab } from "./editor-proposal"
 import { EstimateInsights, InvoiceJourney } from "./editor-insights"
 import { TemplateGallery } from "./template-gallery"
 import { CustomerPicker } from "./customer-picker"
-import { Link2, FileDown } from "lucide-react"
+import { FileDown, FileText, Link2, Receipt } from "lucide-react"
 import { toast } from "sonner"
 
 type Kind = "estimate" | "invoice"
@@ -46,6 +46,7 @@ export function Editor({ kind, id }: { kind: Kind; id?: string }) {
   const [saved, setSaved] = useState<SavedTemplate[]>([])
   const [q, setQ] = useState("")
   const [err, setErr] = useState<string | null>(null)
+  const [errStatus, setErrStatus] = useState<number | null>(null)
   const [busy, setBusy] = useState(false)
   const [payOpen, setPayOpen] = useState(false)
   const [payAmt, setPayAmt] = useState<number | null>(null)
@@ -72,30 +73,46 @@ export function Editor({ kind, id }: { kind: Kind; id?: string }) {
   }
 
   const load = useCallback(async () => {
-    try {
-      const [cts, cat, tp, tr] = await Promise.all([
-        billing<{ items: Contact[] }>("contacts"),
-        billing<{ items: CatalogItem[] }>("catalog"),
-        billing<{ branding: Branding }>("templates"),
-        billing<{ items: TaxRate[] }>("tax-rates").catch(() => ({ items: [] as TaxRate[] })),
-      ])
-      setContacts(cts.items)
-      setCatalog(cat.items)
-      setBranding(tp.branding)
-      setTaxRates(tr.items ?? [])
-      if (id) {
-        const fresh = isEst
-          ? (await billing<{ estimate: Estimate }>(`estimates/${id}`)).estimate as Doc
-          : (await billing<{ invoice: Invoice }>(`invoices/${id}`)).invoice as Doc
-        // the user may have navigated to another document while this fetch was
-        // in flight — a stale response must not overwrite the new document.
-        if (idRef.current !== id) return
-        setDoc(fresh)
+    // The document fetch runs in parallel with the lookups: the old code awaited
+    // all four lookups first, so one slow lookup held the whole page blank for
+    // seconds before the document fetch even started.
+    const lookups = (async () => {
+      try {
+        const [cts, cat, tp, tr] = await Promise.all([
+          billing<{ items: Contact[] }>("contacts"),
+          billing<{ items: CatalogItem[] }>("catalog"),
+          billing<{ branding: Branding }>("templates"),
+          billing<{ items: TaxRate[] }>("tax-rates").catch(() => ({ items: [] as TaxRate[] })),
+        ])
+        setContacts(cts.items)
+        setCatalog(cat.items)
+        setBranding(tp.branding)
+        setTaxRates(tr.items ?? [])
+      } catch {
+        // A failed lookup must not blank the document: the document fetch below
+        // reports its own error, and the page still renders without the picker data.
       }
-      setErr(null)
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : "Could not load")
+    })()
+    if (!id) {
+      await lookups
+      return
     }
+    try {
+      const fresh = isEst
+        ? (await billing<{ estimate: Estimate }>(`estimates/${id}`)).estimate as Doc
+        : (await billing<{ invoice: Invoice }>(`invoices/${id}`)).invoice as Doc
+      // the user may have navigated to another document while this fetch was
+      // in flight — a stale response must not overwrite the new document.
+      if (idRef.current !== id) return
+      setDoc(fresh)
+      setErr(null)
+      setErrStatus(null)
+    } catch (e) {
+      if (idRef.current !== id) return
+      setErr(e instanceof Error ? e.message : "Could not load")
+      setErrStatus(e instanceof BillingError ? e.status : null)
+    }
+    await lookups
   }, [id, isEst])
 
   useEffect(() => { void load() }, [load])
@@ -240,11 +257,13 @@ export function Editor({ kind, id }: { kind: Kind; id?: string }) {
   }
 
   const contact = useMemo(() => contacts.find((c) => c.id === doc?.contact_id) || doc?.contact, [contacts, doc])
-  // keep the document's money in step while typing; the saved numbers come back from the service on save.
-  // The preview is always recomputed from the lines, even on a locked document: the stored subtotal on
-  // old records was post-discount (E1), and the preview must show the lines as they are. Save itself
-  // stays disabled for locked documents.
-  const live = useMemo(() => doc ? computeTotals(doc.lines, taxRates, doc.discount_cents, doc.deposit_kind, doc.deposit_value, (doc as Estimate).chosen_option_group) : null, [doc, taxRates])
+  const locked = !!doc && locked0(doc)
+  // Keep the document's money in step while typing; the saved numbers come back from the service on save.
+  // The preview is recomputed from the lines only while the document is editable. On a locked document
+  // the stored totals are authoritative: recomputing them here made the display depend on the tax-rates
+  // fetch landing, so a locked document could show wrong totals (a failed tax-rates fetch showed $0 tax).
+  // Stored totals are kept correct by the service (repair on startup, recompute on every save).
+  const live = useMemo(() => doc && !locked ? computeTotals(doc.lines, taxRates, doc.discount_cents, doc.deposit_kind, doc.deposit_value, (doc as Estimate).chosen_option_group) : null, [doc, taxRates, locked])
   const preview = doc ? ({
     ...doc, contact,
     ...(live ? {
@@ -253,11 +272,39 @@ export function Editor({ kind, id }: { kind: Kind; id?: string }) {
       lines: doc.lines.map((l, i) => ({ ...l, amount_cents: live.line_amounts[i] ?? l.amount_cents })),
     } : {}),
   } as DocShape) : null
-  const locked = !!doc && locked0(doc)
   const canSend = !!doc?.id && (isEst ? !["accepted", "converted", "declined", "archived"].includes(doc.status) : !["void", "paid"].includes(doc.status))
 
   if (!doc) {
-    return <BillingPage><div className="skeleton-shimmer h-96 rounded-[var(--radius-panel)]" /></BillingPage>
+    // A missing record used to render this skeleton forever: the error line below only
+    // renders once a document exists, so a 404 never showed anything at all.
+    if (err) {
+      const notFound = errStatus === 404
+      return (
+        <BillingPage>
+          <PageHeader
+            breadcrumbs={[{ label: isEst ? "Estimates" : "Invoices", href: listHref }]}
+            title={notFound ? "Not found" : "Could not load"}
+            description={notFound ? `This ${kind} doesn't exist — it may have been archived or the link is wrong.` : err}
+          />
+          <Empty
+            icon={isEst ? FileText : Receipt}
+            title={notFound ? `This ${kind} doesn't exist` : `Could not load this ${kind}`}
+            description={notFound ? "Check the link, or pick the document from the list." : "Try again — if it keeps failing, the service may be down."}
+            action={<Button render={<Link href={listHref} />}>Back to {isEst ? "estimates" : "invoices"}</Button>}
+          />
+        </BillingPage>
+      )
+    }
+    return (
+      <BillingPage>
+        <PageHeader
+          breadcrumbs={[{ label: isEst ? "Estimates" : "Invoices", href: listHref }]}
+          title={isEst ? "Estimate" : "Invoice"}
+          description="Loading…"
+        />
+        <div className="skeleton-shimmer h-96 rounded-[var(--radius-panel)]" />
+      </BillingPage>
+    )
   }
 
   const estDoc = doc as Estimate
