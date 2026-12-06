@@ -1,0 +1,329 @@
+'use client'
+
+import Link from 'next/link'
+import { useSearchParams } from 'next/navigation'
+import { Suspense, useCallback, useEffect, useMemo, useState } from 'react'
+import { toast } from 'sonner'
+import { Archive, ArrowLeft, Copy, FlaskConical, Loader2, MoreHorizontal, Pause, Play, Rocket, Settings2, Sparkles, Undo2, X } from 'lucide-react'
+import { Page } from '@/components/app/page-primitives'
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
+import { Button } from '@/components/ui/button'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { Skeleton } from '@/components/ui/skeleton'
+import { cn } from '@/lib/utils'
+import { AgentPanelProvider, useAgentPanel } from './agent-panel'
+import { auto, AutoError, useAuto } from './api'
+import { PublishDialog } from './diff-dialog'
+import { FlowCanvas, type InsertSpec, type NodeStat } from './graph'
+import { NodePanel, type NodeActions } from './node-panel'
+import { Picker, type Pick } from './picker'
+import { RunDrawer, RunSteps, RunsTable, stepStates } from './runs'
+import type { Automation, GraphData, Run, Step } from './types'
+import { SettingsPanel, TriggerPanel } from './trigger-panel'
+import { StatusPill, STEP_LABEL, ago } from './ui'
+import { useCatalog } from './use-catalog'
+import { availableVars, flatten } from './vars'
+
+type Sel = { kind: 'trigger' } | { kind: 'step'; id: string; path?: number | string | null } | { kind: 'settings' } | null
+type View = { run: Run; mode: 'test' | 'replay' } | null
+
+export function AutomationDetail({ id }: { id: string }) {
+  return (
+    <AgentPanelProvider storeKey={`auto-agent-${id}`} defaultContext={`Automation ${id}. The owner is looking at its flow page.`} defaultLabel="This automation" defaultChips={['Add a follow-up text two days later if they have not replied', 'Notify me in Slack when this runs', 'Explain what this automation does in plain words']}>
+      <Suspense fallback={null}>
+        <Inner id={id} />
+      </Suspense>
+    </AgentPanelProvider>
+  )
+}
+
+function Inner({ id }: { id: string }) {
+  const cat = useCatalog()
+  const panel = useAgentPanel()
+  const sp = useSearchParams()
+  const a = useAuto<{ automation: Automation }>(`automations/${id}`, ['automation.updated'])
+  const g = useAuto<{ graph: GraphData; summary: string }>(`automations/${id}/graph`, ['automation.updated'])
+  const f = useAuto<{ steps: Record<string, { reached?: number; failed?: number }> }>(`automations/${id}/funnel`, ['run.updated', 'run.step'])
+  const au = a.data?.automation
+  const [sel, setSel] = useState<Sel>(null)
+  const [view, setView] = useState<View>(null)
+  const [picker, setPicker] = useState<{ mode: 'step'; spec: InsertSpec } | { mode: 'trigger' } | null>(null)
+  const [publishOpen, setPublishOpen] = useState(false)
+  const [confirm, setConfirm] = useState<string | null>(null)
+  const [testing, setTesting] = useState(false)
+  const [drawer, setDrawer] = useState<string | null>(null)
+  const [tab, setTab] = useState<'flow' | 'runs'>('flow')
+
+  const runParam = sp?.get('run')
+  useEffect(() => {
+    if (!runParam) return
+    auto<{ run: Run }>(`runs/${runParam}`).then((d) => setView({ run: d.run, mode: 'replay' })).catch(() => undefined)
+  }, [runParam])
+
+  const apply = useCallback((r: { automation?: Automation }) => r.automation && a.setData({ automation: r.automation }), [a])
+  const call = useCallback(
+    async <T,>(path: string, method = 'POST', body: unknown = {}): Promise<T> => {
+      try {
+        const r = await auto<T>(`automations/${id}${path ? `/${path}` : ''}`, { method, body })
+        apply(r as { automation?: Automation })
+        void g.reload()
+        return r
+      } catch (e) {
+        toast.error(e instanceof AutoError || e instanceof Error ? e.message : 'Something went wrong')
+        throw e
+      }
+    },
+    [id, apply, g],
+  )
+
+  const steps = au?.steps ?? []
+  const flat = useMemo(() => flatten(steps), [steps])
+  const findStep = (sid: string) => flat.find((s) => s.id === sid)
+  const stats = useMemo(() => {
+    const m: Record<string, NodeStat> = {}
+    for (const [k, v] of Object.entries(f.data?.steps ?? {})) m[k] = { reached: v.reached, failed: v.failed }
+    return m
+  }, [f.data])
+
+  const askCtx = (extra: string) => `Automation ${id} "${au?.name ?? ''}" (${au?.status}). ${extra}`
+  const ask = panel.ask
+
+  const add = (spec: InsertSpec) => setPicker({ mode: 'step', spec })
+  const onPick = async (p: Pick) => {
+    if (p.kind === 'trigger') {
+      await call('', 'PATCH', { trigger: p.trigger }).catch(() => undefined)
+      setSel({ kind: 'trigger' })
+      return
+    }
+    const spec = picker && picker.mode === 'step' ? picker.spec : {}
+    const r = await call<{ node_id: string }>('nodes', 'POST', { type: p.type, config: p.config, name: p.name, ...spec }).catch(() => null)
+    if (r?.node_id) setSel({ kind: 'step', id: r.node_id })
+  }
+
+  const actions: NodeActions = {
+    patchNode: (nid, patch) => call(`nodes/${nid}`, 'PATCH', patch),
+    patchPath: (nid, idx, patch) => call(`nodes/${nid}/paths/${idx}`, 'PATCH', patch),
+    addPath: (nid) => call(`nodes/${nid}/paths`, 'POST', {}),
+    removePath: (nid, idx) => call(`nodes/${nid}/paths/${idx}/remove`, 'POST', {}),
+    remove: (nid) => setConfirm(nid),
+    duplicate: async (nid) => {
+      const s = findStep(nid)
+      if (!s) return
+      const r = await call<{ node_id: string }>('nodes', 'POST', { type: s.type, config: Object.fromEntries(Object.entries(s.config).filter(([k]) => k !== 'paths' && k !== 'else')), name: s.name ? `${s.name} (copy)` : undefined, after: nid }).catch(() => null)
+      if (r?.node_id) setSel({ kind: 'step', id: r.node_id })
+    },
+    ask: (s) => ask({ title: 'Change this step', label: `Step: ${(s.name || STEP_LABEL[s.type] || s.type).slice(0, 60)}`, context: askCtx(`Step ${s.id} (${s.type}).`), prompt: 'Change this step so that ', placeholder: 'Say what should be different…' }),
+    addInside: (nid, path) => add({ into: { node: nid, path } }),
+    addAfter: (nid) => add({ after: nid }),
+  }
+
+  const graphActions = {
+    add: (spec: InsertSpec) => add(spec),
+    askNode: (n: { id: string; label: string; type: string }) => ask({ title: 'Change this step', label: `Step: ${n.label.slice(0, 60)}`, context: askCtx(`Step ${n.id} (${n.type}): ${n.label}`), prompt: n.type === 'trigger' ? 'Change what starts this: ' : 'Change this step so that ', placeholder: 'Say what should be different…' }),
+    askEdge: (e: { source: string; target: string; label: string }) => ask({ title: 'Change this connection', label: e.label ? `Path: ${e.label}` : 'A connection between two steps', context: askCtx(`The connection from step ${e.source} to step ${e.target}${e.label ? ` (the “${e.label}” path)` : ''}.`), prompt: e.label ? `On the “${e.label}” path, ` : 'Between these two steps, ', placeholder: 'What should happen here?' }),
+    selectNode: (nid: string) => setSel(nid === 'trigger' ? { kind: 'trigger' } : { kind: 'step', id: nid }),
+    selectPath: (container: string, path: number | 'else' | 'fallback') => setSel({ kind: 'step', id: container, path }),
+  }
+
+  const runTest = async () => {
+    setTesting(true)
+    try {
+      const d = await call<{ run: Run }>('test', 'POST', {})
+      setView({ run: d.run, mode: 'test' })
+      setTab('flow')
+      toast.success(d.run.status === 'failed' ? 'Test finished with an error. Open the red step.' : 'Test ran on a sample record. Nothing was sent.')
+    } catch {
+      /* toast shown */
+    } finally {
+      setTesting(false)
+    }
+  }
+
+  if (a.error && !au) {
+    return (
+      <Page fluid>
+        <Link href="/app/agent-lab/automations" className="flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground"><ArrowLeft className="size-4" />Automations</Link>
+        <div className="rounded-xl border border-dashed border-border py-16 text-center text-sm text-muted-foreground">{a.error}</div>
+      </Page>
+    )
+  }
+  if (!au || !g.data) {
+    return (
+      <Page fluid>
+        <Skeleton className="h-4 w-40" />
+        <Skeleton className="h-10 w-96" />
+        <Skeleton className="h-[34rem] rounded-xl" />
+      </Page>
+    )
+  }
+
+  const neverPublished = au.version < 1
+  const live = au.status === 'active'
+  const showReplay = view?.mode === 'replay'
+  const graph = showReplay && view?.run.graph ? view.run.graph : g.data.graph
+  const states = view ? { trigger: 'ok', ...stepStates(view.run.steps) } : undefined
+  const selStep = sel?.kind === 'step' ? findStep(sel.id) : null
+  const selRuns = view && sel ? (view.run.steps ?? []).filter((s) => s.step_id === (sel.kind === 'trigger' ? 'trigger' : sel.kind === 'step' ? sel.id : '')) : []
+  const vars = availableVars(cat, au.trigger, au.steps, sel?.kind === 'step' ? sel.id : undefined)
+  const issues = au.issues ?? []
+  const toggleLive = async () => {
+    if (live) await call('pause').catch(() => undefined)
+    else if (await call('activate').then(() => true).catch(() => false)) toast.success(neverPublished ? 'Published and turned on.' : 'Turned on.')
+  }
+
+  return (
+    <Page fluid className="gap-5 pb-16">
+      <div className="flex flex-col gap-4">
+        <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-xs text-muted-foreground">
+          <Link href="/app/agent-lab/automations" className="flex items-center gap-1 hover:text-foreground"><ArrowLeft className="size-3.5" />Automations</Link>
+          {au.kind === 'drip' && <span>· Drip sequence</span>}
+        </nav>
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-3">
+              <NameField value={au.name} onSave={(name) => call('', 'PATCH', { name }).then(() => undefined)} />
+              <StatusPill status={au.status} />
+              {au.dirty && !neverPublished && <span className="inline-flex h-5 items-center rounded bg-accent px-1.5 text-[11px] font-semibold text-accent-foreground">Unpublished changes</span>}
+            </div>
+            <p className="mt-2 line-clamp-2 max-w-3xl text-[15px] text-muted-foreground">{g.data.summary}</p>
+            <p className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-meta text-muted-foreground tabular-nums">
+              <span>{au.stats.runs.toLocaleString()} runs</span>
+              <span>{au.stats.active} in progress</span>
+              {au.stats.failed > 0 && <span className="text-destructive">{au.stats.failed} failed</span>}
+              <span>Last run {ago(au.stats.last_run_at)}</span>
+              {au.created_by === 'agent' && <span>Built by your agent</span>}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="outline" onClick={() => ask({ title: 'Your agent', context: askCtx('Whole automation.'), prompt: undefined })} className="max-md:h-11"><Sparkles className="size-4 text-primary" />Ask agent</Button>
+            <Button variant="outline" onClick={() => void runTest()} disabled={testing} className="max-md:h-11">{testing ? <Loader2 className="size-4 animate-spin" /> : <FlaskConical className="size-4" />}Test</Button>
+            <Button variant="outline" size="icon" aria-label="Settings" onClick={() => setSel({ kind: 'settings' })} className="max-md:size-11"><Settings2 className="size-4" /></Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger render={<Button variant="outline" size="icon" aria-label="More" className="max-md:size-11" />}><MoreHorizontal className="size-4" /></DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onClick={() => void call('duplicate').then((r) => { const n = (r as unknown as { automation?: Automation }).automation; if (n) window.location.href = `/app/agent-lab/automations/${n.id}` })}><Copy className="size-4" />Duplicate</DropdownMenuItem>
+                <DropdownMenuItem onClick={() => void call('archive').then(() => { window.location.href = '/app/agent-lab/automations' })}><Archive className="size-4" />Archive</DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+            {au.dirty && !neverPublished && (
+              <>
+                <Button variant="ghost" onClick={() => void call('discard').then(() => toast.success('Draft changes discarded.'))} className="max-md:h-11"><Undo2 className="size-4" />Discard</Button>
+                <Button onClick={() => setPublishOpen(true)} className="max-md:h-11"><Rocket className="size-4" />Review and publish</Button>
+              </>
+            )}
+            {(!au.dirty || neverPublished) && (
+              <Button onClick={() => void toggleLive()} variant={live ? 'outline' : 'default'} className="max-md:h-11">
+                {live ? <Pause className="size-4" /> : <Play className="size-4" />}
+                {live ? 'Pause' : neverPublished ? 'Publish and turn on' : au.status === 'paused' ? 'Resume' : 'Turn on'}
+              </Button>
+            )}
+          </div>
+        </div>
+        <div role="tablist" className="flex items-center gap-1 border-b border-border">
+          {(['flow', 'runs'] as const).map((t) => (
+            <button key={t} type="button" role="tab" aria-selected={tab === t} onClick={() => setTab(t)} className={cn('-mb-px border-b-2 px-3 py-2.5 text-sm font-medium transition-colors max-md:min-h-11', tab === t ? 'border-primary text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground')}>
+              {t === 'flow' ? 'Flow' : 'Runs'}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {issues.length > 0 && tab === 'flow' && (
+        <div className="flex flex-col gap-1 rounded-xl border border-warning/30 bg-warning/10 px-4 py-3 text-sm text-warning-foreground">
+          {issues.slice(0, 3).map((i, k) => (
+            <button key={k} type="button" onClick={() => i.step_id && graphActions.selectNode(i.step_id)} className="text-left hover:underline">{i.message}</button>
+          ))}
+          {issues.length > 3 && <span className="text-meta">and {issues.length - 3} more</span>}
+        </div>
+      )}
+
+      {view && tab === 'flow' && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary/25 bg-accent/50 px-4 py-3">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+            <span className="font-medium">{view.mode === 'test' ? 'Test run on a sample record' : `Viewing a run${view.run.version > 0 ? ` on version ${view.run.version}` : ''}`}</span>
+            <StatusPill status={view.run.status} />
+            <span className="text-muted-foreground">{view.mode === 'test' ? 'Nothing was sent. Click any step to see what went in and out.' : 'Click any step to see its data.'}</span>
+          </div>
+          <Button size="sm" variant="ghost" onClick={() => setView(null)} className="max-md:h-11"><X className="size-3.5" />{view.mode === 'test' ? 'Clear test' : 'Back to the editor'}</Button>
+        </div>
+      )}
+
+      {tab === 'flow' ? (
+        <div className="relative">
+          <FlowCanvas
+            graph={graph}
+            stats={showReplay ? undefined : stats}
+            issues={showReplay ? [] : issues}
+            states={states}
+            selected={sel?.kind === 'step' ? sel.id : sel?.kind === 'trigger' ? 'trigger' : null}
+            readonly={!!showReplay}
+            actions={graphActions}
+            className="h-[calc(100vh-18rem)] min-h-[34rem]"
+          />
+          {steps.length === 0 && !showReplay && (
+            <div className="pointer-events-none absolute top-4 left-4 max-w-xs rounded-lg border border-border bg-card/95 p-3 text-sm shadow-xs">
+              <p className="font-medium">Start with what happens first</p>
+              <p className="mt-1 text-meta text-muted-foreground">Press the + under the trigger, or tell your agent what you want and it builds the steps.</p>
+            </div>
+          )}
+          {sel && (
+            <div className="max-md:fixed max-md:inset-x-0 max-md:bottom-0 max-md:top-14 max-md:z-40 md:absolute md:inset-y-3 md:right-3 md:w-[26rem] md:overflow-hidden md:rounded-xl md:border md:border-border md:shadow-lg">
+              {showReplay ? (
+                <div className="flex h-full flex-col bg-card">
+                  <div className="flex items-center justify-between border-b border-border px-5 py-3.5"><p className="text-sm font-semibold">Run steps</p><button type="button" aria-label="Close" onClick={() => setSel(null)} className="grid size-8 place-items-center rounded-md text-muted-foreground hover:bg-muted max-md:size-11"><X className="size-4" /></button></div>
+                  <div className="flex-1 overflow-y-auto px-4 py-3">{view && <RunSteps run={view.run} picked={sel.kind === 'step' ? sel.id : 'trigger'} />}</div>
+                </div>
+              ) : sel.kind === 'trigger' ? (
+                <TriggerPanel autoDef={au} label={g.data.graph.nodes.find((n) => n.id === 'trigger')?.label} cat={cat} vars={vars} onPatch={(p) => call('', 'PATCH', p)} onChange={() => setPicker({ mode: 'trigger' })} onAsk={() => ask({ title: 'Change what starts this', context: askCtx('The trigger.'), prompt: 'Change what starts this: ' })} onClose={() => setSel(null)} />
+              ) : sel.kind === 'settings' ? (
+                <SettingsPanel autoDef={au} cat={cat} vars={vars} onPatch={(p) => call('', 'PATCH', p)} onClose={() => setSel(null)} />
+              ) : selStep ? (
+                <NodePanel key={selStep.id} step={selStep as Step} autoDef={au} cat={cat} vars={vars} runs={selRuns} actions={actions} focusPath={sel.path} onClose={() => setSel(null)} />
+              ) : null}
+            </div>
+          )}
+        </div>
+      ) : (
+        <RunsTable automationId={id} onOpen={(r) => setDrawer(r.id)} compact />
+      )}
+
+      <Picker
+        open={!!picker}
+        onOpenChange={(o) => !o && setPicker(null)}
+        mode={picker?.mode ?? 'step'}
+        cat={cat}
+        onPick={(p) => void onPick(p)}
+        onAsk={(q) => ask({ title: 'Your agent', context: askCtx('Adding a step.'), prompt: q ? `Add a step that does this: ${q}` : 'Add a step that ' })}
+      />
+      <PublishDialog open={publishOpen} onOpenChange={setPublishOpen} id={id} version={au.published_version || au.version} onPublish={async (note) => { await call('publish', 'POST', { note }); toast.success('Published.') }} />
+      <RunDrawer runId={drawer} onClose={() => setDrawer(null)} onShowOnGraph={(r) => { setDrawer(null); setTab('flow'); setView({ run: r, mode: 'replay' }); auto<{ run: Run }>(`runs/${r.id}`).then((d) => setView({ run: d.run, mode: 'replay' })).catch(() => undefined) }} />
+      <AlertDialog open={!!confirm} onOpenChange={(o) => !o && setConfirm(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete this step?</AlertDialogTitle>
+            <AlertDialogDescription>{findStep(confirm ?? '')?.config?.paths ? 'Everything inside it goes too. ' : ''}This changes the draft only. You can discard draft changes before publishing.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep it</AlertDialogCancel>
+            <AlertDialogAction onClick={() => { const c = confirm; setConfirm(null); setSel(null); if (c) void call(`nodes/${c}/remove`, 'POST', {}) }}>Delete</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </Page>
+  )
+}
+
+function NameField({ value, onSave }: { value: string; onSave: (v: string) => Promise<void> }) {
+  const [v, setV] = useState(value)
+  useEffect(() => setV(value), [value])
+  return (
+    <input
+      value={v}
+      onChange={(e) => setV(e.target.value)}
+      onBlur={() => v.trim() && v !== value && void onSave(v.trim())}
+      onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
+      aria-label="Automation name"
+      className="min-w-24 max-w-full rounded-md bg-transparent px-1 py-0.5 text-lg font-normal md:text-2xl md:font-light tracking-[-0.02em] outline-none transition-shadow field-sizing-content hover:bg-muted/50 focus:bg-background focus:shadow-glow sm:text-[1.9rem]"
+    />
+  )
+}
