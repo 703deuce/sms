@@ -1,8 +1,9 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { ReceptionistFrame, Card, FieldRow, Cards } from './frame'
 import { Button, Field, Seg, Status, useReceptionistConfig } from './shared'
+import { rtApi } from '@/lib/agent-lab/receptionist-api'
 
 const STANDARD = [
   { id: 'name', label: 'Name' },
@@ -13,12 +14,15 @@ const STANDARD = [
 
 export function KnowledgePage() {
   const { cfg, err, saving, patch } = useReceptionistConfig()
+  const [integrations, setIntegrations] = useState<any[]>([])
+  useEffect(() => { rtApi<{ items: any[] }>('integrations').then((r) => setIntegrations(r.items)).catch(() => {}) }, [])
   if (!cfg) {
     return <ReceptionistFrame title="Knowledge & booking"><Status err={err} saving /></ReceptionistFrame>
   }
   const intake = cfg.intake || {}
   const booking = cfg.booking || {}
   const appt = cfg.options?.appointments || 'off'
+  const apptMode = typeof appt === 'string' ? appt : appt ? 'live' : 'off'
   return (
     <ReceptionistFrame title="Knowledge & booking" subtitle="What it knows, what it asks, and how it books.">
       <Status err={err} saving={saving} />
@@ -65,6 +69,28 @@ export function KnowledgePage() {
               onChange={(appointments) => patch({ options: { ...cfg.options, appointments } })}
             />
           </FieldRow>
+          {apptMode === 'live' && (() => {
+            // Same picker as the main Receptionist page's Appointments row:
+            // only calendars this business has connected, saved to the same
+            // shared booking.calendar_toolkit.
+            const calendars = integrations.filter((i) => i.group === 'booking' && i.status === 'connected')
+            if (!calendars.length) {
+              return (
+                <FieldRow label="Book into">
+                  <p className="text-[15px] text-muted-foreground">No calendar is connected yet, so there is nothing to book into. Live booking turns on as soon as a calendar is connected on the Connections page.</p>
+                </FieldRow>
+              )
+            }
+            return (
+              <FieldRow label="Book into">
+                <Seg
+                  value={booking.calendar_toolkit || calendars[0].toolkit}
+                  options={calendars.map((c) => ({ id: c.toolkit as string, label: c.name as string }))}
+                  onChange={(calendar_toolkit) => patch({ booking: { ...booking, calendar_toolkit } })}
+                />
+              </FieldRow>
+            )
+          })()}
           {appt === 'link' && (
             <FieldRow label="Booking link">
               <Field value={booking.booking_link} onSave={(booking_link) => patch({ booking: { ...booking, booking_link } })} placeholder="https://" />
