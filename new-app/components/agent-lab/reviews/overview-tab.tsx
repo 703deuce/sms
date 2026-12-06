@@ -1,0 +1,202 @@
+'use client'
+
+import { useEffect, useId, useRef, useState } from 'react'
+import { ArrowRight, CheckCircle2, Circle, Filter, Globe, LineChart, MessageSquareText, Trophy } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { useRv } from '@/lib/reviews/client'
+import { cn } from '@/lib/utils'
+import { Loading } from '../call-tracking/ct-ui'
+import { RvCard, SourceMark, Stars, ago, sourceLabel } from './rv-ui'
+import type { Setup, Stats } from './types'
+
+type Go = (t: 'overview' | 'inbox' | 'requests' | 'landing' | 'widgets' | 'settings', extra?: Record<string, string>) => void
+
+function TrendChart({ data }: { data: { month: string; n: number; avg: number | null }[] }) {
+  const wrap = useRef<HTMLDivElement>(null)
+  const [w, setW] = useState(720)
+  const [hover, setHover] = useState<number | null>(null)
+  const gid = useId().replace(/:/g, '')
+  useEffect(() => {
+    const el = wrap.current
+    if (!el) return
+    const ro = new ResizeObserver(() => setW(Math.max(280, el.clientWidth)))
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+  const H = 220, padL = 28, padR = 28, padT = 14, padB = 26
+  const iw = w - padL - padR, ih = H - padT - padB
+  const maxN = Math.max(4, ...data.map((d) => d.n))
+  const x = (i: number) => padL + (data.length <= 1 ? iw / 2 : (i / (data.length - 1)) * iw)
+  const bw = Math.max(6, Math.min(28, iw / Math.max(1, data.length) - 10))
+  const yA = (v: number) => padT + ih - ((v - 1) / 4) * ih
+  const pts = data.map((d, i) => (d.avg != null ? `${x(i).toFixed(1)},${yA(d.avg).toFixed(1)}` : null)).filter(Boolean)
+  const line = pts.length ? `M${pts.join(' L')}` : ''
+  const label = (m: string) => new Date(`${m}-15`).toLocaleDateString(undefined, { month: 'short' })
+  const hv = hover != null ? data[hover] : null
+  return (
+    <div ref={wrap} className="relative w-full" onMouseLeave={() => setHover(null)}>
+      <svg width={w} height={H} role="img" aria-label="Reviews per month and average rating">
+        <defs>
+          <linearGradient id={`b${gid}`} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="var(--primary)" stopOpacity="0.28" />
+            <stop offset="100%" stopColor="var(--primary)" stopOpacity="0.06" />
+          </linearGradient>
+        </defs>
+        {[1, 2, 3, 4, 5].map((s) => (
+          <g key={s}>
+            <line x1={padL} x2={w - padR} y1={yA(s)} y2={yA(s)} stroke="var(--border)" strokeDasharray={s === 1 ? undefined : '2 4'} />
+            <text x={w - padR + 6} y={yA(s) + 4} className="fill-muted-foreground text-[10px]">{s}★</text>
+          </g>
+        ))}
+        {data.map((d, i) => {
+          const h = (d.n / maxN) * ih
+          return (
+            <rect key={d.month} x={x(i) - bw / 2} y={padT + ih - h} width={bw} height={Math.max(1, h)} rx={3} fill={`url(#b${gid})`}
+              className={cn('transition-opacity', hover != null && hover !== i && 'opacity-50')} onMouseEnter={() => setHover(i)} />
+          )
+        })}
+        <path d={line} fill="none" stroke="var(--primary)" strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
+        {data.map((d, i) => (d.avg != null ? <circle key={i} cx={x(i)} cy={yA(d.avg)} r={hover === i ? 4.5 : 3} fill="var(--card)" stroke="var(--primary)" strokeWidth={2} /> : null))}
+        {data.map((d, i) => (i % Math.max(1, Math.ceil(data.length / (w < 520 ? 4 : 12))) === 0 ? <text key={d.month} x={x(i)} y={H - 6} textAnchor="middle" className="fill-muted-foreground text-[10px]">{label(d.month)}</text> : null))}
+      </svg>
+      {hv ? (
+        <div className="pointer-events-none absolute top-2 rounded-md border border-border bg-popover px-3 py-2 text-xs shadow-md" style={{ left: Math.min(w - 150, Math.max(0, x(hover!) - 70)) }}>
+          <div className="font-medium">{new Date(`${hv.month}-15`).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</div>
+          <div className="mt-0.5 text-muted-foreground">{hv.n} reviews · {hv.avg?.toFixed(1) ?? '—'} average</div>
+        </div>
+      ) : null}
+      <div className="mt-2 flex gap-4 text-xs text-muted-foreground">
+        <span className="inline-flex items-center gap-1.5"><span className="size-2.5 rounded-sm bg-primary/25" />Reviews per month</span>
+        <span className="inline-flex items-center gap-1.5"><span className="h-0.5 w-3 rounded bg-primary" />Average rating</span>
+      </div>
+    </div>
+  )
+}
+
+function Bar({ value, max, className }: { value: number; max: number; className?: string }) {
+  return (
+    <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
+      <div className={cn('h-full rounded-full bg-primary transition-[width] duration-700 ease-out', className)} style={{ width: `${max ? Math.max(2, (value / max) * 100) : 0}%` }} />
+    </div>
+  )
+}
+
+export function OverviewTab({ stats, setup, go }: { stats: Stats | null; setup: Setup | null; go: Go }) {
+  const { data: board } = useRv<{ items: { id: string; name: string; requests: number; reviews: number; avg: number | null; clicks: number }[] }>('leaderboard?days=90', ['review', 'request', 'staff'])
+  if (!stats) return <Loading rows={5} />
+  const todo = setup?.steps.filter((s) => !s.done) ?? []
+  const distMax = Math.max(1, ...stats.distribution.map((d) => d.n))
+  const siteMax = Math.max(1, ...stats.by_site.map((d) => d.n))
+  const f = stats.funnel
+  const steps = [
+    { label: 'Asked', n: f.sent ?? 0 }, { label: 'Opened the link', n: f.opened ?? 0 }, { label: 'Went to a review site', n: f.clicked ?? 0 },
+    { label: 'Left a review', n: f.reviewed ?? 0 }, { label: 'Sent private feedback', n: f.feedback ?? 0 },
+  ]
+  const top = Math.max(1, steps[0].n)
+  return (
+    <div className="flex flex-col gap-6">
+      {todo.length ? (
+        <RvCard icon={CheckCircle2} title="Finish setting up reviews" description={`${(setup?.steps.length ?? 0) - todo.length} of ${setup?.steps.length} done`}>
+          <ul className="divide-y divide-border">
+            {setup!.steps.map((s) => (
+              <li key={s.key} className="flex items-center justify-between gap-3 py-3 first:pt-0 last:pb-0">
+                <span className={cn('flex items-center gap-2.5 text-sm', s.done && 'text-muted-foreground line-through')}>
+                  {s.done ? <CheckCircle2 className="size-4 text-success" /> : <Circle className="size-4 text-muted-foreground" />}{s.label}
+                </span>
+                {!s.done ? <Button size="sm" variant="ghost" onClick={() => go(s.key === 'automation' ? 'requests' : s.key === 'team' ? 'landing' : 'settings')}>Set up<ArrowRight className="size-3.5" /></Button> : null}
+              </li>
+            ))}
+          </ul>
+        </RvCard>
+      ) : null}
+
+      <RvCard icon={LineChart} title="Rating and volume" description="The last 12 months across every site">
+        <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_280px]">
+          {stats.trend.length ? <TrendChart data={stats.trend} /> : <p className="py-10 text-center text-sm text-muted-foreground">Your rating trend shows up after the first reviews come in.</p>}
+          <div>
+            <div className="flex items-baseline gap-3">
+              <span className="text-5xl font-light tracking-[-0.03em] tabular-nums">{stats.all.avg?.toFixed(1) ?? '—'}</span>
+              <div><Stars value={stats.all.avg} size="md" /><p className="mt-1 text-xs text-muted-foreground">{stats.all.n} reviews</p></div>
+            </div>
+            <ul className="mt-5 space-y-2.5">
+              {[5, 4, 3, 2, 1].map((s) => {
+                const n = stats.distribution.find((d) => d.stars === s)?.n ?? 0
+                return (
+                  <li key={s} className="grid grid-cols-[28px_1fr_28px] items-center gap-2 text-xs">
+                    <span className="text-muted-foreground">{s}★</span><Bar value={n} max={distMax} className={s <= 2 ? 'bg-destructive/70' : undefined} /><span className="text-right tabular-nums text-muted-foreground">{n}</span>
+                  </li>
+                )
+              })}
+            </ul>
+          </div>
+        </div>
+      </RvCard>
+
+      <RvCard icon={Filter} title="Requests to reviews" description="What happened to the review requests sent in the last 90 days"
+        actions={<Button size="sm" variant="outline" onClick={() => go('requests')}>See requests<ArrowRight className="size-3.5" /></Button>}>
+        <ol className="grid gap-px overflow-hidden rounded-lg border border-border bg-border sm:grid-cols-5">
+          {steps.map((s, i) => (
+            <li key={s.label} className="bg-card p-4">
+              <div className="text-2xl font-light tabular-nums">{s.n}</div>
+              <div className="mt-0.5 text-xs text-muted-foreground">{s.label}</div>
+              <div className="mt-3"><Bar value={s.n} max={top} className={i === 4 ? 'bg-warning' : undefined} /></div>
+              <div className="mt-1.5 text-[11px] text-muted-foreground tabular-nums">{i === 0 ? `${f.scheduled ?? 0} scheduled` : `${Math.round((s.n / top) * 100)}% of asked`}</div>
+            </li>
+          ))}
+        </ol>
+      </RvCard>
+
+      <RvCard icon={Globe} title="Where your reviews are" description="Count and average by site">
+        {stats.by_site.length ? (
+          <ul className="divide-y divide-border">
+            {stats.by_site.map((s) => (
+              <li key={s.source} className="grid grid-cols-[auto_1fr_auto] items-center gap-4 py-3 first:pt-0 last:pb-0 sm:grid-cols-[auto_160px_1fr_auto]">
+                <SourceMark source={s.source} />
+                <span className="text-sm font-medium">{sourceLabel(s.source)}</span>
+                <div className="hidden sm:block"><Bar value={s.n} max={siteMax} /></div>
+                <span className="flex items-center gap-3 text-sm tabular-nums"><Stars value={s.avg} size="xs" /><span className="w-10 text-right">{s.avg?.toFixed(1) ?? '—'}</span><span className="w-12 text-right text-muted-foreground">{s.n}</span></span>
+              </li>
+            ))}
+          </ul>
+        ) : <p className="text-sm text-muted-foreground">Connect Google in Settings or add a review link to start.</p>}
+      </RvCard>
+
+      <RvCard icon={Trophy} title="Team leaderboard" description="Who brings in the most reviews (last 90 days)"
+        actions={<Button size="sm" variant="ghost" onClick={() => go('landing')}>Team cards<ArrowRight className="size-3.5" /></Button>} flush>
+        {board?.items.length ? (
+          <table className="w-full text-sm">
+            <thead><tr className="border-b border-border text-left text-xs text-muted-foreground"><th className="px-5 py-2.5 font-medium sm:px-6">#</th><th className="py-2.5 font-medium">Team member</th><th className="py-2.5 text-right font-medium">Asked</th><th className="py-2.5 text-right font-medium">Reviews</th><th className="px-5 py-2.5 text-right font-medium sm:px-6">Average</th></tr></thead>
+            <tbody className="divide-y divide-border">
+              {board.items.map((s, i) => (
+                <tr key={s.id} className="hover:bg-muted/50">
+                  <td className="px-5 py-3 sm:px-6"><span className={cn('grid size-6 place-items-center rounded-md text-xs font-semibold', i === 0 ? 'bg-brand-gradient text-white' : 'bg-secondary text-muted-foreground')}>{i + 1}</span></td>
+                  <td className="py-3 font-medium">{s.name}</td><td className="py-3 text-right tabular-nums">{s.requests}</td><td className="py-3 text-right tabular-nums">{s.reviews}</td>
+                  <td className="px-5 py-3 text-right tabular-nums sm:px-6">{s.avg?.toFixed(1) ?? '—'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ) : <p className="p-6 text-sm text-muted-foreground">Add your team on the Review page tab to give each person a QR card and track their reviews.</p>}
+      </RvCard>
+
+      <RvCard icon={MessageSquareText} title="Latest reviews" actions={<Button size="sm" variant="outline" onClick={() => go('inbox')}>Open inbox<ArrowRight className="size-3.5" /></Button>} flush>
+        {stats.latest.length ? (
+          <ul className="divide-y divide-border">
+            {stats.latest.map((r) => (
+              <li key={r.id}>
+                <button type="button" onClick={() => go('inbox', { review: r.id })} className="flex w-full items-start gap-4 px-5 py-4 text-left transition-colors hover:bg-muted/50 sm:px-6">
+                  <SourceMark source={r.source} />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1"><span className="text-sm font-medium">{r.author}</span><Stars value={r.rating} size="xs" /><span className="text-xs text-muted-foreground">{ago(r.posted_at)}</span></div>
+                    <p className="mt-1 line-clamp-2 text-sm text-muted-foreground">{r.body || 'No written review'}</p>
+                  </div>
+                  {r.replied ? <span className="text-xs text-success">Replied</span> : <span className="text-xs font-medium text-primary">Reply</span>}
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : <p className="p-6 text-sm text-muted-foreground">No reviews yet.</p>}
+      </RvCard>
+    </div>
+  )
+}

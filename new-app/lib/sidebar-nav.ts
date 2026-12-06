@@ -161,7 +161,7 @@ export const PLATFORM_NAV: SidebarNavItem[] = [
   { id: 'deals', label: 'Deals', href: '/app/agent-lab/deals', icon: 'deals', group: 'customers' },
   { id: 'crm-tasks', label: 'Tasks', href: '/app/agent-lab/tasks', icon: 'crmTasks', group: 'customers' },
   { id: 'agent-calendar', label: 'Calendar', href: '/app/agent-lab/calendar', icon: 'agentCalendar', group: 'customers' },
-  { id: 'reviews', label: 'Reviews', href: '/app/agent-lab/reviews', icon: 'reviews', group: 'customers', planned: true },
+  { id: 'reviews', label: 'Reviews', href: '/app/agent-lab/reviews', icon: 'reviews', group: 'customers' },
   { id: 'estimates', label: 'Estimates', href: '/app/agent-lab/estimates', icon: 'estimates', group: 'business' },
   { id: 'invoices', label: 'Invoices', href: '/app/agent-lab/invoices', icon: 'invoices', group: 'business' },
   { id: 'payments', label: 'Payments', href: '/app/agent-lab/payments', icon: 'payments', group: 'business' },
