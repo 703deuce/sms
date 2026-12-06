@@ -1,11 +1,11 @@
 'use client'
 
 import { useEffect, useMemo, useState } from 'react'
-import { ArrowLeft, Bot, Check, Loader2, Search, Zap } from 'lucide-react'
+import { ArrowLeft, Bot, Search, Zap } from 'lucide-react'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { cn } from '@/lib/utils'
 import { auto } from './api'
-import { appsBySlug, ConnectButton, ConnectedBadge, searchApps, useConnected, type AppRow } from './connect'
+import { appsBySlug, ConnectedBadge, useConnected, type AppRow } from './connect'
 import type { Catalog, StepDef, Trigger, TriggerDef } from './types'
 import { APP_ICON, STEP_ICON } from './ui'
 
@@ -37,10 +37,11 @@ function Row({ icon: Icon, title, desc, right, onClick, letter }: { icon?: React
   )
 }
 
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
+function Section({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
   return (
     <div className="py-1.5">
       <p className="px-2.5 pb-1 text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">{title}</p>
+      {hint && <p className="px-2.5 pb-1.5 text-meta text-muted-foreground">{hint}</p>}
       {children}
     </div>
   )
@@ -62,9 +63,52 @@ function GroupRows({ g, list, mode, pick }: { g: string; list: (StepDef | Trigge
   )
 }
 
+/** "sales & crm" → "Sales & CRM"-ish display label: plain title case, kept stable so groups don't reshuffle. */
+function categoryLabel(c: string): string {
+  return c.replace(/\b\w/g, (ch) => ch.toUpperCase())
+}
+
+function primaryCategory(a: AppRow): string {
+  return categoryLabel(a.categories?.[0] ?? 'Other apps')
+}
+
 /**
- * The step picker: built-in steps, then every app (all Composio toolkits, searchable), with Connect inline.
- * `mode="trigger"` picks what starts the automation. The footer always offers "Ask your agent", because it can do more than any list.
+ * One of the customer's top connected apps, as a tile: accent icon tile,
+ * name, and what kind of app it is. The top group is the connected list in
+ * the order the service returns it (the customer's own apps, most relevant
+ * first) — never the full catalog.
+ */
+function TopTile({ a, onClick }: { a: AppRow; onClick: () => void }) {
+  const Icon = APP_ICON[a.slug]
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="flex min-w-0 items-center gap-3 rounded-lg border border-border bg-card p-3 text-left transition-all duration-300 hover:border-primary/40 hover:shadow-glow max-md:min-h-11"
+    >
+      <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-accent text-accent-foreground">
+        {Icon ? <Icon className="size-5" /> : <span className="text-sm font-semibold uppercase">{a.name[0]}</span>}
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-sm font-semibold">{a.name}</span>
+        <span className="block truncate text-meta text-muted-foreground">{primaryCategory(a)}</span>
+      </span>
+    </button>
+  )
+}
+
+/**
+ * The step / trigger picker. Built-in steps first, then the apps THIS
+ * customer has connected — and only those. Connecting happens once, on the
+ * Connections page; there is deliberately no connect button or connect CTA
+ * anywhere in here, and an app that isn't connected simply does not appear.
+ *
+ * The connected apps are organized, never a raw flat list: the customer's
+ * top apps (the connected list in the order the service returns it) as
+ * tiles first, then every connected app grouped by the category the apps
+ * endpoint returns for it. Search filters across name, slug, description
+ * and category, over the connected apps only.
+ * The footer always offers "Ask your agent", because it can do more than any list.
  */
 export function Picker({ open, onOpenChange, mode, cat, onPick, onAsk }: {
   open: boolean; onOpenChange: (o: boolean) => void; mode: 'step' | 'trigger'; cat: Catalog | null; onPick: (p: Pick) => void; onAsk: (q: string) => void
@@ -72,8 +116,6 @@ export function Picker({ open, onOpenChange, mode, cat, onPick, onAsk }: {
   const [q, setQ] = useState('')
   const [app, setApp] = useState<AppRow | null>(null)
   const conn = useConnected()
-  const [apps, setApps] = useState<AppRow[]>([])
-  const [loadingApps, setLoadingApps] = useState(false)
   const [connectedRows, setConnectedRows] = useState<AppRow[]>([])
 
   useEffect(() => {
@@ -82,18 +124,28 @@ export function Picker({ open, onOpenChange, mode, cat, onPick, onAsk }: {
       setApp(null)
     }
   }, [open])
+
+  // The customer's usable apps: connected accounts (plus no-auth toolkits the
+  // service reports as usable), in the service's own order. Expired
+  // connections are not usable, so they don't appear. Catalog rows are
+  // fetched for exactly those slugs and re-ordered back to the service's
+  // order — appsBySlug returns catalog order, which is not the customer's.
+  const usableSlugs = useMemo(() => [...new Set([...conn.connected, ...conn.no_auth].map((s) => s.toLowerCase()))], [conn.connected, conn.no_auth])
   useEffect(() => {
-    if (!open) return
-    void appsBySlug(conn.connected).then(setConnectedRows)
-  }, [open, conn.connected])
-  useEffect(() => {
-    if (!open || app) return
-    const t = setTimeout(() => {
-      setLoadingApps(true)
-      searchApps(q.trim(), q.trim() ? 14 : 12).then((r) => setApps(r.items)).catch(() => setApps([])).finally(() => setLoadingApps(false))
-    }, q ? 180 : 0)
-    return () => clearTimeout(t)
-  }, [q, open, app])
+    if (!open || !usableSlugs.length) {
+      if (conn.ready) setConnectedRows([])
+      return
+    }
+    let live = true
+    void appsBySlug(usableSlugs).then((rows) => {
+      if (!live) return
+      const bySlug = new Map(rows.map((r) => [r.slug.toLowerCase(), r]))
+      setConnectedRows(usableSlugs.map((s) => bySlug.get(s)).filter((r): r is AppRow => !!r))
+    })
+    return () => {
+      live = false
+    }
+  }, [open, usableSlugs, conn.ready])
 
   const ql = q.trim().toLowerCase()
   const steps = useMemo(() => {
@@ -114,47 +166,94 @@ export function Picker({ open, onOpenChange, mode, cat, onPick, onAsk }: {
     for (const t of triggers) m.set(t.group, [...(m.get(t.group) ?? []), t])
     return [...m.entries()]
   }, [triggers])
-  const shownApps = useMemo(() => {
-    if (ql) return apps
-    const seen = new Set<string>()
-    return [...connectedRows, ...apps].filter((a) => (seen.has(a.slug) ? false : (seen.add(a.slug), true))).slice(0, 14)
-  }, [apps, connectedRows, ql])
 
-  const nothing = ql && !stepGroups.length && !trigGroups.length && !shownApps.length && !loadingApps
+  // Search runs over the connected apps only: name, slug, description, category.
+  const matchedApps = useMemo(() => {
+    if (!ql) return connectedRows
+    return connectedRows.filter(
+      (a) =>
+        a.name.toLowerCase().includes(ql) ||
+        a.slug.toLowerCase().includes(ql) ||
+        (a.description ?? '').toLowerCase().includes(ql) ||
+        (a.categories ?? []).some((c) => c.toLowerCase().includes(ql)),
+    )
+  }, [connectedRows, ql])
+
+  const topApps = useMemo(() => connectedRows.slice(0, 6), [connectedRows])
+  // Every connected app, grouped by its primary category (the first category
+  // the endpoint returns). Groups are ordered by how many of the customer's
+  // apps they hold, then by name, so the order is stable between opens.
+  const appGroups = useMemo(() => {
+    const m = new Map<string, AppRow[]>()
+    for (const a of connectedRows) m.set(primaryCategory(a), [...(m.get(primaryCategory(a)) ?? []), a])
+    return [...m.entries()].sort((x, y) => y[1].length - x[1].length || x[0].localeCompare(y[0]))
+  }, [connectedRows])
+
+  const nothing = ql && !stepGroups.length && !trigGroups.length && !matchedApps.length && conn.ready
   const pick = (p: Pick) => {
     onPick(p)
     onOpenChange(false)
   }
 
-  const appsSection = shownApps.length > 0 && (
-    <Section title={ql ? 'Apps' : `Apps${conn.connected.length ? '' : ' you can connect'}`}>
-      {shownApps.map((a) => {
-        const on = conn.isConnected(a.slug)
-        return <Row key={a.slug} title={a.name} desc={a.description || a.categories.join(', ')} onClick={() => setApp(a)} right={on ? <ConnectedBadge /> : <span className="text-xs text-muted-foreground">Connect</span>} />
-      })}
-      {!ql && <p className="px-2.5 py-2 text-meta text-muted-foreground">Search to find any of the 1,900+ apps you can connect.</p>}
+  const appsSection = app ? null : !conn.ready ? (
+    <Section title="Your apps">
+      <div className="space-y-2 px-2.5 py-1">
+        {[0, 1, 2].map((i) => (
+          <div key={i} className="h-10 animate-pulse rounded-lg bg-muted" />
+        ))}
+      </div>
     </Section>
+  ) : connectedRows.length === 0 ? (
+    <Section title="Your apps">
+      <p className="mx-2.5 rounded-lg border border-dashed border-border px-3 py-4 text-sm text-muted-foreground">
+        No apps are connected yet, so there are no app {mode === 'trigger' ? 'events' : 'actions'} to pick. Apps you connect on the Connections page appear here automatically.
+      </p>
+    </Section>
+  ) : ql ? (
+    matchedApps.length > 0 && (
+      <Section title={`Your apps · ${matchedApps.length} ${matchedApps.length === 1 ? 'match' : 'matches'}`}>
+        {matchedApps.map((a) => (
+          <Row key={a.slug} title={a.name} desc={a.description || primaryCategory(a)} onClick={() => setApp(a)} right={<ConnectedBadge />} />
+        ))}
+      </Section>
+    )
+  ) : (
+    <>
+      <Section title="Your top apps" hint="The apps you have connected, most relevant first.">
+        <div className="grid grid-cols-1 gap-2 px-2.5 sm:grid-cols-2">
+          {topApps.map((a) => (
+            <TopTile key={a.slug} a={a} onClick={() => setApp(a)} />
+          ))}
+        </div>
+      </Section>
+      {appGroups.map(([g, list]) => (
+        <Section key={g} title={g}>
+          {list.map((a) => (
+            <Row key={a.slug} title={a.name} desc={a.description || (a.categories ?? []).slice(1).map(categoryLabel).join(', ')} onClick={() => setApp(a)} right={<ConnectedBadge />} />
+          ))}
+        </Section>
+      ))}
+    </>
   )
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="flex max-h-[min(40rem,88vh)] flex-col gap-0 overflow-hidden p-0 sm:max-w-xl">
         <DialogTitle className="sr-only">{mode === 'trigger' ? 'Choose what starts this' : 'Add a step'}</DialogTitle>
-        <DialogDescription className="sr-only">Search built-in steps and every app you can connect.</DialogDescription>
+        <DialogDescription className="sr-only">Search built-in steps and the apps you have connected.</DialogDescription>
         {app ? (
-          <AppView app={app} mode={mode} connected={conn.isConnected(app.slug)} onBack={() => setApp(null)} onConnected={conn.reload} onPick={pick} />
+          <AppView app={app} mode={mode} onBack={() => setApp(null)} onPick={pick} />
         ) : (
           <>
             <div className="flex items-center gap-2 border-b border-border px-4 py-3">
               <Search className="size-4 text-muted-foreground" />
-              <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder={mode === 'trigger' ? 'What should start this? Search events and apps…' : 'Search steps and apps (Gmail, Slack, HubSpot, Facebook…)'} className="h-8 flex-1 bg-transparent text-base outline-none placeholder:text-muted-foreground sm:text-sm" />
-              {loadingApps && <Loader2 className="size-4 animate-spin text-muted-foreground" />}
+              <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder={mode === 'trigger' ? 'What should start this? Search events and your apps…' : 'Search steps and your apps (Gmail, Slack, HubSpot…)'} className="h-8 flex-1 bg-transparent text-base outline-none placeholder:text-muted-foreground sm:text-sm" />
             </div>
             <div className="flex-1 overflow-y-auto px-2 py-1">
               {(mode === 'trigger' ? trigGroups : stepGroups).slice(0, 2).map(([g, list]) => <GroupRows key={g} g={g} list={list as never} mode={mode} pick={pick} />)}
               {appsSection}
               {(mode === 'trigger' ? trigGroups : stepGroups).slice(2).map(([g, list]) => <GroupRows key={g} g={g} list={list as never} mode={mode} pick={pick} />)}
-              {nothing && <p className="px-3 py-8 text-center text-sm text-muted-foreground">Nothing matches “{q}”.</p>}
+              {nothing && <p className="px-3 py-8 text-center text-sm text-muted-foreground">Nothing you have matches “{q}”.</p>}
             </div>
             <button
               type="button"
@@ -179,7 +278,7 @@ export function Picker({ open, onOpenChange, mode, cat, onPick, onAsk }: {
   )
 }
 
-function AppView({ app, mode, connected, onBack, onConnected, onPick }: { app: AppRow; mode: 'step' | 'trigger'; connected: boolean; onBack: () => void; onConnected: () => void; onPick: (p: Pick) => void }) {
+function AppView({ app, mode, onBack, onPick }: { app: AppRow; mode: 'step' | 'trigger'; onBack: () => void; onPick: (p: Pick) => void }) {
   const [tools, setTools] = useState<Tool[] | null>(null)
   const [trigs, setTrigs] = useState<{ items: Trig[]; native: boolean; fallback: string } | null>(null)
   const [err, setErr] = useState<string | null>(null)
@@ -205,9 +304,8 @@ function AppView({ app, mode, connected, onBack, onConnected, onPick }: { app: A
           <p className="truncate text-sm font-semibold">{app.name}</p>
           <p className="truncate text-meta text-muted-foreground">{app.description}</p>
         </div>
-        {connected ? <ConnectedBadge /> : <ConnectButton app={app} onDone={onConnected} />}
+        <ConnectedBadge />
       </div>
-      {!connected && <p className="border-b border-border bg-muted/40 px-4 py-2 text-meta text-muted-foreground">This uses your own {app.name} account. Connect it to run this step; you can build the rest first.</p>}
       <div className="border-b border-border px-4 py-2">
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={`Search ${app.name} actions…`} className="h-8 w-full bg-transparent text-base outline-none placeholder:text-muted-foreground sm:text-sm" />
       </div>

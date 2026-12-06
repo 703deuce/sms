@@ -7,7 +7,7 @@ import { Switch } from '@/components/ui/switch'
 import { cn } from '@/lib/utils'
 import { auto } from './api'
 import { ConditionBuilder, type Condition } from './condition'
-import { ConnectButton, useApp, useConnected } from './connect'
+import { useApp, useConnected } from './connect'
 import { Block, SaveState, useAutosave } from './panel-bits'
 import { SchemaForm, type JsonSchema } from './schema-form'
 import type { Automation, Catalog, Trigger } from './types'
@@ -36,10 +36,9 @@ function AppEvent({ t, set, vars }: { t: Trigger; set: (p: Trigger) => void; var
   return (
     <>
       {!conn.isConnected(String(t.toolkit)) && conn.ready && (
-        <Block title="Connect the app">
-          <div className="flex items-center justify-between gap-3 rounded-lg border border-warning/30 bg-warning/10 p-3">
-            <p className="text-sm text-warning-foreground">Connect {appRow?.name ?? String(t.toolkit)} so this can watch it. It uses your own account.</p>
-            <ConnectButton app={appRow ?? { slug: String(t.toolkit), name: String(t.toolkit), connect: 'one_click' }} onDone={conn.reload} />
+        <Block title="Not connected">
+          <div className="rounded-lg border border-warning/30 bg-warning/10 p-3">
+            <p className="text-sm text-warning-foreground">{appRow?.name ?? String(t.toolkit)} isn’t connected right now, so this can’t watch it yet. Connections are managed on the Connections page — once it’s connected there, this trigger works as it is.</p>
           </div>
         </Block>
       )}

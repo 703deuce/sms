@@ -7,7 +7,7 @@ import { Switch } from '@/components/ui/switch'
 import { cn } from '@/lib/utils'
 import { auto } from './api'
 import { ConditionBuilder, type Condition } from './condition'
-import { ConnectButton, useApp, useConnected } from './connect'
+import { useApp, useConnected } from './connect'
 import { Block, SaveState, StepIO, useAutosave } from './panel-bits'
 import { SchemaForm, TagInput, type JsonSchema } from './schema-form'
 import { onErrorMode, onErrorRetry, type Automation, type Catalog, type Step, type StepRun, type WaitExit } from './types'
@@ -311,9 +311,8 @@ function AppActionEditor({ cfg, set, vars, step }: EP) {
     <>
       <Block title={humanTool(schema?.name, tool, toolkit)} hint={schema?.description || `${appRow?.name ?? toolkit}`}>
         {!conn.isConnected(toolkit) && conn.ready && (
-          <div className="flex items-center justify-between gap-3 rounded-lg border border-warning/30 bg-warning/10 p-3">
-            <p className="text-sm text-warning-foreground">Connect {appRow?.name ?? toolkit} to run this. It uses your own account.</p>
-            <ConnectButton app={appRow ?? { slug: toolkit, name: toolkit, connect: 'one_click' }} onDone={conn.reload} />
+          <div className="rounded-lg border border-warning/30 bg-warning/10 p-3">
+            <p className="text-sm text-warning-foreground">{appRow?.name ?? toolkit} isn’t connected right now, so this step can’t run yet. Connections are managed on the Connections page — once it’s connected there, this step works as it is.</p>
           </div>
         )}
         {err && <p className="text-sm text-destructive">{err}</p>}
