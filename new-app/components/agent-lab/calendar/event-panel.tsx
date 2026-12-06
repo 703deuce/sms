@@ -11,6 +11,8 @@ import { prettyDate, rrLabel, timeRange } from '@/lib/calendar/format'
 import type { Appointment, Calendar, Guest } from '@/lib/calendar/types'
 import { cn } from '@/lib/utils'
 import { inputCls } from './cal-frame'
+import { ConfirmDialog } from './cal-dialogs'
+import { ContactPicker } from './contact-picker'
 
 export function EventPanel({
   open,
@@ -26,7 +28,7 @@ export function EventPanel({
   calendars: Calendar[]
   tz: string
   onClose: () => void
-  onChanged: () => void
+  onChanged: (next?: Appointment) => void
   variant?: 'side' | 'sheet'
 }) {
   if (variant === 'sheet') {
@@ -67,17 +69,27 @@ function EventForm({
   calendars: Calendar[]
   tz: string
   onClose: () => void
-  onChanged: () => void
+  onChanged: (next?: Appointment) => void
 }) {
+  const durOf = (a: Appointment) => Math.max(5, Math.round((new Date(a.end_at).getTime() - new Date(a.start_at).getTime()) / 60000))
+  const contactOf = (a: Appointment) => (a.contact_id ? { id: a.contact_id, label: a.contact_name || a.contact_phone || 'Contact' } : null)
   const [title, setTitle] = useState(appointment.title)
   const [notes, setNotes] = useState(appointment.notes ?? '')
   const [location, setLocation] = useState(appointment.location_value ?? '')
   const [meet, setMeet] = useState(appointment.meet_url ?? '')
   const [guestText, setGuestText] = useState((appointment.guests ?? []).map((g) => g.email).join(', '))
   const [calendarId, setCalendarId] = useState(appointment.calendar_id ?? 'cal_mine')
+  const [contact, setContact] = useState<{ id: string; label: string } | null>(contactOf(appointment))
+  const [duration, setDuration] = useState(durOf(appointment))
+  const [notify, setNotify] = useState(Boolean(appointment.notify))
   const [scope, setScope] = useState<'this' | 'following' | 'all'>(appointment.occurrence ? 'this' : 'all')
   const [busy, setBusy] = useState(false)
+  const [confirmCancel, setConfirmCancel] = useState(false)
   const repeating = Boolean(appointment.rrule || appointment.occurrence)
+  // Fields reset only when a different event opens or the server copy really changed (not on every live refresh),
+  // so unsaved typing and the chosen scope survive background reloads.
+  const stamp = `${appointment.id}|${appointment.updated_at}|${appointment.start_at}|${appointment.end_at}`
+  const idRef = useState({ id: appointment.id })[0]
   useEffect(() => {
     setTitle(appointment.title)
     setNotes(appointment.notes ?? '')
@@ -85,11 +97,19 @@ function EventForm({
     setMeet(appointment.meet_url ?? '')
     setGuestText((appointment.guests ?? []).map((g) => g.email).join(', '))
     setCalendarId(appointment.calendar_id ?? 'cal_mine')
-    setScope(appointment.occurrence ? 'this' : 'all')
-  }, [appointment])
+    setContact(contactOf(appointment))
+    setDuration(durOf(appointment))
+    setNotify(Boolean(appointment.notify))
+    if (idRef.id !== appointment.id) {
+      idRef.id = appointment.id
+      setScope(appointment.occurrence ? 'this' : 'all')
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stamp])
 
   const evTz = appointment.tz || tz
   const color = appointment.calendar_color || appointment.type_color || 'var(--primary)'
+  const bookedBy = appointment.answers && typeof appointment.answers.guest_name === 'string' ? (appointment.answers.guest_name as string) : null
 
   async function save() {
     setBusy(true)
@@ -98,13 +118,25 @@ function EventForm({
         .split(/[,;\s]+/)
         .map((e) => e.trim())
         .filter(Boolean)
-        .map((email) => ({ email }))
-      await cal(`appointments/${encodeURIComponent(appointment.id)}`, {
+        .map((email) => {
+          const old = (appointment.guests ?? []).find((g) => g.email.toLowerCase() === email.toLowerCase())
+          return old ?? { email }
+        })
+      let current = appointment
+      if (!appointment.all_day && duration !== durOf(appointment) && duration >= 5) {
+        const at = new Date(appointment.start_at)
+        current = await cal<Appointment>(`appointments/${encodeURIComponent(appointment.id)}/reschedule`, {
+          method: 'POST',
+          body: { at: appointment.start_at, end_at: new Date(at.getTime() + duration * 60000).toISOString().replace(/\.\d{3}Z$/, 'Z'), scope },
+        })
+      }
+      const next = await cal<Appointment>(`appointments/${encodeURIComponent(current.id)}`, {
         method: 'PATCH',
-        body: { title, notes, location_value: location, meet_url: meet || null, guests, calendar_id: calendarId, scope },
+        // A series edit that already split into its own row is a plain "all" edit.
+        body: { title, notes, location_value: location, meet_url: meet || null, guests, calendar_id: calendarId, contact_id: contact?.id ?? null, notify, scope: current.id === appointment.id ? scope : 'all' },
       })
       toast.success('Event updated')
-      onChanged()
+      onChanged(next)
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Could not save')
     } finally {
@@ -117,6 +149,7 @@ function EventForm({
     try {
       await cal(`appointments/${encodeURIComponent(appointment.id)}/${path}`, { method: 'POST', body: { ...(body as object), scope } })
       toast.success(path === 'cancel' ? 'Canceled' : path === 'complete' ? 'Marked done' : 'Marked no-show')
+      setConfirmCancel(false)
       onChanged()
       onClose()
     } catch (e) {
@@ -125,6 +158,9 @@ function EventForm({
       setBusy(false)
     }
   }
+
+  const scopeText = !repeating ? '' : scope === 'this' ? ' Only this occurrence is canceled.' : scope === 'following' ? ' This and all later occurrences are canceled.' : ' The whole series is canceled.'
+  const willNotify = Boolean(appointment.notify && appointment.contact_id)
 
   return (
     <div className="flex flex-col gap-5 p-5">
@@ -137,12 +173,13 @@ function EventForm({
             className="w-full bg-transparent text-page-title tracking-tight outline-none"
             aria-label="Event title"
           />
-          <p className="mt-1 text-sm text-muted-foreground">
+          <p className="mt-1 text-sm text-muted-foreground" data-testid="event-when">
             {prettyDate(appointment.start_at, evTz)}
             <span className="mx-1.5 text-border">·</span>
             {timeRange(appointment.start_at, appointment.end_at, evTz, appointment.all_day)}
           </p>
           {rrLabel(appointment.rrule) && <p className="mt-0.5 text-meta text-primary">{rrLabel(appointment.rrule)}</p>}
+          {bookedBy && bookedBy !== appointment.contact_name && <p className="mt-0.5 text-meta text-muted-foreground">Booked by {bookedBy}</p>}
         </div>
       </div>
 
@@ -157,8 +194,8 @@ function EventForm({
                 ['all', 'All events'],
               ] as const
             ).map(([v, l]) => (
-              <label key={v} className="flex h-10 items-center gap-2 text-sm">
-                <input type="radio" name="scope" checked={scope === v} onChange={() => setScope(v)} className="accent-[var(--primary)]" />
+              <label key={v} className="flex h-10 cursor-pointer items-center gap-2 text-sm">
+                <input type="radio" name="scope" value={v} checked={scope === v} onChange={() => setScope(v)} className="accent-[var(--primary)]" />
                 {l}
               </label>
             ))}
@@ -166,43 +203,68 @@ function EventForm({
         </fieldset>
       )}
 
-      <label className="flex flex-col gap-1.5 text-sm">
-        <span className="text-meta font-medium text-muted-foreground">Calendar</span>
-        <select value={calendarId} onChange={(e) => setCalendarId(e.target.value)} className={inputCls}>
-          {calendars.filter((c) => c.kind !== 'agent').map((c) => (
-            <option key={c.id} value={c.id}>
-              {c.name}
-            </option>
-          ))}
-        </select>
-      </label>
+      <div className="grid grid-cols-2 gap-3">
+        <label className="flex flex-col gap-1.5 text-sm">
+          <span className="text-meta font-medium text-muted-foreground">Calendar</span>
+          <select value={calendarId} onChange={(e) => setCalendarId(e.target.value)} className={inputCls}>
+            {calendars.filter((c) => c.kind !== 'agent').map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        {!appointment.all_day && (
+          <label className="flex flex-col gap-1.5 text-sm">
+            <span className="text-meta font-medium text-muted-foreground">Duration (minutes)</span>
+            <input type="number" min={5} step={5} value={duration} onChange={(e) => setDuration(Number(e.target.value))} className={inputCls} aria-label="Duration in minutes" />
+          </label>
+        )}
+      </div>
+
+      <div className="flex flex-col gap-1.5 text-sm">
+        <span className="flex items-center gap-1.5 text-meta font-medium text-muted-foreground">
+          <User className="size-3.5" /> Contact
+        </span>
+        <ContactPicker value={contact} onChange={(c) => setContact(c ? { id: c.id, label: c.label } : null)} />
+        {contact && (
+          <div className="flex items-center justify-between gap-2">
+            <Link href={`/app/agent-lab/contacts/${contact.id}`} className="text-sm text-primary hover:underline">
+              Open contact
+            </Link>
+            <label className="flex items-center gap-2 text-meta text-muted-foreground">
+              <input type="checkbox" checked={notify} onChange={(e) => setNotify(e.target.checked)} />
+              Send confirmation and reminders
+            </label>
+          </div>
+        )}
+      </div>
 
       <label className="flex flex-col gap-1.5 text-sm">
         <span className="flex items-center gap-1.5 text-meta font-medium text-muted-foreground">
           <User className="size-3.5" /> Guests
         </span>
         <input value={guestText} onChange={(e) => setGuestText(e.target.value)} placeholder="email, email" className={inputCls} />
+        <span className="text-meta text-muted-foreground">New guests get an email invite with a calendar file when you save.</span>
         {(appointment.guests ?? []).length > 0 && (
           <ul className="mt-1 divide-y divide-border">
             {(appointment.guests ?? []).map((g) => (
-              <li key={g.email} className="flex items-center justify-between py-1.5 text-sm">
-                <span>{g.name || g.email}</span>
-                <span className="text-meta text-muted-foreground">{g.status?.replace('_', ' ') || 'invited'}</span>
+              <li key={g.email} className="flex items-center justify-between gap-3 py-1.5 text-sm">
+                <span className="truncate">{g.name || g.email}</span>
+                <span className="shrink-0 text-meta text-muted-foreground" title={g.invite_error ?? undefined}>
+                  {g.status === 'accepted' || g.status === 'declined' || g.status === 'tentative'
+                    ? g.status
+                    : g.invited_at
+                      ? 'Invite sent'
+                      : g.invite_error
+                        ? 'Not sent'
+                        : 'Invite pending'}
+                </span>
               </li>
             ))}
           </ul>
         )}
       </label>
-
-      {appointment.contact_id && (
-        <Link
-          href={`/app/agent-lab/contacts/${appointment.contact_id}`}
-          className="flex items-center gap-2 text-sm text-primary hover:underline"
-        >
-          <User className="size-3.5" />
-          {appointment.contact_name || appointment.contact_phone || 'Open contact'}
-        </Link>
-      )}
 
       <label className="flex flex-col gap-1.5 text-sm">
         <span className="flex items-center gap-1.5 text-meta font-medium text-muted-foreground">
@@ -228,16 +290,16 @@ function EventForm({
         <textarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={4} className={cn(inputCls, 'h-auto py-2')} />
       </label>
 
-      {(appointment.reminders ?? []).length > 0 && (
+      {(appointment.notices ?? []).length > 0 && (
         <div>
           <p className="mb-1 flex items-center gap-1.5 text-meta font-medium text-muted-foreground">
-            <CalendarClock className="size-3.5" /> Reminders
+            <CalendarClock className="size-3.5" /> Notices and reminders
           </p>
           <ul className="text-sm text-muted-foreground">
-            {(appointment.reminders ?? []).map((r, i) => (
-              <li key={i}>
-                {r.minutes >= 60 ? `${r.minutes / 60} hour${r.minutes === 60 ? '' : 's'}` : `${r.minutes} min`} before
-                {r.channel ? ` · ${r.channel}` : ''}
+            {(appointment.notices ?? []).map((r) => (
+              <li key={r.id}>
+                {r.name}
+                {r.offset_min < 0 ? ` · ${Math.abs(r.offset_min) >= 60 ? `${Math.abs(r.offset_min) / 60} h` : `${Math.abs(r.offset_min)} min`} before` : ''} · {r.status}
               </li>
             ))}
           </ul>
@@ -254,11 +316,22 @@ function EventForm({
         <Button variant="outline" onClick={() => void act('no-show')} disabled={busy}>
           No-show
         </Button>
-        <Button variant="ghost" className="text-destructive" onClick={() => void act('cancel')} disabled={busy}>
+        <Button variant="ghost" className="text-destructive" onClick={() => setConfirmCancel(true)} disabled={busy}>
           <Trash2 className="size-4" />
           Cancel event
         </Button>
       </div>
+      {confirmCancel && (
+        <ConfirmDialog
+          title="Cancel this event?"
+          description={`${appointment.title} · ${prettyDate(appointment.start_at, evTz)} ${timeRange(appointment.start_at, appointment.end_at, evTz, appointment.all_day)}.${scopeText}${willNotify ? ' The contact gets a cancellation text and email.' : ''}`}
+          confirmLabel="Cancel event"
+          destructive
+          busy={busy}
+          onConfirm={() => void act('cancel')}
+          onClose={() => setConfirmCancel(false)}
+        />
+      )}
     </div>
   )
 }

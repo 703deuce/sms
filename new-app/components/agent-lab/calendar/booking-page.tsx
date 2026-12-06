@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import { useParams, useRouter } from 'next/navigation'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Check, Copy, ExternalLink, Plus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -10,6 +10,7 @@ import { cal, useCal } from '@/lib/calendar/client'
 import type { BookingType, Schedule, Settings } from '@/lib/calendar/types'
 import { cn } from '@/lib/utils'
 import { CalFrame, inputCls } from './cal-frame'
+import { ConfirmDialog } from './cal-dialogs'
 
 export function BookingTypesPage() {
   const { data, error, loading, reload } = useCal<{ items: BookingType[] }>('booking-types', ['booking_type'])
@@ -48,7 +49,7 @@ export function BookingTypesPage() {
                 <div className="min-w-0 flex-1">
                   <div className="font-medium">{t.title}</div>
                   <div className="text-meta text-muted-foreground">
-                    {t.duration_min} min · {t.location_kind.replaceAll('_', ' ')} · /{t.slug}
+                    {t.duration_min} min{t.price_cents ? ` · $${(t.price_cents / 100).toFixed(2).replace(/\.00$/, '')}` : ''} · {t.location_kind.replaceAll('_', ' ')} · /{t.slug}
                   </div>
                 </div>
                 <span className={cn('text-meta', t.active ? 'text-success' : 'text-muted-foreground')}>{t.active ? 'On' : 'Off'}</span>
@@ -61,28 +62,107 @@ export function BookingTypesPage() {
   )
 }
 
+type SaveState = 'idle' | 'saving' | 'saved' | 'error'
+
 export function BookingTypeEditor() {
   const { id } = useParams<{ id: string }>()
-  const { data, error, reload } = useCal<BookingType>(id ? `booking-types/${id}` : null, ['booking_type'])
+  const router = useRouter()
+  const { data, error } = useCal<BookingType>(id ? `booking-types/${id}` : null, ['booking_type'])
   const schedules = useCal<{ items: Schedule[] }>('schedules', ['schedule'])
   const settings = useCal<Settings>('settings', ['settings'])
   const [t, setT] = useState<Partial<BookingType> | null>(null)
+  const [price, setPrice] = useState('')
+  const [state, setState] = useState<SaveState>('idle')
+  const [errMsg, setErrMsg] = useState('')
+  const [confirmArchive, setConfirmArchive] = useState(false)
+  const [archiving, setArchiving] = useState(false)
+  const loadedFor = useRef<string | null>(null)
+  // Autosave is per field: each edit sends only that field, debounced, one request at a time per field, and a
+  // server reply never replaces text the user is still typing.
+  const timers = useRef<Record<string, ReturnType<typeof setTimeout>>>({})
+  const latest = useRef<Record<string, unknown>>({})
+  const chain = useRef<Record<string, Promise<unknown>>>({})
+  const inflight = useRef(0)
+  const dirty = useRef<Set<string>>(new Set())
+  const savedTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+
   useEffect(() => {
-    if (data) setT(data)
+    if (!data || loadedFor.current === data.id) return
+    loadedFor.current = data.id
+    setT(data)
+    setPrice(data.price_cents != null ? (data.price_cents / 100).toFixed(2).replace(/\.00$/, '') : '')
   }, [data])
-  async function save(patch: Partial<BookingType> = {}) {
-    if (!id) return
+
+  function send(field: string) {
+    if (timers.current[field]) {
+      clearTimeout(timers.current[field])
+      delete timers.current[field]
+    }
+    if (!(field in latest.current)) return
+    const value = latest.current[field]
+    delete latest.current[field]
+    inflight.current += 1
+    setState('saving')
+    chain.current[field] = (chain.current[field] ?? Promise.resolve()).then(async () => {
+      try {
+        const next = await cal<BookingType>(`booking-types/${id}`, { method: 'PATCH', body: { [field]: value } })
+        if (field === 'slug' && next?.slug && !dirty.current.has('slug') && next.slug !== value) setT((cur) => (cur ? { ...cur, slug: next.slug } : cur))
+        if (!(field in latest.current)) dirty.current.delete(field)
+        inflight.current -= 1
+        if (inflight.current === 0) {
+          setState('saved')
+          if (savedTimer.current) clearTimeout(savedTimer.current)
+          savedTimer.current = setTimeout(() => setState((s) => (s === 'saved' ? 'idle' : s)), 2500)
+        }
+      } catch (e) {
+        inflight.current -= 1
+        setErrMsg(e instanceof Error ? e.message : 'Could not save')
+        setState('error')
+        toast.error(e instanceof Error ? e.message : 'Could not save')
+      }
+    })
+  }
+  function edit(field: string, value: unknown, mode: 'now' | 'debounce' | 'blur' = 'debounce') {
+    setT((cur) => (cur ? { ...cur, [field]: value } : cur))
+    latest.current[field] = value
+    dirty.current.add(field)
+    if (timers.current[field]) clearTimeout(timers.current[field])
+    if (mode === 'now') send(field)
+    else if (mode === 'debounce') timers.current[field] = setTimeout(() => send(field), 700)
+  }
+  const flush = (field: string) => {
+    if (field in latest.current) send(field)
+  }
+  useEffect(
+    () => () => {
+      for (const f of Object.keys(latest.current)) send(f)
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  )
+
+  async function archive() {
+    setArchiving(true)
     try {
-      const next = { ...t, ...patch }
-      setT(next)
-      await cal(`booking-types/${id}`, { method: 'PATCH', body: next })
-      reload()
+      await cal(`booking-types/${id}`, { method: 'DELETE' })
+      toast.success('Booking type archived')
+      router.push('/app/agent-lab/calendar/booking')
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'Could not save')
+      toast.error(e instanceof Error ? e.message : 'Could not archive')
+      setArchiving(false)
     }
   }
+
   const slug = settings.data?.business_slug || 'transovo'
-  const publicUrl = settings.data?.sites_base ? `${settings.data.sites_base}/book/${t?.slug || ''}` : `https://transovo.ai/book/${slug}/${t?.slug || ''}`
+  const base = (settings.data?.public_base || `https://transovo.ai/book/${slug}`).replace(/\/$/, '')
+  const publicUrl = `${base}/${t?.slug || ''}`
+  const num = (field: string, fallback: number | null, nullable = false) => ({
+    type: 'number' as const,
+    className: inputCls,
+    value: (t as Record<string, unknown> | null)?.[field] == null ? (fallback ?? '') : String((t as Record<string, unknown>)[field]),
+    onChange: (e: React.ChangeEvent<HTMLInputElement>) => edit(field, e.target.value === '' ? (nullable ? null : 0) : Number(e.target.value)),
+    onBlur: () => flush(field),
+  })
   if (error) return <CalFrame title="Booking type"><p className="text-sm text-destructive">{error}</p></CalFrame>
   if (!t) return <CalFrame title="Booking type"><div className="skeleton-shimmer h-40 rounded-[var(--radius-panel)]" /></CalFrame>
   return (
@@ -90,31 +170,53 @@ export function BookingTypeEditor() {
       title={t.title || 'Booking type'}
       subtitle="Changes here are the same settings the agent can change with `cal`."
       actions={
-        <label className="flex items-center gap-2 text-sm">
-          <input type="checkbox" checked={Boolean(t.active)} onChange={(e) => void save({ active: e.target.checked })} />
-          Active
-        </label>
+        <div className="flex items-center gap-4">
+          <span role="status" aria-live="polite" className={cn('min-w-20 text-right text-meta', state === 'error' ? 'text-destructive' : 'text-muted-foreground')} title={errMsg || undefined}>
+            {state === 'saving' ? 'Saving…' : state === 'saved' ? 'Saved' : state === 'error' ? 'Not saved' : ''}
+          </span>
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={Boolean(t.active)} onChange={(e) => edit('active', e.target.checked, 'now')} />
+            Active
+          </label>
+        </div>
       }
     >
       <div className="grid gap-10 lg:grid-cols-[1fr_380px]">
         <div className="flex flex-col gap-6">
-          <Field label="Title"><input className={inputCls} value={t.title ?? ''} onChange={(e) => setT({ ...t, title: e.target.value })} onBlur={() => void save()} /></Field>
+          <Field label="Title"><input className={inputCls} value={t.title ?? ''} onChange={(e) => edit('title', e.target.value)} onBlur={() => flush('title')} /></Field>
           <Field label="Public address">
-            <input className={inputCls} value={t.slug ?? ''} onChange={(e) => setT({ ...t, slug: e.target.value })} onBlur={() => void save()} />
+            <input className={inputCls} value={t.slug ?? ''} onChange={(e) => edit('slug', e.target.value, 'blur')} onBlur={() => flush('slug')} />
           </Field>
           <Field label="Description">
-            <textarea className={cn(inputCls, 'h-auto py-2')} rows={3} value={t.description ?? ''} onChange={(e) => setT({ ...t, description: e.target.value })} onBlur={() => void save()} />
+            <textarea className={cn(inputCls, 'h-auto py-2')} rows={3} value={t.description ?? ''} onChange={(e) => edit('description', e.target.value)} onBlur={() => flush('description')} />
           </Field>
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Duration (minutes)"><input type="number" className={inputCls} value={t.duration_min ?? 30} onChange={(e) => setT({ ...t, duration_min: Number(e.target.value) })} onBlur={() => void save()} /></Field>
-            <Field label="Slot interval"><input type="number" className={inputCls} value={t.slot_interval_min ?? 30} onChange={(e) => setT({ ...t, slot_interval_min: Number(e.target.value) })} onBlur={() => void save()} /></Field>
-            <Field label="Buffer before"><input type="number" className={inputCls} value={t.buffer_before_min ?? 0} onChange={(e) => setT({ ...t, buffer_before_min: Number(e.target.value) })} onBlur={() => void save()} /></Field>
-            <Field label="Buffer after"><input type="number" className={inputCls} value={t.buffer_after_min ?? 0} onChange={(e) => setT({ ...t, buffer_after_min: Number(e.target.value) })} onBlur={() => void save()} /></Field>
-            <Field label="Minimum notice (min)"><input type="number" className={inputCls} value={t.min_notice_min ?? 120} onChange={(e) => setT({ ...t, min_notice_min: Number(e.target.value) })} onBlur={() => void save()} /></Field>
-            <Field label="Days ahead"><input type="number" className={inputCls} value={t.days_ahead ?? 60} onChange={(e) => setT({ ...t, days_ahead: Number(e.target.value) })} onBlur={() => void save()} /></Field>
-            <Field label="Max per day"><input type="number" className={inputCls} value={t.max_per_day ?? ''} onChange={(e) => setT({ ...t, max_per_day: e.target.value === '' ? null : Number(e.target.value) })} onBlur={() => void save()} /></Field>
+            <Field label="Duration (minutes)"><input {...num('duration_min', 30)} /></Field>
+            <Field label="Price (USD, blank for free)">
+              <input
+                type="number"
+                min={0}
+                step="0.01"
+                inputMode="decimal"
+                className={inputCls}
+                value={price}
+                placeholder="0.00"
+                onChange={(e) => {
+                  setPrice(e.target.value)
+                  const n = parseFloat(e.target.value)
+                  edit('price_cents', e.target.value.trim() === '' || !Number.isFinite(n) ? null : Math.max(0, Math.round(n * 100)))
+                }}
+                onBlur={() => flush('price_cents')}
+              />
+            </Field>
+            <Field label="Slot interval"><input {...num('slot_interval_min', 30)} /></Field>
+            <Field label="Buffer before"><input {...num('buffer_before_min', 0)} /></Field>
+            <Field label="Buffer after"><input {...num('buffer_after_min', 0)} /></Field>
+            <Field label="Minimum notice (min)"><input {...num('min_notice_min', 120)} /></Field>
+            <Field label="Days ahead"><input {...num('days_ahead', 60)} /></Field>
+            <Field label="Max per day"><input {...num('max_per_day', null, true)} /></Field>
             <Field label="Location">
-              <select className={inputCls} value={t.location_kind ?? 'phone'} onChange={(e) => void save({ location_kind: e.target.value })}>
+              <select className={inputCls} value={t.location_kind ?? 'phone'} onChange={(e) => edit('location_kind', e.target.value, 'now')}>
                 <option value="phone">Phone</option>
                 <option value="in_person">In person</option>
                 <option value="google_meet">Google Meet</option>
@@ -124,23 +226,42 @@ export function BookingTypeEditor() {
             </Field>
           </div>
           <Field label="Schedule">
-            <select className={inputCls} value={t.schedule_id ?? 'sc_default'} onChange={(e) => void save({ schedule_id: e.target.value })}>
+            <select className={inputCls} value={t.schedule_id ?? 'sc_default'} onChange={(e) => edit('schedule_id', e.target.value, 'now')}>
               {(schedules.data?.items ?? []).map((s) => (
                 <option key={s.id} value={s.id}>{s.name}</option>
               ))}
             </select>
           </Field>
-          <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={Boolean(t.requires_confirmation)} onChange={(e) => void save({ requires_confirmation: e.target.checked })} /> Requires confirmation</label>
-          <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={Boolean(t.bot_default)} onChange={(e) => void save({ bot_default: e.target.checked })} /> Send the meeting bot by default</label>
+          <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={Boolean(t.requires_confirmation)} onChange={(e) => edit('requires_confirmation', e.target.checked, 'now')} /> Requires confirmation</label>
+          <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={Boolean(t.bot_default)} onChange={(e) => edit('bot_default', e.target.checked, 'now')} /> Send the meeting bot by default</label>
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Cancel cutoff (minutes before)"><input type="number" className={inputCls} value={t.cancel_min ?? ''} onChange={(e) => setT({ ...t, cancel_min: e.target.value === '' ? null : Number(e.target.value) })} onBlur={() => void save()} /></Field>
-            <Field label="Reschedule cutoff (minutes before)"><input type="number" className={inputCls} value={t.reschedule_min ?? ''} onChange={(e) => setT({ ...t, reschedule_min: e.target.value === '' ? null : Number(e.target.value) })} onBlur={() => void save()} /></Field>
+            <Field label="Cancel cutoff (minutes before)"><input {...num('cancel_min', null, true)} /></Field>
+            <Field label="Reschedule cutoff (minutes before)"><input {...num('reschedule_min', null, true)} /></Field>
           </div>
-          <QuestionsEditor questions={t.questions ?? []} onChange={(questions) => void save({ questions })} />
+          <QuestionsEditor questions={t.questions ?? []} onChange={(questions) => edit('questions', questions)} />
           <EmbedSnippet url={publicUrl} business={slug} slug={t.slug || ''} />
+          <div className="border-t border-border pt-5">
+            <p className="text-section-title">Archive</p>
+            <p className="mt-1 text-sm text-muted-foreground">Takes this type off your booking page and the list. Existing appointments stay on the calendar.</p>
+            <Button variant="outline" className="mt-3 text-destructive" onClick={() => setConfirmArchive(true)}>
+              Archive booking type
+            </Button>
+          </div>
         </div>
-        <LivePreview slug={t.slug || ''} title={t.title || ''} duration={t.duration_min || 30} description={t.description || ''} accent={settings.data?.accent} />
+        <LivePreview slug={t.slug || ''} title={t.title || ''} duration={t.duration_min || 30} description={t.description || ''} priceCents={t.price_cents ?? null} accent={settings.data?.accent} />
       </div>
+      {confirmArchive && (
+        <ConfirmDialog
+          title="Archive this booking type?"
+          description={`“${t.title ?? ''}” will no longer be bookable. Appointments already booked are kept.`}
+          confirmLabel="Archive"
+          cancelLabel="Keep it"
+          destructive
+          busy={archiving}
+          onConfirm={() => void archive()}
+          onClose={() => setConfirmArchive(false)}
+        />
+      )}
     </CalFrame>
   )
 }
@@ -197,7 +318,7 @@ function EmbedSnippet({ url, business, slug }: { url: string; business: string; 
   )
 }
 
-function LivePreview({ slug, title, duration, description, accent }: { slug: string; title: string; duration: number; description: string; accent?: string }) {
+function LivePreview({ slug, title, duration, description, priceCents, accent }: { slug: string; title: string; duration: number; description: string; priceCents: number | null; accent?: string }) {
   return (
     <div className="lg:sticky lg:top-6">
       <p className="mb-3 text-meta font-medium uppercase tracking-wide text-muted-foreground">Live preview</p>
@@ -206,7 +327,7 @@ function LivePreview({ slug, title, duration, description, accent }: { slug: str
         <div className="p-6">
           <p className="text-meta text-muted-foreground">Transovo</p>
           <h3 className="mt-1 text-page-title tracking-tight">{title}</h3>
-          <p className="mt-1 text-sm text-muted-foreground">{duration} minutes</p>
+          <p className="mt-1 text-sm text-muted-foreground">{duration} minutes{priceCents ? ` · $${(priceCents / 100).toFixed(2).replace(/\.00$/, '')}` : ''}</p>
           {description && <p className="mt-3 text-sm">{description}</p>}
           <div className="mt-6 grid grid-cols-7 gap-1 text-center text-xs">
             {['S','M','T','W','T','F','S'].map((d, i) => <div key={i} className="text-muted-foreground">{d}</div>)}

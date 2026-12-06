@@ -1,17 +1,21 @@
 'use client'
 
+import { useState } from 'react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { cal, useCal } from '@/lib/calendar/client'
-import { DOW } from '@/lib/calendar/format'
+import { DOW, hm, prettyDate, ymd } from '@/lib/calendar/format'
 import type { Override, Schedule, TimeOff } from '@/lib/calendar/types'
 import { CalFrame, inputCls } from './cal-frame'
+import { FieldRow, Modal } from './cal-dialogs'
 
 export function AvailabilityPage() {
   const schedules = useCal<{ items: Schedule[] }>('schedules', ['schedule'])
   const overrides = useCal<{ items: Override[] }>('overrides', ['schedule'])
   const off = useCal<{ items: TimeOff[] }>('time-off', ['schedule'])
   const sched = schedules.data?.items?.[0]
+  const tz = sched?.tz ?? 'America/New_York'
+  const [dialog, setDialog] = useState<'override' | 'off' | null>(null)
   async function setWeekly(dow: number, enabled: boolean, ranges: [string, string][]) {
     if (!sched) return
     const weekly = (sched.weekly ?? []).filter((w) => w.dow !== dow)
@@ -24,24 +28,12 @@ export function AvailabilityPage() {
       toast.error(e instanceof Error ? e.message : 'Could not save')
     }
   }
-  async function addOverride() {
-    if (!sched) return
-    const date = prompt('Date (YYYY-MM-DD)')
-    if (!date) return
-    const closed = confirm('Mark this date unavailable? Cancel to set custom hours instead.')
-    try {
-      await cal('overrides', { method: 'POST', body: { schedule_id: sched.id, date, ranges: closed ? null : [['10:00', '14:00']], unavailable: closed } })
-      overrides.reload()
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'Could not save')
-    }
-  }
   return (
     <CalFrame
       title="Availability"
       subtitle="Weekly hours, date overrides and time off. Booking types use these windows."
       actions={
-        <Button variant="outline" onClick={() => void addOverride()}>
+        <Button variant="outline" onClick={() => setDialog('override')}>
           Date override
         </Button>
       }
@@ -96,19 +88,7 @@ export function AvailabilityPage() {
         <section>
           <div className="flex items-center justify-between">
             <h2 className="text-section-title">Time off</h2>
-            <Button variant="outline" size="sm" onClick={async () => {
-              const start = prompt('Starts (YYYY-MM-DD or ISO)')
-              if (!start) return
-              const end = prompt('Ends (YYYY-MM-DD or ISO)')
-              if (!end) return
-              const reason = prompt('Reason (optional)') || undefined
-              try {
-                await cal('time-off', { method: 'POST', body: { start_at: start.length === 10 ? `${start}T00:00:00` : start, end_at: end.length === 10 ? `${end}T23:59:00` : end, reason } })
-                off.reload()
-              } catch (e) {
-                toast.error(e instanceof Error ? e.message : 'Could not save')
-              }
-            }}>Add time off</Button>
+            <Button variant="outline" size="sm" onClick={() => setDialog('off')}>Add time off</Button>
           </div>
           {(off.data?.items ?? []).length === 0 ? (
             <p className="mt-2 text-sm text-muted-foreground">No time off on the calendar.</p>
@@ -117,7 +97,7 @@ export function AvailabilityPage() {
               {(off.data?.items ?? []).map((t) => (
                 <li key={t.id} className="flex items-center justify-between py-3 text-sm">
                   <span>
-                    {t.start_at.slice(0, 16).replace('T', ' ')} – {t.end_at.slice(0, 16).replace('T', ' ')}
+                    {fmtSpan(t.start_at, t.end_at, tz)}
                     {t.reason ? ` · ${t.reason}` : ''}
                   </span>
                   <Button variant="ghost" size="sm" onClick={async () => { await cal(`time-off/${t.id}`, { method: 'DELETE' }); off.reload() }}>
@@ -129,6 +109,159 @@ export function AvailabilityPage() {
           )}
         </section>
       </div>
+      {dialog === 'override' && sched && (
+        <OverrideDialog
+          tz={tz}
+          onClose={() => setDialog(null)}
+          onSave={async (body) => {
+            await cal('overrides', { method: 'POST', body: { schedule_id: sched.id, ...body } })
+            overrides.reload()
+            setDialog(null)
+          }}
+        />
+      )}
+      {dialog === 'off' && (
+        <TimeOffDialog
+          tz={tz}
+          onClose={() => setDialog(null)}
+          onSave={async (body) => {
+            await cal('time-off', { method: 'POST', body })
+            off.reload()
+            setDialog(null)
+          }}
+        />
+      )}
     </CalFrame>
+  )
+}
+
+function fmtSpan(startAt: string, endAt: string, tz: string) {
+  const sd = ymd(startAt, tz)
+  const ed = ymd(endAt, tz)
+  const st = hm(startAt, tz)
+  const et = hm(endAt, tz)
+  const whole = (st === '12 AM' || st === '12:00 AM') && (et === '11:59 PM' || et === '12 AM')
+  if (whole) return sd === ed ? prettyDate(startAt, tz) : `${prettyDate(startAt, tz)} – ${prettyDate(endAt, tz)}`
+  return sd === ed ? `${prettyDate(startAt, tz)}, ${st} – ${et}` : `${prettyDate(startAt, tz)} ${st} – ${prettyDate(endAt, tz)} ${et}`
+}
+
+const today = () => new Date().toISOString().slice(0, 10)
+
+function OverrideDialog({ tz, onClose, onSave }: { tz: string; onClose: () => void; onSave: (b: { date: string; ranges: [string, string][] | null; unavailable: boolean }) => Promise<void> }) {
+  const [date, setDate] = useState(today())
+  const [mode, setMode] = useState<'closed' | 'hours'>('closed')
+  const [from, setFrom] = useState('10:00')
+  const [to, setTo] = useState('14:00')
+  const [err, setErr] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  async function submit() {
+    if (!date) return setErr('Pick a date.')
+    if (mode === 'hours' && from >= to) return setErr('The end time must be after the start time.')
+    setBusy(true)
+    try {
+      await onSave({ date, ranges: mode === 'closed' ? null : [[from, to]], unavailable: mode === 'closed' })
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Could not save')
+      setBusy(false)
+    }
+  }
+  return (
+    <Modal
+      title="Date override"
+      description={`Change one date's hours. Times are in ${tz}.`}
+      onClose={onClose}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button onClick={() => void submit()} disabled={busy}>Save override</Button>
+        </>
+      }
+    >
+      <FieldRow label="Date">
+        <input type="date" className={inputCls} value={date} onChange={(e) => setDate(e.target.value)} />
+      </FieldRow>
+      <fieldset className="flex flex-col">
+        <label className="flex h-10 cursor-pointer items-center gap-2 text-sm">
+          <input type="radio" name="override-mode" checked={mode === 'closed'} onChange={() => setMode('closed')} className="accent-[var(--primary)]" />
+          Unavailable all day
+        </label>
+        <label className="flex h-10 cursor-pointer items-center gap-2 text-sm">
+          <input type="radio" name="override-mode" checked={mode === 'hours'} onChange={() => setMode('hours')} className="accent-[var(--primary)]" />
+          Custom hours
+        </label>
+      </fieldset>
+      {mode === 'hours' && (
+        <div className="flex items-center gap-2">
+          <input type="time" aria-label="From" className={inputCls} value={from} onChange={(e) => setFrom(e.target.value)} />
+          <span className="text-sm text-muted-foreground">to</span>
+          <input type="time" aria-label="To" className={inputCls} value={to} onChange={(e) => setTo(e.target.value)} />
+        </div>
+      )}
+      {err && <p role="alert" className="text-sm text-destructive">{err}</p>}
+    </Modal>
+  )
+}
+
+function TimeOffDialog({ tz, onClose, onSave }: { tz: string; onClose: () => void; onSave: (b: { start_at: string; end_at: string; reason?: string }) => Promise<void> }) {
+  const [start, setStart] = useState(today())
+  const [end, setEnd] = useState(today())
+  const [allDay, setAllDay] = useState(true)
+  const [from, setFrom] = useState('09:00')
+  const [to, setTo] = useState('17:00')
+  const [reason, setReason] = useState('')
+  const [err, setErr] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  async function submit() {
+    if (!start || !end) return setErr('Pick the dates.')
+    if (end < start) return setErr('The end date is before the start date.')
+    if (!allDay && start === end && from >= to) return setErr('The end time must be after the start time.')
+    setBusy(true)
+    try {
+      await onSave({
+        start_at: allDay ? start : `${start}T${from}`,
+        end_at: allDay ? end : `${end}T${to}`,
+        reason: reason.trim() || undefined,
+      })
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Could not save')
+      setBusy(false)
+    }
+  }
+  return (
+    <Modal
+      title="Add time off"
+      description={`Nobody can book you during this time. Times are in ${tz}.`}
+      onClose={onClose}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button onClick={() => void submit()} disabled={busy}>Add time off</Button>
+        </>
+      }
+    >
+      <div className="grid grid-cols-2 gap-3">
+        <FieldRow label="From">
+          <input type="date" className={inputCls} value={start} onChange={(e) => (setStart(e.target.value), end < e.target.value && setEnd(e.target.value))} />
+        </FieldRow>
+        <FieldRow label="Through">
+          <input type="date" className={inputCls} value={end} min={start} onChange={(e) => setEnd(e.target.value)} />
+        </FieldRow>
+      </div>
+      <label className="flex items-center gap-2 text-sm">
+        <input type="checkbox" checked={allDay} onChange={(e) => setAllDay(e.target.checked)} />
+        All day
+      </label>
+      {!allDay && (
+        <div className="flex items-center gap-2">
+          <input type="time" aria-label="Start time" className={inputCls} value={from} onChange={(e) => setFrom(e.target.value)} />
+          <span className="text-sm text-muted-foreground">to</span>
+          <input type="time" aria-label="End time" className={inputCls} value={to} onChange={(e) => setTo(e.target.value)} />
+        </div>
+      )}
+      <FieldRow label="Reason (optional)">
+        <input className={inputCls} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Vacation, holiday…" />
+      </FieldRow>
+      {err && <p role="alert" className="text-sm text-destructive">{err}</p>}
+    </Modal>
   )
 }

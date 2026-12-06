@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button'
 import { cal, useCal } from '@/lib/calendar/client'
 import type { Settings } from '@/lib/calendar/types'
 import { CalFrame, inputCls } from './cal-frame'
+import { NotificationsSettings } from './notifications-settings'
 
 const TZ = [
   'America/New_York', 'America/Chicago', 'America/Denver', 'America/Los_Angeles',
@@ -34,10 +35,23 @@ export function SettingsPage() {
       toast.error(e instanceof Error ? e.message : 'Could not start a Google connection')
     }
   }
+  async function connectOutlook() {
+    try {
+      const r = await cal<{ url?: string }>('outlook/connect', { method: 'POST', body: {} })
+      if (r.url) window.open(r.url, '_blank', 'noopener')
+      else toast.message('Connect your Outlook calendar in Composio, then come back.')
+      reload()
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Could not start an Outlook connection')
+    }
+  }
   const google = s.google?.status === 'connected'
+  const outlook = s.outlook?.status === 'connected'
+  const outlookPending = s.outlook?.status === 'pending'
+  const baseUrl = (s.public_base || '').replace(/\/[^/]*$/, '') || 'https://transovo.ai/book'
   return (
     <CalFrame title="Calendar settings" subtitle="The public booking address, branding, timezone and the business’s own Google Calendar.">
-      <div className="flex max-w-xl flex-col gap-6">
+      <div className="flex max-w-2xl flex-col gap-6">
         <label className="flex flex-col gap-1.5 text-sm">
           <span className="text-meta font-medium text-muted-foreground">Business name</span>
           <input className={inputCls} value={s.business_name ?? ''} onChange={(e) => setS({ ...s, business_name: e.target.value })} onBlur={() => void save()} />
@@ -45,9 +59,14 @@ export function SettingsPage() {
         <label className="flex flex-col gap-1.5 text-sm">
           <span className="text-meta font-medium text-muted-foreground">Booking address</span>
           <div className="flex items-center gap-2">
+            <span className="whitespace-nowrap text-sm text-muted-foreground">{baseUrl}/</span>
             <input className={inputCls} value={s.business_slug ?? ''} onChange={(e) => setS({ ...s, business_slug: e.target.value })} onBlur={() => void save()} />
-            <span className="whitespace-nowrap text-sm text-muted-foreground">.sites.transovo.ai</span>
           </div>
+          {s.public_base && (
+            <a href={s.public_base} target="_blank" rel="noreferrer" className="text-sm text-primary hover:underline">
+              Open your booking page
+            </a>
+          )}
         </label>
         <label className="flex flex-col gap-1.5 text-sm">
           <span className="text-meta font-medium text-muted-foreground">Primary timezone</span>
@@ -81,6 +100,35 @@ export function SettingsPage() {
             )}
           </div>
         </div>
+        <div className="border-t border-border pt-6">
+          <h2 className="text-section-title">Outlook Calendar</h2>
+          <p className="mt-1 text-sm text-muted-foreground">
+            New and canceled bookings are copied to your own Microsoft account, connected through Composio. We never use a platform-owned Microsoft login.
+          </p>
+          <p className="mt-3 text-sm">
+            {outlook ? `Connected${s.outlook?.account_email ? ` as ${s.outlook.account_email}` : ''}` : outlookPending ? 'Waiting for you to finish signing in to Microsoft' : 'Not connected'}
+          </p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <Button onClick={() => void connectOutlook()}>{outlook ? 'Reconnect' : outlookPending ? 'Open sign-in again' : 'Connect Outlook Calendar'}</Button>
+            {outlookPending && (
+              <Button
+                variant="outline"
+                onClick={async () => {
+                  await cal('outlook/mark', { method: 'POST', body: {} })
+                  reload()
+                }}
+              >
+                I finished signing in
+              </Button>
+            )}
+            {(outlook || outlookPending) && (
+              <Button variant="outline" onClick={async () => { await cal('outlook', { method: 'DELETE' }); reload() }}>
+                Disconnect
+              </Button>
+            )}
+          </div>
+        </div>
+        <NotificationsSettings />
       </div>
     </CalFrame>
   )

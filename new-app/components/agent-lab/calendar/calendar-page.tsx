@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import { ChevronLeft, ChevronRight, Plus, Search, Keyboard } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Plus, Search, Keyboard, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { cal, useCal } from '@/lib/calendar/client'
 import {
@@ -18,10 +18,11 @@ import {
   timeRange,
   ymd,
 } from '@/lib/calendar/format'
-import type { Appointment, Calendar, Settings } from '@/lib/calendar/types'
+import type { Appointment, Calendar, Host, Settings } from '@/lib/calendar/types'
 import { cn } from '@/lib/utils'
 import { CalFrame, inputCls } from './cal-frame'
 import { EventPanel } from './event-panel'
+import { ContactPicker } from './contact-picker'
 
 type View = 'day' | 'week' | '4day' | 'month' | 'agenda' | 'schedule' | 'year'
 
@@ -44,7 +45,10 @@ export function CalendarPage() {
   const [cursor, setCursor] = useState(() => new Date())
   const [view, setView] = useState<View>('week')
   const [tz, setTz] = useState('America/New_York')
-  const [hidden, setHidden] = useState<Record<string, boolean>>({})
+  const [overrides, setOverrides] = useState<Record<string, boolean>>({})
+  const [fType, setFType] = useState('')
+  const [fStatus, setFStatus] = useState('')
+  const [fHost, setFHost] = useState('')
   const [selected, setSelected] = useState<Appointment | null>(null)
   const [sheet, setSheet] = useState(false)
   const [q, setQ] = useState('')
@@ -52,7 +56,6 @@ export function CalendarPage() {
   const [hits, setHits] = useState<Appointment[]>([])
   const [help, setHelp] = useState(false)
   const [draft, setDraft] = useState<{ start: Date; end: Date; x: number; y: number; allDay?: boolean } | null>(null)
-  const [dragging, setDragging] = useState<{ id: string; offsetMin: number; mode: 'move' | 'resize' } | null>(null)
   const settings = useCal<Settings>('settings', ['settings'])
   const calendars = useCal<{ items: Calendar[] }>('calendars', ['calendar'])
   const range = useMemo(() => rangeFor(cursor, view, tz), [cursor, view, tz])
@@ -60,27 +63,43 @@ export function CalendarPage() {
     'appointment',
     'hold',
   ])
+  const types = useCal<{ items: { id: string; name: string }[] }>('booking-types', ['booking_type'])
+  const hosts = useCal<{ items: Host[] }>('hosts', ['host'])
+  const cals = useMemo(() => calendars.data?.items ?? [], [calendars.data])
+  // A calendar is hidden when its saved "visible" flag is off, unless the user just toggled it here.
+  const hidden = useMemo(() => {
+    const m: Record<string, boolean> = {}
+    for (const c of cals) m[c.id] = overrides[c.id] ?? !c.visible
+    return m
+  }, [cals, overrides])
   const items = useMemo(
-    () => (appts.data?.items ?? []).filter((a) => a.status !== 'canceled' && !hidden[a.calendar_id || 'cal_mine']),
-    [appts.data, hidden],
+    () =>
+      (appts.data?.items ?? []).filter((a) => {
+        if (a.status === 'canceled' && fStatus !== 'canceled') return false
+        if (hidden[a.calendar_id || 'cal_mine']) return false
+        if (fType === '__none') {
+          if (a.booking_type_id) return false
+        } else if (fType && a.booking_type_id !== fType) return false
+        if (fStatus && a.status !== fStatus) return false
+        if (fHost && a.host_id !== fHost) return false
+        return true
+      }),
+    [appts.data, hidden, fType, fStatus, fHost],
   )
-  const cals = calendars.data?.items ?? []
+  const filtered = Boolean(fType || fStatus || fHost)
+  // Keep the open event in step with the server copy, so the side panel header never shows a stale time.
+  useEffect(() => {
+    const list = appts.data?.items
+    if (!selected || !list) return
+    const fresh = list.find((i) => i.id === selected.id)
+    if (fresh && (fresh.start_at !== selected.start_at || fresh.end_at !== selected.end_at || fresh.updated_at !== selected.updated_at)) setSelected(fresh)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [appts.data])
   const secondary = settings.data?.secondary_tz || ''
 
   useEffect(() => {
     if (settings.data?.tz) setTz(settings.data.tz)
   }, [settings.data?.tz])
-
-  useEffect(() => {
-    const hiddenAgent = cals.filter((c) => c.kind === 'agent' && !c.visible)
-    if (hiddenAgent.length) {
-      setHidden((h) => {
-        const next = { ...h }
-        for (const c of hiddenAgent) if (next[c.id] === undefined) next[c.id] = true
-        return next
-      })
-    }
-  }, [cals])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -171,10 +190,12 @@ export function CalendarPage() {
 
   async function moveEvent(a: Appointment, start: Date, end: Date) {
     try {
-      await cal(`appointments/${encodeURIComponent(a.id)}/reschedule`, {
+      // Dragging one occurrence of a repeating event moves only that occurrence.
+      const v = await cal<Appointment>(`appointments/${encodeURIComponent(a.id)}/reschedule`, {
         method: 'POST',
-        body: { at: iso(start), end_at: iso(end), scope: a.occurrence ? 'this' : 'all' },
+        body: { at: iso(start), end_at: iso(end), scope: a.occurrence || a.rrule ? 'this' : 'all' },
       })
+      setSelected((cur) => (cur && cur.id === a.id && v && v.id ? v : cur))
       appts.reload()
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Could not move')
@@ -182,13 +203,14 @@ export function CalendarPage() {
   }
 
   async function toggleCal(c: Calendar) {
-    const vis = hidden[c.id] ? true : false
-    setHidden((h) => ({ ...h, [c.id]: vis }))
+    const nowHidden = !hidden[c.id]
+    setOverrides((o) => ({ ...o, [c.id]: nowHidden }))
     if (c.kind !== 'agent') {
       try {
-        await cal(`calendars/${c.id}`, { method: 'PATCH', body: { visible: !vis } })
+        await cal(`calendars/${c.id}`, { method: 'PATCH', body: { visible: !nowHidden } })
+        calendars.reload()
       } catch {
-        /* local toggle is enough */
+        /* the local toggle still applies */
       }
     }
   }
@@ -298,6 +320,38 @@ export function CalendarPage() {
               </button>
             </div>
           </div>
+          <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2" role="group" aria-label="Filters">
+            <select aria-label="Filter by type" value={fType} onChange={(e) => setFType(e.target.value)} className={cn(inputCls, 'h-9 w-auto min-w-36')}>
+              <option value="">All types</option>
+              <option value="__none">Plain events</option>
+              {(types.data?.items ?? []).map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name}
+                </option>
+              ))}
+            </select>
+            <select aria-label="Filter by status" value={fStatus} onChange={(e) => setFStatus(e.target.value)} className={cn(inputCls, 'h-9 w-auto min-w-36')}>
+              <option value="">Any status</option>
+              <option value="booked">Booked</option>
+              <option value="pending">Pending</option>
+              <option value="completed">Completed</option>
+              <option value="no_show">No-show</option>
+              <option value="canceled">Canceled</option>
+            </select>
+            <select aria-label="Filter by staff" value={fHost} onChange={(e) => setFHost(e.target.value)} className={cn(inputCls, 'h-9 w-auto min-w-36')}>
+              <option value="">All staff</option>
+              {(hosts.data?.items ?? []).map((h) => (
+                <option key={h.id} value={h.id}>
+                  {h.name}
+                </option>
+              ))}
+            </select>
+            {filtered && (
+              <button type="button" className="inline-flex h-9 items-center gap-1 rounded-[var(--radius-control)] px-2 text-sm text-muted-foreground hover:text-foreground" onClick={() => (setFType(''), setFStatus(''), setFHost(''))}>
+                <X className="size-3.5" /> Clear filters
+              </button>
+            )}
+          </div>
           <div className="relative min-h-0 flex-1 overflow-auto">
             {appts.error && (
               <div role="alert" className="border-b border-destructive/20 bg-destructive/5 px-4 py-3 text-sm">
@@ -322,10 +376,8 @@ export function CalendarPage() {
                 secondary={secondary}
                 items={items}
                 selected={selected}
-                dragging={dragging}
                 onSelect={(a) => (setSelected(a), setSheet(window.innerWidth < 1024))}
                 onDraft={setDraft}
-                onDrag={setDragging}
                 onMove={moveEvent}
               />
             )}
@@ -337,7 +389,7 @@ export function CalendarPage() {
           calendars={cals}
           tz={tz}
           onClose={() => setSelected(null)}
-          onChanged={() => appts.reload()}
+          onChanged={(next) => (next && next.id && setSelected(next), appts.reload())}
           variant="side"
         />
       </div>
@@ -347,7 +399,7 @@ export function CalendarPage() {
         calendars={cals}
         tz={tz}
         onClose={() => (setSheet(false), setSelected(null))}
-        onChanged={() => appts.reload()}
+        onChanged={(next) => (next && next.id && setSelected(next), appts.reload())}
         variant="sheet"
       />
       {draft && (
@@ -497,10 +549,8 @@ function TimeGrid({
   secondary,
   items,
   selected,
-  dragging,
   onSelect,
   onDraft,
-  onDrag,
   onMove,
 }: {
   view: 'day' | 'week' | '4day'
@@ -509,11 +559,9 @@ function TimeGrid({
   secondary: string
   items: Appointment[]
   selected: Appointment | null
-  dragging: { id: string; offsetMin: number; mode: 'move' | 'resize' } | null
   onSelect: (a: Appointment) => void
   onDraft: (d: { start: Date; end: Date; x: number; y: number; allDay?: boolean }) => void
-  onDrag: (d: { id: string; offsetMin: number; mode: 'move' | 'resize' } | null) => void
-  onMove: (a: Appointment, start: Date, end: Date) => void
+  onMove: (a: Appointment, start: Date, end: Date) => Promise<void>
 }) {
   const days = view === 'day' ? 1 : view === '4day' ? 4 : 7
   const start = view === 'week' ? startOfWeek(cursor, tz) : new Date(cursor.getFullYear(), cursor.getMonth(), cursor.getDate())
@@ -528,6 +576,19 @@ function TimeGrid({
   const showNow = nowTop >= 0 && nowTop <= GRID_H
   const wrap = useRef<HTMLDivElement>(null)
   const dragStart = useRef<{ day: Date; min: number; x: number; y: number } | null>(null)
+  const colDays = cols
+  // Event drag state. A drag only starts after the pointer travels a few pixels, so a plain click never changes an event.
+  const dragRef = useRef<{ id: string; mode: 'move' | 'resize'; x0: number; y0: number; startM: number; durM: number; dayIdx: number; colW: number; active: boolean } | null>(null)
+  const ghostRef = useRef<{ id: string; dayIdx: number; startM: number; endM: number } | null>(null)
+  const [ghost, setGhostState] = useState<{ id: string; dayIdx: number; startM: number; endM: number; fromIdx: number; colW: number } | null>(null)
+  const lastDragEnd = useRef(0)
+  function colAt(x: number, y: number): number | null {
+    for (const el of document.elementsFromPoint(x, y)) {
+      const c = (el as HTMLElement).closest?.('[data-col]') as HTMLElement | null
+      if (c) return Number(c.dataset.col)
+    }
+    return null
+  }
 
   function minutesAt(e: React.PointerEvent, dayEl: HTMLElement) {
     const r = dayEl.getBoundingClientRect()
@@ -594,12 +655,13 @@ function TimeGrid({
             </div>
           ))}
         </div>
-        {cols.map((d) => {
+        {cols.map((d, di) => {
           const dayIso = ymd(d.toISOString(), tz)
           const dayItems = items.filter((a) => !a.all_day && ymd(a.start_at, tz) === dayIso)
           return (
             <div
               key={d.toISOString()}
+              data-col={di}
               className="relative border-l border-border"
               onPointerDown={(e) => {
                 if ((e.target as HTMLElement).closest('[data-event]')) return
@@ -632,49 +694,104 @@ function TimeGrid({
                 </div>
               )}
               {layout(dayItems, tz).map(({ a, col, cols }) => {
-                const startM = nowMinutes(new Date(a.start_at), tz)
-                const endM = nowMinutes(new Date(a.end_at), tz)
+                const g = ghost && ghost.id === a.id ? ghost : null
+                const startM = g ? g.startM : nowMinutes(new Date(a.start_at), tz)
+                const endM = g ? g.endM : nowMinutes(new Date(a.end_at), tz)
                 const top = (startM - START_HOUR * 60) * PX_PER_MIN
                 const height = Math.max(18, (endM - startM) * PX_PER_MIN)
                 const width = `calc((100% - 4px) / ${cols})`
                 const left = `calc(2px + ((100% - 4px) / ${cols}) * ${col})`
                 const color = a.calendar_color || a.type_color || 'var(--primary)'
+                const shiftX = g ? (g.dayIdx - g.fromIdx) * g.colW : 0
                 return (
                   <button
                     key={a.id}
                     type="button"
                     data-event
-                    onClick={() => onSelect(a)}
+                    onClick={() => {
+                      if (Date.now() - lastDragEnd.current < 250) return
+                      onSelect(a)
+                    }}
                     onPointerDown={(e) => {
+                      if (e.button !== 0) return
                       e.stopPropagation()
-                      const edge = e.nativeEvent.offsetY > height - 8
-                      onDrag({ id: a.id, offsetMin: 0, mode: edge ? 'resize' : 'move' })
+                      const resize = Boolean((e.target as HTMLElement).closest('[data-resize]'))
+                      const colEl = e.currentTarget.parentElement as HTMLElement
+                      dragRef.current = {
+                        id: a.id,
+                        mode: resize ? 'resize' : 'move',
+                        x0: e.clientX,
+                        y0: e.clientY,
+                        startM: nowMinutes(new Date(a.start_at), tz),
+                        durM: Math.max(15, Math.round((new Date(a.end_at).getTime() - new Date(a.start_at).getTime()) / 60000)),
+                        dayIdx: di,
+                        colW: colEl.getBoundingClientRect().width,
+                        active: false,
+                      }
+                      e.currentTarget.setPointerCapture(e.pointerId)
+                    }}
+                    onPointerMove={(e) => {
+                      const s = dragRef.current
+                      if (!s || s.id !== a.id) return
+                      const dx = e.clientX - s.x0
+                      const dy = e.clientY - s.y0
+                      if (!s.active) {
+                        if (Math.hypot(dx, dy) < 5) return
+                        s.active = true
+                      }
+                      const dm = Math.round(dy / PX_PER_MIN / 15) * 15
+                      let next: { id: string; dayIdx: number; startM: number; endM: number }
+                      if (s.mode === 'resize') {
+                        const dur = Math.max(15, Math.min(s.durM + dm, END_HOUR * 60 - s.startM))
+                        next = { id: a.id, dayIdx: s.dayIdx, startM: s.startM, endM: s.startM + dur }
+                      } else {
+                        const ns = Math.max(START_HOUR * 60, Math.min(s.startM + dm, END_HOUR * 60 - Math.min(s.durM, 60)))
+                        next = { id: a.id, dayIdx: colAt(e.clientX, e.clientY) ?? s.dayIdx, startM: ns, endM: ns + s.durM }
+                      }
+                      ghostRef.current = next
+                      setGhostState({ ...next, fromIdx: s.dayIdx, colW: s.colW })
+                    }}
+                    onPointerCancel={() => {
+                      dragRef.current = null
+                      ghostRef.current = null
+                      setGhostState(null)
                     }}
                     onPointerUp={(e) => {
-                      if (!dragging || dragging.id !== a.id) return
-                      const dayEl = (e.currentTarget.parentElement as HTMLElement) || e.currentTarget
-                      const min = minutesAt(e, dayEl)
-                      const orig = nowMinutes(new Date(a.start_at), tz)
-                      const dur = nowMinutes(new Date(a.end_at), tz) - orig
-                      if (dragging.mode === 'resize') {
-                        const end = fromLocalParts(d.getFullYear(), d.getMonth() + 1, d.getDate(), Math.floor(Math.max(orig + 15, min) / 60), Math.max(orig + 15, min) % 60, tz)
-                        onMove(a, new Date(a.start_at), end)
-                      } else {
-                        const ns = fromLocalParts(d.getFullYear(), d.getMonth() + 1, d.getDate(), Math.floor(min / 60), min % 60, tz)
-                        const ne = new Date(ns.getTime() + dur * 60 * 1000)
-                        onMove(a, ns, ne)
+                      const s = dragRef.current
+                      dragRef.current = null
+                      if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId)
+                      if (!s || s.id !== a.id || !s.active) return // a bare click: nothing changes
+                      lastDragEnd.current = Date.now()
+                      const g2 = ghostRef.current
+                      ghostRef.current = null
+                      const unchanged = !g2 || (g2.dayIdx === s.dayIdx && g2.startM === s.startM && g2.endM - g2.startM === s.durM)
+                      if (unchanged) {
+                        setGhostState(null)
+                        return
                       }
-                      onDrag(null)
+                      let ns: Date
+                      let ne: Date
+                      if (s.mode === 'resize') {
+                        ns = new Date(a.start_at)
+                        ne = new Date(ns.getTime() + (g2.endM - g2.startM) * 60000)
+                      } else {
+                        const day = colDays[g2.dayIdx]
+                        ns = fromLocalParts(day.getFullYear(), day.getMonth() + 1, day.getDate(), Math.floor(g2.startM / 60), g2.startM % 60, tz)
+                        ne = new Date(ns.getTime() + s.durM * 60000)
+                      }
+                      void onMove(a, ns, ne).finally(() => setGhostState(null))
                     }}
                     className={cn(
-                      'absolute z-[1] overflow-hidden rounded-sm px-1.5 py-1 text-left text-xs leading-tight shadow-none transition-colors',
+                      'absolute overflow-hidden rounded-sm px-1.5 py-1 text-left text-xs leading-tight shadow-none transition-colors',
+                      g ? 'z-[5] cursor-grabbing opacity-90 ring-2 ring-primary/50' : 'z-[1] cursor-grab',
                       selected?.id === a.id && 'ring-2 ring-primary/40',
                     )}
-                    style={{ top, height, width, left, background: tint(color), boxShadow: `inset 2px 0 0 ${color}` }}
+                    style={{ top, height, width, left, background: tint(color), boxShadow: `inset 2px 0 0 ${color}`, transform: shiftX ? `translateX(${shiftX}px)` : undefined, touchAction: 'none' }}
                   >
                     <div className="truncate font-medium text-foreground">{a.title}</div>
                     {height > 28 && <div className="truncate text-[10px] text-muted-foreground">{timeRange(a.start_at, a.end_at, tz)}</div>}
                     {rrLabel(a.rrule) && height > 42 && <div className="truncate text-[10px] text-primary">{rrLabel(a.rrule)}</div>}
+                    <span data-resize aria-hidden className="absolute inset-x-0 bottom-0 h-2 cursor-s-resize" />
                   </button>
                 )
               })}
@@ -878,13 +995,27 @@ function QuickCreate({
   const [date, setDate] = useState(() => ymd(draft.start.toISOString(), tz))
   const [startT, setStartT] = useState(() => hhmm(draft.start, tz))
   const [endT, setEndT] = useState(() => hhmm(draft.end, tz))
+  const [duration, setDuration] = useState(() => Math.max(5, Math.round((draft.end.getTime() - draft.start.getTime()) / 60000)))
+  const [contact, setContact] = useState<{ id: string; label: string } | null>(null)
+  const [notify, setNotify] = useState(true)
   const [err, setErr] = useState<string | null>(null)
+  // Start, end and duration stay in step: editing any one updates the others.
+  const shiftT = (t: string, mins: number) => {
+    const [h, m] = t.split(':').map(Number)
+    if (!Number.isFinite(h) || !Number.isFinite(m)) return t
+    const tot = Math.min(23 * 60 + 59, Math.max(0, h * 60 + m + mins))
+    return `${String(Math.floor(tot / 60)).padStart(2, '0')}:${String(tot % 60).padStart(2, '0')}`
+  }
+  const minsOf = (t: string) => {
+    const [h, m] = t.split(':').map(Number)
+    return h * 60 + m
+  }
   const ref = useRef<HTMLInputElement>(null)
   useEffect(() => {
     ref.current?.focus()
   }, [])
   const left = Math.min(draft.x, typeof window === 'undefined' ? draft.x : window.innerWidth - 360)
-  const top = Math.min(draft.y, typeof window === 'undefined' ? draft.y : window.innerHeight - 420)
+  const top = Math.min(draft.y, typeof window === 'undefined' ? draft.y : window.innerHeight - 600)
   return (
     <div className="fixed inset-0 z-40" onMouseDown={onClose}>
       <div
@@ -899,9 +1030,30 @@ function QuickCreate({
           <input type="date" aria-label="Date" value={date} onChange={(e) => setDate(e.target.value)} className={cn(inputCls, 'w-auto flex-1')} />
           {allDay ? null : (
             <>
-              <input type="time" aria-label="Start time" value={startT} onChange={(e) => setStartT(e.target.value)} className={cn(inputCls, 'w-auto')} />
+              <input type="time" aria-label="Start time" value={startT} onChange={(e) => (setStartT(e.target.value), setEndT(shiftT(e.target.value, duration)))} className={cn(inputCls, 'w-auto')} />
               <span className="text-sm text-muted-foreground">to</span>
-              <input type="time" aria-label="End time" value={endT} onChange={(e) => setEndT(e.target.value)} className={cn(inputCls, 'w-auto')} />
+              <input type="time" aria-label="End time" value={endT} onChange={(e) => {
+                setEndT(e.target.value)
+                const d = minsOf(e.target.value) - minsOf(startT)
+                if (d > 0) setDuration(d)
+              }} className={cn(inputCls, 'w-auto')} />
+              <label className="flex w-full items-center gap-2 text-sm text-muted-foreground">
+                Duration
+                <input
+                  type="number"
+                  min={5}
+                  step={5}
+                  aria-label="Duration in minutes"
+                  value={duration}
+                  onChange={(e) => {
+                    const v = Number(e.target.value)
+                    setDuration(v)
+                    if (v >= 5) setEndT(shiftT(startT, v))
+                  }}
+                  className={cn(inputCls, 'w-24')}
+                />
+                minutes
+              </label>
             </>
           )}
         </div>
@@ -926,6 +1078,15 @@ function QuickCreate({
           <option value="FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR">Every weekday</option>
         </select>
         <input value={guests} onChange={(e) => setGuests(e.target.value)} placeholder="Guests (emails)" className={cn(inputCls, 'mt-2')} />
+        <div className="mt-2">
+          <ContactPicker value={contact} onChange={(c) => setContact(c ? { id: c.id, label: c.label } : null)} placeholder="Link a CRM contact" />
+          {contact && (
+            <label className="mt-2 flex items-center gap-2 text-meta text-muted-foreground">
+              <input type="checkbox" checked={notify} onChange={(e) => setNotify(e.target.checked)} />
+              Send them a confirmation and reminders
+            </label>
+          )}
+        </div>
         <div className="mt-4 flex justify-end gap-2">
           <Button variant="ghost" onClick={onClose}>
             Cancel
@@ -948,6 +1109,7 @@ function QuickCreate({
                 rrule: rrule || null,
                 calendar_id: calId,
                 tz,
+                ...(contact ? { contact_id: contact.id, notify } : {}),
                 guests: guests
                   .split(/[,;\s]+/)
                   .filter(Boolean)

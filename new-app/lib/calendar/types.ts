@@ -42,10 +42,13 @@ export type Appointment = {
   occurrence_of?: string | null
   meetings?: Meeting[]
   // booking-automation enrollments, when loaded from the detail endpoint
+  notify?: boolean
+  outlook_event_id?: string | null
+  notices?: { id: string; name: string; fire_at: string; status: string; offset_min: number }[]
   reminder_enrollments?: { id: string; name: string; fire_at: string; status: string; offset_min: number }[]
 }
 
-export type Guest = { email: string; name?: string; status?: 'needs_action' | 'accepted' | 'declined' | 'tentative' | string; optional?: boolean }
+export type Guest = { email: string; name?: string; status?: 'needs_action' | 'invited' | 'accepted' | 'declined' | 'tentative' | string; optional?: boolean; invited_at?: string | null; invite_error?: string | null }
 export type EventReminder = { minutes: number; channel?: 'popup' | 'email' | 'sms' | string }
 
 export type Calendar = {
@@ -124,6 +127,22 @@ export type Settings = {
   secondary_tz?: string
   logo_url?: string
   google?: { status: string; account_email?: string | null }
+  outlook?: { status: string; account_email?: string | null }
+  notification_email?: string
   public_base?: string
   sites_base?: string
+}
+
+export type Host = { id: string; name: string; email?: string | null; color?: string; tz?: string }
+export type CalContact = { id: string; name?: string | null; phone: string; email?: string | null; opted_out?: boolean }
+export type Notice = {
+  id: string
+  name: string
+  trigger_type: 'appointment.booked' | 'appointment.rescheduled' | 'appointment.canceled' | 'appointment.reminder' | string
+  offsets: number[]
+  channel: 'sms' | 'email' | 'both' | string
+  message?: string | null
+  subject?: string | null
+  active: boolean
+  kind?: string | null
 }
