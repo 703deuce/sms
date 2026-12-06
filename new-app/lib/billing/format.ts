@@ -25,9 +25,43 @@ export function shortDate(iso?: string | null) {
 export function prettyTerms(t?: string | null) {
   if (!t) return ''
   const s = t.trim()
+  if (s === 'custom') return ''
+  if (s === 'due_on_receipt' || s === 'net_0') return 'Due on receipt'
   const m = s.match(/^net[_-]?(\d+)$/i)
   if (m) return `Net ${m[1]}`
   return s
+}
+
+/** Payment terms the invoice editor offers; "custom" means a hand-picked due date. */
+export const PAYMENT_TERMS = [
+  ['due_on_receipt', 'Due on receipt'],
+  ['net_7', 'Net 7'],
+  ['net_15', 'Net 15'],
+  ['net_30', 'Net 30'],
+  ['net_45', 'Net 45'],
+  ['net_60', 'Net 60'],
+  ['custom', 'Custom date'],
+] as const
+
+export function termsDays(t?: string | null): number | null {
+  if (!t || t === 'custom') return null
+  if (t === 'due_on_receipt') return 0
+  const m = t.match(/^net[_-]?(\d+)$/i)
+  return m ? Number(m[1]) : null
+}
+
+/** "Texted +1 703..., emailed a@b.com" from the per-channel results the billing service returns. */
+export function deliverySummary(ds: { channel: string; status: string; to?: string; error?: string | null }[] | undefined): { ok: boolean; text: string } {
+  const list = ds ?? []
+  if (!list.length) return { ok: false, text: 'Nothing was sent' }
+  const parts = list.map((d) => {
+    const what = d.channel === 'sms' ? 'Text' : 'Email'
+    if (d.status === 'sent') return `${what} sent to ${d.to ?? 'the customer'}`
+    if (d.status === 'dry_run') return `${what} recorded as a preview (not sent)`
+    if (d.status === 'skipped') return `${what} skipped: ${d.error ?? 'no address'}`
+    return `${what} failed${d.error ? `: ${d.error}` : ''}`
+  })
+  return { ok: list.some((d) => d.status === 'sent'), text: parts.join('. ') }
 }
 
 export function relativeTime(iso?: string | null) {

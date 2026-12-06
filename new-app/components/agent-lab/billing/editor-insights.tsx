@@ -8,8 +8,10 @@ import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
 import { billing, useBillingLive } from "@/lib/billing/client"
 import { money, relativeTime, shortDate } from "@/lib/billing/format"
-import type { Comment, Estimate, Invoice } from "@/lib/billing/types"
+import type { Comment, Delivery, Estimate, Invoice } from "@/lib/billing/types"
 import { areaCls, inputCls } from "./ui"
+import { MoneyInput } from "./money-input"
+import { reportDelivery, useSendChoice } from "./send-sheet"
 import { payLabel } from "./document"
 import { Check, Copy, Download } from "lucide-react"
 import { toast } from "sonner"
@@ -38,16 +40,20 @@ export function EstimateInsights({ doc, onDoc }: { doc: Estimate; onDoc: (e: Est
   const [reply, setReply] = useState("")
   const [note, setNote] = useState("")
   const [busy, setBusy] = useState(false)
+  const [loadErr, setLoadErr] = useState<string | null>(null)
 
+  // comments and versions load on their own, so one failing never hides the other
   const load = useCallback(async () => {
-    const [c, r] = await Promise.all([
+    const [c, r] = await Promise.allSettled([
       billing<{ comments: Comment[] }>(`estimates/${doc.id}/comments`),
       billing<{ revisions: Rev[] }>(`estimates/${doc.id}/revisions`),
     ])
-    setComments(c.comments); setRevs(r.revisions)
+    if (c.status === "fulfilled") setComments(c.value.comments ?? [])
+    if (r.status === "fulfilled") setRevs(r.value.revisions ?? [])
+    setLoadErr(c.status === "rejected" || r.status === "rejected" ? "Some of this could not load. It will retry on the next change." : null)
   }, [doc.id])
-  useEffect(() => { void load().catch(() => {}) }, [load])
-  useBillingLive((type) => { if (type.startsWith("estimate")) void load().catch(() => {}) })
+  useEffect(() => { void load() }, [load, doc.revision, doc.updated_at])
+  useBillingLive((type) => { if (type.startsWith("estimate")) void load() })
 
   const run = async (fn: () => Promise<unknown>, ok?: string) => {
     setBusy(true)
@@ -59,6 +65,7 @@ export function EstimateInsights({ doc, onDoc }: { doc: Estimate; onDoc: (e: Est
 
   return (
     <div className="space-y-4">
+      {loadErr ? <p className="text-meta text-muted-foreground">{loadErr}</p> : null}
       <Card title="Customer activity" aside={t?.last_viewed_at ? <span className="text-meta text-muted-foreground">Last opened {relativeTime(t.last_viewed_at)}</span> : null}>
         {t && t.views > 0 ? (
           <>
@@ -79,7 +86,7 @@ export function EstimateInsights({ doc, onDoc }: { doc: Estimate; onDoc: (e: Est
               </ul>
             ) : null}
           </>
-        ) : <p className="text-sm text-muted-foreground">Nobody has opened this estimate yet. When they do you will see when, for how long, and which sections they read.</p>}
+        ) : <p className="text-sm text-muted-foreground">{doc.sent_at ? "The customer has not opened the estimate page yet." : "Not sent yet."} When they open it you will see when, for how long, and which sections they read.</p>}
       </Card>
 
       <Card title="Approval" aside={<span className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium capitalize text-muted-foreground">{approval === "none" ? "Not needed" : approval}</span>}>
@@ -111,7 +118,7 @@ export function EstimateInsights({ doc, onDoc }: { doc: Estimate; onDoc: (e: Est
       </Card>
 
       <Card title="Versions" aside={<span className="text-meta text-muted-foreground">Now on version {doc.revision ?? 1}</span>}>
-        <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); void run(async () => { await billing(`estimates/${doc.id}/revisions`, { method: "POST", body: { note } }); setNote(""); await load() }, "Version saved") }}>
+        <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); void run(async () => { const x = await billing<{ estimate?: Estimate }>(`estimates/${doc.id}/revisions`, { method: "POST", body: { note } }); setNote(""); if (x.estimate) onDoc(x.estimate); await load() }, "Version saved. It is listed below and in History.") }}>
           <Input className="h-11" value={note} onChange={(e) => setNote(e.target.value)} placeholder="What changed (optional)" aria-label="Version note" />
           <Button type="submit" variant="outline" className="h-11" disabled={busy}>Save version</Button>
         </form>
@@ -119,7 +126,7 @@ export function EstimateInsights({ doc, onDoc }: { doc: Estimate; onDoc: (e: Est
           {revs.map((r) => (
             <li key={r.id} className="flex min-h-12 items-center justify-between gap-3 py-2 text-sm">
               <div><div className="font-medium">Version {r.revision}{r.note ? `, ${r.note}` : ""}</div><div className="text-meta text-muted-foreground">{shortDate(r.created_at)} by {r.actor}, {r.line_count} lines, {money(r.approx_subtotal_cents, doc.currency)}</div></div>
-              <Button variant="ghost" size="sm" className="h-11" disabled={busy} onClick={() => { if (confirm(`Restore version ${r.revision}? Your current version is saved first.`)) void run(async () => { const x = await billing<{ estimate: Estimate }>(`estimates/${doc.id}/revisions/${r.revision}/restore`, { method: "POST", body: {} }); onDoc(x.estimate); await load() }, "Restored") }}>Restore</Button>
+              <Button variant="ghost" size="sm" className="h-11" disabled={busy} onClick={() => { if (confirm(`Restore version ${r.revision}? Your current version is saved first.`)) void run(async () => { const x = await billing<{ estimate: Estimate }>(`estimates/${doc.id}/revisions/${r.revision}/restore`, { method: "POST", body: {} }); onDoc(x.estimate); await load() }, `Restored version ${r.revision}`) }}>Restore</Button>
             </li>
           ))}
           {revs.length === 0 ? <li className="py-2 text-sm text-muted-foreground">No saved versions yet. Sending saves one automatically.</li> : null}
@@ -129,7 +136,14 @@ export function EstimateInsights({ doc, onDoc }: { doc: Estimate; onDoc: (e: Est
       <Card title="Reuse">
         <div className="flex flex-wrap gap-2">
           <Button variant="outline" className="h-11" disabled={busy} onClick={() => run(async () => { const r = await billing<{ estimate: Estimate }>(`estimates/${doc.id}/duplicate`, { method: "POST", body: {} }); toast.success("Duplicated"); router.push(`/app/agent-lab/estimates/${r.estimate.id}`) })}>Duplicate</Button>
-          <Button variant="outline" className="h-11" disabled={busy} onClick={() => run(async () => { await billing(`estimates/${doc.id}/save-as-template`, { method: "POST", body: {} }) }, "Saved as a template in the proposal library")}>Save as template</Button>
+          <Button variant="outline" className="h-11" disabled={busy} onClick={() => {
+            const name = window.prompt("Name this template", doc.title?.trim() || `${doc.number} template`)
+            if (name == null) return
+            void run(async () => {
+              await billing(`estimates/${doc.id}/save-as-template`, { method: "POST", body: { name: name.trim() } })
+              toast.success(`Saved the template "${name.trim() || doc.number}"`, { description: "Pick it under Start from a saved template on a new estimate.", action: { label: "New estimate", onClick: () => router.push("/app/agent-lab/estimates/new") } })
+            })
+          }}>Save as template</Button>
           {doc.deposit_invoice_id ? <Button variant="outline" className="h-11" render={<Link href={`/app/agent-lab/invoices/${doc.deposit_invoice_id}`} />}>Open deposit invoice</Button> : null}
         </div>
       </Card>
@@ -141,14 +155,12 @@ const STEPS = [["scheduled_for", "Scheduled"], ["sent", "Sent"], ["delivered", "
 
 export function InvoiceJourney({ doc, onDoc, onPay }: { doc: Invoice; onDoc: (i: Invoice) => void; onPay: () => void }) {
   const [busy, setBusy] = useState(false)
-  const [sms, setSms] = useState(true)
-  const [email, setEmail] = useState(true)
-  const [message, setMessage] = useState("")
+  const send = useSendChoice(doc.contact)
+  const channels = send.choice.channels
   const [when, setWhen] = useState("")
   const [plan, setPlan] = useState({ count: "3", interval: "monthly", first_due: "", down: "" })
-  const [refund, setRefund] = useState({ payment_id: "", amount: "", reason: "" })
+  const [refund, setRefund] = useState<{ payment_id: string; amount: number | null; reason: string }>({ payment_id: "", amount: null, reason: "" })
   const [methods, setMethods] = useState<{ id: string; brand?: string | null; last4?: string | null }[]>([])
-  const channels = [sms ? "sms" : "", email ? "email" : ""].filter(Boolean)
   const paid = (doc.payments ?? []).filter((p) => p.status === "succeeded" && p.method !== "refund" && p.amount_cents > 0)
   const open = !["void", "paid", "draft"].includes(doc.status)
   const m = doc.milestones ?? {}
@@ -158,6 +170,11 @@ export function InvoiceJourney({ doc, onDoc, onPay }: { doc: Invoice; onDoc: (i:
   const run = async (fn: () => Promise<Invoice | void>, ok?: string) => {
     setBusy(true)
     try { const r = await fn(); if (r) onDoc(r); if (ok) toast.success(ok) } catch (e) { toast.error(e instanceof Error ? e.message : "Something went wrong") } finally { setBusy(false) }
+  }
+  const deliver = async (path: string, body: Record<string, unknown>, verb: string) => {
+    const r = await billing<{ invoice?: Invoice; delivery?: { deliveries?: Delivery[] }; deliveries?: Delivery[] }>(`invoices/${doc.id}/${path}`, { method: "POST", body })
+    reportDelivery(r.delivery?.deliveries ?? r.deliveries, verb)
+    return r.invoice
   }
   const inv = async (path: string, body: unknown = {}) => (await billing<{ invoice: Invoice }>(`invoices/${doc.id}/${path}`, { method: "POST", body })).invoice
   const copy = (v: string, msg: string) => { void navigator.clipboard.writeText(v); toast.success(msg) }
@@ -188,15 +205,11 @@ export function InvoiceJourney({ doc, onDoc, onPay }: { doc: Invoice; onDoc: (i:
 
       {doc.status !== "void" && doc.status !== "paid" ? (
         <Card title="Send">
-          <div className="flex flex-wrap items-center gap-5 text-sm">
-            <label className="flex min-h-11 items-center gap-2"><input type="checkbox" className="size-5" checked={sms} onChange={(e) => setSms(e.target.checked)} /> Text message with a short link</label>
-            <label className="flex min-h-11 items-center gap-2"><input type="checkbox" className="size-5" checked={email} onChange={(e) => setEmail(e.target.checked)} /> Email with the PDF and a pay button</label>
-          </div>
-          <textarea className={`${areaCls} mt-2`} value={message} onChange={(e) => setMessage(e.target.value)} placeholder="Add a personal note (optional)" aria-label="Personal note" />
+          {send.fields}
           <div className="mt-3 flex flex-wrap items-end gap-2">
-            <Button className="h-11" disabled={busy || channels.length === 0} onClick={() => run(async () => (await billing<{ invoice: Invoice }>(`invoices/${doc.id}/send`, { method: "POST", body: { channels, message: message || undefined } })).invoice, doc.sent_at ? "Sent again (dry run until approved)" : "Sent (dry run until approved)")}>{doc.sent_at ? "Resend now" : "Send now"}</Button>
+            <Button className="h-11" disabled={busy || channels.length === 0} onClick={() => run(async () => { const r = await deliver("send", send.choice, doc.sent_at ? "Sent again" : "Sent"); send.reset(); return r })}>{doc.sent_at ? "Resend now" : "Send now"}</Button>
             <label className="text-meta text-muted-foreground">Or schedule it<Input type="datetime-local" className="mt-1 h-11" value={when} onChange={(e) => setWhen(e.target.value)} /></label>
-            <Button variant="outline" className="h-11" disabled={busy || !when || channels.length === 0} onClick={() => run(() => inv("schedule", { send_at: new Date(when).toISOString(), channels, message: message || undefined }), "Scheduled")}>Schedule</Button>
+            <Button variant="outline" className="h-11" disabled={busy || !when || channels.length === 0} onClick={() => run(() => inv("schedule", { send_at: new Date(when).toISOString(), channels, message: send.choice.message }), `Scheduled for ${new Date(when).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" })}. It goes to the customer's phone and email on file.`)}>Schedule</Button>
             {doc.send_at ? <Button variant="ghost" className="h-11" disabled={busy} onClick={() => run(() => inv("unschedule"), "Schedule cancelled")}>Cancel the schedule for {shortDate(doc.send_at)}</Button> : null}
           </div>
         </Card>
@@ -206,10 +219,15 @@ export function InvoiceJourney({ doc, onDoc, onPay }: { doc: Invoice; onDoc: (i:
         <ul className="divide-y divide-border">
           {(doc.payments ?? []).map((p) => (
             <li key={p.id} className="flex min-h-12 flex-wrap items-center justify-between gap-2 py-2 text-sm">
-              <div><div className="font-medium tabular-nums">{p.amount_cents < 0 ? "-" : ""}{money(Math.abs(p.amount_cents), doc.currency)} <span className="font-normal text-muted-foreground">{payLabel(p.method)}{(p.tip_cents ?? 0) > 0 ? `, tip ${money(p.tip_cents ?? 0, doc.currency)}` : ""}</span></div><div className="text-meta text-muted-foreground">{shortDate(p.paid_at)}{p.receipt_sent_at ? ", receipt sent" : ""}{p.provider === "test" ? ", test payment" : ""}</div></div>
+              <div><div className="font-medium tabular-nums">{p.amount_cents < 0 ? "-" : ""}{money(Math.abs(p.amount_cents), doc.currency)} <span className="font-normal text-muted-foreground">{payLabel(p.method)}{(p.tip_cents ?? 0) > 0 ? `, tip ${money(p.tip_cents ?? 0, doc.currency)}` : ""}</span></div><div className="text-meta text-muted-foreground">{shortDate(p.paid_at)}{p.receipt_sent_at ? ", receipt sent" : ""}{p.provider === "test" ? ", test payment" : ""}{p.status === "void" ? `, voided${p.void_reason ? `: ${p.void_reason}` : ""}` : ""}{p.note ? `, ${p.note}` : ""}</div></div>
               {p.amount_cents > 0 && p.status === "succeeded" ? (
                 <div className="flex gap-1">
-                  <Button variant="ghost" size="sm" className="h-11" disabled={busy} onClick={() => run(async () => { await billing(`invoices/${doc.id}/receipt`, { method: "POST", body: { payment_id: p.id, channels } }) }, "Receipt sent (dry run until approved)")}>Send receipt</Button>
+                  <Button variant="ghost" size="sm" className="h-11" disabled={busy} onClick={() => run(async () => { await deliver("receipt", { payment_id: p.id, channels: channels.length ? channels : ["sms", "email"] }, "Receipt sent") })}>Send receipt</Button>
+                  {p.provider === "manual" || p.provider === "test" ? <Button variant="ghost" size="sm" className="h-11" disabled={busy} onClick={() => {
+                    const reason = window.prompt(`Void this ${money(p.amount_cents, doc.currency)} payment? It stays on record, marked void, and no longer counts. Why?`, "Recorded by mistake")
+                    if (reason == null) return
+                    void run(() => inv(`payments/${p.id}/void`, { reason: reason || "Recorded by mistake" }), "Payment voided")
+                  }}>Void</Button> : null}
                   <Button variant="ghost" size="sm" className="h-11" onClick={() => window.open(`/api/agent-lab/billing/invoices/${doc.id}/receipt/pdf?payment_id=${p.id}`, "_blank")}><Download className="size-4" /> PDF</Button>
                 </div>
               ) : null}
@@ -218,9 +236,9 @@ export function InvoiceJourney({ doc, onDoc, onPay }: { doc: Invoice; onDoc: (i:
           {(doc.payments ?? []).length === 0 ? <li className="py-2 text-sm text-muted-foreground">No payments yet.</li> : null}
         </ul>
         {paid.length > 0 ? (
-          <form className="mt-4 grid gap-2 border-t border-border pt-4 sm:grid-cols-[1fr_8rem_1fr_auto]" onSubmit={(e) => { e.preventDefault(); void run(async () => (await billing<{ invoice: Invoice }>(`invoices/${doc.id}/refund`, { method: "POST", body: { payment_id: refund.payment_id || paid[0].id, amount_cents: Math.round(Number(refund.amount) * 100), reason: refund.reason || undefined } })).invoice, "Refund recorded") }}>
+          <form className="mt-4 grid gap-2 border-t border-border pt-4 sm:grid-cols-[1fr_8rem_1fr_auto]" onSubmit={(e) => { e.preventDefault(); void run(async () => (await billing<{ invoice: Invoice }>(`invoices/${doc.id}/refund`, { method: "POST", body: { payment_id: refund.payment_id || paid[0].id, amount_cents: refund.amount ?? 0, reason: refund.reason || undefined } })).invoice, "Refund recorded") }}>
             <select className={`${inputCls} h-11`} value={refund.payment_id || paid[0].id} onChange={(e) => setRefund({ ...refund, payment_id: e.target.value })} aria-label="Payment to refund">{paid.map((p) => <option key={p.id} value={p.id}>{money(p.amount_cents, doc.currency)} on {shortDate(p.paid_at)}</option>)}</select>
-            <Input className="h-11" type="number" min={0} step={0.01} placeholder="Amount" value={refund.amount} onChange={(e) => setRefund({ ...refund, amount: e.target.value })} aria-label="Refund amount" />
+            <MoneyInput className="h-11" allowEmpty placeholder="Amount" value={refund.amount} onValue={(v) => setRefund({ ...refund, amount: v })} aria-label="Refund amount" />
             <Input className="h-11" placeholder="Reason (optional)" value={refund.reason} onChange={(e) => setRefund({ ...refund, reason: e.target.value })} aria-label="Refund reason" />
             <Button type="submit" variant="outline" className="h-11" disabled={busy || !refund.amount}>Refund</Button>
           </form>
@@ -236,7 +254,7 @@ export function InvoiceJourney({ doc, onDoc, onPay }: { doc: Invoice; onDoc: (i:
             <label className="text-meta text-muted-foreground">Payments<Input className="mt-1 h-11" type="number" min={2} max={24} value={plan.count} onChange={(e) => setPlan({ ...plan, count: e.target.value })} /></label>
             <label className="text-meta text-muted-foreground">Every<select className={`${inputCls} mt-1 h-11`} value={plan.interval} onChange={(e) => setPlan({ ...plan, interval: e.target.value })}><option value="weekly">Week</option><option value="biweekly">Two weeks</option><option value="monthly">Month</option></select></label>
             <label className="text-meta text-muted-foreground">First due<Input className="mt-1 h-11" type="date" value={plan.first_due} onChange={(e) => setPlan({ ...plan, first_due: e.target.value })} /></label>
-            <label className="text-meta text-muted-foreground">Down payment<Input className="mt-1 h-11" type="number" min={0} step={0.01} value={plan.down} onChange={(e) => setPlan({ ...plan, down: e.target.value })} placeholder="0.00" /></label>
+            <label className="text-meta text-muted-foreground">Down payment<MoneyInput className="mt-1 h-11" allowEmpty value={plan.down ? Math.round(Number(plan.down) * 100) : null} onValue={(v) => setPlan({ ...plan, down: v == null ? "" : String(v / 100) })} aria-label="Down payment" /></label>
             <Button type="submit" variant="outline" className="h-11 sm:col-span-4 sm:w-fit" disabled={busy}>{(doc.installments?.length ?? 0) > 0 ? "Replace the plan" : "Split into installments"}</Button>
           </form>
         </Card>
@@ -249,7 +267,7 @@ export function InvoiceJourney({ doc, onDoc, onPay }: { doc: Invoice; onDoc: (i:
           <div className="flex min-h-12 items-center justify-between gap-4 py-2 text-sm"><div><div className="font-medium">Pause reminders</div><div className="text-meta text-muted-foreground">Skip the automatic text and email reminders for this invoice.</div></div><Switch checked={!!doc.reminders_paused} disabled={busy} aria-label="Pause reminders" onCheckedChange={(v) => run(() => inv("reminders/pause", { paused: v }))} /></div>
         </div>
         <div className="mt-3 flex flex-wrap gap-2">
-          <Button variant="outline" className="h-11" disabled={busy} onClick={() => run(async () => (await billing<{ invoice: Invoice }>(`invoices/${doc.id}/remind`, { method: "POST", body: { channels } })).invoice, "Reminder sent (dry run until approved)")}>Send a reminder now</Button>
+          <Button variant="outline" className="h-11" disabled={busy} onClick={() => run(() => deliver("remind", { ...send.choice, message: undefined }, "Reminder sent"))}>Send a reminder now</Button>
           {doc.contact?.id ? <Button variant="outline" className="h-11" onClick={() => window.open(`/api/agent-lab/billing/statements/${doc.contact!.id}/pdf`, "_blank")}>Customer statement</Button> : null}
         </div>
       </Card>

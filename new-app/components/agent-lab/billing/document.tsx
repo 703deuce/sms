@@ -42,7 +42,16 @@ type Props = {
 
 function effectiveSections(doc: DocShape, kind: DocKind): Section[] {
   const secs: Section[] = [...(doc.sections ?? [])]
-  if (kind === "invoice") return [{ id: "pricing", kind: "pricing", title: "" }, ...(doc.notes ? [{ id: "notes", kind: "notes" as const, title: "Notes", body: doc.notes }] : []), ...(doc.terms ? [{ id: "terms", kind: "terms" as const, title: "Payment terms", body: prettyTerms(doc.terms) }] : doc.footer ? [{ id: "footer-note", kind: "notes" as const, title: "Notes", body: doc.footer }] : [])]
+  if (kind === "invoice") {
+    // Payment terms and the terms text (carried from the estimate or typed on the invoice) share one section; the
+    // invoice footer is printed at the bottom like the PDF, never dropped because terms exist.
+    const termsBody = [prettyTerms(doc.terms), doc.terms_text?.trim()].filter(Boolean).join("\n\n")
+    return [
+      { id: "pricing", kind: "pricing", title: "" },
+      ...(doc.notes ? [{ id: "notes", kind: "notes" as const, title: "Notes", body: doc.notes }] : []),
+      ...(termsBody ? [{ id: "terms", kind: "terms" as const, title: "Terms", body: termsBody }] : []),
+    ]
+  }
   if (!secs.some((s) => s.kind === "pricing")) {
     const i = secs.findIndex((s) => s.kind === "terms" || s.kind === "signature")
     secs.splice(i < 0 ? secs.length : i, 0, { id: "pricing", kind: "pricing", title: secs.length ? "Investment" : "" })
@@ -69,7 +78,7 @@ export function Document({ kind, doc, branding, receipt, style, interactive, cho
   const tone = style?.logoTone ?? brand?.logo_tone ?? "dark"
   const logoSrc = style?.logoSrc !== undefined ? style.logoSrc : brand?.logo ? "/api/public-billing/brand/logo" : null
   const coverSrc = style?.coverSrc !== undefined ? style.coverSrc : brand?.cover ? "/api/public-billing/brand/cover" : null
-  const name = brand?.business_name || "Your business"
+  const name = brand?.business_name || (preview ? "Your business" : "")
   const groups = optionGroups(doc.lines)
   const picked = chosen ?? doc.chosen_option_group ?? (groups[0] ?? null)
   const visible = doc.lines.filter((l) => {
@@ -329,7 +338,9 @@ export function Document({ kind, doc, branding, receipt, style, interactive, cho
         <div className="flex justify-between text-muted-foreground"><span>Subtotal</span><span className="tabular-nums">{money(doc.subtotal_cents ?? 0, doc.currency)}</span></div>
         {(doc.discount_cents ?? 0) > 0 ? <div className="flex justify-between text-muted-foreground"><span>Discount</span><span className="tabular-nums">-{money(doc.discount_cents ?? 0, doc.currency)}</span></div> : null}
         {(doc.tax_cents ?? 0) > 0 ? <div className="flex justify-between text-muted-foreground"><span>Tax</span><span className="tabular-nums">{money(doc.tax_cents ?? 0, doc.currency)}</span></div> : null}
-        {isInv && (doc.amount_paid_cents ?? 0) > 0 && !receipt ? <><div className="flex justify-between"><span>Total</span><span className="tabular-nums">{money(doc.total_cents, doc.currency)}</span></div><div className="flex justify-between text-muted-foreground"><span>Paid</span><span className="tabular-nums">-{money(doc.amount_paid_cents ?? 0, doc.currency)}</span></div></> : null}
+        {isInv && !receipt && ((doc.amount_paid_cents ?? 0) > 0 || (doc.deposit_credit_cents ?? 0) > 0) ? <div className="flex justify-between"><span>Total</span><span className="tabular-nums">{money(doc.total_cents, doc.currency)}</span></div> : null}
+        {isInv && !receipt && (doc.deposit_credit_cents ?? 0) > 0 ? <div className="flex justify-between text-muted-foreground"><span>Less deposit{doc.deposit_invoices?.length ? ` (${doc.deposit_invoices.map((d) => d.number).join(", ")})` : ""}</span><span className="tabular-nums">-{money(doc.deposit_credit_cents ?? 0, doc.currency)}</span></div> : null}
+        {isInv && !receipt && (doc.amount_paid_cents ?? 0) > 0 ? <div className="flex justify-between text-muted-foreground"><span>Paid</span><span className="tabular-nums">-{money(doc.amount_paid_cents ?? 0, doc.currency)}</span></div> : null}
         <div className={cn("flex items-center justify-between pt-2", t.id === "bold" ? "rounded-md bg-[var(--doc-accent)] px-3 py-2.5 text-[var(--doc-on)]" : t.id === "creative" ? "rounded-xl bg-foreground px-4 py-3 text-background" : t.id === "trades" ? "border border-foreground border-t-[3px] border-t-[var(--doc-accent)] px-3 py-2.5" : t.id === "classic" ? "border-y-2 border-double border-foreground py-3" : "border-t border-foreground")}>
           <span className="font-semibold" style={{ fontFamily: hf }}>{isInv ? (receipt ? "Amount paid" : "Amount due") : "Total"}</span>
           <span className="text-lg font-semibold tabular-nums" style={{ fontFamily: hf }}>{money(isInv ? amount : doc.total_cents, doc.currency)}</span>
@@ -403,7 +414,7 @@ export function Document({ kind, doc, branding, receipt, style, interactive, cho
               : <><H2>{s.title || "Notes"}</H2><Paras body={s.body} /></>}
           </section>
         ))}
-        {brand?.footer ? <p className="mt-10 border-t border-border pt-4 text-center text-meta text-muted-foreground">{brand.footer}</p> : null}
+        {(isInv && doc.footer?.trim()) || brand?.footer ? <p className="mt-10 whitespace-pre-wrap border-t border-border pt-4 text-center text-meta text-muted-foreground">{(isInv && doc.footer?.trim()) || brand?.footer}</p> : null}
       </div>
       {paid ? <div className="absolute right-6 top-28 hidden -rotate-6 rounded border-2 border-success px-3 py-1 text-sm font-bold uppercase tracking-[0.14em] text-success sm:block"><Check className="mr-1 inline size-4" />Paid in full</div> : null}
       {preview ? null : null}

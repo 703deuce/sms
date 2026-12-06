@@ -1,6 +1,7 @@
 'use client'
 
 import { useState } from 'react'
+import Link from 'next/link'
 import { toast } from 'sonner'
 import { ArrowRightLeft, Bot, CalendarCheck, CheckCircle2, CircleDot, FileText, Loader2, Mail, Merge, MessageSquareText, PhoneIncoming, PhoneOutgoing, Sparkles, StickyNote, UserPlus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -144,7 +145,11 @@ function Row({ it }: { it: TimelineItem }) {
       </span>
       <div className="min-w-0 flex-1 pt-[3px]">
         <div className="flex flex-wrap items-baseline gap-x-2 text-[13.5px]">
-          <span className="font-medium text-foreground">{it.title}</span>
+          {it.href ? (
+            <Link href={it.href} className="font-medium text-foreground underline-offset-4 hover:text-primary hover:underline">{it.title}</Link>
+          ) : (
+            <span className="font-medium text-foreground">{it.title}</span>
+          )}
           {by ? (
             <span className={cn('inline-flex items-center gap-1 text-[12px]', by === 'Agent' ? 'text-primary' : 'text-muted-foreground')}>
               {by === 'Agent' ? <Bot className="size-3" /> : null}

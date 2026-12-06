@@ -9,8 +9,11 @@ import { Input } from "@/components/ui/input"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { billing, useBillingLive } from "@/lib/billing/client"
-import type { Branding, CatalogItem, Contact, Estimate, Invoice, Line, Section } from "@/lib/billing/types"
-import { shortDate } from "@/lib/billing/format"
+import type { Branding, CatalogItem, Contact, Estimate, Invoice, Line, Section, TaxRate } from "@/lib/billing/types"
+import { PAYMENT_TERMS, money, shortDate, termsDays } from "@/lib/billing/format"
+import { computeTotals } from "@/lib/billing/totals"
+import { MoneyInput } from "./money-input"
+import { SendSheet } from "./send-sheet"
 import { AgentMark, BillingPage, ErrorLine, areaCls, inputCls } from "./ui"
 import { Document, type DocShape } from "./document"
 import { ItemsTab, emptyLine } from "./editor-items"
@@ -45,20 +48,34 @@ export function Editor({ kind, id }: { kind: Kind; id?: string }) {
   const [err, setErr] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [payOpen, setPayOpen] = useState(false)
-  const [payAmt, setPayAmt] = useState("")
+  const [payAmt, setPayAmt] = useState<number | null>(null)
   const [payMethod, setPayMethod] = useState("check")
-  const [tab, setTab] = useState("details")
+  const [payNote, setPayNote] = useState("")
+  const [sendOpen, setSendOpen] = useState(false)
+  const [taxRates, setTaxRates] = useState<TaxRate[]>([])
+  // the open tab lives in the URL (?tab=track) so a reload or a live refresh keeps you where you were
+  const [tab, setTabState] = useState("details")
+  useEffect(() => { const t = new URLSearchParams(window.location.search).get("tab"); if (t) setTabState(t) }, [])
+  const setTab = (v: string) => {
+    setTabState(v)
+    const u = new URL(window.location.href)
+    if (v === "details") u.searchParams.delete("tab")
+    else u.searchParams.set("tab", v)
+    window.history.replaceState(window.history.state, "", u.toString())
+  }
 
   const load = useCallback(async () => {
     try {
-      const [cts, cat, tp] = await Promise.all([
+      const [cts, cat, tp, tr] = await Promise.all([
         billing<{ items: Contact[] }>("contacts"),
         billing<{ items: CatalogItem[] }>("catalog"),
         billing<{ branding: Branding }>("templates"),
+        billing<{ items: TaxRate[] }>("tax-rates").catch(() => ({ items: [] as TaxRate[] })),
       ])
       setContacts(cts.items)
       setCatalog(cat.items)
       setBranding(tp.branding)
+      setTaxRates(tr.items ?? [])
       if (id) {
         if (isEst) setDoc((await billing<{ estimate: Estimate }>(`estimates/${id}`)).estimate as Doc)
         else setDoc((await billing<{ invoice: Invoice }>(`invoices/${id}`)).invoice as Doc)
@@ -88,7 +105,8 @@ export function Editor({ kind, id }: { kind: Kind; id?: string }) {
         discount_cents: doc.discount_cents, deal_id: doc.deal_id, template_id: doc.template_id ?? "",
         lines: doc.lines.filter((l) => l.name.trim()).map((l) => ({
           name: l.name, description: l.description, quantity_milli: l.quantity_milli,
-          unit_price_cents: l.unit_price_cents, optional: l.optional, selected: l.selected,
+          unit_price_cents: l.unit_price_cents, discount_cents: l.discount_cents || 0, tax_rate_id: l.tax_rate_id || null,
+          optional: l.optional, selected: l.selected,
           option_group: l.option_group || null, catalog_item_id: l.catalog_item_id,
           cost_cents: l.cost_cents ?? null, kind: l.kind || "other", photo_id: l.photo_id ?? null, qty_editable: !!l.qty_editable,
         })),
@@ -97,6 +115,7 @@ export function Editor({ kind, id }: { kind: Kind; id?: string }) {
           sections: (doc as Estimate).sections ?? [], financing_on: (doc as Estimate).financing_on ?? true,
         } : {
           due_date: (doc as Invoice).due_date, appointment_id: (doc as Invoice).appointment_id, footer: (doc as Invoice).footer,
+          terms: (doc as Invoice).terms || undefined, terms_text: (doc as Invoice).terms_text ?? "",
         }),
         ...extra,
       }
@@ -114,9 +133,9 @@ export function Editor({ kind, id }: { kind: Kind; id?: string }) {
     } finally { setBusy(false) }
   }
 
-  async function act(path: string, body: unknown = {}, okMsg?: string) {
+  async function act(path: string, body: unknown = {}, okMsg?: string): Promise<boolean> {
     const current = doc?.id ? doc : await save()
-    if (!current?.id) return
+    if (!current?.id) return false
     setBusy(true)
     try {
       const r = await billing<{ estimate?: Estimate; invoice?: Invoice }>(path, { method: "POST", body })
@@ -125,19 +144,39 @@ export function Editor({ kind, id }: { kind: Kind; id?: string }) {
         if (path.includes("convert")) {
           toast.success("Invoice created")
           router.push(`/app/agent-lab/invoices/${r.invoice.id}`)
-          return
+          return true
+        }
+        if (path.endsWith("/duplicate")) {
+          toast.success(`Copied to ${r.invoice.number}`)
+          router.push(`/app/agent-lab/invoices/${r.invoice.id}`)
+          return true
         }
         setDoc(r.invoice as Doc)
       }
       if (okMsg) toast.success(okMsg)
+      setErr(null)
+      return true
     } catch (e) {
-      setErr(e instanceof Error ? e.message : "Action failed")
+      const m = e instanceof Error ? e.message : "Action failed"
+      setErr(m)
+      toast.error(m)
+      return false
     } finally { setBusy(false) }
   }
 
   const contact = useMemo(() => contacts.find((c) => c.id === doc?.contact_id) || doc?.contact, [contacts, doc])
-  const preview = doc ? ({ ...doc, contact } as DocShape) : null
-  const locked = !!doc && ["accepted", "converted", "paid", "void", "archived"].includes(doc.status)
+  // keep the document's money in step while typing; the saved numbers come back from the service on save
+  const live = useMemo(() => doc ? computeTotals(doc.lines, taxRates, doc.discount_cents, doc.deposit_kind, doc.deposit_value, (doc as Estimate).chosen_option_group) : null, [doc, taxRates])
+  const preview = doc ? ({
+    ...doc, contact,
+    ...(live && !locked0(doc) ? {
+      subtotal_cents: live.subtotal_cents, discount_cents: live.discount_cents, tax_cents: live.tax_cents, total_cents: live.total_cents,
+      ...(isEst ? { deposit_cents: live.deposit_cents } : { amount_due_cents: Math.max(0, live.total_cents - ((doc as Invoice).amount_paid_cents || 0) - ((doc as Invoice).deposit_credit_cents || 0)) }),
+      lines: doc.lines.map((l, i) => ({ ...l, amount_cents: live.line_amounts[i] ?? l.amount_cents })),
+    } : {}),
+  } as DocShape) : null
+  const locked = !!doc && locked0(doc)
+  const canSend = !!doc?.id && (isEst ? !["accepted", "converted", "declined", "archived"].includes(doc.status) : !["void", "paid"].includes(doc.status))
 
   if (!doc) {
     return <BillingPage><div className="skeleton-shimmer h-96 rounded-[var(--radius-panel)]" /></BillingPage>
@@ -171,7 +210,8 @@ export function Editor({ kind, id }: { kind: Kind; id?: string }) {
                   <Link2 className="size-4" /> Copy link
                 </Button>
                 {isEst && doc.status === "accepted" ? <Button size="sm" className="h-11 sm:h-9" disabled={busy} onClick={() => act(`estimates/${doc.id}/convert`, {}, "Converted")}>Convert to invoice</Button> : null}
-                {isEst && doc.status !== "accepted" && doc.status !== "converted" ? <Button size="sm" className="h-11 sm:h-9" disabled={busy} onClick={() => act(`estimates/${doc.id}/send`, { channels: ["sms", "email"] }, "Sent (dry run until approved)")}>Send</Button> : null}
+                {!isEst ? <Button variant="outline" size="sm" className="h-11 sm:h-9" disabled={busy} onClick={() => act(`invoices/${doc.id}/duplicate`)}>Duplicate</Button> : null}
+                {canSend ? <Button size="sm" className="h-11 sm:h-9" disabled={busy} onClick={async () => { if (!locked && !(await save())) return; setSendOpen(true) }}>{doc.sent_at ? "Send again" : "Send"}</Button> : null}
               </>
             ) : (
               <Button size="sm" className="h-11 sm:h-9" disabled={busy} onClick={() => void save()}>Save draft</Button>
@@ -220,7 +260,8 @@ export function Editor({ kind, id }: { kind: Kind; id?: string }) {
                         <select className={`${inputCls} h-11`} value={doc.deposit_kind} onChange={(e) => patch({ deposit_kind: e.target.value })}>
                           <option value="none">None</option><option value="percent">Percent</option><option value="fixed">Fixed</option>
                         </select>
-                        {doc.deposit_kind !== "none" ? <Input className="h-11" type="number" min={0} value={doc.deposit_value} onChange={(e) => patch({ deposit_value: Number(e.target.value) })} aria-label="Deposit amount" /> : null}
+                        {doc.deposit_kind === "percent" ? <MoneyInput className="h-11" decimals={0} placeholder="25" value={doc.deposit_value ?? 0} onValue={(v) => patch({ deposit_value: Math.min(100, v ?? 0) })} aria-label="Deposit percent" /> : null}
+                        {doc.deposit_kind === "fixed" ? <MoneyInput className="h-11" value={doc.deposit_value ?? 0} onValue={(v) => patch({ deposit_value: v ?? 0 })} aria-label="Deposit amount in dollars" /> : null}
                       </div>
                     </label>
                     <label className="text-sm">Expires
@@ -229,8 +270,21 @@ export function Editor({ kind, id }: { kind: Kind; id?: string }) {
                   </>
                 ) : (
                   <>
+                    <label className="text-sm">Payment terms
+                      <select className={`${inputCls} mt-1 h-11`} value={invDoc.terms || "custom"} onChange={(e) => {
+                        const t = e.target.value
+                        const days = termsDays(t)
+                        if (days == null) { patch({ terms: t } as Partial<Doc>); return }
+                        const base = new Date(`${(invDoc.issue_date || new Date().toISOString()).slice(0, 10)}T12:00:00Z`)
+                        base.setUTCDate(base.getUTCDate() + days)
+                        patch({ terms: t, due_date: base.toISOString().slice(0, 10) } as Partial<Doc>)
+                      }}>
+                        {PAYMENT_TERMS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                        {invDoc.terms && !PAYMENT_TERMS.some(([v]) => v === invDoc.terms) ? <option value={invDoc.terms}>{invDoc.terms}</option> : null}
+                      </select>
+                    </label>
                     <label className="text-sm">Due date
-                      <Input className="mt-1 h-11" type="date" value={(invDoc.due_date || "").slice(0, 10)} onChange={(e) => patch({ due_date: e.target.value ? `${e.target.value}T00:00:00Z` : null } as Partial<Doc>)} />
+                      <Input className="mt-1 h-11" type="date" value={(invDoc.due_date || "").slice(0, 10)} onChange={(e) => patch({ due_date: e.target.value || null, terms: "custom" } as Partial<Doc>)} />
                     </label>
                     <label className="text-sm">Appointment
                       <Input className="mt-1 h-11" value={invDoc.appointment_id || ""} onChange={(e) => patch({ appointment_id: e.target.value || null } as Partial<Doc>)} placeholder="ap_..." />
@@ -240,14 +294,30 @@ export function Editor({ kind, id }: { kind: Kind; id?: string }) {
                 <label className="text-sm sm:col-span-2">Notes
                   <textarea className={`${areaCls} mt-1`} value={doc.notes || ""} onChange={(e) => patch({ notes: e.target.value })} />
                 </label>
-                <label className="text-sm sm:col-span-2">{isEst ? "Terms" : "Footer"}
-                  <textarea className={`${areaCls} mt-1`} value={(isEst ? doc.terms : invDoc.footer) || ""} onChange={(e) => patch(isEst ? { terms: e.target.value } : { footer: e.target.value } as Partial<Doc>)} />
-                </label>
+                {isEst ? (
+                  <label className="text-sm sm:col-span-2">Terms
+                    <textarea className={`${areaCls} mt-1`} value={doc.terms || ""} onChange={(e) => patch({ terms: e.target.value })} />
+                  </label>
+                ) : (
+                  <>
+                    <label className="text-sm sm:col-span-2">Terms
+                      <textarea className={`${areaCls} mt-1`} value={invDoc.terms_text || ""} placeholder="Warranty, cancellation, anything the customer agrees to" onChange={(e) => patch({ terms_text: e.target.value } as Partial<Doc>)} />
+                    </label>
+                    <label className="text-sm sm:col-span-2">Footer
+                      <textarea className={`${areaCls} mt-1`} value={invDoc.footer || ""} placeholder="A thank-you line or how to reach you" onChange={(e) => patch({ footer: e.target.value } as Partial<Doc>)} />
+                    </label>
+                  </>
+                )}
+                {!isEst && (invDoc.deposit_invoices?.length ?? 0) > 0 ? (
+                  <p className="text-meta text-muted-foreground sm:col-span-2">
+                    Deposit {invDoc.deposit_invoices!.map((d) => <Link key={d.id} className="text-primary underline-offset-4 hover:underline" href={`/app/agent-lab/invoices/${d.id}`}>{d.number}</Link>)} ({money(invDoc.deposit_credit_cents ?? 0, doc.currency)}) is credited against this invoice.
+                  </p>
+                ) : null}
               </section>
             </TabsContent>
 
             <TabsContent value="items">
-              <ItemsTab lines={doc.lines} catalog={catalog} isEst={isEst} discountCents={doc.discount_cents} currency={doc.currency} onChange={(lines) => patch({ lines })} onDiscount={(c) => patch({ discount_cents: c })} />
+              <ItemsTab lines={doc.lines} catalog={catalog} taxRates={taxRates} isEst={isEst} discountCents={doc.discount_cents} currency={doc.currency} onChange={(lines) => patch({ lines })} onDiscount={(c) => patch({ discount_cents: c })} />
             </TabsContent>
 
             {isEst ? (
@@ -309,7 +379,10 @@ export function Editor({ kind, id }: { kind: Kind; id?: string }) {
         <SheetContent>
           <SheetHeader><SheetTitle>Record a payment</SheetTitle></SheetHeader>
           <div className="space-y-3 p-4">
-            <Input type="number" min={0} step={0.01} placeholder="Amount" value={payAmt} onChange={(e) => setPayAmt(e.target.value)} />
+            <label className="block text-sm">Amount
+              <MoneyInput className="mt-1 h-11" allowEmpty value={payAmt} onValue={setPayAmt} placeholder={((invDoc.amount_due_cents ?? 0) / 100).toFixed(2)} aria-label="Payment amount" />
+            </label>
+            <p className="text-meta text-muted-foreground">{money(invDoc.amount_due_cents ?? 0, doc.currency)} is still due.</p>
             <select className={inputCls} value={payMethod} onChange={(e) => setPayMethod(e.target.value)}>
               <option value="cash">Cash</option>
               <option value="check">Check</option>
@@ -318,14 +391,26 @@ export function Editor({ kind, id }: { kind: Kind; id?: string }) {
               <option value="other">Other</option>
               <option value="card">Card (already collected)</option>
             </select>
-            <Button disabled={busy} onClick={async () => {
-              await act(`invoices/${doc.id}/payments`, { amount: Number(payAmt), method: payMethod }, "Payment recorded")
-              setPayOpen(false)
+            <Input className="h-11" value={payNote} onChange={(e) => setPayNote(e.target.value)} placeholder="Check number or note (optional)" aria-label="Payment note" />
+            <Button className="h-11" disabled={busy || !(payAmt ?? invDoc.amount_due_cents)} onClick={async () => {
+              const amount = payAmt ?? invDoc.amount_due_cents
+              if (await act(`invoices/${doc.id}/payments`, { amount_cents: amount, method: payMethod, note: payNote || undefined }, `Payment of ${money(amount, doc.currency)} recorded`)) {
+                setPayOpen(false); setPayAmt(null); setPayNote("")
+              }
             }}>Save payment</Button>
             <p className="text-meta text-muted-foreground">Payments customers make online through your own Stripe or Square account appear here by themselves once Payments is connected. Use this for cash, checks, and Zelle.</p>
           </div>
         </SheetContent>
       </Sheet>
+      {doc.id ? (
+        <SendSheet<{ estimate?: Estimate; invoice?: Invoice }> open={sendOpen} onOpenChange={setSendOpen} contact={contact}
+          title={`Send ${doc.number}`} path={`${isEst ? "estimates" : "invoices"}/${doc.id}/send`}
+          onDone={(r) => { const d = r.estimate || r.invoice; if (d) setDoc(d as Doc) }} />
+      ) : null}
     </BillingPage>
   )
+}
+
+function locked0(doc: { status: string }) {
+  return ["accepted", "converted", "paid", "void", "archived"].includes(doc.status)
 }

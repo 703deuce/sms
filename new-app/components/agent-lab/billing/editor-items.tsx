@@ -6,8 +6,10 @@ import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
 import { billingUpload } from "@/lib/billing/client"
 import { money } from "@/lib/billing/format"
-import type { CatalogItem, Line } from "@/lib/billing/types"
+import type { CatalogItem, Line, TaxRate } from "@/lib/billing/types"
+import { lineAmount, taxLabel } from "@/lib/billing/totals"
 import { inputCls } from "./ui"
+import { MoneyInput, QtyInput } from "./money-input"
 import { ImagePlus, Plus, Trash2, X } from "lucide-react"
 import { toast } from "sonner"
 
@@ -17,9 +19,10 @@ export function emptyLine(): Line {
 
 const KINDS = [["material", "Material"], ["labor", "Labor"], ["other", "Other"]] as const
 
-export function ItemsTab({ lines, catalog, isEst, discountCents, currency, onChange, onDiscount }: {
+export function ItemsTab({ lines, catalog, taxRates = [], isEst, discountCents, currency, onChange, onDiscount }: {
   lines: Line[]
   catalog: CatalogItem[]
+  taxRates?: TaxRate[]
   isEst: boolean
   discountCents: number
   currency: string
@@ -28,7 +31,7 @@ export function ItemsTab({ lines, catalog, isEst, discountCents, currency, onCha
 }) {
   const [open, setOpen] = useState<number | null>(null)
   const setLine = (i: number, p: Partial<Line>) => {
-    const next = lines.map((l, n) => (n === i ? { ...l, ...p } : l)).map((l) => ({ ...l, amount_cents: Math.max(0, Math.round((l.quantity_milli / 1000) * l.unit_price_cents) - (l.discount_cents || 0)) }))
+    const next = lines.map((l, n) => (n === i ? { ...l, ...p } : l)).map((l) => ({ ...l, amount_cents: lineAmount(l) }))
     onChange(next)
   }
   const move = (i: number, d: -1 | 1) => {
@@ -63,7 +66,7 @@ export function ItemsTab({ lines, catalog, isEst, discountCents, currency, onCha
             const item = catalog.find((c) => c.id === e.target.value)
             e.currentTarget.selectedIndex = 0
             if (!item) return
-            onChange([...lines, { ...emptyLine(), name: item.name, description: item.description || "", unit_price_cents: item.unit_price_cents, cost_cents: item.cost_cents ?? null, catalog_item_id: item.id, amount_cents: item.unit_price_cents }])
+            onChange([...lines, { ...emptyLine(), name: item.name, description: item.description || "", unit_price_cents: item.unit_price_cents, cost_cents: item.cost_cents ?? null, catalog_item_id: item.id, amount_cents: item.unit_price_cents, tax_rate_id: item.taxable === false ? null : item.tax_rate_id ?? null }])
           }}>
             <option value="">Add from catalog</option>
             {catalog.map((c) => <option key={c.id} value={c.id}>{c.name}, {money(c.unit_price_cents, currency)}</option>)}
@@ -84,9 +87,15 @@ export function ItemsTab({ lines, catalog, isEst, discountCents, currency, onCha
               </div>
             </div>
             <Input className="h-11" value={l.description || ""} placeholder="Description" aria-label="Line description" onChange={(e) => setLine(i, { description: e.target.value })} />
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-              <label className="text-meta text-muted-foreground">Quantity<Input className="mt-1 h-11" type="number" min={0} step={0.25} value={l.quantity_milli / 1000} onChange={(e) => setLine(i, { quantity_milli: Math.round(Number(e.target.value) * 1000) })} /></label>
-              <label className="text-meta text-muted-foreground">Price<Input className="mt-1 h-11" type="number" min={0} step={0.01} value={(l.unit_price_cents / 100).toFixed(2)} onChange={(e) => setLine(i, { unit_price_cents: Math.round(Number(e.target.value) * 100) })} /></label>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+              <label className="text-meta text-muted-foreground">Quantity<QtyInput className="mt-1 h-11" value={l.quantity_milli} onValue={(m) => setLine(i, { quantity_milli: m })} aria-label="Quantity" /></label>
+              <label className="text-meta text-muted-foreground">Price<MoneyInput className="mt-1 h-11" value={l.unit_price_cents} onValue={(c) => setLine(i, { unit_price_cents: c ?? 0 })} aria-label="Price" /></label>
+              <label className="text-meta text-muted-foreground">Tax
+                <select className={`${inputCls} mt-1 h-11`} value={l.tax_rate_id || ""} aria-label="Tax" onChange={(e) => setLine(i, { tax_rate_id: e.target.value || null })}>
+                  <option value="">No tax</option>
+                  {taxRates.filter((r) => r.active || r.id === l.tax_rate_id).map((r) => <option key={r.id} value={r.id}>{taxLabel(r)}</option>)}
+                </select>
+              </label>
               <label className="text-meta text-muted-foreground">Type
                 <select className={`${inputCls} mt-1 h-11`} value={l.kind || "other"} onChange={(e) => setLine(i, { kind: e.target.value })}>{KINDS.map(([v, n]) => <option key={v} value={v}>{n}</option>)}</select>
               </label>
@@ -102,7 +111,8 @@ export function ItemsTab({ lines, catalog, isEst, discountCents, currency, onCha
                     <label className="flex h-11 items-center justify-between gap-2 text-sm"><span>Customer can change quantity</span><Switch checked={!!l.qty_editable} onCheckedChange={(v) => setLine(i, { qty_editable: v })} /></label>
                   </>
                 ) : null}
-                <label className="text-meta text-muted-foreground">Your cost per unit (never shown to the customer)<Input className="mt-1 h-11" type="number" min={0} step={0.01} value={l.cost_cents != null ? (l.cost_cents / 100).toFixed(2) : ""} placeholder="0.00" onChange={(e) => setLine(i, { cost_cents: e.target.value === "" ? null : Math.round(Number(e.target.value) * 100) })} /></label>
+                <label className="text-meta text-muted-foreground">Line discount<MoneyInput className="mt-1 h-11" value={l.discount_cents ?? 0} onValue={(c) => setLine(i, { discount_cents: c ?? 0 })} aria-label="Line discount" /></label>
+                <label className="text-meta text-muted-foreground">Your cost per unit (never shown to the customer)<MoneyInput className="mt-1 h-11" allowEmpty value={l.cost_cents ?? null} onValue={(c) => setLine(i, { cost_cents: c })} aria-label="Your cost per unit" /></label>
                 <div className="sm:col-span-2">
                   <div className="text-meta text-muted-foreground">Photo</div>
                   <div className="mt-1 flex items-center gap-3">
@@ -122,7 +132,8 @@ export function ItemsTab({ lines, catalog, isEst, discountCents, currency, onCha
       </ul>
 
       <div className="grid gap-3 sm:grid-cols-2">
-        <label className="text-sm">Discount<Input type="number" min={0} step={0.01} className="mt-1 h-11" value={(discountCents / 100).toFixed(2)} onChange={(e) => onDiscount(Math.round(Number(e.target.value) * 100))} /></label>
+        <label className="text-sm">Discount<MoneyInput className="mt-1 h-11" value={discountCents} onValue={(c) => onDiscount(c ?? 0)} aria-label="Discount" /></label>
+        {taxRates.length === 0 ? <p className="self-end text-meta text-muted-foreground">Add tax rates in settings to charge tax on a line.</p> : null}
       </div>
 
       {margin !== null ? (

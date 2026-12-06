@@ -103,7 +103,7 @@ export type Estimate = {
   signature_svg?: string | null
 }
 
-export type Payment = { tip_cents?: number; receipt_sent_at?: string | null; id: string; amount_cents: number; method: string; provider: string; provider_ref?: string | null; status: string; paid_at: string; note?: string | null; created_by: string }
+export type Payment = { void_reason?: string | null; voided_at?: string | null; tip_cents?: number; receipt_sent_at?: string | null; id: string; amount_cents: number; method: string; provider: string; provider_ref?: string | null; status: string; paid_at: string; note?: string | null; created_by: string }
 
 export type Invoice = {
   id: string
@@ -156,7 +156,15 @@ export type Invoice = {
   installments?: Installment[]
   tip_total_cents?: number
   milestones?: { sent?: string | null; delivered?: string | null; opened?: string | null; viewed?: string | null; paid?: string | null; scheduled_for?: string | null }
+  /** the estimate's terms, carried over when it was converted */
+  terms_text?: string | null
+  /** live deposit invoices for the same estimate, credited against this (final) invoice */
+  deposit_credit_cents?: number
+  deposit_invoices?: { id: string; number: string; total_cents: number; status: string }[]
 }
+
+/** One channel result from a send, remind or receipt call. status "sent" means it really went out. */
+export type Delivery = { channel: "sms" | "email"; status: string; to?: string; error?: string | null; dry_run?: boolean }
 
 export type Stats = {
   outstanding_cents: number
