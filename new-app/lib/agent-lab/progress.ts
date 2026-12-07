@@ -161,7 +161,8 @@ export function stepFromAcp(e: Record<string, any>, plain: Plain): StepInfo | nu
  * A stock-harness tool call (the session log's assistant/message tool-call blocks) into a plain step, the start half:
  * state is always 'running' here; the log's tool/result for the same callId arrives as its own item carrying only the
  * end state, and coalesceSteps merges the two. Labels follow the same discipline as stepFromAcp: built from structured
- * pieces only (the agent's own `description` of a command, a file's base name, a page's host), never the raw input.
+ * pieces only (the agent's own `description` of a step, a read file's base name, a page's host — a write/edit step
+ * never names its file), never the raw input.
  */
 export function stepFromHarnessTool(name: string, args: Record<string, any>, callId: string, plain: Plain): StepInfo {
   const tool = String(name ?? '')
@@ -175,8 +176,12 @@ export function stepFromHarnessTool(name: string, args: Record<string, any>, cal
   if (tool === 'bash') return mk('run', desc ? plain(short(desc, 80), 'Working on it') : 'Working on it', { detail: short(clean(a.command), 160) || tool })
   if (tool === 'read') return mk('read', file ? `Reading ${short(file, 50)}` : 'Reading a file')
   if (tool === 'read_image') return mk('look', file ? `Looking at ${short(file, 50)}` : 'Looking at an image')
-  if (tool === 'write') return mk('write', file ? `Writing ${short(file, 50)}` : 'Writing a file')
-  if (tool === 'edit') return mk('edit', file ? `Updating ${short(file, 50)}` : 'Updating a file')
+  // Write/edit steps never name the file in the working line (Deuce, Dec 7: consumer words only — a raw
+  // "Updating some-file.md" reads as tech, not help). Use the agent's own plain description of the step
+  // when it gave one, else a fixed plain phrase. The file itself is still named where it belongs: the
+  // Files panel and the finished message.
+  if (tool === 'write') return mk('write', desc ? plain(short(desc, 80), 'Saving your document') : 'Saving your document')
+  if (tool === 'edit') return mk('edit', desc ? plain(short(desc, 80), 'Updating your file') : 'Updating your file')
   if (tool === 'grep' || tool === 'glob') return mk('look', 'Looking through the files')
   if (tool === 'web_search') {
     const q = clean(a.query ?? (Array.isArray(a.queries) ? a.queries[0] : ''))
