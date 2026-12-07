@@ -87,6 +87,15 @@ export function useAuto<T>(path: string | null, liveTypes: string[] = LIVE_TYPES
     const n = ++seq.current
     try {
       const d = await auto<T>(path)
+      // An OK response with an empty or unparseable body resolves to null
+      // in auto(). That is never a real payload for these endpoints (every
+      // consumer expects an object) — during a deploy's container swap it
+      // is exactly the shape a half-answered request takes — so treat it
+      // as a failed load: the last good data stays installed and only the
+      // error surfaces. A failed load already behaved that way; this
+      // closes the one path where a bad response could replace good state
+      // (the editor used to drop to its skeleton until the next event).
+      if (d == null) throw new Error('Empty response')
       if (n === seq.current) {
         setData(d)
         setError(null)
