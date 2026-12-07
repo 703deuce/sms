@@ -10,6 +10,7 @@ import { ConfirmDialog } from '@/components/app/confirm-dialog'
 import { SaveIndicator, useSaveStatus } from '@/components/app/save-state'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
+import { Sheet, SheetContent } from '@/components/ui/sheet'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Skeleton } from '@/components/ui/skeleton'
 import { cn } from '@/lib/utils'
@@ -304,26 +305,34 @@ function Inner({ id }: { id: string }) {
     else if (await call('activate').then(() => true).catch(() => false)) toast.success(neverPublished ? 'Published and turned on.' : 'Turned on.')
   }
 
-  // The node/settings panel is one element rendered in BOTH tabs: it used to
-  // live inside the Flow branch only, so from the Runs tab the Settings
-  // button set state and nothing appeared. Settings wins over the run-replay
-  // view when explicitly opened — replay never swallows it.
-  const sidePanel = sel ? (
-    <div className="max-md:fixed max-md:inset-x-0 max-md:bottom-0 max-md:top-14 max-md:z-40 md:absolute md:inset-y-3 md:right-3 md:w-[26rem] md:overflow-hidden md:rounded-xl md:border md:border-border md:shadow-lg">
-      {sel.kind === 'settings' ? (
-        <SettingsPanel autoDef={au} cat={cat} vars={vars} onPatch={(p) => call('', 'PATCH', p)} onClose={() => setSel(null)} />
-      ) : showReplay ? (
-        <div className="flex h-full flex-col bg-card">
-          <div className="flex items-center justify-between border-b border-border px-5 py-3.5"><p className="text-sm font-semibold">Run steps</p><button type="button" aria-label="Close" onClick={() => setSel(null)} className="grid size-8 place-items-center rounded-md text-muted-foreground hover:bg-muted max-md:size-11"><X className="size-4" /></button></div>
-          <div className="flex-1 overflow-y-auto px-4 py-3">{view && <RunSteps run={view.run} picked={sel.kind === 'step' ? sel.id : 'trigger'} />}</div>
-        </div>
-      ) : sel.kind === 'trigger' ? (
-        <TriggerPanel autoDef={au} label={g.data.graph.nodes.find((n) => n.id === 'trigger')?.label} cat={cat} vars={vars} onPatch={(p) => call('', 'PATCH', p)} onChange={() => setPicker({ mode: 'trigger' })} onAsk={() => ask({ title: 'Change what starts this', context: askCtx('The trigger.'), prompt: 'Change what starts this: ' })} onClose={() => setSel(null)} />
-      ) : selStep ? (
-        <NodePanel key={selStep.id} step={selStep as Step} autoDef={au} cat={cat} vars={vars} runs={selRuns} actions={actions} focusPath={sel.path} onClose={() => setSel(null)} />
-      ) : null}
-    </div>
-  ) : null
+  // The node/settings panel is the shared right-side Sheet (audit W21: it
+  // used to be a hand-rolled div, duplicated into both tab branches so the
+  // Runs tab's Settings button had something to show). The Sheet portals, so
+  // one instance at page level serves both tabs. Settings wins over the
+  // run-replay view when explicitly opened — replay never swallows it.
+  // modal="trap-focus": the panel holds keyboard focus, but the canvas stays
+  // clickable — clicking another node switches the panel, the way the
+  // builders this page is modelled on behave.
+  const sidePanel = (
+    <Sheet open={!!sel} modal="trap-focus" onOpenChange={(o) => { if (!o) setSel(null) }}>
+      <SheetContent side="right" showCloseButton={false} className="w-full gap-0 p-0 sm:max-w-[26rem]" aria-label="Settings for the selected part of the flow">
+        {sel ? (
+          sel.kind === 'settings' ? (
+            <SettingsPanel autoDef={au} cat={cat} vars={vars} onPatch={(p) => call('', 'PATCH', p)} onClose={() => setSel(null)} />
+          ) : showReplay ? (
+            <div className="flex h-full flex-col bg-card">
+              <div className="flex items-center justify-between border-b border-border px-5 py-3.5"><p className="text-sm font-semibold">Run steps</p><button type="button" aria-label="Close" onClick={() => setSel(null)} className="grid size-8 place-items-center rounded-md text-muted-foreground hover:bg-muted max-md:size-11"><X className="size-4" /></button></div>
+              <div className="flex-1 overflow-y-auto px-4 py-3">{view && <RunSteps run={view.run} picked={sel.kind === 'step' ? sel.id : 'trigger'} />}</div>
+            </div>
+          ) : sel.kind === 'trigger' ? (
+            <TriggerPanel autoDef={au} label={g.data.graph.nodes.find((n) => n.id === 'trigger')?.label} cat={cat} vars={vars} onPatch={(p) => call('', 'PATCH', p)} onChange={() => setPicker({ mode: 'trigger' })} onAsk={() => ask({ title: 'Change what starts this', context: askCtx('The trigger.'), prompt: 'Change what starts this: ' })} onClose={() => setSel(null)} />
+          ) : selStep ? (
+            <NodePanel key={selStep.id} step={selStep as Step} autoDef={au} cat={cat} vars={vars} runs={selRuns} actions={actions} focusPath={sel.path} onClose={() => setSel(null)} />
+          ) : null
+        ) : null}
+      </SheetContent>
+    </Sheet>
+  )
 
   return (
     <Page fluid className="gap-5 pb-16">
@@ -495,16 +504,15 @@ function Inner({ id }: { id: string }) {
                 <Plus className="size-4" />Add a step
               </button>
             )}
-            {sidePanel}
           </div>
         </div>
       ) : (
         <div className="relative">
           <RunsTable automationId={id} onOpen={(r) => setDrawer(r.id)} compact />
-          {sidePanel}
         </div>
       )}
 
+      {sidePanel}
       <ConfirmDialog
         open={archiveOpen}
         title={`Archive “${au.name}”?`}

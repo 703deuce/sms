@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { Plus, Repeat, Sparkles, Trash2, X, Zap } from 'lucide-react'
+import { Plus, Repeat, Sparkles, Trash2, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
 import { cn } from '@/lib/utils'
@@ -11,7 +11,7 @@ import { useApp, useConnected } from './connect'
 import { Block, SaveState, useAutosave } from './panel-bits'
 import { SchemaForm, type JsonSchema } from './schema-form'
 import type { Automation, Catalog, Trigger } from './types'
-import { Field, inputCls } from './ui'
+import { Field, inputCls, KIND_CHIP, triggerIcon } from './ui'
 import type { VarOpt } from './vars'
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
@@ -144,13 +144,14 @@ export function TriggerPanel({ autoDef, label, cat, vars, onPatch, onChange, onA
 }) {
   const { val: t, update, state, flush } = useAutosave<Trigger>(autoDef.trigger, (v) => onPatch({ trigger: v }))
   const def = cat?.triggers.find((x) => x.type === t.type)
+  const TIcon = triggerIcon(t.type)
   const filterFields = ((def as unknown as { data_fields?: { key: string; label: string }[] })?.data_fields ?? []).map((f) => ({ tag: f.key, label: f.label }))
   const canFilter = !['manual', 'schedule', 'app_event', 'webhook.received'].includes(t.type)
   const set = (p: Trigger) => update(p)
   return (
     <div className="flex h-full flex-col bg-card" data-testid="trigger-panel" onBlur={() => flush()}>
       <div className="flex items-center gap-3 border-b border-border px-5 py-3.5">
-        <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-primary text-primary-foreground"><Zap className="size-4.5" /></span>
+        <span className={cn('grid size-10 shrink-0 place-items-center', KIND_CHIP.start)}><TIcon className="size-5" /></span>
         <div className="min-w-0 flex-1">
           <p className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">Starts when</p>
           <p className="truncate text-sm font-semibold">{t.type === 'app_event' && label ? label.replace(/^When /, '') .replace(/^./, (c) => c.toUpperCase()) : def?.label ?? t.type}</p>
@@ -182,6 +183,7 @@ export function TriggerPanel({ autoDef, label, cat, vars, onPatch, onChange, onA
       </div>
       <div className="flex items-center gap-2 border-t border-border px-5 py-3">
         <Button type="button" size="sm" variant="outline" onClick={onAsk} className="max-md:h-11"><Sparkles className="size-3.5 text-primary" />Change with agent</Button>
+        <Button type="button" size="sm" onClick={() => { flush(); onClose() }} className="ml-auto max-md:h-11">Done</Button>
       </div>
     </div>
   )
@@ -243,6 +245,9 @@ export function SettingsPanel({ autoDef, cat, vars, onPatch, onClose }: { autoDe
           ))}
           <Button type="button" variant="outline" size="sm" onClick={() => update({ ...val, exit: [...val.exit, { event: 'message.received', label: 'They reply', same_record: false }] })} className="self-start max-md:h-11"><Plus className="size-3.5" />Add a stop rule</Button>
         </Block>
+      </div>
+      <div className="flex items-center justify-end gap-2 border-t border-border px-5 py-3">
+        <Button type="button" size="sm" onClick={() => { flush(); onClose() }} className="max-md:h-11">Done</Button>
       </div>
       <p className="hidden">{vars.length}</p>
     </div>

@@ -11,7 +11,7 @@ import { useApp, useConnected } from './connect'
 import { Block, SaveState, StepIO, useAutosave } from './panel-bits'
 import { SchemaForm, TagInput, type JsonSchema } from './schema-form'
 import { onErrorMode, onErrorRetry, type Automation, type Catalog, type Step, type StepRun, type WaitExit } from './types'
-import { areaCls, Field, humanTool, inputCls, stepIcon, stepLabel } from './ui'
+import { areaCls, Field, humanTool, inputCls, KIND_CHIP, stepIcon, stepKind, stepLabel } from './ui'
 import { flatten, type VarOpt } from './vars'
 
 export type NodeActions = {
@@ -49,12 +49,43 @@ function smsInfo(body: string) {
   return { len: body.length, parts: Math.max(1, Math.ceil(body.length / per)), unicode: plain }
 }
 
+/**
+ * The message as it lands on a phone (the SlickText pattern): a phone frame
+ * with the bubble filled in, merge tags resolved to samples or their own
+ * fallback, so the writer reads the real sentence instead of template
+ * syntax. Display only — nothing here is sent or saved.
+ */
+function PhonePreview({ body }: { body: string }) {
+  const sample = (body.trim() || 'Your message will appear here…').replace(
+    /\{\{\s*([^}|]+?)\s*(?:\|([^}]*))?\}\}/g,
+    (_m, path: string, fb?: string) => {
+      if (fb && fb.trim()) return fb.trim()
+      const p = path.trim().toLowerCase()
+      if (p.endsWith('first_name')) return 'Alex'
+      if (p.endsWith('last_name')) return 'Taylor'
+      if (p.includes('business') || p.includes('company')) return 'Your business'
+      if (p.endsWith('name')) return 'Alex Taylor'
+      return '···'
+    },
+  )
+  return (
+    <div className="mx-auto w-52 rounded-[1.9rem] border border-border bg-muted/40 p-2 shadow-xs" aria-label="Preview of the text on a phone">
+      <div className="rounded-[1.5rem] bg-card px-3 pt-2 pb-3">
+        <div className="mx-auto mb-2.5 h-1 w-10 rounded-full bg-muted" />
+        <p className="mb-1.5 text-center text-[10px] font-medium tracking-wide text-muted-foreground uppercase">Text message</p>
+        <div className="max-w-[92%] rounded-2xl rounded-bl-md bg-muted px-2.5 py-2 text-[12px] leading-snug break-words whitespace-pre-wrap">{sample}</div>
+      </div>
+    </div>
+  )
+}
+
 function SmsEditor({ cfg, set, vars }: EP) {
   const body = String(cfg.body ?? '')
   const i = smsInfo(body)
   return (
     <Block title="Message" hint="Merge tags like first name fill in per person. Use the { } button to add one.">
       <TagInput value={body} onChange={(v) => set({ body: v })} vars={vars} multiline rows={5} placeholder="Hi {{contact.first_name|there}}, …" />
+      <PhonePreview body={body} />
       <p className="text-meta text-muted-foreground tabular-nums">{i.len} characters · {i.parts} {i.parts === 1 ? 'text' : 'texts'}{i.unicode ? ' · special characters shorten each text' : ''}</p>
       <label className="flex items-start gap-3 rounded-lg border border-border p-3">
         <Switch checked={!!cfg.marketing} onCheckedChange={(c) => set({ marketing: c })} />
@@ -465,6 +496,7 @@ export function NodePanel({ step, autoDef, cat, vars, runs, actions, onClose, fo
   const set: SetCfg = (p) => update((c) => ({ ...c, ...p }))
   const ep: EP = { cfg: val, set, vars, cat, step, auto: autoDef, actions }
   const Icon = stepIcon(step.type)
+  const desc = cat?.steps.find((s) => s.type === step.type)?.description
   const enabled = step.enabled !== false
   const container = ['branch', 'router', 'split', 'loop', 'approve', 'goal'].includes(step.type)
   const moves = actions.canMove(step.id)
@@ -490,10 +522,11 @@ export function NodePanel({ step, autoDef, cat, vars, runs, actions, onClose, fo
   return (
     <div className="flex h-full flex-col bg-card" data-testid="node-panel" onBlur={() => { flush(); name.flush() }}>
       <div className="flex items-center gap-3 border-b border-border px-5 py-3.5">
-        <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-accent text-accent-foreground"><Icon className="size-4.5" /></span>
+        <span className={cn('grid size-10 shrink-0 place-items-center', KIND_CHIP[stepKind(step.type)])}><Icon className="size-5" /></span>
         <div className="min-w-0 flex-1">
           <p className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">{stepLabel(step.type)}</p>
           <input value={name.val} onChange={(e) => name.update(e.target.value)} placeholder={`Name this step (optional)`} className="w-full truncate bg-transparent text-sm font-semibold outline-none placeholder:font-normal placeholder:text-muted-foreground" aria-label="Step name" />
+          {desc && <p className="truncate text-[12px] text-muted-foreground" title={desc}>{desc}</p>}
         </div>
         <SaveState state={state === 'idle' ? name.state : state} />
         <button type="button" onClick={onClose} aria-label="Close" className="grid size-8 place-items-center rounded-md text-muted-foreground hover:bg-muted max-md:size-11"><X className="size-4" /></button>
@@ -513,6 +546,7 @@ export function NodePanel({ step, autoDef, cat, vars, runs, actions, onClose, fo
           <Button type="button" size="icon" variant="ghost" title={enabled ? 'Turn off (skip this step)' : 'Turn on'} aria-label={enabled ? 'Turn this step off' : 'Turn this step on'} onClick={() => void actions.patchNode(step.id, { enabled: !enabled })} className="max-md:size-11">{enabled ? <EyeOff className="size-4" /> : <Eye className="size-4" />}</Button>
           <Button type="button" size="icon" variant="destructive" title="Delete" aria-label="Delete this step" onClick={() => actions.remove(step.id)} className="max-md:size-11"><Trash2 className="size-4" /></Button>
         </div>
+        <Button type="button" size="sm" onClick={() => { flush(); name.flush(); onClose() }} className="max-md:h-11">Done</Button>
       </div>
     </div>
   )
