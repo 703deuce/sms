@@ -21,9 +21,9 @@ function monthLabel(m: string): string {
   return Number.isNaN(d.getTime()) ? m : d.toLocaleDateString('en-US', { month: 'short' })
 }
 
-function Section({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
+function Section({ id, title, hint, children }: { id: string; title: string; hint?: string; children: React.ReactNode }) {
   return (
-    <section className="mt-10">
+    <section id={id} className="mt-10 scroll-mt-8">
       <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-border pb-2">
         <h2 className="text-section-title font-semibold text-foreground">{title}</h2>
         {hint ? <p className="text-[12.5px] text-muted-foreground">{hint}</p> : null}
@@ -32,6 +32,17 @@ function Section({ title, hint, children }: { title: string; hint?: string; chil
     </section>
   )
 }
+
+/** The question index (CRM study, fix 5): reports picked by the question they answer. */
+const QUESTIONS: { id: string; q: string; section: string }[] = [
+  { id: 'pipeline', q: 'How much is in the pipeline, and where does it sit?', section: 'Pipeline by stage' },
+  { id: 'win-loss', q: 'What is your win or loss rate?', section: 'Win / loss' },
+  { id: 'activity', q: 'Is the follow-up actually happening?', section: 'Activity' },
+  { id: 'velocity', q: 'Are deals moving forward or going quiet?', section: 'Deal velocity' },
+  { id: 'growth', q: 'Where are new contacts coming from?', section: 'Contact growth' },
+  { id: 'hottest', q: 'Which leads deserve attention first?', section: 'Hottest leads' },
+  { id: 'connected', q: 'Which of your connected apps feed this CRM?', section: 'Connected apps' },
+]
 
 export function ReportsPage() {
   const [range, setRange] = useState<Range>('90')
@@ -111,14 +122,28 @@ export function ReportsPage() {
         <ErrorLine message={error ?? 'Could not load reports.'} onRetry={reload} />
       ) : (
         <>
+          <nav aria-label="Report questions" className="mb-8 border-y border-border pb-2">
+            <p className="pt-4 text-[12px] font-medium uppercase tracking-wide text-muted-foreground">Start from a question</p>
+            <ul className="divide-y divide-border">
+              {QUESTIONS.map((item) => (
+                <li key={item.id}>
+                  <a href={`#${item.id}`} className="flex items-baseline justify-between gap-3 py-2.5 text-[13.5px] transition-colors hover:text-primary">
+                    <span>{item.q}</span>
+                    <span className="shrink-0 text-[12px] text-muted-foreground">{item.section}</span>
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </nav>
+
           <StatRow>
-            <Stat label="Open pipeline" value={money(data.pipeline.pipeline_cents)} hint={`${data.pipeline.open_deals} open deals`} />
-            <Stat label="Weighted forecast" value={money(data.pipeline.weighted_cents)} hint="Value × stage probability" />
-            <Stat label="Win rate" value={data.win_loss.won_count + data.win_loss.lost_count ? `${data.win_loss.win_rate_pct}%` : '–'} hint={`${data.win_loss.won_count} won · ${data.win_loss.lost_count} lost`} />
-            <Stat label="Avg. days to win" value={data.velocity.avg_days_to_win !== null ? `${data.velocity.avg_days_to_win}d` : '–'} hint={data.velocity.avg_days_to_close !== null ? `${data.velocity.avg_days_to_close}d average to close` : undefined} />
+            <Stat label="Open pipeline" value={money(data.pipeline.pipeline_cents)} hint={`${data.pipeline.open_deals} open deals — everything you could still win`} />
+            <Stat label="Weighted forecast" value={money(data.pipeline.weighted_cents)} hint="Value × stage probability — what the pipeline is likely worth" />
+            <Stat label="Win rate" value={data.win_loss.won_count + data.win_loss.lost_count ? `${data.win_loss.win_rate_pct}%` : '–'} hint={`${data.win_loss.won_count} won · ${data.win_loss.lost_count} lost — the share of closed deals you win`} />
+            <Stat label="Avg. days to win" value={data.velocity.avg_days_to_win !== null ? `${data.velocity.avg_days_to_win}d` : '–'} hint={data.velocity.avg_days_to_close !== null ? `How long winning takes, first stage to won · ${data.velocity.avg_days_to_close}d average to close` : 'How long winning takes, first stage to won'} />
           </StatRow>
 
-          <Section title="Pipeline by stage" hint="Open deals, by the stage they sit in">
+          <Section id="pipeline" title="Pipeline by stage" hint="Open deals, by the stage they sit in">
             {data.pipeline.stages.length ? (
               <Funnel
                 stages={data.pipeline.stages.map((s) => ({
@@ -132,7 +157,7 @@ export function ReportsPage() {
             )}
           </Section>
 
-          <Section title="Win / loss" hint={`Last ${data.range_days} days`}>
+          <Section id="win-loss" title="Win / loss" hint={`Last ${data.range_days} days`}>
             <div className="grid gap-8 lg:grid-cols-2">
               <div>
                 <p className="mb-2 text-[13px] font-medium text-foreground">
@@ -162,7 +187,7 @@ export function ReportsPage() {
             </div>
           </Section>
 
-          <Section title="Activity" hint={`Last ${data.range_days} days`}>
+          <Section id="activity" title="Activity" hint={`Last ${data.range_days} days`}>
             <div className="grid gap-8 lg:grid-cols-2">
               <div>
                 {data.activity.by_kind.length ? (
@@ -203,7 +228,7 @@ export function ReportsPage() {
             </div>
           </Section>
 
-          <Section title="Deal velocity" hint="How fast deals move — and which ones have gone quiet">
+          <Section id="velocity" title="Deal velocity" hint="How fast deals move — and which ones have gone quiet">
             <dl className="grid grid-cols-2 gap-x-6 gap-y-4 text-[13.5px] lg:grid-cols-4">
               <div>
                 <dt className="text-muted-foreground">Avg. days to win</dt>
@@ -247,7 +272,7 @@ export function ReportsPage() {
             )}
           </Section>
 
-          <Section title="Contact growth" hint="New contacts, and who they are">
+          <Section id="growth" title="Contact growth" hint="New contacts, and who they are">
             <div className="grid gap-8 lg:grid-cols-2">
               <div>
                 <BarsChart
@@ -283,7 +308,7 @@ export function ReportsPage() {
             </div>
           </Section>
 
-          <Section title="Hottest leads" hint="The AI's scores — hottest first. Open a lead to see why.">
+          <Section id="hottest" title="Hottest leads" hint="The AI's scores — hottest first. Open a lead to see why.">
             {data.hottest.length ? (
               <ul className="divide-y divide-border">
                 {data.hottest.map((h) => (
@@ -308,7 +333,7 @@ export function ReportsPage() {
             )}
           </Section>
 
-          <Section title="Connected apps" hint="The CRM apps you have connected — apps are connected on the Connections page, and newly connected ones show up here automatically">
+          <Section id="connected" title="Connected apps" hint="The CRM apps you have connected — apps are connected on the Connections page, and newly connected ones show up here automatically">
             {integrations.error ? (
               <ErrorLine message={integrations.error} onRetry={integrations.reload} />
             ) : !integrations.data ? (

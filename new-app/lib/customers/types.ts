@@ -96,7 +96,13 @@ export type Deal = {
   contact_score: number | null
   contact_score_band: 'hot' | 'warm' | 'cold' | null
   contact_scored_at: string | null
+  /** Earliest open task on the deal, merged into list payloads by the CRM service (null when nothing is booked). */
+  next_task_title?: string | null
+  next_task_due_at?: string | null
 }
+
+/** One stage segment of a deal's life, from GET /deals/{id} stage_history: the stage entered, and when. */
+export type StageHistoryEntry = { stage_id: string | null; stage_name: string; entered_at: string }
 
 export type Task = {
   id: string

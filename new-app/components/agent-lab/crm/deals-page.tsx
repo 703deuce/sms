@@ -4,27 +4,55 @@ import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useMemo, useState } from 'react'
 import { toast } from 'sonner'
-import { Bot, KanbanSquare, Plus, Rows3, Search, Settings2, SlidersHorizontal, Timer, X } from 'lucide-react'
+import { ArrowUpRight, Bot, KanbanSquare, Plus, Rows3, Search, Settings2, SlidersHorizontal, Timer, X } from 'lucide-react'
 import { PipelineSettingsDrawer } from './pipeline-settings'
 import { Button } from '@/components/ui/button'
 import { crm, useCrm } from '@/lib/customers/client'
 import { daysSince, fullTime, money, relTime } from '@/lib/customers/format'
 import type { Deal, Pipeline, Stage, Task } from '@/lib/customers/types'
 import { cn } from '@/lib/utils'
+import { DealFocus, dueWording } from './deal-focus'
 import { EditableRow } from './editable'
 import { NewDealDrawer, NewTaskDrawer } from './forms'
 import { TaskRow } from './task-row'
 import { NoteComposer } from './timeline'
 import { ScoreBadge } from './score'
 import { SequencePicker } from './sequence-picker'
-import { Avatar, CrmFrame, Drawer, Empty, ErrorLine, inputCls, Segmented, Stat, StatRow } from './ui'
+import { Avatar, CrmFrame, Drawer, Empty, ErrorLine, inputCls, Segmented } from './ui'
 
 type Stats = { pipeline_cents: number; weighted_cents: number; won_month_cents: number; open_deals: number }
+
+export type DealSort = 'manual' | 'next' | 'value' | 'newest'
+
+/** Board/table ordering. 'manual' keeps the incoming (drag) order untouched. */
+export function sortDeals(list: Deal[], sort: DealSort): Deal[] {
+  const arr = [...list]
+  switch (sort) {
+    case 'value':
+      return arr.sort((a, b) => b.amount_cents - a.amount_cents || a.position - b.position)
+    case 'newest':
+      return arr.sort((a, b) => (a.created_at < b.created_at ? 1 : a.created_at > b.created_at ? -1 : 0))
+    case 'next':
+      return arr.sort((a, b) => {
+        const ka = a.next_task_due_at ?? null
+        const kb = b.next_task_due_at ?? null
+        if (ka && kb) return ka < kb ? -1 : ka > kb ? 1 : a.position - b.position
+        if (ka) return -1
+        if (kb) return 1
+        const ta = a.next_task_title ? 0 : 1
+        const tb = b.next_task_title ? 0 : 1
+        return ta - tb || a.position - b.position
+      })
+    default:
+      return arr
+  }
+}
 
 export function DealsPage() {
   const router = useRouter()
   const sp = useSearchParams()
   const [mode, setMode] = useState<'board' | 'table'>('board')
+  const [sort, setSort] = useState<DealSort>('manual')
   const [q, setQ] = useState('')
   const [newIn, setNewIn] = useState<string | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
@@ -74,12 +102,20 @@ export function DealsPage() {
         </>
       }
     >
-      <StatRow>
-        <Stat label="Open pipeline" value={stats.data ? money(stats.data.pipeline_cents) : '–'} hint={stats.data ? `${stats.data.open_deals} open deals` : undefined} />
-        <Stat label="Weighted forecast" value={stats.data ? money(stats.data.weighted_cents) : '–'} hint="Value × stage probability" />
-        <Stat label="Won this month" value={stats.data ? money(stats.data.won_month_cents) : '–'} />
-        <Stat label="Average deal" value={items.length ? money(items.reduce((s, d) => s + d.amount_cents, 0) / items.length) : '–'} />
-      </StatRow>
+      {/* The pipeline totals travel with the board toolbar as one summary line (CRM study, fix 6). */}
+      <p className="pb-3 text-[13px] tabular-nums text-muted-foreground" aria-label="Pipeline summary">
+        {stats.data ? (
+          <>
+            Open pipeline <span className="font-medium text-foreground">{money(stats.data.pipeline_cents)}</span>
+            {' · '}Weighted <span className="font-medium text-foreground">{money(stats.data.weighted_cents)}</span>
+            {' · '}
+            {stats.data.open_deals} open deals
+            {' · '}Won this month <span className="font-medium text-foreground">{money(stats.data.won_month_cents)}</span>
+          </>
+        ) : (
+          'Loading pipeline totals…'
+        )}
+      </p>
       <div className="flex flex-wrap items-center gap-3 pb-5">
         <Segmented
           label="View"
@@ -90,6 +126,12 @@ export function DealsPage() {
             { value: 'table', label: 'Table', icon: Rows3 },
           ]}
         />
+        <select value={sort} onChange={(e) => setSort(e.target.value as DealSort)} className={cn(inputCls, 'w-auto')} aria-label="Sort deals">
+          <option value="manual">Manual order</option>
+          <option value="next">Next activity</option>
+          <option value="value">Value</option>
+          <option value="newest">Newest</option>
+        </select>
         <div className="relative ml-auto w-full sm:w-72">
           <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search deals" className={`${inputCls} pl-9`} aria-label="Search deals" />
@@ -162,9 +204,9 @@ export function DealsPage() {
           }
         />
       ) : mode === 'board' ? (
-        <Board pipeline={pipeline} deals={items} onOpen={setOpen} onNew={setNewIn} onMoved={() => void pipes.reload()} />
+        <Board pipeline={pipeline} deals={items} sort={sort} onOpen={setOpen} onNew={setNewIn} onMoved={() => void pipes.reload()} />
       ) : (
-        <DealTable deals={items} onOpen={setOpen} />
+        <DealTable deals={sortDeals(items, sort)} onOpen={setOpen} />
       )}
       <NewDealDrawer open={newIn !== null} onClose={() => setNewIn(null)} pipeline={pipeline} stageId={newIn ?? undefined} />
       <DealDrawer id={openId} pipeline={pipeline} onClose={() => setOpen(null)} />
@@ -173,19 +215,23 @@ export function DealsPage() {
   )
 }
 
-function Board({ pipeline, deals, onOpen, onNew, onMoved }: { pipeline: Pipeline; deals: Deal[]; onOpen: (id: string) => void; onNew: (stage: string) => void; onMoved: () => void }) {
+function Board({ pipeline, deals, sort, onOpen, onNew, onMoved }: { pipeline: Pipeline; deals: Deal[]; sort: DealSort; onOpen: (id: string) => void; onNew: (stage: string) => void; onMoved: () => void }) {
   const [local, setLocal] = useState<Record<string, { stage_id: string; position: number }>>({})
   const [over, setOver] = useState<string | null>(null)
   const [drag, setDrag] = useState<string | null>(null)
   const view = deals.map((d) => (local[d.id] ? { ...d, ...local[d.id] } : d))
-  const byStage = (s: Stage) => view.filter((d) => d.stage_id === s.id).sort((a, b) => a.position - b.position)
+  const byStage = (s: Stage) => {
+    const col = view.filter((d) => d.stage_id === s.id)
+    return sort === 'manual' ? col.sort((a, b) => a.position - b.position) : sortDeals(col, sort)
+  }
 
   async function drop(stage: Stage, beforeId: string | null) {
     const id = drag
     setDrag(null)
     setOver(null)
     if (!id) return
-    const col = byStage(stage).filter((d) => d.id !== id)
+    // Drop positions are always computed in manual (position) order, whatever the display sort.
+    const col = view.filter((d) => d.stage_id === stage.id && d.id !== id).sort((a, b) => a.position - b.position)
     const idx = beforeId ? col.findIndex((d) => d.id === beforeId) : col.length
     const prev = col[idx - 1]?.position
     const next = col[idx]?.position
@@ -247,6 +293,7 @@ function Board({ pipeline, deals, onOpen, onNew, onMoved }: { pipeline: Pipeline
                 {col.map((d) => {
                   const days = daysSince(d.stage_changed_at)
                   const rotting = s.kind === 'open' && s.rot_days != null && days > s.rot_days
+                  const due = dueWording(d.next_task_due_at)
                   return (
                     <article
                       key={d.id}
@@ -293,6 +340,17 @@ function Board({ pipeline, deals, onOpen, onNew, onMoved }: { pipeline: Pipeline
                           <span className="text-[11.5px] text-muted-foreground">{relTime(d.updated_at)}</span>
                         )}
                       </div>
+                      {s.kind === 'open' ? (
+                        d.next_task_title ? (
+                          <p className="mt-2 truncate text-[12px] text-muted-foreground" title={`Next: ${d.next_task_title} — ${due.text}`}>
+                            Next: <span className="text-foreground/85">{d.next_task_title}</span>
+                            {' · '}
+                            <span className={cn(due.overdue && 'font-medium text-destructive')}>{due.text}</span>
+                          </p>
+                        ) : (
+                          <p className={cn('mt-2 text-[12px]', rotting ? 'font-medium text-warning' : 'text-muted-foreground')}>Next: — nothing booked</p>
+                        )
+                      ) : null}
                     </article>
                   )
                 })}
@@ -360,7 +418,14 @@ function DealDrawer({ id, pipeline, onClose }: { id: string | null; pipeline: Pi
         <div className="h-40 animate-pulse rounded bg-muted/50" />
       ) : (
         <div>
-          <dl>
+          <div className="mb-4 flex justify-end">
+            <Link href={`/app/agent-lab/deals/${d.id}`} className="inline-flex items-center gap-1 text-[13px] font-medium text-primary hover:underline">
+              Open full record
+              <ArrowUpRight className="size-3.5" />
+            </Link>
+          </div>
+          <DealFocus tasks={data?.tasks ?? []} notes={data?.notes ?? []} />
+          <dl className="mt-5">
             <EditableRow label="Name" value={d.name} onSave={save('name')} />
             <EditableRow label="Value" kind="number" value={String(d.amount_cents / 100)} display={money(d.amount_cents)} onSave={save('amount')} />
             <EditableRow label="Stage" kind="select" value={d.stage_id} display={d.stage_name ?? ''} options={pipeline?.stages.map((s) => ({ value: s.id, label: s.name })) ?? []} onSave={save('stage_id')} />

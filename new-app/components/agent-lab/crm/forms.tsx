@@ -211,20 +211,49 @@ export function NewDealDrawer({
   const s = useSubmit()
   const [f, setF] = useState({ name: '', amount: '', stage_id: '', contact_id: '', expected_close: '' })
   const [contacts, setContacts] = useState<Contact[]>([])
+  // One-form create (CRM study, fix 7): a brand-new person can be added inline and the
+  // contact + deal are created in a single submit — no trip to Contacts first.
+  const [mode, setMode] = useState<'existing' | 'new'>('existing')
+  const [cq, setCq] = useState('')
+  const [np, setNp] = useState({ first_name: '', last_name: '', phone: '', email: '', company: '' })
   useEffect(() => {
     if (!open) return
     setF({ name: '', amount: '', stage_id: stageId ?? pipeline?.stages[0]?.id ?? '', contact_id: contact?.id ?? '', expected_close: '' })
+    setMode('existing')
+    setCq('')
+    setNp({ first_name: '', last_name: '', phone: '', email: '', company: '' })
     if (!contact) void crm<{ items: Contact[] }>('contacts?limit=500').then((r) => setContacts(r.items)).catch(() => setContacts([]))
   }, [open, stageId, pipeline, contact])
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF({ ...f, [k]: e.target.value })
+  const setNpField = (k: keyof typeof np) => (e: React.ChangeEvent<HTMLInputElement>) => setNp({ ...np, [k]: e.target.value })
+  const cqT = cq.trim().toLowerCase()
+  const filteredContacts = cqT
+    ? contacts.filter((c) => [c.name, c.company_name, c.email, c.phone].some((x) => x?.toLowerCase().includes(cqT)))
+    : contacts
   async function submit(e: React.FormEvent) {
     e.preventDefault()
     if (!f.name.trim()) return s.setError('Name the deal, for example "Water heater install".')
     if (f.amount && Number.isNaN(Number(f.amount.replace(/[$,]/g, '')))) return s.setError('Amount must be a number.')
+    let contactId = f.contact_id || undefined
+    if (!contact && mode === 'new') {
+      if (!np.first_name.trim() && !np.last_name.trim()) return s.setError("Add the new person's first or last name.")
+      const digits = np.phone.replace(/\D/g, '')
+      const phoneOk = digits.length === 10 || (digits.length === 11 && digits.startsWith('1')) || (np.phone.trim().startsWith('+') && digits.length >= 8)
+      const emailOk = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(np.email.trim())
+      if (!np.phone.trim() && !emailOk) return s.setError('Add a phone number or an email address for the new person.')
+      if (np.phone.trim() && !phoneOk) return s.setError('That phone number is not valid. Use 10 digits, or leave it blank and add an email.')
+      if (np.email.trim() && !emailOk) return s.setError('That email address is not valid.')
+      const created = await s.run(() =>
+        crm<{ contact: Contact; existing: boolean }>('contacts', { method: 'POST', body: { ...np, lifecycle: 'lead' } }),
+      )
+      if (!created) return
+      contactId = created.contact.id
+      if (created.existing) toast.info(`That person is already a contact — the deal was added to ${created.contact.name || 'their record'}.`)
+    }
     const r = await s.run(() =>
       crm<{ deal: Deal }>('deals', {
         method: 'POST',
-        body: { ...f, amount: f.amount || 0, contact_id: f.contact_id || undefined, expected_close: f.expected_close || undefined },
+        body: { ...f, amount: f.amount || 0, contact_id: contactId, expected_close: f.expected_close || undefined },
       }),
     )
     if (r) {
@@ -262,16 +291,61 @@ export function NewDealDrawer({
           <FieldLabel htmlFor="nd-contact">Contact</FieldLabel>
           {contact ? (
             <input id="nd-contact" className={inputCls} value={contact.name ?? ''} disabled />
+          ) : mode === 'existing' ? (
+            <>
+              <input
+                id="nd-contact-search"
+                className={inputCls}
+                value={cq}
+                onChange={(e) => setCq(e.target.value)}
+                placeholder="Search contacts by name, company, email or phone"
+                autoComplete="off"
+                aria-label="Search contacts"
+              />
+              <select id="nd-contact" className={`${inputCls} mt-2`} value={f.contact_id} onChange={set('contact_id')}>
+                <option value="">No contact</option>
+                {filteredContacts.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {contactLabel(c)}
+                    {c.company_name ? `, ${c.company_name}` : ''}
+                  </option>
+                ))}
+              </select>
+              {cqT && filteredContacts.length === 0 ? (
+                <p className="mt-2 text-[12.5px] text-muted-foreground">No contact matches “{cq.trim()}” — add them as a new person instead:</p>
+              ) : null}
+              <button type="button" onClick={() => setMode('new')} className="mt-2 text-[13px] font-medium text-primary hover:underline">
+                + New person instead
+              </button>
+            </>
           ) : (
-            <select id="nd-contact" className={inputCls} value={f.contact_id} onChange={set('contact_id')}>
-              <option value="">No contact</option>
-              {contacts.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {contactLabel(c)}
-                  {c.company_name ? `, ${c.company_name}` : ''}
-                </option>
-              ))}
-            </select>
+            <>
+              <div className="grid grid-cols-2 gap-x-3 gap-y-4">
+                <div>
+                  <FieldLabel htmlFor="nd-np-first">First name</FieldLabel>
+                  <input id="nd-np-first" className={inputCls} value={np.first_name} onChange={setNpField('first_name')} autoComplete="off" />
+                </div>
+                <div>
+                  <FieldLabel htmlFor="nd-np-last">Last name</FieldLabel>
+                  <input id="nd-np-last" className={inputCls} value={np.last_name} onChange={setNpField('last_name')} autoComplete="off" />
+                </div>
+                <div>
+                  <FieldLabel htmlFor="nd-np-phone" hint="Phone or email">Mobile phone</FieldLabel>
+                  <input id="nd-np-phone" className={inputCls} value={np.phone} onChange={setNpField('phone')} inputMode="tel" placeholder="(571) 555-0142" />
+                </div>
+                <div>
+                  <FieldLabel htmlFor="nd-np-email" hint="Phone or email">Email</FieldLabel>
+                  <input id="nd-np-email" type="email" className={inputCls} value={np.email} onChange={setNpField('email')} />
+                </div>
+                <div className="col-span-2">
+                  <FieldLabel htmlFor="nd-np-company">Company</FieldLabel>
+                  <input id="nd-np-company" className={inputCls} value={np.company} onChange={setNpField('company')} placeholder="Optional" />
+                </div>
+              </div>
+              <button type="button" onClick={() => setMode('existing')} className="mt-2 text-[13px] font-medium text-primary hover:underline">
+                Pick an existing contact instead
+              </button>
+            </>
           )}
         </div>
         <div className="col-span-2">
