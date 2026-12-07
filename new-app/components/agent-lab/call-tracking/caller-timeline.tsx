@@ -21,6 +21,9 @@ type Entry = {
   meta?: string | null
   channel?: string | null
   sourceLabel?: string | null
+  /** The source this entry counts as in the header stats — receptionist calls
+   * count as "AI receptionist" even when no tracking source claimed them. */
+  sourceName?: string | null
   chip?: string
 }
 
@@ -39,7 +42,8 @@ function EntryRow({ e, last }: { e: Entry; last: boolean }) {
       <div className="min-w-0 flex-1 pt-0.5">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <p className="text-sm font-medium">{e.title}</p>
-          {e.channel || e.sourceLabel ? <ChannelChip channel={e.channel} label={e.sourceLabel} /> : e.chip ? <Chip>{e.chip}</Chip> : null}
+          {e.channel || e.sourceLabel ? <ChannelChip channel={e.channel} label={e.sourceLabel} /> : null}
+          {e.chip ? <Chip>{e.chip}</Chip> : null}
         </div>
         {e.body && <p className="mt-1 line-clamp-3 text-sm leading-relaxed text-muted-foreground">{e.body}</p>}
         <p className="mt-1 text-xs text-muted-foreground">
@@ -60,9 +64,10 @@ function Stat({ label, value }: { label: string; value: React.ReactNode }) {
   )
 }
 
-/** Everything one caller has done, in time order: tracked calls and form leads from
- * call tracking, texts and bookings from the contact's CRM timeline — the same data
- * the contact record renders. Opened from a call row or the call sheet. */
+/** Everything one caller has done, in time order: tracked calls, AI-receptionist
+ * calls and form leads from call tracking, texts and bookings from the contact's
+ * CRM timeline — the same data the contact record renders. Opened from a call
+ * row or the call sheet. */
 export function CallerTimelineSheet({ row, onClose }: { row: CallRow | null; onClose: () => void }) {
   const phone = row?.caller ?? null
   const history = useCt<CallerHistory>(phone ? `callers/${encodeURIComponent(phone)}` : null, ['call', 'form'])
@@ -76,20 +81,40 @@ export function CallerTimelineSheet({ row, onClose }: { row: CallRow | null; onC
         id: `ct-call-${c.id}`, at: c.started_at, kind: 'call',
         title: c.source_label || 'Tracked call', body: c.summary,
         meta: `${STATUS_LABEL[c.status] ?? c.status}${c.duration_s ? ` · ${dur(c.duration_s)}` : ''}${c.qualified ? ' · Qualified' : ''}`,
-        channel: c.channel, sourceLabel: c.source_label,
+        channel: c.channel, sourceLabel: c.source_label, sourceName: c.source_label,
       })
     }
     for (const f of history.data?.forms ?? []) {
       out.push({
         id: `ct-form-${f.id}`, at: f.created_at, kind: 'form',
         title: `Form — ${f.form_name || f.page || 'website form'}`, body: f.message,
-        channel: f.channel, sourceLabel: f.source_label,
+        channel: f.channel, sourceLabel: f.source_label, sourceName: f.source_label,
+      })
+    }
+    // AI-receptionist calls come from call tracking itself (the caller payload
+    // merges the phone store). Two dedupes: a receptionist call that was a
+    // tracked call forwarded to the AI line is already in the tracked list;
+    // and the CRM timeline below carries the same receptionist calls when a
+    // contact resolved — those copies are skipped in its loop.
+    const trackedIds = new Set((history.data?.calls ?? []).map((c) => c.id))
+    const rcptIds = new Set<string>()
+    for (const r of history.data?.receptionist_calls ?? []) {
+      rcptIds.add(r.id)
+      if (r.tracked_call_id && trackedIds.has(r.tracked_call_id)) continue
+      const attributed = r.source_label && r.source_label !== 'AI receptionist' ? r.source_label : null
+      out.push({
+        id: `rcpt-${r.id}`, at: r.started_at, kind: 'call',
+        title: attributed ?? 'AI receptionist call', body: r.summary,
+        meta: `${STATUS_LABEL[r.status] ?? r.status}${r.duration_s ? ` · ${dur(r.duration_s)}` : ''}${r.outcome ? ` · ${r.outcome}` : ''}${r.qualified ? ' · Qualified' : ''}`,
+        channel: attributed ? r.channel : null, sourceLabel: attributed, chip: 'AI receptionist',
+        sourceName: r.source_label || 'AI receptionist',
       })
     }
     for (const t of crmDetail.data?.timeline ?? []) {
       if (t.type === 'sms') {
         out.push({ id: `crm-${t.id}`, at: t.at, kind: 'text', title: t.title, body: t.body, chip: 'Text' })
       } else if (t.type === 'call') {
+        if (rcptIds.has(t.id)) continue
         out.push({ id: `crm-${t.id}`, at: t.at, kind: 'call', title: t.title, body: t.body, meta: t.duration_s ? dur(t.duration_s) : null, chip: 'AI receptionist' })
       } else if (t.type === 'activity' && t.kind === 'appointment') {
         out.push({ id: `crm-${t.id}`, at: t.at, kind: 'booking', title: t.title, body: t.body, chip: 'Booking' })
@@ -99,16 +124,24 @@ export function CallerTimelineSheet({ row, onClose }: { row: CallRow | null; onC
   }, [history.data, crmDetail.data])
 
   const attributed = useMemo(() => {
-    const withSource = entries.filter((e) => e.sourceLabel)
+    const withSource = entries.filter((e) => e.sourceName)
     return {
-      first: withSource.length ? withSource[withSource.length - 1].sourceLabel : null,
-      latest: withSource.length ? withSource[0].sourceLabel : null,
+      first: withSource.length ? withSource[withSource.length - 1].sourceName : null,
+      latest: withSource.length ? withSource[0].sourceName : null,
     }
   }, [entries])
 
   const h = history.data
-  const totalCalls = h?.caller?.calls ?? entries.filter((e) => e.kind === 'call').length
-  const firstContact = h?.caller?.first_call_at ?? (entries.length ? entries[entries.length - 1].at : null)
+  // Header stats count everything the timeline shows: the callers row counts
+  // tracked calls only, so the receptionist calls shown are added on top
+  // (minus any already counted as their tracked call).
+  const rcptCount = useMemo(() => {
+    const trackedIds = new Set((h?.calls ?? []).map((c) => c.id))
+    return (h?.receptionist_calls ?? []).filter((r) => !(r.tracked_call_id && trackedIds.has(r.tracked_call_id))).length
+  }, [h])
+  const totalCalls = (h?.caller?.calls ?? h?.calls.length ?? 0) + rcptCount
+  const firstContact = [h?.caller?.first_call_at, entries.length ? entries[entries.length - 1].at : null]
+    .filter((x): x is string => !!x).sort()[0] ?? null
   const name = row?.contact_name ?? h?.contact?.name ?? null
 
   return (

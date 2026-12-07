@@ -44,7 +44,8 @@ export type CallerProfile = { phone: string; contact_id?: string | null; first_c
 export type CallerCall = { id: string; started_at: string; status: string; duration_s: number | null; source_label?: string | null; channel?: string | null; campaign?: string | null; keyword?: string | null; qualified?: boolean | null; lead_band?: string | null; summary?: string | null; tags?: string[] }
 export type CallerForm = { id: string; created_at: string; form_name?: string | null; page?: string | null; message?: string | null; channel?: string | null; source_label?: string | null }
 /** GET /v1/callers/{phone}: one caller's tracked calls and form leads, with the caller profile and matched contact. */
-export type CallerHistory = { phone: string; caller: CallerProfile | null; contact: { id: string; name: string | null; email: string | null } | null; calls: CallerCall[]; forms: CallerForm[] }
+export type CallerReceptionistCall = { id: string; started_at: string; status: string; outcome?: string | null; duration_s: number | null; summary?: string | null; message?: string | null; caller_name?: string | null; source_label?: string | null; channel?: string | null; campaign?: string | null; keyword?: string | null; qualified?: boolean | null; lead_band?: string | null; tracked_call_id?: string | null }
+export type CallerHistory = { phone: string; caller: CallerProfile | null; contact: { id: string; name: string | null; email: string | null } | null; calls: CallerCall[]; receptionist_calls?: CallerReceptionistCall[]; forms: CallerForm[] }
 export type Conversion = { kind: string; provider: string; status: string; id?: string; attempts?: number; error?: string | null; uploaded_at?: string | null }
 export type CallRow = {
   id: string; origin: 'tracked' | 'receptionist' | 'agent'

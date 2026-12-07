@@ -25,7 +25,16 @@ function PoolMeter({ used, size }: { used: number; size: number }) {
 /** Where this source's calls go, in words: the destination, then what changes after hours. */
 function destinationWords(s: Source): { main: string; sub: string } {
   const f = s.flow
-  if (!f) return { main: 'No call flow', sub: '' }
+  if (!f) {
+    // No flow of its own: the service answers with its built-in default flow
+    // (ct-svc voice.rs flow_for) — recorded and transcribed, no ring target,
+    // so calls land on voicemail. Say that, with the pool's size, instead of
+    // implying the calls go nowhere.
+    return {
+      main: s.kind === 'pool' ? `Pool of ${s.numbers.length} · no flow set — calls go to voicemail` : 'No flow set — calls go to voicemail',
+      sub: 'Default flow · Recorded · Voicemail',
+    }
+  }
   const mode = f.routing_mode ?? 'single'
   const targets = f.forward_targets?.length ? f.forward_targets : f.forward_to ? [{ kind: 'e164' as const, to: f.forward_to }] : []
   const dest = mode !== 'single'
