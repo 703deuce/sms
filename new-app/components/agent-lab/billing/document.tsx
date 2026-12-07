@@ -285,6 +285,45 @@ export function Document({ kind, doc, branding, receipt, style, interactive, cho
   )
 
   const zebra = t.id === "trades"
+  // Services / Materials grouping (Billing fix 5): when the visible lines
+  // include both kinds, the document groups them under those headings.
+  // Single-kind documents render exactly as before.
+  const kindOf = (l: Line) => (l.kind === "labor" || l.kind === "material" ? l.kind : "other")
+  const kindGroups = [
+    { key: "labor", label: "Services", lines: visible.filter((l) => kindOf(l) === "labor") },
+    { key: "material", label: "Materials", lines: visible.filter((l) => kindOf(l) === "material") },
+    { key: "other", label: "Other", lines: visible.filter((l) => kindOf(l) === "other") },
+  ].filter((g) => g.lines.length > 0)
+  const groupedByKind = kindGroups.some((g) => g.key === "labor") && kindGroups.some((g) => g.key === "material")
+  const renderLineRow = (l: Line, i: number) => {
+    const off = l.optional && !l.selected
+    return (
+          <li key={l.id || l.name} className={cn("grid grid-cols-[1fr_auto] items-start gap-x-4 py-3 sm:grid-cols-[1fr_120px_96px]", (zebra || t.id === "bold") && "px-3", zebra && i % 2 === 1 && "bg-muted/60", off && "opacity-60")}>
+            <div className="flex min-w-0 gap-3">
+              {l.photo_url ? /* eslint-disable-next-line @next/next/no-img-element */ <img src={l.photo_url} alt="" className="size-12 shrink-0 rounded-lg object-cover" /> : null}
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2 font-medium">
+                  {l.name}
+                  {l.optional ? <span className="rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide" style={{ background: "color-mix(in srgb, var(--doc-accent) 12%, transparent)", color: "var(--doc-accent)" }}>Optional</span> : null}
+                  {l.kind && l.kind !== "other" ? <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">{l.kind === "labor" ? "Service" : "Material"}</span> : null}
+                </div>
+                {l.description ? <div className="text-meta text-muted-foreground">{l.description}</div> : null}
+                {interactive && l.qty_editable && l.id ? (
+                  <label className="mt-2 flex items-center gap-2 text-meta text-muted-foreground">Quantity
+                    <input type="number" min={0} step="any" defaultValue={l.quantity_milli / 1000} onChange={(e) => onQty?.(l.id!, Number(e.target.value))} className="h-9 w-20 rounded-[var(--radius-control)] border border-border bg-background px-2 text-sm text-foreground tabular-nums" />
+                  </label>
+                ) : null}
+              </div>
+            </div>
+            <div className="hidden text-right text-meta tabular-nums text-muted-foreground sm:block">{l.quantity_milli / 1000} × {money(l.unit_price_cents, doc.currency)}</div>
+            <div className="flex flex-col items-end gap-2 text-right tabular-nums">
+              <span className="font-medium">{money(l.amount_cents, doc.currency)}</span>
+              {interactive && l.optional && l.id ? <Switch checked={!!l.selected} onCheckedChange={(v) => onToggleOptional?.(l.id!, v)} aria-label={`Add ${l.name}`} /> : null}
+            </div>
+          </li>
+    )
+  }
+
   const Pricing = () => (
     <div>
       {groups.length > 0 ? (
@@ -303,37 +342,21 @@ export function Document({ kind, doc, branding, receipt, style, interactive, cho
       <div className={cn("grid grid-cols-[1fr_auto] gap-x-4 px-0 pb-2 text-[11px] font-medium uppercase tracking-[0.08em] sm:grid-cols-[1fr_120px_96px]", t.id === "classic" && "border-t-[3px] border-[var(--doc-accent)] pt-2", t.id === "bold" && "bg-[color-mix(in_srgb,var(--doc-accent)_9%,transparent)] px-3 pt-2 text-[var(--doc-accent)]", zebra && "bg-foreground px-3 pt-2 text-background", !zebra && t.id !== "bold" && "text-muted-foreground")}>
         <span>{kind === "invoice" ? "Item" : "Item"}</span><span className="hidden text-right sm:block">Qty × rate</span><span className="text-right">Amount</span>
       </div>
-      <ul className={cn(!zebra && "divide-y divide-border", "border-b border-border")}>
-        {visible.map((l, i) => {
-          const off = l.optional && !l.selected
-          return (
-            <li key={l.id || l.name} className={cn("grid grid-cols-[1fr_auto] items-start gap-x-4 py-3 sm:grid-cols-[1fr_120px_96px]", (zebra || t.id === "bold") && "px-3", zebra && i % 2 === 1 && "bg-muted/60", off && "opacity-60")}>
-              <div className="flex min-w-0 gap-3">
-                {l.photo_url ? /* eslint-disable-next-line @next/next/no-img-element */ <img src={l.photo_url} alt="" className="size-12 shrink-0 rounded-lg object-cover" /> : null}
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2 font-medium">
-                    {l.name}
-                    {l.optional ? <span className="rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide" style={{ background: "color-mix(in srgb, var(--doc-accent) 12%, transparent)", color: "var(--doc-accent)" }}>Optional</span> : null}
-                    {l.kind && l.kind !== "other" ? <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">{l.kind}</span> : null}
-                  </div>
-                  {l.description ? <div className="text-meta text-muted-foreground">{l.description}</div> : null}
-                  {interactive && l.qty_editable && l.id ? (
-                    <label className="mt-2 flex items-center gap-2 text-meta text-muted-foreground">Quantity
-                      <input type="number" min={0} step="any" defaultValue={l.quantity_milli / 1000} onChange={(e) => onQty?.(l.id!, Number(e.target.value))} className="h-9 w-20 rounded-[var(--radius-control)] border border-border bg-background px-2 text-sm text-foreground tabular-nums" />
-                    </label>
-                  ) : null}
-                </div>
-              </div>
-              <div className="hidden text-right text-meta tabular-nums text-muted-foreground sm:block">{l.quantity_milli / 1000} × {money(l.unit_price_cents, doc.currency)}</div>
-              <div className="flex flex-col items-end gap-2 text-right tabular-nums">
-                <span className="font-medium">{money(l.amount_cents, doc.currency)}</span>
-                {interactive && l.optional && l.id ? <Switch checked={!!l.selected} onCheckedChange={(v) => onToggleOptional?.(l.id!, v)} aria-label={`Add ${l.name}`} /> : null}
-              </div>
-            </li>
-          )
-        })}
-        {visible.length === 0 ? <li className="flex items-center gap-2 py-6 text-sm text-muted-foreground"><FileText className="size-4" /> No items yet</li> : null}
-      </ul>
+      {groupedByKind ? (
+        kindGroups.map((g) => (
+          <div key={g.key}>
+            <div className="border-b border-border py-2 text-[11px] font-medium uppercase tracking-[0.08em] text-muted-foreground">{g.label}</div>
+            <ul className={cn(!zebra && "divide-y divide-border", "border-b border-border")}>
+              {g.lines.map((l) => renderLineRow(l, visible.indexOf(l)))}
+            </ul>
+          </div>
+        ))
+      ) : (
+        <ul className={cn(!zebra && "divide-y divide-border", "border-b border-border")}>
+          {visible.map((l, i) => renderLineRow(l, i))}
+          {visible.length === 0 ? <li className="flex items-center gap-2 py-6 text-sm text-muted-foreground"><FileText className="size-4" /> No items yet</li> : null}
+        </ul>
+      )}
       <div className="ml-auto mt-5 w-full max-w-xs space-y-2 text-sm">
         <div className="flex justify-between text-muted-foreground"><span>Subtotal</span><span className="tabular-nums">{money(doc.subtotal_cents ?? 0, doc.currency)}</span></div>
         {(doc.discount_cents ?? 0) > 0 ? <div className="flex justify-between text-muted-foreground"><span>Discount</span><span className="tabular-nums">-{money(doc.discount_cents ?? 0, doc.currency)}</span></div> : null}
