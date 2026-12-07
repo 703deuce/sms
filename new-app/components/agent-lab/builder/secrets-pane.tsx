@@ -69,7 +69,11 @@ export function SecretsPane({ chat, app, running, onData }: { chat: string; app:
       {error ? <div className="rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive">{error}</div> : null}
       <ul className="divide-y divide-border rounded-lg border border-border">
         {list === null ? (
-          <li className="p-3 text-muted-foreground"><Loader2 className="mr-2 inline size-4 animate-spin" />Loading…</li>
+          error ? (
+            <li className="p-3 text-muted-foreground">The secrets list could not load — the note above says why.</li>
+          ) : (
+            <li className="p-3 text-muted-foreground"><Loader2 className="mr-2 inline size-4 animate-spin" />Loading…</li>
+          )
         ) : list.length ? (
           list.map((s) => (
             <li key={s.name} className="flex items-center justify-between gap-2 px-3 py-2" data-secret={s.name}>

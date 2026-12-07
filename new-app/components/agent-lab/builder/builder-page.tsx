@@ -22,7 +22,7 @@ import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { cn } from '@/lib/utils'
 import {
-  DEVICE_WIDTH, EXAMPLE_PROMPTS, NEXT_STEPS, PUBLISH_ASKS, SLUG_OK, STARTERS, improvePromptMessage, publishAskAt, slugifyName, mergeBuilderItems, mergePreviews, previewsIn, EMPTY_PREVIEW_STATE, applyBuilderEvent, applyVerify, rejectedIds, visibleBuilderItems, verifyLine, type VerifyState, previewVersion, type BuilderEvent, type PreviewEntry, type PreviewState, type SeoReport,
+  DEVICE_WIDTH, EXAMPLE_PROMPTS, NEXT_STEPS, PUBLISH_ASKS, SLUG_OK, STARTERS, improvePromptMessage, publishAskAt, slugifyName, mergeBuilderItems, mergePreviews, previewsIn, EMPTY_PREVIEW_STATE, applyBuilderEvent, applyVerify, rejectedIds, visibleBuilderItems, verifyLine, type VerifyState, previewVersion, previewSaved, type BuilderEvent, type PreviewEntry, type PreviewState, type SeoReport,
   restoreMessage, versionsIn, headerStatus, type AppVersion, type BuilderItem, type Device,
 } from '@/lib/agent-lab/builder'
 import type { SecurityResult } from '@/lib/server/agent-lab-harness'
@@ -166,6 +166,14 @@ function BuilderHome() {
   const [projects, setProjects] = useState<Project[] | null>(null)
   const fileInput = useRef<HTMLInputElement>(null)
   const area = useRef<HTMLTextAreaElement>(null)
+  const homeScroll = useRef<HTMLDivElement>(null)
+  // Home always opens at the top. Nothing in this page scrolls on mount, but the browser can restore this scroller's old
+  // position (history / back-forward cache) after a visit to a project, which left the composer hidden under the top bar —
+  // so Home asserts its position on mount instead of inheriting one.
+  useEffect(() => {
+    homeScroll.current?.scrollTo({ top: 0 })
+    window.scrollTo(0, 0)
+  }, [])
   const { start, busy, error } = useSender()
   useEffect(() => {
     let live = true
@@ -191,7 +199,7 @@ function BuilderHome() {
     })
   }
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto" data-builder="home">
+    <div ref={homeScroll} className="flex min-h-0 flex-1 flex-col overflow-y-auto" data-builder="home">
       <div className="relative isolate overflow-hidden">
         {/* REA study: the Harbor band cut across the top right (the page's one signature moment), fading into the page */}
         <HeroBand className="-z-10" />
@@ -341,7 +349,7 @@ function BuilderHome() {
  */
 function ProjectCard({ p }: { p: Project }) {
   const ref = useRef<HTMLAnchorElement>(null)
-  const [info, setInfo] = useState<{ entry: { key: string; version: number | null; url: string | null } | null; shot: string | null } | null>(null)
+  const [info, setInfo] = useState<{ entry: { key: string; version: number | null; saved: number | null; url: string | null } | null; shot: string | null } | null>(null)
   useEffect(() => {
     const el = ref.current
     if (!el) return
@@ -352,10 +360,10 @@ function ProjectCard({ p }: { p: Project }) {
         fetch(`/api/agent-lab/builder/selfcheck?chat=${encodeURIComponent(p.id)}`, { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
       ])
       if (!live) return
-      const entries = ((pv as { previews?: { key: string; version?: number | null; url?: string | null }[] } | null)?.previews ?? [])
+      const entries = ((pv as { previews?: { key: string; version?: number | null; saved?: number | null; url?: string | null }[] } | null)?.previews ?? [])
       const last = entries[entries.length - 1]
       const shots = ((sc as { shots?: { path: string }[] } | null)?.shots ?? [])
-      setInfo({ entry: last ? { key: last.key, version: last.version ?? null, url: last.url ?? null } : null, shot: shots[0]?.path ?? null })
+      setInfo({ entry: last ? { key: last.key, version: last.version ?? null, saved: typeof last.saved === 'number' ? last.saved : null, url: last.url ?? null } : null, shot: shots[0]?.path ?? null })
     }
     const io = new IntersectionObserver(
       (es) => {
@@ -374,7 +382,9 @@ function ProjectCard({ p }: { p: Project }) {
   }, [p.id])
   const entry = info?.entry ?? null
   const pub = readPublishRecord(p.id)
-  const ver = entry?.version ?? null
+  // The current version is the saved-version count (the same number History and the workspace quote) — the registry's own
+  // version counts deploys and disagreed with it (Rapid Flow: card said Version 3, History said v2).
+  const ver = entry?.saved ?? entry?.version ?? null
   const statusLine = !info
     ? when(p.updatedAt)
     : !entry
@@ -864,7 +874,10 @@ function BuilderWorkspace({ id }: { id: string }) {
   // Finish-the-job chips (Dec 6 study fix): next steps read from THIS project's state, ahead of the standing hand-offs —
   // what is still unfinished here, in words. Each is an ask to the same agent (or opens the Publish review sheet).
   const curEntry = current ? (pv.previews.find((p) => p.key === current) ?? null) : null
-  const displayVersion = previewVersion(pv, current) ?? versions.length
+  // The current version, from the one source of truth: the app's saved versions (its git commits — what History lists and
+  // what actually goes live). The chat-turn count is the fallback while the previews payload has no count yet, and the
+  // registry version (a deploy counter) only when there is nothing else.
+  const displayVersion = previewSaved(pv, current) ?? (versions.length > 0 ? versions.length : previewVersion(pv, current)) ?? 0
   const isPublished = !!(curEntry && pubRec && displayVersion > 0 && pubRec.version >= displayVersion)
   const secFindings = (paneData.security ?? []).reduce((n, r) => n + (r.deps?.items?.length ?? 0) + (r.secrets?.items?.length ?? 0), 0)
   const secAsk = (paneData.security ?? []).map((r) => securitySummary(r)).find((s) => s.ask)?.ask ?? null
@@ -1052,7 +1065,7 @@ function BuilderWorkspace({ id }: { id: string }) {
           <div className="truncate text-[15px] font-semibold tracking-[-0.01em]" data-builder="title">{title}</div>
           <div className="flex items-center gap-1 text-[11px] text-muted-foreground">
             {running && !questions.length ? <Loader2 className="size-3 animate-spin" /> : null}
-            <span data-builder="status">{headerStatus(running, questions.some((q) => q.questions.some((x) => x.intent?.kind === 'plan-review')), questions.length > 0, versions.length)}</span>
+            <span data-builder="status">{headerStatus(running, questions.some((q) => q.questions.some((x) => x.intent?.kind === 'plan-review')), questions.length > 0, displayVersion)}</span>
             {curEntry?.url ? (
               <a href={curEntry.url} target="_blank" rel="noopener" className="hidden min-w-0 truncate text-primary hover:underline lg:inline" data-builder="live-address">
                 · {curEntry.url.replace(/^https?:\/\//, '').replace(/\/$/, '')}
@@ -1918,7 +1931,7 @@ function PublishSheet({ chat, app, entry, version, pubRec, onClose, onAsk, onPub
             tone={checks.forms?.length ? 'ok' : 'muted'}
             onClick={() => goPane('forms')}
           />
-          <PublishCheckRow icon={History} label="Version" state={version ? `Version ${version} is what goes live` : 'No version yet'} tone="muted" onClick={() => goPane('history')} />
+          <PublishCheckRow icon={History} label="Version" state={version ? `Your current version (Version ${version}) is what goes live` : 'No version yet'} tone="muted" onClick={() => goPane('history')} />
         </div>
       </div>
       {secBlocked ? (

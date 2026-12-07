@@ -45,7 +45,7 @@ export function mergePreviews(registered: readonly string[], fromChat: readonly 
  * The preview pane's server state. Filled once by GET /api/agent-lab/builder/previews on page load and on every live-stream
  * reconnect, then kept current by `builder` frames on the chat's live stream (the launcher pushes them; the page never polls).
  */
-export type PreviewEntry = { key: string; name?: string | null; version?: number | null; url?: string | null; status?: string | null; updated?: string | null }
+export type PreviewEntry = { key: string; name?: string | null; version?: number | null; saved?: number | null; url?: string | null; status?: string | null; updated?: string | null }
 export type RedeployState = { app: string; state: 'building' | 'done' | 'failed'; error?: string | null; at: number }
 export type PreviewState = {
   previews: PreviewEntry[]
@@ -69,7 +69,7 @@ export function applyBuilderEvent(state: PreviewState, ev: BuilderEvent, now = D
   if (ev.kind === 'previews') {
     const previews = (Array.isArray(ev.previews) ? ev.previews : [])
       .filter((p): p is PreviewEntry => !!p && typeof (p as PreviewEntry).key === 'string')
-      .map((p) => ({ key: p.key, name: p.name ?? null, version: typeof p.version === 'number' ? p.version : null, url: p.url ?? null, status: p.status ?? null, updated: p.updated ?? null }))
+      .map((p) => ({ key: p.key, name: p.name ?? null, version: typeof p.version === 'number' ? p.version : null, saved: typeof p.saved === 'number' ? p.saved : null, url: p.url ?? null, status: p.status ?? null, updated: p.updated ?? null }))
     const errors = ev.errors && typeof ev.errors === 'object' ? (ev.errors as Record<string, string>) : {}
     return { ...state, previews, pending: strs(ev.pending), failed: strs(ev.failed), errors }
   }
@@ -83,6 +83,18 @@ export function applyBuilderEvent(state: PreviewState, ev: BuilderEvent, now = D
 export function previewVersion(state: PreviewState, key: string | null): number | null {
   if (!key) return null
   return state.previews.find((p) => p.key === key)?.version ?? null
+}
+
+/**
+ * The current version of one preview's app: its saved versions — the app folder's git commits, counted by the launcher.
+ * This is the ONE version number the header, the project cards, History and the Publish sheet all quote: it is the version
+ * that actually goes live. The registry's `version` counts deploys instead (a redeploy with no new saved version still moves
+ * it), so it stays a change signal for the preview pane, never a number shown to the customer.
+ */
+export function previewSaved(state: PreviewState, key: string | null): number | null {
+  if (!key) return null
+  const s = state.previews.find((p) => p.key === key)?.saved
+  return typeof s === 'number' && s > 0 ? s : null
 }
 
 /** One version of the project: a change the customer asked for and the agent finished (a completed turn with a reply). */

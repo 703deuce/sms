@@ -142,7 +142,7 @@ export async function harnessBuilderCode(id: string, op: BuilderCodeOp, body: Re
  * Builder preview pane: the chat's registered previews, straight from the gateway registry (the pane must not depend on the agent
  * pasting a link). The same call makes the launcher create a first preview when out/<app>/ has a first version and no preview.
  */
-export type BuilderPreview = { key: string; name: string; kind?: string | null; status?: string | null; updated?: string | null; version?: number | null; url?: string | null }
+export type BuilderPreview = { key: string; name: string; kind?: string | null; status?: string | null; updated?: string | null; version?: number | null; saved?: number | null; url?: string | null }
 export type BuilderPreviews = { previews: BuilderPreview[]; pending: string[]; failed: string[]; errors: Record<string, string> }
 export async function harnessBuilderPreviews(id: string): Promise<BuilderPreviews> {
   const r = await launcher<Partial<BuilderPreviews>>(`/chats/${encodeURIComponent(id)}/previews`, undefined, 30_000)
