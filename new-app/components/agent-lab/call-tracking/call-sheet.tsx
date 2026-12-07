@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import { useEffect, useState } from 'react'
-import { Bot, ExternalLink, Mic, PhoneOutgoing, RefreshCw, Sparkles, Voicemail } from 'lucide-react'
+import { Bot, ExternalLink, History, Mic, PhoneOutgoing, RefreshCw, Sparkles, Voicemail } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet'
@@ -558,7 +558,7 @@ function OtherBody({ row, onChanged }: { row: CallRow; onChanged?: () => void })
   )
 }
 
-export function CallSheet({ row, tags, onClose, onChanged }: { row: CallRow | null; tags: Tag[]; onClose: () => void; onChanged: () => void }) {
+export function CallSheet({ row, tags, onClose, onChanged, onShowCaller }: { row: CallRow | null; tags: Tag[]; onClose: () => void; onChanged: () => void; onShowCaller?: (row: CallRow) => void }) {
   const open = !!row
   return (
     <Sheet open={open} onOpenChange={(v) => !v && onClose()}>
@@ -580,6 +580,15 @@ export function CallSheet({ row, tags, onClose, onChanged }: { row: CallRow | nu
                 {row.has_recording && <Chip><Mic className="size-3" />Recorded</Chip>}
                 {row.paid_value_cents ? <Chip tone="success">Paid {money(row.paid_value_cents)}</Chip> : row.value_cents ? <Chip tone="success">{money(row.value_cents)}</Chip> : null}
               </div>
+              {onShowCaller && row.caller && (
+                <button
+                  type="button"
+                  onClick={() => onShowCaller(row)}
+                  className="mt-3 inline-flex items-center gap-1.5 text-sm text-primary max-md:min-h-11"
+                >
+                  <History className="size-4" /> See everything from this caller
+                </button>
+              )}
             </div>
             {row.origin === 'tracked' ? <TrackedBody id={row.id} tags={tags} onChanged={onChanged} /> : <OtherBody row={row} onChanged={onChanged} />}
             <div className="mt-auto border-t border-border/70 px-5 py-3">

@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
-import { Plus, Trash2 } from 'lucide-react'
+import { Plus, Sparkles, Trash2, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet'
@@ -173,6 +173,56 @@ function RuleSheet({ rule, onClose, tags, sources }: { rule: Rule | 'new' | null
   )
 }
 
+const QUAL_EXPLAINER_KEY = 'ct-qualification-explainer-dismissed'
+
+/** CallRail's CallScore pattern: teach what qualification is before showing a single
+ * control. Dismissal is remembered per user (this browser). */
+function QualificationExplainer() {
+  const [dismissed, setDismissed] = useState<boolean | null>(null)
+  useEffect(() => {
+    try {
+      setDismissed(window.localStorage.getItem(QUAL_EXPLAINER_KEY) === '1')
+    } catch {
+      setDismissed(false)
+    }
+  }, [])
+  if (dismissed !== false) return null
+  return (
+    <section className="relative rounded-card border border-primary/25 bg-primary/5 px-5 py-4">
+      <button
+        type="button"
+        aria-label="Dismiss this explanation"
+        onClick={() => {
+          setDismissed(true)
+          try {
+            window.localStorage.setItem(QUAL_EXPLAINER_KEY, '1')
+          } catch {
+            // private mode: the panel simply comes back next visit
+          }
+        }}
+        className="absolute top-3 right-3 grid size-8 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-background hover:text-foreground max-md:size-11"
+      >
+        <X className="size-4" />
+      </button>
+      <h2 className="flex items-center gap-2 pr-10 text-sm font-semibold">
+        <Sparkles className="size-4 text-primary" aria-hidden /> How lead qualification works
+      </h2>
+      <p className="mt-1.5 max-w-3xl text-sm leading-relaxed text-muted-foreground">
+        Every finished call is checked against your rules below — and, when AI analysis is on, read from its transcript — to decide
+        whether it counts as a qualified lead. Only qualified calls are sent to Google Ads and Meta as conversions.
+      </p>
+      <ul className="mt-3 flex max-w-3xl flex-col gap-1.5 text-sm leading-relaxed">
+        <li className="flex gap-2"><span className="mt-2 size-1.5 shrink-0 rounded-full bg-primary" />You see which marketing brings customers, not just calls.</li>
+        <li className="flex gap-2"><span className="mt-2 size-1.5 shrink-0 rounded-full bg-primary" />Qualified leads carry their value from billing, so reports show money instead of just call counts.</li>
+        <li className="flex gap-2"><span className="mt-2 size-1.5 shrink-0 rounded-full bg-primary" />A decision you or your agent make on a call always wins — the rules never override it.</li>
+      </ul>
+      <p className="mt-3 max-w-3xl text-xs leading-relaxed text-muted-foreground">
+        One honest note: scoring reads the transcript. A call with no transcript can&apos;t be scored by the AI — it stays UNSCORED, never a guessed number.
+      </p>
+    </section>
+  )
+}
+
 function QualificationTab({ s, save }: { s: Settings; save: (b: Record<string, unknown>) => void }) {
   const rules = useCt<{ items: Rule[] }>('rules', ['settings'])
   const tags = useCt<{ items: Tag[] }>('tags', ['settings'])
@@ -188,6 +238,7 @@ function QualificationTab({ s, save }: { s: Settings; save: (b: Record<string, u
   }
   return (
     <div className="flex flex-col gap-6">
+      <QualificationExplainer />
       <SettingsCard
         title="Automatic rules"
         description="Decide which calls count as qualified leads. Only qualified calls are sent to Google Ads and Meta."

@@ -1,7 +1,7 @@
 'use client'
 
 import Link from 'next/link'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Check, ChevronRight, PhoneMissed } from 'lucide-react'
 import { EmptyState } from '@/components/app/page-primitives'
 import { PhoneIncoming } from 'lucide-react'
@@ -11,7 +11,7 @@ import type { BreakdownRow, CallList, Insights, RevenueReport, Setup, Stats } fr
 import { toast } from 'sonner'
 import { callTitle, channelLabel, dur, money, pct, relTime } from '@/lib/calltrack/format'
 import { CtFrame } from './ct-frame'
-import { TrendChart } from './charts'
+import { MultiTrendChart, TrendChart, type MultiSeries } from './charts'
 import { Delta, ErrorLine, Loading, Segmented, inputCls } from './ct-ui'
 
 const ROOT = '/app/agent-lab/call-tracking'
@@ -89,6 +89,10 @@ export function OverviewPage() {
   }, [range, custom])
   const stats = useCt<Stats>(`stats?${q}`, ['call', 'form', 'settings'])
   const rows = useCt<{ items: BreakdownRow[] }>(`breakdown?dim=${dim}&${q}`, ['call', 'form'])
+  const srcRows = useCt<{ items: BreakdownRow[] }>(`breakdown?dim=source&${q}`, ['call', 'form'])
+  const [seriesMode, setSeriesMode] = useState<'calls' | 'source'>('calls')
+  const [modeTouched, setModeTouched] = useState(false)
+  const [srcSeries, setSrcSeries] = useState<MultiSeries[] | null>(null)
   const setup = useCt<Setup>('setup', ['call', 'source', 'number', 'property', 'seen', 'settings'])
   const follow = useCt<CallList>('calls?followup=1&limit=6&origin=tracked', ['call'])
   const [revDim, setRevDim] = useState<'campaign' | 'source' | 'channel'>('campaign')
@@ -115,6 +119,49 @@ export function OverviewPage() {
   const val = (r: BreakdownRow) => (who === 'first' ? r.first_time : r.calls)
   const maxCalls = Math.max(1, ...items.map(val))
   const empty = !!t && t.calls === 0 && (setup.data?.calls ?? 0) === 0
+
+  // Per-source chart: the breakdown names the sources; stats?source=<label> returns
+  // that source's daily series. The top sources get their own line; everything else
+  // is the residual against the total series, drawn as "Other sources".
+  const SRC_COLORS = ['var(--chart-1)', 'var(--chart-2)', 'var(--chart-3)', 'var(--chart-4)', 'var(--chart-5)', '#e11d48', '#0891b2', '#65a30d']
+  const srcItems = useMemo(() => (srcRows.data?.items ?? []).filter((r) => val(r) > 0), [srcRows.data, who]) // eslint-disable-line react-hooks/exhaustive-deps
+  const topSources = srcItems.filter((r) => r.key !== 'Unknown').slice(0, 8)
+  const hasOtherSources = srcItems.length > topSources.length
+  useEffect(() => {
+    if (!modeTouched && srcItems.length >= 2) setSeriesMode('source')
+  }, [srcItems.length, modeTouched])
+  useEffect(() => {
+    if (seriesMode !== 'source' || !q) return
+    const dates = (stats.data?.series ?? []).map((d) => d.date)
+    if (!dates.length || !topSources.length) return
+    setSrcSeries(null)
+    let off = false
+    void (async () => {
+      const fetched = await Promise.all(
+        topSources.map(async (r) => {
+          try {
+            const s = await ct<Stats>(`stats?${q}&source=${encodeURIComponent(r.key)}`)
+            const byDate = new Map(s.series.map((d) => [d.date, who === 'first' ? d.first_time : d.calls]))
+            return { label: channelLabel(r.key) || r.key, values: dates.map((d) => byDate.get(d) ?? 0) }
+          } catch {
+            return { label: channelLabel(r.key) || r.key, values: dates.map(() => 0) }
+          }
+        }),
+      )
+      if (off) return
+      const out: MultiSeries[] = fetched.map((f, i) => ({ ...f, color: SRC_COLORS[i % SRC_COLORS.length] }))
+      if (hasOtherSources) {
+        const totals = (stats.data?.series ?? []).map((d) => (who === 'first' ? d.first_time : d.calls))
+        const rest = totals.map((tot, i) => Math.max(0, tot - fetched.reduce((a, f) => a + (f.values[i] ?? 0), 0)))
+        if (rest.some((v) => v > 0)) out.push({ label: 'Other sources', color: 'var(--muted-foreground)', values: rest })
+      }
+      setSrcSeries(out)
+    })()
+    return () => {
+      off = true
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [seriesMode, q, who, srcItems.map((r) => r.key).join('|'), (stats.data?.series ?? []).length])
 
   return (
     <CtFrame
@@ -163,17 +210,32 @@ export function OverviewPage() {
 
             <section aria-labelledby="trend">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-4">
+                <div className="flex min-w-0 items-center gap-4">
                   <h2 id="trend" className="text-section-title font-semibold">Calls over time</h2>
-                  <span className="hidden items-center gap-3 text-xs text-muted-foreground sm:flex">
-                    <span className="flex items-center gap-1.5"><span className="size-2 rounded-full bg-primary" />{who === 'first' ? 'First-time callers' : 'All calls'}</span>
-                    <span className="flex items-center gap-1.5"><span className="size-2 rounded-full bg-success" />Qualified</span>
-                  </span>
+                  {seriesMode === 'source' && srcSeries ? (
+                    <span className="hidden flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground lg:flex">
+                      {srcSeries.map((s) => (
+                        <span key={s.label} className="flex items-center gap-1.5"><span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: s.color }} />{s.label}</span>
+                      ))}
+                    </span>
+                  ) : (
+                    <span className="hidden items-center gap-3 text-xs text-muted-foreground sm:flex">
+                      <span className="flex items-center gap-1.5"><span className="size-2 rounded-full bg-primary" />{who === 'first' ? 'First-time callers' : 'All calls'}</span>
+                      <span className="flex items-center gap-1.5"><span className="size-2 rounded-full bg-success" />Qualified</span>
+                    </span>
+                  )}
                 </div>
-                <Segmented label="Callers" value={who} onChange={setWho} options={[{ value: 'all', label: 'All callers' }, { value: 'first', label: 'First-time' }]} />
+                <div className="flex flex-wrap items-center gap-2">
+                  <Segmented label="Chart series" value={seriesMode} onChange={(v) => { setModeTouched(true); setSeriesMode(v) }} options={[{ value: 'calls', label: 'Calls / Qualified' }, { value: 'source', label: 'By source' }]} />
+                  <Segmented label="Callers" value={who} onChange={setWho} options={[{ value: 'all', label: 'All callers' }, { value: 'first', label: 'First-time' }]} />
+                </div>
               </div>
               <div className="rounded-card border border-border bg-card p-4">
-                <TrendChart data={series} aLabel={who === 'first' ? 'First-time callers' : 'Calls'} bLabel="Qualified" />
+                {seriesMode === 'source' && srcSeries ? (
+                  <MultiTrendChart data={series} series={srcSeries} />
+                ) : (
+                  <TrendChart data={series} aLabel={who === 'first' ? 'First-time callers' : 'Calls'} bLabel="Qualified" />
+                )}
               </div>
             </section>
 

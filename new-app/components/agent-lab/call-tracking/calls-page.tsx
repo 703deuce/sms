@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
-import { Bot, Download, Mic, PhoneIncoming, PhoneOutgoing, Search, Target, Voicemail } from 'lucide-react'
+import { Bot, Download, History, Mic, PhoneIncoming, PhoneOutgoing, Search, Target, Voicemail } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { EmptyState } from '@/components/app/page-primitives'
@@ -12,6 +12,7 @@ import type { CallList, CallRow, Source, Tag } from '@/lib/calltrack/types'
 import { STATUS_LABEL, callTitle, csvCell, dur, phoneFmt, relTime, whenFull } from '@/lib/calltrack/format'
 import { fromUnix, gbUrl, type Call, type CallsDoc } from '@/components/agent-lab/ops/gb14'
 import { CallSheet } from './call-sheet'
+import { CallerTimelineSheet } from './caller-timeline'
 import { CtFrame } from './ct-frame'
 import { ChannelChip, Chip, ErrorLine, Loading, Segmented, inputCls, statusTone } from './ct-ui'
 
@@ -74,16 +75,23 @@ function SourceCell({ c }: { c: CallRow }) {
   )
 }
 
-function Row({ c, active, onOpen }: { c: CallRow; active: boolean; onOpen: () => void }) {
+function Row({ c, active, onOpen, onShowCaller }: { c: CallRow; active: boolean; onOpen: () => void; onShowCaller: () => void }) {
   const conv = c.conversions?.some((x) => x.status === 'uploaded')
   return (
-    <button
-      type="button"
+    <div
+      role="button"
+      tabIndex={0}
       onClick={onOpen}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault()
+          onOpen()
+        }
+      }}
       aria-label={`Open call from ${callTitle(c)}`}
       data-call-row={c.id}
       className={cn(
-        'grid w-full items-center gap-x-4 gap-y-1 px-4 py-3 text-left transition-colors hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:outline-none',
+        'grid w-full cursor-pointer items-center gap-x-4 gap-y-1 px-4 py-3 text-left transition-colors hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:outline-none',
         'grid-cols-[minmax(0,1fr)_auto] md:grid-cols-[7rem_minmax(0,1.1fr)_minmax(0,1.2fr)_4rem_6.5rem_8.5rem_3.5rem]',
         active && 'bg-primary/5',
       )}
@@ -107,8 +115,22 @@ function Row({ c, active, onOpen }: { c: CallRow; active: boolean; onOpen: () =>
         {c.voicemail && <Voicemail className="size-3.5" aria-label="Voicemail" />}
         {c.has_recording && <Mic className="size-3.5" aria-label="Recording" />}
         {conv && <Target className="size-3.5 text-success" aria-label="Sent to ads" />}
+        {c.caller && (
+          <button
+            type="button"
+            aria-label={`See everything from ${callTitle(c)}`}
+            title="See everything from this caller"
+            onClick={(e) => {
+              e.stopPropagation()
+              onShowCaller()
+            }}
+            className="grid size-8 place-items-center rounded-md transition-colors hover:bg-muted hover:text-foreground"
+          >
+            <History className="size-4" />
+          </button>
+        )}
       </span>
-    </button>
+    </div>
   )
 }
 
@@ -129,6 +151,7 @@ export function CallsPage() {
   const [limit, setLimit] = useState(PAGE)
   const [agent, setAgent] = useState<Call[]>([])
   const [agentErr, setAgentErr] = useState<string | null>(null)
+  const [callerRow, setCallerRow] = useState<CallRow | null>(null)
 
   const query = useMemo(() => {
     const p = new URLSearchParams()
@@ -337,7 +360,7 @@ export function CallsPage() {
               <span>When</span><span>Caller</span><span>Source</span><span>Length</span><span>Status</span><span>Lead</span><span />
             </div>
             <div className="divide-y divide-border/70">
-              {rows.map((c) => <Row key={c.id} c={c} active={c.id === openId} onOpen={() => setOpen(c.id)} />)}
+              {rows.map((c) => <Row key={c.id} c={c} active={c.id === openId} onOpen={() => setOpen(c.id)} onShowCaller={() => setCallerRow(c)} />)}
             </div>
             <div className="flex items-center justify-between border-t border-border/70 px-4 py-3 text-xs text-muted-foreground">
               <span>{rows.length} call{rows.length === 1 ? '' : 's'} shown{origin !== 'agent' && shownTotal > 0 ? ` of ${shownTotal}` : ''}</span>
@@ -348,7 +371,8 @@ export function CallsPage() {
           </div>
         )}
       </div>
-      <CallSheet row={shown} tags={tags.data?.items ?? []} onClose={() => setOpen(null)} onChanged={() => void list.reload()} />
+      <CallSheet row={shown} tags={tags.data?.items ?? []} onClose={() => setOpen(null)} onChanged={() => void list.reload()} onShowCaller={(r) => { setOpen(null); setCallerRow(r) }} />
+      <CallerTimelineSheet row={callerRow} onClose={() => setCallerRow(null)} />
     </CtFrame>
   )
 }

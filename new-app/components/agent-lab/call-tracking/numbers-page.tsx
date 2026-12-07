@@ -22,9 +22,35 @@ function PoolMeter({ used, size }: { used: number; size: number }) {
   )
 }
 
+/** Where this source's calls go, in words: the destination, then what changes after hours. */
+function destinationWords(s: Source): { main: string; sub: string } {
+  const f = s.flow
+  if (!f) return { main: 'No call flow', sub: '' }
+  const mode = f.routing_mode ?? 'single'
+  const targets = f.forward_targets?.length ? f.forward_targets : f.forward_to ? [{ kind: 'e164' as const, to: f.forward_to }] : []
+  const dest = mode !== 'single'
+    ? `${targets.length} number${targets.length === 1 ? '' : 's'} ${mode === 'simulcall' ? 'at once' : 'in turn'}`
+    : f.forward_kind === 'receptionist'
+      ? 'the AI receptionist'
+      : f.forward_kind === 'softphone'
+        ? 'the browser phone'
+        : f.forward_to
+          ? phoneFmt(f.forward_to)
+          : 'no destination yet'
+  const weekly = typeof f.schedule === 'object' && f.schedule ? f.schedule.weekly : undefined
+  const afterHours = weekly && Object.keys(weekly).length
+    ? `After hours: ${f.after_hours_kind === 'receptionist' ? 'AI receptionist' : f.after_hours_kind === 'forward' ? (f.after_hours_to ? phoneFmt(f.after_hours_to) : 'another number') : 'voicemail'}`
+    : null
+  const extras = [f.record ? 'Recorded' : null, f.voicemail ? 'Voicemail' : null, f.whisper ? 'Whisper' : null].filter(Boolean).join(' · ')
+  return {
+    main: s.kind === 'pool' ? `Pool of ${s.numbers.length} · rings ${dest}` : `Rings ${dest}`,
+    sub: [afterHours, extras || null].filter(Boolean).join(' · '),
+  }
+}
+
 function SourceRow({ s, min, onOpen }: { s: Source; min: number; onOpen: () => void }) {
   const f = s.flow
-  const target = !f ? 'No call flow' : f.forward_kind === 'receptionist' ? 'AI receptionist' : f.forward_kind === 'softphone' ? 'Browser phone' : f.forward_to ? phoneFmt(f.forward_to) : 'No destination'
+  const dest = destinationWords(s)
   const small = s.kind === 'pool' && s.numbers.length < min
   return (
     <button type="button" onClick={onOpen} className="grid w-full items-center gap-x-6 gap-y-2 px-5 py-4 text-left transition-colors hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:outline-none md:grid-cols-[minmax(0,1.2fr)_minmax(0,1.4fr)_minmax(0,1fr)_7rem]">
@@ -59,9 +85,8 @@ function SourceRow({ s, min, onOpen }: { s: Source; min: number; onOpen: () => v
         )}
       </span>
       <span className="min-w-0 text-sm">
-        <span className="block text-xs text-muted-foreground">Rings</span>
-        <span className="block truncate tabular">{target}</span>
-        {f && <span className="block truncate text-xs text-muted-foreground">{[f.record ? 'Recorded' : null, f.voicemail ? 'Voicemail' : null, f.whisper ? 'Whisper' : null].filter(Boolean).join(' · ') || 'No extras'}</span>}
+        <span className="block truncate">{dest.main}</span>
+        <span className="block truncate text-xs text-muted-foreground">{dest.sub || (f ? 'No extras' : 'Set up a flow to route calls')}</span>
       </span>
       <span className="text-sm md:text-right">
         <span className="font-medium tabular">{s.calls_30d}</span>
