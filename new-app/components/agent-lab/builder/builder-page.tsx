@@ -187,13 +187,31 @@ function BuilderHome() {
   const fileInput = useRef<HTMLInputElement>(null)
   const area = useRef<HTMLTextAreaElement>(null)
   const homeScroll = useRef<HTMLDivElement>(null)
-  // Home always opens at the top. Nothing in this page scrolls on mount, but the browser can restore this scroller's old
-  // position (history / back-forward cache) after a visit to a project, which left the composer hidden under the top bar —
-  // so Home asserts its position on mount instead of inheriting one.
-  useEffect(() => {
-    homeScroll.current?.scrollTo({ top: 0 })
+  // Home always opens at the top. Nothing in this page scrolls on purpose, but on the return trip from a project the
+  // browser takes this scroller's position on its own — restored from the earlier visit, or dragged when the late
+  // content lands — and the first fix's one-shot mount assert landed BEFORE that, so Home came to rest partway down
+  // with the hero above the fold and unreachable. Home therefore asserts its position at every point the position
+  // can be taken from it: on mount, when the projects fetch settles (the moment the wrong rest position appeared),
+  // and on a back-forward-cache restore, where no effect or fetch runs at all. The scroller also opts out of scroll
+  // anchoring (see its class), so content growing in below can never pull the view off the top.
+  const assertHomeTop = useCallback(() => {
+    const el = homeScroll.current
+    if (el) el.scrollTop = 0
     window.scrollTo(0, 0)
   }, [])
+  useEffect(() => {
+    assertHomeTop()
+  }, [assertHomeTop])
+  useEffect(() => {
+    if (projects !== null) assertHomeTop()
+  }, [projects, assertHomeTop])
+  useEffect(() => {
+    const onShow = (e: PageTransitionEvent) => {
+      if (e.persisted) assertHomeTop()
+    }
+    window.addEventListener('pageshow', onShow)
+    return () => window.removeEventListener('pageshow', onShow)
+  }, [assertHomeTop])
   const { start, busy, error } = useSender()
   useEffect(() => {
     let live = true
@@ -219,7 +237,7 @@ function BuilderHome() {
     })
   }
   return (
-    <div ref={homeScroll} className="flex min-h-0 flex-1 flex-col overflow-y-auto" data-builder="home">
+    <div ref={homeScroll} className="flex min-h-0 flex-1 flex-col overflow-y-auto [overflow-anchor:none]" data-builder="home">
       <div className="relative isolate overflow-hidden">
         {/* REA study: the Harbor band cut across the top right (the page's one signature moment), fading into the page */}
         <HeroBand className="-z-10" />
