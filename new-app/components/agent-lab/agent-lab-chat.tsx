@@ -1671,7 +1671,7 @@ export function AgentLabChat() {
         <div className="px-3 pb-2">
           <div className="rounded-lg border border-border p-2">
             {VIDEO.test(preview.name) ? (
-              <VideoPlayer key={preview.path} url={fileUrl(preview.path)} downloadUrl={fileUrl(preview.path, true)} title={preview.name} className="max-h-64 w-full rounded bg-black" />
+              <VideoPlayer key={preview.path} url={fileUrl(preview.path)} downloadUrl={fileUrl(preview.path, true)} title={preview.name} className="max-h-64 w-full rounded bg-black" inline />
             ) : IMAGE.test(preview.name) ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img src={fileUrl(preview.path)} alt={preview.name} className="w-full rounded" />

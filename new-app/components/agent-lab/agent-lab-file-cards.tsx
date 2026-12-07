@@ -11,9 +11,12 @@ export type DeliveredFile = { name: string; title: string; description?: string;
  *  our player; it is offered as a download card instead (John, Dec 4). The player only reads the file's header to find out. */
 const MAX_PREVIEW_HEIGHT = 720
 
-export function VideoPlayer({ url, downloadUrl, title, className }: { url: string; downloadUrl: string; title: string; className?: string }) {
+export function VideoPlayer({ url, downloadUrl, title, className, inline }: { url: string; downloadUrl: string; title: string; className?: string; inline?: boolean }) {
   const [big, setBig] = useState(false)
-  if (big) {
+  // `inline`: the owner's own viewing surfaces (the chat Files drawer, where the watch-this-task
+  // recordings live) always play in place, whatever the capture size — that is what the drawer is
+  // for (Deuce, Dec 6). The 720p preview cap above stays for presented deliverable cards.
+  if (big && !inline) {
     return (
       <div className="flex items-center gap-3 rounded-lg bg-muted px-3 py-3 text-xs">
         <Film className="size-4 shrink-0 text-muted-foreground" />
