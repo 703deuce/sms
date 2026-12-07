@@ -4,7 +4,10 @@ export const dynamic = 'force-dynamic'
 
 /** /api/agent-lab/receptionist/<path> -> transovo-receptionist /v1/<path>. */
 const SEGMENT = /^[A-Za-z0-9_.+-]{1,120}$/
-const ROOTS = new Set(['config', 'voices', 'test-session', 'calls', 'numbers', 'agent', 'integrations'])
+// Roots mirror the service's /v1 routes: config (incl. config/draft and
+// config/publish), setup, booking-health, kb and call-handling were added
+// with the draft → review → go-live setup flow.
+const ROOTS = new Set(['config', 'voices', 'test-session', 'calls', 'numbers', 'agent', 'integrations', 'setup', 'booking-health', 'kb', 'call-handling'])
 
 async function proxy(req: Request, ctx: { params: Promise<{ path: string[] }> }) {
   const { path } = await ctx.params
@@ -28,3 +31,4 @@ export const GET = proxy
 export const POST = proxy
 export const PUT = proxy
 export const PATCH = proxy
+export const DELETE = proxy
