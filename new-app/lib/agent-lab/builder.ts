@@ -2,7 +2,7 @@
  * AgentLab Builder (Tony t2378u-t2380u, Dec 5 2026): pure helpers for the Builder page (no React, no server code).
  * The Builder is a specialization of the normal Agent Lab chat: same harness, same chat routes, same live previews.
  */
-import { previewIds } from '@/components/agent-lab/agent-lab-preview-card'
+import { previewIds, SITES_DOMAIN } from '@/components/agent-lab/agent-lab-preview-card'
 
 export type BuilderItem = {
   id: string
@@ -45,7 +45,7 @@ export function mergePreviews(registered: readonly string[], fromChat: readonly 
  * The preview pane's server state. Filled once by GET /api/agent-lab/builder/previews on page load and on every live-stream
  * reconnect, then kept current by `builder` frames on the chat's live stream (the launcher pushes them; the page never polls).
  */
-export type PreviewEntry = { key: string; name?: string | null; version?: number | null; url?: string | null }
+export type PreviewEntry = { key: string; name?: string | null; version?: number | null; url?: string | null; status?: string | null; updated?: string | null }
 export type RedeployState = { app: string; state: 'building' | 'done' | 'failed'; error?: string | null; at: number }
 export type PreviewState = {
   previews: PreviewEntry[]
@@ -69,7 +69,7 @@ export function applyBuilderEvent(state: PreviewState, ev: BuilderEvent, now = D
   if (ev.kind === 'previews') {
     const previews = (Array.isArray(ev.previews) ? ev.previews : [])
       .filter((p): p is PreviewEntry => !!p && typeof (p as PreviewEntry).key === 'string')
-      .map((p) => ({ key: p.key, name: p.name ?? null, version: typeof p.version === 'number' ? p.version : null, url: p.url ?? null }))
+      .map((p) => ({ key: p.key, name: p.name ?? null, version: typeof p.version === 'number' ? p.version : null, url: p.url ?? null, status: p.status ?? null, updated: p.updated ?? null }))
     const errors = ev.errors && typeof ev.errors === 'object' ? (ev.errors as Record<string, string>) : {}
     return { ...state, previews, pending: strs(ev.pending), failed: strs(ev.failed), errors }
   }
@@ -141,15 +141,54 @@ export function mergeBuilderItems(prev: readonly BuilderItem[], incoming: readon
 export type Device = 'desktop' | 'tablet' | 'phone'
 export const DEVICE_WIDTH: Record<Device, number | null> = { desktop: null, tablet: 768, phone: 390 }
 
-/** Starting points on the Builder home: each fills the prompt (the customer edits it; nothing hidden is sent). */
-export const STARTERS: { id: string; label: string; prompt: string }[] = [
-  { id: 'website', label: 'Website', prompt: 'Build me a website for my business: ' },
-  { id: 'saas', label: 'Web app / SaaS', prompt: 'Build me a web app where people can sign up and ' },
-  { id: 'mobile', label: 'Mobile app', prompt: 'Build me a phone app that ' },
-  { id: '3d', label: '3D website', prompt: 'Build me an interactive 3D website for ' },
-  { id: 'store', label: 'Online store', prompt: 'Build me an online store that sells ' },
-  { id: 'shopify', label: 'Shopify store', prompt: 'Connect to my Shopify store and build me a storefront for ' },
+/**
+ * Starting points on the Builder home: each fills the prompt (the customer edits it; nothing hidden is sent). `teach` is the
+ * one line under the label that says what the thing is before the customer clicks (Lovable's gallery pattern, Dec 6 study).
+ * Mobile apps are NOT a starter: Deuce took mobile off the Builder (Dec 6 2026) — a Booking site takes its place.
+ */
+export const STARTERS: { id: string; label: string; teach: string; prompt: string }[] = [
+  { id: 'website', label: 'Website', teach: 'Your business online — pages, photos and a contact form', prompt: 'Build me a website for my business: ' },
+  { id: 'saas', label: 'Web app / SaaS', teach: 'People sign up and log in — accounts, a database, payments if you need them', prompt: 'Build me a web app where people can sign up and ' },
+  { id: 'booking', label: 'Booking site', teach: 'Customers book appointments that land on your Transovo calendar', prompt: 'Build me a booking website for my business, where customers can book appointments: ' },
+  { id: '3d', label: '3D website', teach: 'An interactive 3D scene your visitors can explore', prompt: 'Build me an interactive 3D website for ' },
+  { id: 'store', label: 'Online store', teach: 'Products, cart and checkout, paid through Stripe', prompt: 'Build me an online store that sells ' },
+  { id: 'shopify', label: 'Shopify store', teach: 'A storefront on your existing Shopify store', prompt: 'Connect to my Shopify store and build me a storefront for ' },
+  { id: 'plumbing', label: 'Plumbing & HVAC', teach: 'Services, service area, reviews and a book-a-visit form', prompt: 'Build me a website for my plumbing / HVAC company: ' },
+  { id: 'salon', label: 'Salon & barber', teach: 'Services and prices, photos of the shop and online booking', prompt: 'Build me a website for my salon: ' },
+  { id: 'restaurant', label: 'Restaurant', teach: 'Menus, photos, hours and reservations', prompt: 'Build me a website for my restaurant: ' },
+  { id: 'clinic', label: 'Clinic', teach: 'Services, practitioners and appointment requests', prompt: 'Build me a website for my clinic: ' },
+  { id: 'contractor', label: 'Contractor', teach: 'Project gallery, services and free-estimate requests', prompt: 'Build me a website for my contracting company: ' },
 ]
+
+/** Complete example prompts for the Home's rotating example line: a real, buildable ask the customer can take over in one click. */
+export const EXAMPLE_PROMPTS: string[] = [
+  'Build me a website for a plumbing company in Riverside: a hero with our phone number, six services, our service area, customer reviews, and a booking form',
+  'Build me a website for a dog-grooming salon: services with prices, photos of the shop, and online booking',
+  'Build me an online store for my bakery: product photos, a cart, and checkout with Stripe',
+  'Build me a landing page for my landscaping company: before-and-after photos, our service area, and a free-quote form',
+]
+
+/**
+ * "Improve my prompt" (Bolt's Enhance, on our chat plumbing): the draft goes to the builder agent in plan mode — the no-build
+ * mode — with the customer's instruction to hand it back as a structured brief first. The plan card in the project IS the
+ * structured version: editable, and nothing is built until the customer approves it there.
+ */
+export function improvePromptMessage(draft: string): string {
+  return `${draft.trim()}\n\nFirst, improve my idea: rewrite it as a clear, structured brief — what it is, who it is for, the sections or features, and the look — and present that brief as the plan for my approval. Do not build anything until I approve the plan.`
+}
+
+/** A sites.transovo.ai subdomain from a name: lowercase letters, numbers and dashes, 3–63 chars (the gateway's slug rules). */
+export function slugifyName(name: string): string {
+  const s = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 63).replace(/-+$/g, '')
+  return s.length >= 3 ? s : ''
+}
+
+export const SLUG_OK = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/
+
+/** The publish ask when the customer confirmed a specific address in the Publish review sheet. */
+export function publishAskAt(slug: string): string {
+  return `Publish this project at ${slug}.${SITES_DOMAIN}: put the current version live at that address, keep it always on, and give me the link.`
+}
 
 export const PUBLISH_ASKS = {
   publish: 'Publish this project so it stays live at its public address, and give me the link.',

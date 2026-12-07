@@ -10,7 +10,7 @@ type Secret = { name: string; protected: boolean }
  * Builder Secrets: API keys and passwords for the app (Stripe key, SMTP_URL, webhook secrets). Saved into the app's .env as the
  * customer's user by the launcher; only names are ever shown or returned. The agent is told about the change by a hidden note.
  */
-export function SecretsPane({ chat, app, running }: { chat: string; app: string | null; running: boolean }) {
+export function SecretsPane({ chat, app, running, onData }: { chat: string; app: string | null; running: boolean; onData?: (count: number) => void }) {
   const [list, setList] = useState<Secret[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [name, setName] = useState('')
@@ -22,9 +22,10 @@ export function SecretsPane({ chat, app, running }: { chat: string; app: string 
       const d = (await r.json().catch(() => ({}))) as { secrets?: Secret[]; error?: string }
       if (!r.ok) throw new Error(d.error || 'Could not save the secret')
       setList(d.secrets ?? [])
+      onData?.((d.secrets ?? []).length)
       setError(null)
     },
-    [chat, app],
+    [chat, app, onData],
   )
   useEffect(() => {
     if (!app) return
@@ -58,6 +59,9 @@ export function SecretsPane({ chat, app, running }: { chat: string; app: string 
     <div className="mx-auto flex max-w-xl flex-col gap-4 p-4 text-sm" data-builder="secrets">
       <div>
         <h3 className="flex items-center gap-2 font-medium"><KeyRound className="size-4" /> Secrets for {app}</h3>
+        <p className="mt-1 text-xs text-muted-foreground" data-builder="secrets-teach">
+          Private keys your site uses — never shown on the site{list ? ` · ${list.length} saved` : ''}
+        </p>
         <p className="mt-1 text-xs text-muted-foreground">
           API keys and passwords your app uses (for example SMTP_URL for sending email). They are stored only in the app&apos;s private settings file, never shown again, never put in the code or the chat, and not included in Download code. The agent is told a secret exists, never its value.
         </p>

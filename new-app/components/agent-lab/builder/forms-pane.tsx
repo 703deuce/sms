@@ -10,12 +10,12 @@ import { Button } from '@/components/ui/button'
  * newest first. It loads when opened and again when a 'forms' event arrives on the chat's live stream (no polling).
  */
 type Entry = { id: string; t: number; page: string | null; fields: Record<string, string> }
-type FormApp = { app: string; count: number; entries: Entry[] }
+export type FormApp = { app: string; count: number; entries: Entry[] }
 
 /** Total submissions across apps (pure). */
 export const formsTotal = (apps: readonly FormApp[] | null) => (apps ?? []).reduce((n, a) => n + (a.count || 0), 0)
 
-export function FormsPane({ chat, signal }: { chat: string; signal: number }) {
+export function FormsPane({ chat, signal, onData }: { chat: string; signal: number; onData?: (apps: FormApp[]) => void }) {
   const [apps, setApps] = useState<FormApp[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -27,12 +27,13 @@ export function FormsPane({ chat, signal }: { chat: string; signal: number }) {
       const d = (await r.json().catch(() => ({}))) as { apps?: FormApp[]; error?: string }
       if (!r.ok) throw new Error(d.error || 'Could not load the submissions')
       setApps(d.apps ?? [])
+      onData?.(d.apps ?? [])
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     } finally {
       setBusy(false)
     }
-  }, [chat])
+  }, [chat, onData])
   useEffect(() => {
     void load()
   }, [load, signal])
@@ -47,6 +48,9 @@ export function FormsPane({ chat, signal }: { chat: string; signal: number }) {
           {busy ? <Loader2 className="size-3.5 animate-spin" /> : <RefreshCw className="size-3.5" />}
         </Button>
       </div>
+      <p className="-mt-1.5 text-xs text-muted-foreground" data-builder="forms-teach">
+        Messages sent from your site&apos;s forms{apps ? ` · ${total} submission${total === 1 ? '' : 's'}` : ''}
+      </p>
       {error ? <p className="text-xs text-destructive">{error}</p> : null}
       {apps && !total ? (
         <p className="text-muted-foreground" data-forms-empty>

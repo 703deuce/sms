@@ -10,7 +10,7 @@ import type { SeoReport } from '@/lib/agent-lab/builder'
  * same seo kit the agent uses. It runs when the pane opens and again when the preview's version changes (the version arrives pushed
  * on the chat's live stream), never on a timer. "Ask the agent to fix these" sends the failed items as a normal customer request.
  */
-export function SeoPane({ chat, app, version, running, onFix }: { chat: string; app: string | null; version: number | null; running: boolean; onFix: (text: string) => void }) {
+export function SeoPane({ chat, app, version, running, onFix, onReport }: { chat: string; app: string | null; version: number | null; running: boolean; onFix: (text: string) => void; onReport?: (r: SeoReport) => void }) {
   const [report, setReport] = useState<SeoReport | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -22,13 +22,15 @@ export function SeoPane({ chat, app, version, running, onFix }: { chat: string; 
       const r = await fetch('/api/agent-lab/builder/seo', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chat, app }) })
       const d = (await r.json().catch(() => ({}))) as Partial<SeoReport> & { error?: string }
       if (!r.ok) throw new Error(d.error || 'The check could not run')
-      setReport({ url: d.url ?? '', ok: d.ok ?? [], warn: d.warn ?? [], bad: d.bad ?? [] })
+      const rep = { url: d.url ?? '', ok: d.ok ?? [], warn: d.warn ?? [], bad: d.bad ?? [] }
+      setReport(rep)
+      onReport?.(rep)
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     } finally {
       setBusy(false)
     }
-  }, [chat, app])
+  }, [chat, app, onReport])
   useEffect(() => {
     void run()
   }, [run, version])
@@ -41,6 +43,9 @@ export function SeoPane({ chat, app, version, running, onFix }: { chat: string; 
         {busy ? <Loader2 className="size-4 animate-spin text-muted-foreground" /> : null}
         <Button type="button" size="sm" variant="outline" className="ml-auto" onClick={() => void run()} disabled={busy} data-builder="seo-run">Check again</Button>
       </div>
+      <p className="-mt-1.5 text-xs text-muted-foreground" data-builder="seo-teach">
+        What Google and link previews read{report ? ` · ${report.bad.length} to fix` : ''}
+      </p>
       {report?.url ? <p className="truncate text-xs text-muted-foreground">{report.url.replace(/^https?:\/\//, '')}</p> : null}
       {error ? <p className="text-xs text-destructive" data-builder="seo-error">{error}</p> : null}
       {report ? (

@@ -10,20 +10,22 @@ import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useCallback, useEffect, useMemo, useRef, useState, type Ref } from 'react'
 import {
-  ArrowLeft, Code2, Database, Download, ExternalLink, GitBranch, Globe, History, Inbox, ListChecks, ListPlus, KeyRound, Loader2, Monitor, MousePointerClick, Palette, Paperclip, Pencil,
-  Plus, RefreshCw, RotateCcw, Rocket, Search, Send, Smartphone, Sparkles, Tablet, Trash2, X,
+  ArrowLeft, Box, CalendarCheck, Check, Code2, Copy, Database, Download, ExternalLink, GitBranch, Globe, HardHat, History, Inbox, LayoutGrid, ListChecks, ListPlus, KeyRound, Loader2, Monitor, MousePointerClick, Palette, Paperclip, Pencil, ShieldCheck,
+  Plus, RefreshCw, RotateCcw, Rocket, Scissors, Search, Send, ShoppingBag, Smartphone, Sparkles, Stethoscope, Store, Tablet, Trash2, UtensilsCrossed, Wrench, X,
 } from 'lucide-react'
 import { CustomerThread } from '@/components/agent-lab/agent-lab-chat'
 import { ProgressDock } from '@/components/agent-lab/agent-lab-progress'
-import { previewBase } from '@/components/agent-lab/agent-lab-preview-card'
+import { deriveProgress, type PlanStep } from '@/lib/agent-lab/progress'
+import { previewBase, SITES_DOMAIN } from '@/components/agent-lab/agent-lab-preview-card'
 import { GradientIcon, HeroBand } from '@/components/agent-lab/ops/agent-hero'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { cn } from '@/lib/utils'
 import {
-  DEVICE_WIDTH, NEXT_STEPS, PUBLISH_ASKS, STARTERS, mergeBuilderItems, mergePreviews, previewsIn, EMPTY_PREVIEW_STATE, applyBuilderEvent, applyVerify, rejectedIds, visibleBuilderItems, verifyLine, type VerifyState, previewVersion, type BuilderEvent, type PreviewState,
+  DEVICE_WIDTH, EXAMPLE_PROMPTS, NEXT_STEPS, PUBLISH_ASKS, SLUG_OK, STARTERS, improvePromptMessage, publishAskAt, slugifyName, mergeBuilderItems, mergePreviews, previewsIn, EMPTY_PREVIEW_STATE, applyBuilderEvent, applyVerify, rejectedIds, visibleBuilderItems, verifyLine, type VerifyState, previewVersion, type BuilderEvent, type PreviewEntry, type PreviewState, type SeoReport,
   restoreMessage, versionsIn, headerStatus, type AppVersion, type BuilderItem, type Device,
 } from '@/lib/agent-lab/builder'
+import type { SecurityResult } from '@/lib/server/agent-lab-harness'
 import { liveEdits } from '@/lib/agent-lab/builder-code'
 import { cellText, changedValues, insertValues, rowKey, type CellText } from '@/lib/agent-lab/builder-data'
 import { codeAction, useChanges, useCodeModeSetting } from './code-mode/api'
@@ -34,18 +36,33 @@ import { DesignPanel } from './code-mode/design-panel'
 import { postToPreview, SelectedChips, SelectToggle, useVisualEdits, VisualEditBar, type PreviewStatus } from './code-mode/visual-edit'
 import type { BuilderContext } from '@/lib/agent-lab/preview-bridge'
 import { StepsPanel } from './code-mode/steps-panel'
-import { SecurityPanel } from './code-mode/security-panel'
+import { SecurityPanel, securitySummary } from './code-mode/security-panel'
 import { ProjectMemory } from './code-mode/project-memory'
 import { QuickEditButton, QuickEditResult, useQuickEdit } from './code-mode/quick-edit'
 import { SecretsPane } from './secrets-pane'
 import { SeoPane } from './seo-pane'
 import { PlanCard, readApprovedPlan, type ApprovedPlan } from './plan-card'
-import { FormsPane } from './forms-pane'
+import { FormsPane, formsTotal, type FormApp } from './forms-pane'
 import { SelfCheckShots, SelfCheckToggle, useSelfCheckSetting } from './self-check'
 import { QueuedStrip, settleQueued, type QueuedMessage } from './queued-strip'
 
 type Project = { id: string; title: string; status: string; createdAt: string | null; updatedAt: string | null }
 const RUNNING = new Set(['running', 'queued', 'starting'])
+
+/** Starter card art: a Harbor-family gradient + icon per kind (the picture a first-timer decides by, Lovable-gallery style). */
+const STARTER_ART: Record<string, { icon: typeof Globe; art: string }> = {
+  website: { icon: Globe, art: 'from-blue-600 to-indigo-800' },
+  saas: { icon: LayoutGrid, art: 'from-indigo-500 to-blue-800' },
+  booking: { icon: CalendarCheck, art: 'from-sky-500 to-blue-700' },
+  '3d': { icon: Box, art: 'from-cyan-500 to-blue-800' },
+  store: { icon: Store, art: 'from-blue-500 to-violet-700' },
+  shopify: { icon: ShoppingBag, art: 'from-teal-500 to-blue-700' },
+  plumbing: { icon: Wrench, art: 'from-slate-500 to-blue-800' },
+  salon: { icon: Scissors, art: 'from-violet-500 to-indigo-800' },
+  restaurant: { icon: UtensilsCrossed, art: 'from-sky-600 to-indigo-800' },
+  clinic: { icon: Stethoscope, art: 'from-cyan-600 to-blue-800' },
+  contractor: { icon: HardHat, art: 'from-blue-700 to-slate-800' },
+}
 
 function browserTimeZone(): string | undefined {
   try {
@@ -66,6 +83,32 @@ function when(ts: string | null | undefined): string {
   if (!ts) return ''
   const d = new Date(ts)
   return Number.isNaN(d.getTime()) ? '' : d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+}
+
+/**
+ * Publish state (Dec 6 study fix): the preview registry the page reads carries no publish flag — publishing (the agent's
+ * `preview --publish`, always-on at the public address) is an act the customer performs here, so the page remembers it per
+ * project in this browser: which version was published, when, and at which slug. A newer preview version than the recorded
+ * one reads as "updates not published" again.
+ */
+type PublishRecord = { version: number; at: number; slug: string }
+const publishKey = (chat: string) => `builder-published-${chat}`
+export function readPublishRecord(chat: string): PublishRecord | null {
+  try {
+    const raw = localStorage.getItem(publishKey(chat))
+    if (!raw) return null
+    const o = JSON.parse(raw) as PublishRecord
+    return typeof o?.at === 'number' && typeof o?.version === 'number' ? o : null
+  } catch {
+    return null
+  }
+}
+function writePublishRecord(chat: string, rec: PublishRecord) {
+  try {
+    localStorage.setItem(publishKey(chat), JSON.stringify(rec))
+  } catch {
+    /* optional */
+  }
 }
 
 export function BuilderPage() {
@@ -112,7 +155,14 @@ function BuilderHome() {
   const [draft, setDraft] = useState('')
   const [files, setFiles] = useState<File[]>([])
   // Plan first: the agent writes a plan and waits for the customer's approval card before it builds (stock plan mode).
-  const [planFirst, setPlanFirst] = useState(false)
+  // On for a first project (Dec 6 study fix): beginners are steered into plan/questions by default, like both benchmarks.
+  const [planFirst, setPlanFirst] = useState(true)
+  // The rotating example line under the prompt box: a complete, real ask the customer can take over in one click.
+  const [exIdx, setExIdx] = useState(0)
+  useEffect(() => {
+    const t = setInterval(() => setExIdx((i) => (i + 1) % EXAMPLE_PROMPTS.length), 7000)
+    return () => clearInterval(t)
+  }, [])
   const [projects, setProjects] = useState<Project[] | null>(null)
   const fileInput = useRef<HTMLInputElement>(null)
   const area = useRef<HTMLTextAreaElement>(null)
@@ -127,6 +177,19 @@ function BuilderHome() {
     }
   }, [])
   const submit = () => void start(draft, files, planFirst)
+  // Improve my prompt: the draft goes to the builder agent in plan mode (nothing is built); the plan card it returns is the
+  // structured version of the idea — what it is, who it's for, sections/features, look — editable before Build.
+  const improve = () => {
+    if (!draft.trim()) return
+    void start(improvePromptMessage(draft), files, true)
+  }
+  const fillDraft = (text: string) => {
+    setDraft(text)
+    requestAnimationFrame(() => {
+      area.current?.focus()
+      area.current?.setSelectionRange(text.length, text.length)
+    })
+  }
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto" data-builder="home">
       <div className="relative isolate overflow-hidden">
@@ -140,7 +203,7 @@ function BuilderHome() {
           </span>
           <h1 className="text-4xl font-light tracking-[-0.03em] text-foreground md:text-[3.5rem] md:leading-[1.05]">What do you want to build?</h1>
           <p className="mt-4 max-w-xl text-[15px] leading-relaxed text-muted-foreground md:text-base">
-            Websites, web apps and SaaS with logins and a database, phone apps, 3D sites and online stores. Describe it and watch it come to life.
+            Websites, web apps and SaaS with logins and a database, booking sites, 3D sites and online stores. Describe it and watch it come to life.
           </p>
           <div className="mt-9 w-full rounded-xl border border-border bg-card p-3 text-left shadow-md transition-shadow duration-300 focus-within:shadow-glow">
             <Textarea
@@ -175,17 +238,9 @@ function BuilderHome() {
                 <Button type="button" variant="ghost" size="sm" onClick={() => fileInput.current?.click()} title="Attach a screenshot, logo or file">
                   <Paperclip className="size-4" /> Attach
                 </Button>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={planFirst}
-                  onClick={() => setPlanFirst((v) => !v)}
-                  title="See and approve a plan before anything is built"
-                  className={cn('rounded-full border px-3 py-1 text-xs transition-colors duration-300 max-md:min-h-9', planFirst ? 'border-primary bg-accent text-accent-foreground' : 'border-border text-muted-foreground hover:bg-muted')}
-                  data-builder-plan-first={planFirst ? 'on' : 'off'}
-                >
-                  Plan first
-                </button>
+                <Button type="button" variant="ghost" size="sm" onClick={improve} disabled={busy || !draft.trim()} title="Send your idea to the builder agent first: it hands it back as a clear, structured plan you can edit before anything is built" data-builder-improve="home">
+                  <Sparkles className="size-4" /> Improve my prompt
+                </Button>
               </div>
               <Button type="button" onClick={submit} disabled={busy || (!draft.trim() && !files.length)} data-builder-send="home">
                 {busy ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />} Build it
@@ -193,25 +248,69 @@ function BuilderHome() {
             </div>
           </div>
           {error ? <p className="mt-3 text-sm text-destructive">{error}</p> : null}
-          <div className="mt-5 flex flex-wrap justify-center gap-2">
-            {STARTERS.map((s) => (
+          <button
+            type="button"
+            onClick={() => fillDraft(EXAMPLE_PROMPTS[exIdx])}
+            className="mt-4 max-w-xl text-[13px] leading-relaxed text-muted-foreground transition-colors duration-300 hover:text-foreground"
+            data-builder-example={exIdx}
+            title="Use this example as your prompt"
+          >
+            <span className="font-medium text-foreground/70">Example: </span>
+            <span key={exIdx} className="animate-in fade-in duration-500">“{EXAMPLE_PROMPTS[exIdx]}”</span>
+          </button>
+          <div className="mt-6 flex flex-col items-center gap-2" data-builder-plan-first={planFirst ? 'on' : 'off'}>
+            <div className="inline-flex rounded-full border border-border bg-card p-1 shadow-xs" role="group" aria-label="How the build starts">
+              <button
+                type="button"
+                aria-pressed={planFirst}
+                onClick={() => setPlanFirst(true)}
+                className={cn('rounded-full px-3.5 py-1.5 text-[13px] transition-colors duration-300 max-md:min-h-9', planFirst ? 'bg-primary text-primary-foreground font-medium' : 'text-muted-foreground hover:text-foreground')}
+                data-builder-plan-choice="plan"
+              >
+                Plan first (recommended)
+              </button>
+              <button
+                type="button"
+                aria-pressed={!planFirst}
+                onClick={() => setPlanFirst(false)}
+                className={cn('rounded-full px-3.5 py-1.5 text-[13px] transition-colors duration-300 max-md:min-h-9', !planFirst ? 'bg-primary text-primary-foreground font-medium' : 'text-muted-foreground hover:text-foreground')}
+                data-builder-plan-choice="build"
+              >
+                Build straight away
+              </button>
+            </div>
+            <p className="max-w-md text-[13px] leading-relaxed text-muted-foreground" data-builder-plan-teach>
+              {planFirst
+                ? 'The builder shows you a plan and asks a few questions; nothing is built until you approve it.'
+                : 'The builder starts right away and shows you the first version as soon as it is ready. You can ask for changes at any time.'}
+            </p>
+          </div>
+        </div>
+      </div>
+      <div className="mx-auto w-full max-w-5xl px-4 pb-4">
+        <h2 className="mb-4 text-section-title font-semibold">Start from an idea</h2>
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {STARTERS.map((s) => {
+            const art = STARTER_ART[s.id] ?? STARTER_ART.website
+            const ArtIcon = art.icon
+            return (
               <button
                 key={s.id}
                 type="button"
                 data-starter={s.id}
-                onClick={() => {
-                  setDraft(s.prompt)
-                  requestAnimationFrame(() => {
-                    area.current?.focus()
-                    area.current?.setSelectionRange(s.prompt.length, s.prompt.length)
-                  })
-                }}
-                className="rounded-full border border-border bg-card px-3.5 py-1.5 text-sm text-muted-foreground shadow-xs transition-[color,border-color,transform] duration-300 hover:-translate-y-px hover:border-primary/30 hover:text-foreground max-md:min-h-11"
+                onClick={() => fillDraft(s.prompt)}
+                className="group overflow-hidden rounded-xl border border-border bg-card text-left shadow-xs transition-[border-color,box-shadow,transform] duration-300 hover:-translate-y-px hover:border-primary/25 hover:shadow-md"
               >
-                {s.label}
+                <span aria-hidden className={cn('flex h-20 items-end bg-gradient-to-br p-3 text-white', art.art)}>
+                  <ArtIcon className="size-7 drop-shadow" />
+                </span>
+                <span className="block p-3.5">
+                  <span className="block text-sm font-medium">{s.label}</span>
+                  <span className="mt-0.5 block text-[13px] leading-snug text-muted-foreground">{s.teach}</span>
+                </span>
               </button>
-            ))}
-          </div>
+            )
+          })}
         </div>
       </div>
       <div className="mx-auto w-full max-w-5xl px-4 pb-16">
@@ -226,28 +325,89 @@ function BuilderHome() {
         ) : (
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {projects.map((p) => (
-              <Link
-                key={p.id}
-                href={`/app/agent-lab/builder?p=${encodeURIComponent(p.id)}`}
-                className="group flex items-center gap-3.5 rounded-xl border border-border bg-card p-4 transition-[border-color,box-shadow,transform] duration-300 hover:-translate-y-px hover:border-primary/25 hover:shadow-md"
-                data-project={p.id}
-              >
-                <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-accent text-accent-foreground transition-colors duration-300 group-hover:bg-brand-gradient group-hover:text-white">
-                  <Globe className="size-4" aria-hidden />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="flex items-center justify-between gap-2">
-                    <span className="truncate text-sm font-medium">{p.title}</span>
-                    {RUNNING.has(p.status) ? <Loader2 className="size-3.5 shrink-0 animate-spin text-primary" /> : null}
-                  </span>
-                  <span className="mt-0.5 block text-xs text-muted-foreground">{when(p.updatedAt)}</span>
-                </span>
-              </Link>
+              <ProjectCard key={p.id} p={p} />
             ))}
           </div>
         )}
       </div>
     </div>
+  )
+}
+
+/**
+ * One project on the Home: a picture of the site (the agent's newest self-check screenshot; the Harbor gradient + the site's
+ * initial until one exists), its public address in words, and its state — so a returning customer recognises their sites at a
+ * glance. The preview registry entry and screenshots load lazily, only when the card scrolls into view.
+ */
+function ProjectCard({ p }: { p: Project }) {
+  const ref = useRef<HTMLAnchorElement>(null)
+  const [info, setInfo] = useState<{ entry: { key: string; version: number | null; url: string | null } | null; shot: string | null } | null>(null)
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    let live = true
+    const load = async () => {
+      const [pv, sc] = await Promise.all([
+        fetch(`/api/agent-lab/builder/previews?chat=${encodeURIComponent(p.id)}`, { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+        fetch(`/api/agent-lab/builder/selfcheck?chat=${encodeURIComponent(p.id)}`, { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+      ])
+      if (!live) return
+      const entries = ((pv as { previews?: { key: string; version?: number | null; url?: string | null }[] } | null)?.previews ?? [])
+      const last = entries[entries.length - 1]
+      const shots = ((sc as { shots?: { path: string }[] } | null)?.shots ?? [])
+      setInfo({ entry: last ? { key: last.key, version: last.version ?? null, url: last.url ?? null } : null, shot: shots[0]?.path ?? null })
+    }
+    const io = new IntersectionObserver(
+      (es) => {
+        if (es.some((e) => e.isIntersecting)) {
+          io.disconnect()
+          void load()
+        }
+      },
+      { rootMargin: '240px' },
+    )
+    io.observe(el)
+    return () => {
+      live = false
+      io.disconnect()
+    }
+  }, [p.id])
+  const entry = info?.entry ?? null
+  const pub = readPublishRecord(p.id)
+  const ver = entry?.version ?? null
+  const statusLine = !info
+    ? when(p.updatedAt)
+    : !entry
+      ? 'Draft — not published'
+      : pub && ver !== null && pub.version >= ver
+        ? `Live · Version ${ver}`
+        : `Preview live · Version ${ver ?? '—'} — not published`
+  const address = entry?.url ? entry.url.replace(/^https?:\/\//, '').replace(/\/$/, '') : entry ? previewBase(entry.key).replace(/^https?:\/\//, '') : null
+  const initial = (p.title.trim()[0] ?? 'S').toUpperCase()
+  return (
+    <Link
+      ref={ref}
+      href={`/app/agent-lab/builder?p=${encodeURIComponent(p.id)}`}
+      className="group overflow-hidden rounded-xl border border-border bg-card transition-[border-color,box-shadow,transform] duration-300 hover:-translate-y-px hover:border-primary/25 hover:shadow-md"
+      data-project={p.id}
+    >
+      <span aria-hidden className="relative block h-28 overflow-hidden bg-brand-gradient">
+        {info?.shot ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={`/api/agent-lab/file?path=${encodeURIComponent(info.shot)}`} alt="" loading="lazy" className="h-full w-full object-cover object-top" />
+        ) : (
+          <span className="flex h-full w-full items-center justify-center text-4xl font-light text-white/90">{initial}</span>
+        )}
+      </span>
+      <span className="block p-3.5">
+        <span className="flex items-center justify-between gap-2">
+          <span className="truncate text-sm font-medium">{p.title}</span>
+          {RUNNING.has(p.status) ? <Loader2 className="size-3.5 shrink-0 animate-spin text-primary" /> : null}
+        </span>
+        {address ? <span className="mt-0.5 block truncate text-xs text-primary">{address}</span> : null}
+        <span className="mt-0.5 block text-xs text-muted-foreground">{statusLine}</span>
+      </span>
+    </Link>
   )
 }
 
@@ -489,6 +649,19 @@ function BuilderWorkspace({ id }: { id: string }) {
   const hidden = useMemo(() => rejectedIds(sentBack), [sentBack])
   const { items, held } = useMemo(() => visibleBuilderItems(allItems, { running: running && verify?.phase !== 'complete', hidden }), [allItems, running, verify, hidden])
   const checkingLine = verifyLine(verify, running, held)
+  // The same derivation the ProgressDock renders, reused to mirror the build checklist into the preview pane (fix: the pane
+  // the customer stares at fills with progress instead of a sentence and a spinner).
+  const dock = useMemo(() => deriveProgress(items as never, running, {}), [items, running])
+  // Pane payloads the workspace holds (forms / security / database counts / the SEO report): they feed the pane-tab counts,
+  // the finish-the-job chips and the Publish review sheet. Cheap GETs refresh when a turn ends; the SEO report arrives from
+  // the SEO pane or the publish sheet, which run the check itself.
+  const [paneData, setPaneData] = useState<{ forms: FormApp[] | null; security: SecurityResult[] | null; dbTables: number | null; seo: SeoReport | null }>({ forms: null, security: null, dbTables: null, seo: null })
+  const onSeoReport = useCallback((r: SeoReport) => setPaneData((p) => ({ ...p, seo: r })), [])
+  const onFormsData = useCallback((apps: FormApp[]) => setPaneData((p) => ({ ...p, forms: apps })), [])
+  const onDbData = useCallback((n: number) => setPaneData((p) => ({ ...p, dbTables: n })), [])
+  // This project's publish record (see readPublishRecord): drives the "Review and publish" chip and the sheet's state line.
+  const [pubRec, setPubRec] = useState<PublishRecord | null>(() => readPublishRecord(id))
+  useEffect(() => setPubRec(readPublishRecord(id)), [id])
   // Item 12: the self-check screenshots shown are the ones taken since the customer's latest message.
   const lastAskAt = useMemo(() => {
     for (let i = items.length - 1; i >= 0; i--) if (items[i].type === 'message' && items[i].role === 'user') return Date.parse(items[i].ts) || 0
@@ -568,6 +741,36 @@ function BuilderWorkspace({ id }: { id: string }) {
   useEffect(() => {
     if (builderEv?.kind === 'forms') setFormsSignal((n) => n + 1)
   }, [builderEv])
+  // Refresh the held pane payloads when a turn ends (the same moments the panes themselves reload; no timers, no polling).
+  useEffect(() => {
+    if (running) return
+    let on = true
+    const get = async (url: string) => {
+      try {
+        const r = await fetch(url, { cache: 'no-store' })
+        return r.ok ? ((await r.json().catch(() => null)) as Record<string, unknown> | null) : null
+      } catch {
+        return null
+      }
+    }
+    void (async () => {
+      const [f, s, d] = await Promise.all([
+        get(`/api/agent-lab/builder/forms?chat=${encodeURIComponent(id)}`),
+        get(`/api/agent-lab/builder/security?chat=${encodeURIComponent(id)}`),
+        get(`/api/agent-lab/builder/db?chat=${encodeURIComponent(id)}`),
+      ])
+      if (!on) return
+      setPaneData((p) => ({
+        ...p,
+        forms: Array.isArray(f?.apps) ? (f.apps as FormApp[]) : p.forms,
+        security: Array.isArray(s?.apps) ? (s.apps as SecurityResult[]) : p.security,
+        dbTables: Array.isArray(d?.dbs) ? (d.dbs as { tables: unknown[] }[]).reduce((n, db) => n + (db.tables?.length ?? 0), 0) : p.dbTables,
+      }))
+    })()
+    return () => {
+      on = false
+    }
+  }, [id, running, versions.length])
   const [selfCheck, setSelfCheck] = useSelfCheckSetting(id)
   const ask = async (text: string, attach: File[] = [], plan = false) => {
     setSendErr(null)
@@ -658,6 +861,20 @@ function BuilderWorkspace({ id }: { id: string }) {
     }
   }, [codeMode, pane, id, running, live.length])
 
+  // Finish-the-job chips (Dec 6 study fix): next steps read from THIS project's state, ahead of the standing hand-offs —
+  // what is still unfinished here, in words. Each is an ask to the same agent (or opens the Publish review sheet).
+  const curEntry = current ? (pv.previews.find((p) => p.key === current) ?? null) : null
+  const displayVersion = previewVersion(pv, current) ?? versions.length
+  const isPublished = !!(curEntry && pubRec && displayVersion > 0 && pubRec.version >= displayVersion)
+  const secFindings = (paneData.security ?? []).reduce((n, r) => n + (r.deps?.items?.length ?? 0) + (r.secrets?.items?.length ?? 0), 0)
+  const secAsk = (paneData.security ?? []).map((r) => securitySummary(r)).find((s) => s.ask)?.ask ?? null
+  const finishChips: { id: string; label: string; ask?: string; publish?: boolean }[] = []
+  if (curEntry && !isPublished) finishChips.push({ id: 'publish', label: 'Review and publish', publish: true })
+  if (secFindings && secAsk) finishChips.push({ id: 'security', label: `Fix the ${secFindings} security issue${secFindings === 1 ? '' : 's'}`, ask: secAsk })
+  const seoBad = paneData.seo?.bad ?? []
+  if (seoBad.length) finishChips.push({ id: 'seo', label: `Fix the ${seoBad.length} SEO issue${seoBad.length === 1 ? '' : 's'}`, ask: `Please fix these search and share problems on my live site, then publish again:\n- ${seoBad.join('\n- ')}` })
+  if (paneData.forms !== null && paneData.forms.length === 0 && curEntry) finishChips.push({ id: 'form', label: 'Add a contact / booking form', ask: 'Add a contact / booking form to the site, wired so the submissions land in the Forms tab.' })
+
   const chat = (
     <div className="flex min-h-0 flex-1 flex-col" data-builder="chat">
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-3 py-4">
@@ -666,6 +883,17 @@ function BuilderWorkspace({ id }: { id: string }) {
         <SelfCheckShots chat={id} running={running} since={lastAskAt} />
         {!running && versions.length ? (
           <div className="flex flex-wrap gap-1.5 pl-9" data-builder="next-steps">
+            {finishChips.map((c) => (
+              <button
+                key={c.id}
+                type="button"
+                className="rounded-full border border-primary/40 bg-primary/5 px-3 py-1 text-xs font-medium hover:bg-primary/10"
+                onClick={() => (c.publish ? setPublishOpen(true) : c.ask ? void ask(c.ask) : undefined)}
+                data-finish-step={c.id}
+              >
+                {c.label}
+              </button>
+            ))}
             {NEXT_STEPS.map((s) => (
               <button key={s.id} type="button" className="rounded-full border border-border px-3 py-1 text-xs hover:bg-muted" onClick={() => void ask(s.ask)} data-next-step={s.id}>
                 {s.label}
@@ -707,8 +935,8 @@ function BuilderWorkspace({ id }: { id: string }) {
           <SelectToggle ve={ve} disabled={!current} />
           <SelfCheckToggle on={selfCheck} set={setSelfCheck} />
           {!running ? (
-            <Button type="button" variant="ghost" size="icon" role="switch" aria-checked={planNext} aria-label="Plan first" title="Plan this change first: you get an editable plan and a Build button" onClick={() => setPlanNext((v) => !v)} className={cn(planNext && 'bg-primary/10 text-primary')} data-builder-plan-next={planNext ? 'on' : 'off'}>
-              <ListChecks className="size-4" />
+            <Button type="button" variant="ghost" size="sm" role="switch" aria-checked={planNext} aria-label="Plan first" title="Plan this change first: you get an editable plan and a Build button" onClick={() => setPlanNext((v) => !v)} className={cn('shrink-0 gap-1 px-2', planNext && 'bg-primary/10 text-primary')} data-builder-plan-next={planNext ? 'on' : 'off'}>
+              <ListChecks className="size-4" /> <span className="text-xs">Plan first</span>
             </Button>
           ) : null}
           <Textarea
@@ -744,11 +972,11 @@ function BuilderWorkspace({ id }: { id: string }) {
       <div className="flex flex-wrap items-center gap-1 border-b border-border bg-card px-2 py-1.5">
         <PaneTab active={pane === 'preview'} onClick={() => setPane('preview')} icon={Globe} label="Preview" />
         {codeMode ? <PaneTab active={pane === 'code'} onClick={() => setPane('code')} icon={Code2} label="Code" /> : null}
-        <PaneTab active={pane === 'database'} onClick={() => setPane('database')} icon={Database} label="Database" />
+        <PaneTab active={pane === 'database'} onClick={() => setPane('database')} icon={Database} label="Database" count={paneData.dbTables} />
         <PaneTab active={pane === 'secrets'} onClick={() => setPane('secrets')} icon={KeyRound} label="Secrets" />
         <PaneTab active={pane === 'seo'} onClick={() => setPane('seo')} icon={Search} label="SEO" />
         <PaneTab active={pane === 'history'} onClick={() => setPane('history')} icon={History} label="History" />
-        <PaneTab active={pane === 'forms'} onClick={() => setPane('forms')} icon={Inbox} label="Forms" />
+        <PaneTab active={pane === 'forms'} onClick={() => setPane('forms')} icon={Inbox} label="Forms" count={paneData.forms ? formsTotal(paneData.forms) : null} />
         {pane === 'preview' ? (
           <div className="ml-auto flex items-center gap-0.5">
             {previews.length > 1 ? (
@@ -756,11 +984,11 @@ function BuilderWorkspace({ id }: { id: string }) {
                 {previews.map((p) => <option key={p} value={p}>{p}</option>)}
               </select>
             ) : null}
-            <Button type="button" variant={ve.editing ? 'secondary' : 'ghost'} size="icon" aria-label="Edit text in the preview" title="Edit text in the preview" onClick={() => ve.setEditing(!ve.editing)} disabled={!base} data-builder="visual-edit">
-              <MousePointerClick className="size-4" />
+            <Button type="button" variant={ve.editing ? 'secondary' : 'ghost'} size="sm" aria-label="Edit text in the preview" title="Edit text in the preview" onClick={() => ve.setEditing(!ve.editing)} disabled={!base} data-builder="visual-edit" className="gap-1 px-2">
+              <MousePointerClick className="size-4" /> <span className="max-lg:hidden">Edit text</span>
             </Button>
-            <Button type="button" variant={designOpen ? 'secondary' : 'ghost'} size="icon" aria-label="Design" title="Design: colors and fonts" onClick={() => setDesignOpen((o) => !o)} disabled={!base} data-builder="design-toggle">
-              <Palette className="size-4" />
+            <Button type="button" variant={designOpen ? 'secondary' : 'ghost'} size="sm" aria-label="Design" title="Design: colors and fonts" onClick={() => setDesignOpen((o) => !o)} disabled={!base} data-builder="design-toggle" className="gap-1 px-2">
+              <Palette className="size-4" /> <span className="max-lg:hidden">Design</span>
             </Button>
             <DeviceBtn d="desktop" cur={device} set={setDevice} icon={Monitor} label="Desktop" />
             <DeviceBtn d="tablet" cur={device} set={setDevice} icon={Tablet} label="Tablet" />
@@ -782,7 +1010,7 @@ function BuilderWorkspace({ id }: { id: string }) {
             <VisualEditBar ve={ve} running={running} onDiscard={() => setFrameKey((k) => k + 1)} />
             <div className="flex min-h-0 flex-1">
               <div className="min-w-0 flex-1">
-                <PreviewPane base={base} device={device} frameKey={frameKey} running={running} building={pv.pending} failedApps={pv.failed} redeploy={pv.redeploy} frameRef={frameRef} query={ve.frameQuery} onStatus={setPStatus} />
+                <PreviewPane base={base} device={device} frameKey={frameKey} running={running} building={pv.pending} failedApps={pv.failed} redeploy={pv.redeploy} frameRef={frameRef} query={ve.frameQuery} onStatus={setPStatus} steps={running ? dock.plan : []} line={checkingLine ?? (running ? dock.line : null)} editHint={ve.editing} />
               </div>
               {designOpen ? (
                 <div className="w-80 shrink-0 overflow-y-auto border-l border-border bg-background max-md:absolute max-md:inset-x-0 max-md:bottom-0 max-md:max-h-[60%] max-md:w-full max-md:border-t">
@@ -795,15 +1023,16 @@ function BuilderWorkspace({ id }: { id: string }) {
         {pane === 'code' && codeMode ? (
           <CodePanel chat={id} files={codeFiles} running={running} live={live} changes={changes.state} refreshChanges={changes.refresh} onChanged={onCodeChanged} />
         ) : null}
-        {pane === 'database' ? <DatabasePane id={id} running={running} /> : null}
-        {pane === 'seo' ? <SeoPane chat={id} app={currentApp ?? pStatus?.name ?? current} version={previewVersion(pv, current)} running={running} onFix={(t) => void ask(t)} /> : null}
-        {pane === 'forms' ? <FormsPane chat={id} signal={formsSignal} /> : null}
+        {pane === 'database' ? <DatabasePane id={id} running={running} onData={onDbData} /> : null}
+        {pane === 'seo' ? <SeoPane chat={id} app={currentApp ?? pStatus?.name ?? current} version={previewVersion(pv, current)} running={running} onFix={(t) => void ask(t)} onReport={onSeoReport} /> : null}
+        {pane === 'forms' ? <FormsPane chat={id} signal={formsSignal} onData={onFormsData} /> : null}
         {pane === 'secrets' ? <SecretsPane chat={id} app={currentApp ?? pStatus?.name ?? current} running={running} /> : null}
         {pane === 'history' ? (
           <div className="min-h-0 flex-1 overflow-y-auto">
             <ProjectMemory chat={id} running={running} />
             <SecurityPanel chat={id} running={running} signal={builderEv?.kind === 'security' ? builderEv : null} onAsk={(t) => void ask(t)} />
             <StepsPanel chat={id} running={running} onRestored={onCodeChanged} />
+            <h3 className="px-3 pt-3 text-xs font-medium text-muted-foreground" data-builder="history-teach">History — every version, newest first · restore any of them</h3>
             <HistoryPane id={id} versions={versions} rev={codeRev} running={running} onRestore={(t) => void ask(t)} onRestored={onCodeChanged} />
           </div>
         ) : null}
@@ -824,6 +1053,11 @@ function BuilderWorkspace({ id }: { id: string }) {
           <div className="flex items-center gap-1 text-[11px] text-muted-foreground">
             {running && !questions.length ? <Loader2 className="size-3 animate-spin" /> : null}
             <span data-builder="status">{headerStatus(running, questions.some((q) => q.questions.some((x) => x.intent?.kind === 'plan-review')), questions.length > 0, versions.length)}</span>
+            {curEntry?.url ? (
+              <a href={curEntry.url} target="_blank" rel="noopener" className="hidden min-w-0 truncate text-primary hover:underline lg:inline" data-builder="live-address">
+                · {curEntry.url.replace(/^https?:\/\//, '').replace(/\/$/, '')}
+              </a>
+            ) : null}
           </div>
         </div>
         <Button
@@ -845,14 +1079,26 @@ function BuilderWorkspace({ id }: { id: string }) {
             <Rocket className="size-4" /> Publish
           </Button>
           {publishOpen ? (
-            <PublishMenu
-              live={base}
+            <PublishSheet
               chat={id}
               app={currentApp ?? pStatus?.name ?? current}
+              entry={curEntry}
+              version={displayVersion}
+              pubRec={pubRec}
               onClose={() => setPublishOpen(false)}
               onAsk={(t) => {
                 setPublishOpen(false)
                 void ask(t)
+              }}
+              onPublishAsk={(t) => void ask(t)}
+              onPublished={(rec) => {
+                writePublishRecord(id, rec)
+                setPubRec(rec)
+              }}
+              goPane={(p) => {
+                setPane(p)
+                setMobileTab('preview')
+                setPublishOpen(false)
               }}
             />
           ) : null}
@@ -891,10 +1137,11 @@ function ApprovedPlanStrip({ plan }: { plan: ApprovedPlan }) {
   )
 }
 
-function PaneTab({ active, onClick, icon: Icon, label }: { active: boolean; onClick: () => void; icon: typeof Globe; label: string }) {
+function PaneTab({ active, onClick, icon: Icon, label, count }: { active: boolean; onClick: () => void; icon: typeof Globe; label: string; count?: number | null }) {
   return (
     <button type="button" onClick={onClick} className={cn('inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs transition-colors duration-300', active ? 'bg-accent font-medium text-accent-foreground' : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground')} data-pane={label.toLowerCase()}>
       <Icon className="size-3.5" /> <span className="max-sm:hidden">{label}</span>
+      {count != null ? <span className="rounded bg-muted px-1 text-[10px] font-medium tabular-nums text-muted-foreground">{count}</span> : null}
     </button>
   )
 }
@@ -907,7 +1154,7 @@ function DeviceBtn({ d, cur, set, icon: Icon, label }: { d: Device; cur: Device;
   )
 }
 
-function PreviewPane({ base, device, frameKey, running, building = [], failedApps = [], redeploy = null, frameRef, query = '', onStatus }: { base: string | null; device: Device; frameKey: number; running: boolean; building?: string[]; failedApps?: string[]; redeploy?: PreviewState['redeploy']; frameRef?: Ref<HTMLIFrameElement>; query?: string; onStatus?: (s: PreviewStatus | null) => void }) {
+function PreviewPane({ base, device, frameKey, running, building = [], failedApps = [], redeploy = null, frameRef, query = '', onStatus, steps = [], line = null, editHint = false }: { base: string | null; device: Device; frameKey: number; running: boolean; building?: string[]; failedApps?: string[]; redeploy?: PreviewState['redeploy']; frameRef?: Ref<HTMLIFrameElement>; query?: string; onStatus?: (s: PreviewStatus | null) => void; steps?: PlanStep[]; line?: string | null; editHint?: boolean }) {
   const [kind, setKind] = useState<string | null>(null)
   useEffect(() => {
     if (!base) return
@@ -937,6 +1184,21 @@ function PreviewPane({ base, device, frameKey, running, building = [], failedApp
                 ? 'Building your project… the live preview appears here as soon as the first version is up.'
                 : 'Your live preview will appear here.'}
         </p>
+        {running && steps.length ? (
+          <div className="w-full max-w-sm text-left" data-builder="preview-checklist">
+            <ul className="flex max-h-64 flex-col gap-0.5 overflow-y-auto">
+              {steps.map((s, i) => (
+                <li key={`${i}-${s.text}`} className={cn('flex items-start gap-2 rounded-md px-2 py-0.5 text-xs leading-snug', s.status === 'active' && 'bg-primary/10 font-medium text-foreground', s.status === 'done' && 'text-muted-foreground', s.status === 'pending' && 'text-muted-foreground/80')}>
+                  <span className="mt-[3px] shrink-0">
+                    {s.status === 'done' ? <Check className="size-3 text-primary" aria-label="Done" /> : s.status === 'active' ? <Loader2 className="size-3 animate-spin text-primary" aria-label="Working on this now" /> : <span className="block size-3 rounded-full border border-current opacity-50" aria-label="Not started yet" />}
+                  </span>
+                  <span className="min-w-0">{s.text}</span>
+                </li>
+              ))}
+            </ul>
+            {line ? <p className="mt-2 px-2 text-xs text-foreground" aria-live="polite">{line}…</p> : null}
+          </div>
+        ) : null}
       </div>
     )
   }
@@ -945,6 +1207,11 @@ function PreviewPane({ base, device, frameKey, running, building = [], failedApp
   const src = phoneApp ? `${base}/__preview/phone` : `${base}/${query}`
   return (
     <div className="relative flex h-full justify-center p-0 md:p-3" data-builder="preview" data-device={device}>
+      {editHint ? (
+        <div className="absolute left-1/2 top-4 z-10 -translate-x-1/2 whitespace-nowrap rounded-full border border-primary/30 bg-background/95 px-3 py-1 text-xs font-medium shadow-sm" data-builder="edit-hint">
+          Click any text to change it — changes save as a new version.
+        </div>
+      ) : null}
       {redeploy && redeploy.state !== 'done' ? (
         <div className={cn('absolute left-1/2 top-4 z-10 -translate-x-1/2 rounded-full border px-3 py-1 text-xs shadow-sm', redeploy.state === 'failed' ? 'border-destructive/40 bg-destructive/10 text-destructive' : 'border-border bg-background text-muted-foreground')} data-builder="redeploy" data-state={redeploy.state} title={redeploy.error ?? undefined}>
           {redeploy.state === 'failed' ? 'Your change is saved, but the live preview could not be updated. Ask the agent to fix it.' : 'Updating the live preview…'}
@@ -1105,7 +1372,7 @@ function cell(v: unknown): string {
   return t.length > 120 ? `${t.slice(0, 120)}…` : t
 }
 
-function DatabasePane({ id, running }: { id: string; running: boolean }) {
+function DatabasePane({ id, running, onData }: { id: string; running: boolean; onData?: (tables: number) => void }) {
   const [dbs, setDbs] = useState<Db[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [pick, setPick] = useState<string | null>(null)
@@ -1123,6 +1390,9 @@ function DatabasePane({ id, running }: { id: string; running: boolean }) {
     load()
   }, [load, running])
   const tables = useMemo(() => (dbs ?? []).flatMap((d) => d.tables.map((t) => ({ ...t, key: `${d.name}.${t.name}`, app: d.app, db: d.name }))), [dbs])
+  useEffect(() => {
+    if (dbs) onData?.(tables.length)
+  }, [dbs, tables, onData])
   // Row editing (one row at a time, matched by primary key; see lib/agent-lab/builder-data.ts). editing: row index or 'new'.
   const [editing, setEditing] = useState<number | 'new' | null>(null)
   const [draft, setDraft] = useState<CellText>({})
@@ -1158,7 +1428,12 @@ function DatabasePane({ id, running }: { id: string; running: boolean }) {
       </div>
     )
   return (
-    <div className="flex h-full min-h-0" data-builder="database">
+    <div className="flex h-full min-h-0 flex-col" data-builder="database">
+      <div className="border-b border-border bg-background px-3 py-2">
+        <div className="text-sm font-medium">Database</div>
+        <p className="text-xs text-muted-foreground" data-builder="database-teach">The tables your site stores data in · {tables.length} table{tables.length === 1 ? '' : 's'}</p>
+      </div>
+      <div className="flex min-h-0 flex-1">
       <ul className="w-56 shrink-0 overflow-y-auto border-r border-border bg-background py-1 text-xs max-md:w-40">
         {dbs.map((d) => (
           <li key={d.name}>
@@ -1246,6 +1521,7 @@ function DatabasePane({ id, running }: { id: string; running: boolean }) {
           <div className="p-6 text-sm text-muted-foreground">No tables yet.</div>
         )}
         {open && open.count > open.rows.length ? <div className="p-3 text-[11px] text-muted-foreground">Showing the first {open.rows.length} of {open.count} rows.</div> : null}
+      </div>
       </div>
     </div>
   )
@@ -1415,34 +1691,255 @@ function DownloadCode({ chat, app }: { chat: string; app: string }) {
   )
 }
 
-function PublishMenu({ live, chat, app, onAsk, onClose }: { live: string | null; chat: string; app: string | null; onAsk: (t: string) => void; onClose: () => void }) {
-  // Affiliate slots: links come from the server at request time (BUILDER_AFF_* env), so they change without a code change.
+/** One row of the Publish checklist: a check the customer can jump to, with its state in words. */
+function PublishCheckRow({ icon: Icon, label, state, tone, onClick }: { icon: typeof Search; label: string; state: string; tone?: 'ok' | 'warn' | 'muted'; onClick: () => void }) {
+  return (
+    <button type="button" onClick={onClick} className="flex items-center gap-2 px-2.5 py-2 text-left transition-colors duration-300 hover:bg-muted/60">
+      <Icon className={cn('size-4 shrink-0', tone === 'warn' ? 'text-amber-600' : tone === 'ok' ? 'text-emerald-600' : 'text-muted-foreground')} />
+      <span className="min-w-0 flex-1">
+        <span className="block text-[13px] font-medium">{label}</span>
+        <span className="block truncate text-xs text-muted-foreground">{state}</span>
+      </span>
+    </button>
+  )
+}
+
+/**
+ * Publish as a review step (Dec 6 study fix; Lovable's address confirm + Bolt's "not published yet" and security flag):
+ * the state in words, the exact public address — editable until first publish, probed for availability against the gateway
+ * itself — a checklist from the page's own payloads (SEO, security, forms, version), and ONE primary Publish button.
+ * A failed security check is the only blocker, flagged in words above the button. Domain / export / GitHub are demoted
+ * below a ruled "Other ways to share this project" group so Publish is unmistakably the main act.
+ */
+function PublishSheet({ chat, app, entry, version, pubRec, onClose, onAsk, onPublishAsk, onPublished, goPane }: {
+  chat: string
+  app: string | null
+  entry: PreviewEntry | null
+  version: number
+  pubRec: PublishRecord | null
+  onClose: () => void
+  onAsk: (t: string) => void
+  onPublishAsk: (t: string) => void
+  onPublished: (r: PublishRecord) => void
+  goPane: (p: Pane) => void
+}) {
+  const currentSlug = entry && !/^p[a-z2-7]{20}$/.test(entry.key) ? entry.key : null
+  const published = !!(entry && pubRec && version > 0 && pubRec.version >= version)
+  const [slug, setSlug] = useState(() => currentSlug ?? slugifyName(app ?? entry?.name ?? ''))
+  const [slugState, setSlugState] = useState<'idle' | 'invalid' | 'checking' | 'free' | 'taken' | 'current'>('idle')
+  const [sent, setSent] = useState(false)
+  const [copied, setCopied] = useState(false)
   const [partners, setPartners] = useState<Partners | null>(null)
+  const [checks, setChecks] = useState<{ seo: SeoReport | null; seoDone: boolean; security: SecurityResult[] | null; secDone: boolean; forms: FormApp[] | null }>({ seo: null, seoDone: false, security: null, secDone: false, forms: null })
+
+  // The checklist's payloads: the same endpoints the panes read (the SEO check runs here, exactly as it does when its pane opens).
   useEffect(() => {
     let on = true
     fetch('/api/agent-lab/builder/partners', { cache: 'no-store' })
       .then((r) => r.json())
       .then((d: Partners) => on && setPartners(d))
       .catch(() => {})
+    if (app) {
+      fetch('/api/agent-lab/builder/seo', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chat, app }) })
+        .then(async (r) => {
+          const d = (await r.json().catch(() => ({}))) as Partial<SeoReport>
+          return r.ok ? ({ url: d.url ?? '', ok: d.ok ?? [], warn: d.warn ?? [], bad: d.bad ?? [] } as SeoReport) : null
+        })
+        .catch(() => null)
+        .then((rep) => on && setChecks((c) => ({ ...c, seo: rep, seoDone: true })))
+    } else {
+      setChecks((c) => ({ ...c, seoDone: true }))
+    }
+    fetch(`/api/agent-lab/builder/security?chat=${encodeURIComponent(chat)}`, { cache: 'no-store' })
+      .then(async (r) => {
+        const d = (await r.json().catch(() => ({}))) as { apps?: SecurityResult[] }
+        return r.ok ? (d.apps ?? []) : null
+      })
+      .catch(() => null)
+      .then((apps) => on && setChecks((c) => ({ ...c, security: apps, secDone: true })))
+    fetch(`/api/agent-lab/builder/forms?chat=${encodeURIComponent(chat)}`, { cache: 'no-store' })
+      .then(async (r) => {
+        const d = (await r.json().catch(() => ({}))) as { apps?: FormApp[] }
+        return r.ok ? (d.apps ?? []) : null
+      })
+      .catch(() => null)
+      .then((apps) => on && setChecks((c) => ({ ...c, forms: apps })))
     return () => {
       on = false
     }
-  }, [])
+  }, [chat, app])
+
+  // Availability of the typed subdomain, probed against the gateway itself: its status route answers for a registered slug.
+  useEffect(() => {
+    if (published) return
+    const s = slug.trim()
+    if (currentSlug && s === currentSlug) {
+      setSlugState('current')
+      return
+    }
+    if (!s) {
+      setSlugState('idle')
+      return
+    }
+    if (s.length < 3 || !SLUG_OK.test(s)) {
+      setSlugState('invalid')
+      return
+    }
+    setSlugState('checking')
+    let on = true
+    const ctl = new AbortController()
+    const give = setTimeout(() => ctl.abort(), 5000)
+    const t = setTimeout(() => {
+      fetch(`https://${s}.${SITES_DOMAIN}/__preview/status`, { cache: 'no-store', signal: ctl.signal })
+        .then((r) => on && setSlugState(r.ok ? 'taken' : 'free'))
+        .catch(() => on && setSlugState('free'))
+    }, 600)
+    return () => {
+      on = false
+      clearTimeout(t)
+      clearTimeout(give)
+      ctl.abort()
+    }
+  }, [slug, currentSlug, published])
+
+  const findings = (checks.security ?? []).reduce((n, r) => n + (r.deps?.items?.length ?? 0) + (r.secrets?.items?.length ?? 0), 0)
+  const secAsk = (checks.security ?? []).map((r) => securitySummary(r)).find((s) => s.ask)?.ask ?? null
+  const secBlocked = checks.secDone && findings > 0
+  const liveSlug = slug || currentSlug || ''
+  const liveUrl = liveSlug ? `https://${liveSlug}.${SITES_DOMAIN}/` : ''
+  const canPublish = !!entry && !secBlocked && slugState !== 'invalid' && slugState !== 'taken' && slugState !== 'checking'
+  const doPublish = () => {
+    onPublishAsk(slug && slug !== currentSlug ? publishAskAt(slug) : PUBLISH_ASKS.publish)
+    onPublished({ version, at: Date.now(), slug: liveSlug })
+    setSent(true)
+  }
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(liveUrl)
+      setCopied(true)
+      setTimeout(() => setCopied(false), 2000)
+    } catch {
+      /* clipboard unavailable */
+    }
+  }
+
+  if (sent) {
+    return (
+      <div className="absolute right-0 top-10 z-30 w-96 max-w-[calc(100vw-1.5rem)] rounded-xl border border-border bg-popover p-3 text-sm shadow-lg" data-builder="publish-menu" data-publish-state="sent">
+        <div className="mb-2 flex items-center justify-between">
+          <span className="font-medium">Publishing…</span>
+          <button type="button" aria-label="Close" onClick={onClose}><X className="size-4" /></button>
+        </div>
+        <p className="text-[13px] leading-relaxed text-muted-foreground">
+          The agent is putting Version {version} live at this address and keeping it always on. It confirms in the chat when it is done — the link works as soon as it is live.
+        </p>
+        {liveUrl ? (
+          <div className="mt-2 flex items-center gap-1 rounded-md bg-muted px-2 py-1.5">
+            <a href={liveUrl} target="_blank" rel="noopener" className="min-w-0 flex-1 truncate text-xs text-primary underline-offset-2 hover:underline">{liveUrl.replace(/^https?:\/\//, '')}</a>
+            <button type="button" onClick={() => void copy()} className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-xs hover:bg-background" data-publish-copy>
+              {copied ? <Check className="size-3.5 text-emerald-600" /> : <Copy className="size-3.5" />} {copied ? 'Copied' : 'Copy'}
+            </button>
+            <a href={liveUrl} target="_blank" rel="noopener" aria-label="Open the live site" className="shrink-0 rounded p-1 hover:bg-background"><ExternalLink className="size-3.5" /></a>
+          </div>
+        ) : null}
+        <Button type="button" size="sm" className="mt-3" onClick={onClose}>Done</Button>
+      </div>
+    )
+  }
+
   return (
-    <div className="absolute right-0 top-10 z-30 w-80 max-w-[calc(100vw-1.5rem)] rounded-xl border border-border bg-popover p-3 text-sm shadow-lg" data-builder="publish-menu">
+    <div className="absolute right-0 top-10 z-30 w-96 max-w-[calc(100vw-1.5rem)] rounded-xl border border-border bg-popover p-3 text-sm shadow-lg" data-builder="publish-menu" data-publish-state={published ? 'live' : 'review'}>
       <div className="mb-2 flex items-center justify-between">
         <span className="font-medium">Publish</span>
         <button type="button" aria-label="Close" onClick={onClose}><X className="size-4" /></button>
       </div>
-      {live ? (
-        <a href={`${live}/`} target="_blank" rel="noopener" className="mb-2 block truncate rounded-md bg-muted px-2 py-1.5 text-xs text-primary underline-offset-2 hover:underline">{live.replace(/^https?:\/\//, '')}</a>
+      <p className="text-[13px] font-medium" data-publish-status>
+        {published ? `Live · Version ${version} · published ${when(new Date(pubRec!.at).toISOString())}` : 'Not published yet'}
+      </p>
+      {!published && entry ? (
+        <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">The preview is reachable at the address below, but it sleeps when idle. Publishing keeps it always on at this address.</p>
       ) : null}
-      <div className="flex flex-col gap-1.5">
-        <Button type="button" size="sm" onClick={() => onAsk(PUBLISH_ASKS.publish)}><Rocket className="size-4" /> Publish on AgentLab hosting</Button>
-        <Button type="button" size="sm" variant="outline" onClick={() => onAsk(PUBLISH_ASKS.domain)}><Globe className="size-4" /> Connect my own domain</Button>
-        <Button type="button" size="sm" variant="outline" onClick={() => onAsk(PUBLISH_ASKS.export)}><ExternalLink className="size-4" /> Use my own hosting (export)</Button>
-        {app ? <DownloadCode chat={chat} app={app} /> : null}
-        <Button type="button" size="sm" variant="outline" onClick={() => onAsk(PUBLISH_ASKS.github)} data-builder="github"><GitBranch className="size-4" /> Put the code on my GitHub</Button>
+      {!entry ? (
+        <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">There is no live version yet — ask the agent for a first version, then publish it here.</p>
+      ) : null}
+      <div className="mt-3">
+        <label className="text-xs font-medium" htmlFor="al-publish-slug">Your website URL</label>
+        <div className="mt-1 flex items-center gap-1 rounded-md border border-border bg-background px-2 py-1.5 focus-within:ring-2 focus-within:ring-primary/40">
+          <input
+            id="al-publish-slug"
+            value={slug}
+            onChange={(e) => setSlug(e.target.value.toLowerCase())}
+            readOnly={published}
+            placeholder="your-site"
+            autoComplete="off"
+            className="min-w-0 flex-1 bg-transparent text-[13px] outline-none"
+            data-publish-slug
+          />
+          <span className="shrink-0 text-[13px] text-muted-foreground">.{SITES_DOMAIN}</span>
+          {slugState === 'free' || slugState === 'current' ? <Check className="size-4 shrink-0 text-emerald-600" aria-label="Available" /> : null}
+          {slugState === 'checking' ? <Loader2 className="size-4 shrink-0 animate-spin text-muted-foreground" /> : null}
+        </div>
+        <p className="mt-1 text-xs text-muted-foreground" data-publish-slug-note>
+          {published
+            ? "This is your site's address now. Renaming would move it to a new address — and the old one would stop working."
+            : slugState === 'taken'
+              ? 'That address is already in use — try another.'
+              : slugState === 'invalid'
+                ? 'Lowercase letters, numbers and dashes, 3–63 characters.'
+                : slugState === 'free'
+                  ? 'Looks available.'
+                  : slugState === 'current'
+                    ? "Your site's current address."
+                    : ''}
+        </p>
+        {entry && !currentSlug ? <p className="mt-1 truncate text-xs text-muted-foreground">Current preview: {previewBase(entry.key)}</p> : null}
+      </div>
+      <div className="mt-3">
+        <div className="mb-1 text-xs font-medium text-muted-foreground">Before you publish</div>
+        <div className="flex flex-col divide-y divide-border rounded-lg border border-border">
+          <PublishCheckRow
+            icon={Search}
+            label="Search and share"
+            state={!checks.seoDone ? 'Checking…' : checks.seo ? (checks.seo.bad.length ? `${checks.seo.bad.length} to fix · ${checks.seo.warn.length} suggestion${checks.seo.warn.length === 1 ? '' : 's'}` : 'Everything required is in place') : 'The check could not run'}
+            tone={checks.seo?.bad.length ? 'warn' : checks.seo ? 'ok' : 'muted'}
+            onClick={() => goPane('seo')}
+          />
+          <PublishCheckRow
+            icon={ShieldCheck}
+            label="Security"
+            state={!checks.secDone ? 'Checking…' : checks.security === null ? 'The check could not run' : findings ? `${findings} issue${findings === 1 ? '' : 's'} found in this version` : 'No known problems in this version'}
+            tone={findings ? 'warn' : checks.security ? 'ok' : 'muted'}
+            onClick={() => goPane('history')}
+          />
+          <PublishCheckRow
+            icon={Inbox}
+            label="Forms"
+            state={checks.forms === null ? 'Checking…' : checks.forms.length ? `Submissions land in the Forms tab · ${formsTotal(checks.forms)} so far` : 'No submissions yet — forms on the site land in the Forms tab'}
+            tone={checks.forms?.length ? 'ok' : 'muted'}
+            onClick={() => goPane('forms')}
+          />
+          <PublishCheckRow icon={History} label="Version" state={version ? `Version ${version} is what goes live` : 'No version yet'} tone="muted" onClick={() => goPane('history')} />
+        </div>
+      </div>
+      {secBlocked ? (
+        <div className="mt-3 rounded-md bg-amber-500/10 px-2.5 py-2 text-xs leading-relaxed text-amber-700 dark:text-amber-400" data-publish-secflag>
+          ⚠ {findings} security issue{findings === 1 ? '' : 's'} detected — review security before publishing.
+          {secAsk ? (
+            <button type="button" className="ml-1 font-medium underline underline-offset-2" onClick={() => onAsk(secAsk)}>Ask the agent to fix</button>
+          ) : null}
+        </div>
+      ) : null}
+      <Button type="button" className="mt-3 w-full bg-brand-gradient text-white hover:opacity-90" disabled={!canPublish} onClick={doPublish} data-publish-go>
+        <Rocket className="size-4" /> {published ? 'Publish updates' : 'Publish'}
+      </Button>
+      <div className="mt-3 border-t border-border pt-2.5">
+        <div className="mb-1.5 text-xs font-medium text-muted-foreground">Other ways to share this project</div>
+        <div className="flex flex-col gap-1.5">
+          <Button type="button" size="sm" variant="outline" onClick={() => onAsk(PUBLISH_ASKS.domain)}><Globe className="size-4" /> Connect my own domain</Button>
+          <Button type="button" size="sm" variant="outline" onClick={() => onAsk(PUBLISH_ASKS.export)}><ExternalLink className="size-4" /> Use my own hosting (export)</Button>
+          {app ? <DownloadCode chat={chat} app={app} /> : null}
+          <Button type="button" size="sm" variant="outline" onClick={() => onAsk(PUBLISH_ASKS.github)} data-builder="github"><GitBranch className="size-4" /> Put the code on my GitHub</Button>
+        </div>
       </div>
       {partners ? (
         <div className="mt-3 border-t border-border pt-2 text-xs text-muted-foreground" data-builder="partners">
