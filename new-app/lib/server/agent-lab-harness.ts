@@ -262,8 +262,12 @@ async function connect(e: Ensure, answerer = false): Promise<Client> {
 }
 
 /** Start the chat's host if needed (launcher) and return a connected stock client; `fresh` = the chat is brand new. */
-export async function harness(id: string, opts: { agentId?: string; main?: boolean; profile?: string } = {}): Promise<Client & { fresh: boolean }> {
-  const e = await launcher<Ensure>(`/chats/${id}/ensure`, opts)
+export async function harness(id: string, opts: { agentId?: string; main?: boolean; profile?: string; customer?: string } = {}): Promise<Client & { fresh: boolean }> {
+  // Builder-home pilot (Dec 7 2026): a FRESH Builder chat binds to the paired builder customer 'tony-builder'
+  // (broker.json pairedCustomer: tony-builder -> tony), so the Builder runs in its own home with its own profile
+  // and memory, sharing the business Brain. The launcher ignores `customer` for a chat already in its registry,
+  // so existing builder chats stay bound to the tony home forever; only fresh builder chats land in the new home.
+  const e = await launcher<Ensure>(`/chats/${id}/ensure`, opts.profile === 'builder' && !opts.customer ? { ...opts, customer: 'tony-builder' } : opts)
   chatsCache?.ids.add(id)
   let c = clients.get(id) ? await clients.get(id)!.catch(() => null) : null
   if (!c || c.token !== e.token) {
