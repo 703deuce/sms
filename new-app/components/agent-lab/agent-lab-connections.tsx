@@ -15,6 +15,9 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { ConfirmDialog } from '@/components/app/confirm-dialog'
+import { EmptyState } from '@/components/app/page-primitives'
+import { SaveIndicator, useSaveStatus, type SaveStatus } from '@/components/app/save-state'
 import { cn } from '@/lib/utils'
 import catalog from '@/lib/agent-lab/connections-catalog.json'
 
@@ -74,6 +77,23 @@ function triggerKey(t: TriggerItem): string {
 }
 
 const NO_TRIGGERS: TriggerItem[] = []
+
+function groupApps(list: CatalogApp[]): { name: string; apps: CatalogApp[] }[] {
+  const map = new Map<string, CatalogApp[]>()
+  for (const app of list) {
+    const keys = (app.categories || []).filter(Boolean)
+    const key = keys[0] || 'Uncategorized'
+    const existing = map.get(key) || []
+    existing.push(app)
+    map.set(key, existing)
+  }
+  const names = [...map.keys()].sort((a, b) => {
+    if (a === 'Uncategorized') return 1
+    if (b === 'Uncategorized') return -1
+    return a.localeCompare(b)
+  })
+  return names.map((name) => ({ name, apps: map.get(name)! }))
+}
 
 function triggerLabel(slug: string) {
   return slug.replace(/_/g, ' ').toLowerCase().replace(/^\w/, (c) => c.toUpperCase())
@@ -170,6 +190,117 @@ const INTERNAL_APPS = new Set(['composio', 'test_app'])
 
 const NO_MISSING: string[] = []
 
+function formatConnectedAt(raw?: string | null): string | null {
+  if (!raw) return null
+  const d = new Date(raw)
+  if (Number.isNaN(d.getTime())) return null
+  return d.toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })
+}
+
+/**
+ * W6: the trigger's two choices are labelled controls, never two identical
+ * switches. "Trigger" is a labelled On/Off switch; the permission to act
+ * without asking is a labelled segmented control ("Ask first" / "Do
+ * automatically"), and the line under the controls states in words what the
+ * current choices mean for this trigger's routine.
+ */
+function TriggerControls({
+  t,
+  busy,
+  saveStatus,
+  onToggleTrigger,
+  onToggleAutoDo,
+}: {
+  t: TriggerItem
+  busy: boolean
+  saveStatus: SaveStatus
+  onToggleTrigger: (t: TriggerItem) => void
+  onToggleAutoDo: (t: TriggerItem) => void
+}) {
+  const paused = t.status !== 'active'
+  const waiting = t.status === 'needs_reconnect'
+  const auto = Boolean(t.auto_do || t.auto_calls)
+  const routine = t.routine_name || triggerLabel(t.slug)
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+        <span className="flex items-center gap-2">
+          <span className="font-medium text-foreground">Trigger</span>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={!paused}
+            aria-label={`${paused ? 'Turn on' : 'Turn off'} the ${triggerLabel(t.slug)} trigger`}
+            disabled={waiting || busy}
+            onClick={() => onToggleTrigger(t)}
+            className="inline-flex min-h-9 items-center gap-2 rounded-full border border-border py-1 pl-1 pr-2.5 transition-colors disabled:opacity-50 max-md:min-h-11"
+          >
+            <span
+              aria-hidden
+              className={cn(
+                'relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors',
+                paused ? 'bg-muted' : 'bg-foreground',
+              )}
+            >
+              <span
+                className={cn(
+                  'inline-block size-5 rounded-full bg-background shadow transition-transform',
+                  paused ? 'translate-x-0.5' : 'translate-x-5',
+                )}
+              />
+            </span>
+            <span className="font-medium">{paused ? 'Off' : 'On'}</span>
+          </button>
+        </span>
+        <span className="flex items-center gap-2">
+          <span className="font-medium text-foreground">When it fires</span>
+          <span role="group" aria-label={`Permission for ${routine}`} className="inline-flex overflow-hidden rounded-full border border-border">
+            <button
+              type="button"
+              aria-pressed={!auto}
+              disabled={waiting || busy}
+              onClick={() => {
+                if (auto) onToggleAutoDo(t)
+              }}
+              className={cn(
+                'min-h-9 px-3 font-medium transition-colors disabled:opacity-50 max-md:min-h-11',
+                !auto ? 'bg-foreground text-background' : 'bg-background text-muted-foreground hover:text-foreground',
+              )}
+            >
+              Ask first
+            </button>
+            <button
+              type="button"
+              aria-pressed={auto}
+              disabled={waiting || busy}
+              onClick={() => {
+                if (!auto) onToggleAutoDo(t)
+              }}
+              className={cn(
+                'min-h-9 border-l border-border px-3 font-medium transition-colors disabled:opacity-50 max-md:min-h-11',
+                auto ? 'bg-foreground text-background' : 'bg-background text-muted-foreground hover:text-foreground',
+              )}
+            >
+              Do automatically
+            </button>
+          </span>
+        </span>
+        <SaveIndicator status={saveStatus} />
+      </div>
+      <p className="text-muted-foreground">
+        {waiting
+          ? 'Paused until you reconnect this app. '
+          : paused
+            ? 'This trigger is off — nothing runs when the event happens. '
+            : 'This trigger is on. '}
+        {auto
+          ? `When it fires, ${routine} runs on its own, without asking in chat.`
+          : `When it fires, your agent asks in chat before running ${routine}.`}
+      </p>
+    </div>
+  )
+}
+
 const AppCard = memo(function AppCard({
   app,
   ready,
@@ -179,6 +310,8 @@ const AppCard = memo(function AppCard({
   missing,
   triggers,
   busyTrigger,
+  saveStatus,
+  saveKey,
   onConnect,
   onDisconnect,
   onToggleTrigger,
@@ -192,6 +325,8 @@ const AppCard = memo(function AppCard({
   missing: string[]
   triggers: TriggerItem[]
   busyTrigger: string | null
+  saveStatus: SaveStatus
+  saveKey: string | null
   onConnect: (app: CatalogApp) => void
   onDisconnect: (app: CatalogApp) => void
   onToggleTrigger: (t: TriggerItem) => void
@@ -255,65 +390,158 @@ const AppCard = memo(function AppCard({
             </p>
           ) : null}
           {triggers.length ? (
-            <ul className="mt-3 flex flex-col gap-1.5 border-t pt-2" aria-label={`${app.name} triggers`}>
-              {triggers.map((t) => {
-                const paused = t.status !== 'active'
-                const waiting = t.status === 'needs_reconnect'
-                return (
-                  <li key={triggerKey(t)} className="flex items-center justify-between gap-2 text-xs">
-                    <span className="min-w-0">
-                      <span className="font-medium">{triggerLabel(t.slug)}</span>
-                      {t.routine_name ? <span className="text-muted-foreground"> → {t.routine_name}</span> : null}
-                      <span className="block text-muted-foreground">
-                        {waiting ? 'Paused until reconnected' : paused ? 'Paused' : 'Active'}
-                        {t.auto_do || t.auto_calls ? ' · does it automatically' : ''}
-                      </span>
-                    </span>
-                    <span className="flex shrink-0 items-center gap-2">
-                      <button
-                        type="button"
-                        role="switch"
-                        title="Do this trigger's saved action automatically, without asking in chat"
-                        aria-checked={Boolean(t.auto_do || t.auto_calls)}
-                        aria-label={`${t.auto_do || t.auto_calls ? 'Turn off' : 'Turn on'} automatic actions for ${t.routine_name || triggerLabel(t.slug)}`}
-                        disabled={waiting || busyTrigger === triggerKey(t)}
-                        onClick={() => onToggleAutoDo(t)}
-                        className={cn(
-                          'relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors disabled:opacity-50',
-                          t.auto_do || t.auto_calls ? 'bg-foreground' : 'bg-muted',
-                        )}
-                      >
-                        <span
-                          className={cn(
-                            'inline-block size-3.5 rounded-full bg-background shadow transition-transform',
-                            t.auto_do || t.auto_calls ? 'translate-x-4' : 'translate-x-0.5',
-                          )}
-                        />
-                      </button>
-                      <button
-                        type="button"
-                        role="switch"
-                        title="Pause or resume this trigger"
-                        aria-checked={!paused}
-                        aria-label={`${paused ? 'Resume' : 'Pause'} ${t.routine_name || triggerLabel(t.slug)}`}
-                        disabled={waiting || busyTrigger === triggerKey(t)}
-                        onClick={() => onToggleTrigger(t)}
-                        className={cn(
-                          'relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors disabled:opacity-50',
-                          paused ? 'bg-muted' : 'bg-foreground',
-                        )}
-                      >
-                        <span
-                          className={cn(
-                            'inline-block size-3.5 rounded-full bg-background shadow transition-transform',
-                            paused ? 'translate-x-0.5' : 'translate-x-4',
-                          )}
-                        />
-                      </button>
-                    </span>
-                  </li>
-                )
-              })}
+            <ul className="mt-3 flex flex-col gap-3 border-t pt-3" aria-label={`${app.name} triggers`}>
+              {triggers.map((t) => (
+                <li key={triggerKey(t)} className="flex flex-col gap-1.5 text-xs">
+                  <span className="min-w-0 font-medium">
+                    {triggerLabel(t.slug)}
+                    {t.routine_name ? <span className="text-muted-foreground"> → {t.routine_name}</span> : null}
+                  </span>
+                  <TriggerControls
+                    t={t}
+                    busy={busyTrigger === triggerKey(t)}
+                    saveStatus={saveKey === triggerKey(t) ? saveStatus : 'idle'}
+                    onToggleTrigger={onToggleTrigger}
+                    onToggleAutoDo={onToggleAutoDo}
+                  />
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </div>
+      </div>
+    </li>
+  )
+})
+
+/**
+ * W7: connected apps render as grouped rows, not a card grid — provider,
+ * status, what the app is used for, when it connected, and its triggers.
+ * The /connectors/connected response provides status, connected_at and
+ * missing-permissions only: it carries NO last-sync time and NO sync
+ * direction, so the Sync activity cell says exactly that instead of
+ * inventing sync data.
+ */
+const ConnectedRow = memo(function ConnectedRow({
+  app,
+  ready,
+  on,
+  busy,
+  expired,
+  missing,
+  connectedAt,
+  triggers,
+  busyTrigger,
+  saveStatus,
+  saveKey,
+  onConnect,
+  onDisconnect,
+  onToggleTrigger,
+  onToggleAutoDo,
+}: {
+  app: CatalogApp
+  ready: boolean
+  on: boolean
+  busy: boolean
+  expired: boolean
+  missing: string[]
+  connectedAt?: string | null
+  triggers: TriggerItem[]
+  busyTrigger: string | null
+  saveStatus: SaveStatus
+  saveKey: string | null
+  onConnect: (app: CatalogApp) => void
+  onDisconnect: (app: CatalogApp) => void
+  onToggleTrigger: (t: TriggerItem) => void
+  onToggleAutoDo: (t: TriggerItem) => void
+}) {
+  const connectedSince = formatConnectedAt(connectedAt)
+  const activeTriggers = triggers.filter((t) => t.status === 'active').length
+  return (
+    <li className="p-4">
+      <div className="flex items-start gap-3">
+        <Logo name={app.name} slug={app.slug} logo={app.logo} />
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <h3 className="truncate text-sm font-semibold">{app.name}</h3>
+            <Badge variant={labelVariant(app.connect)}>{app.label}</Badge>
+            {app.source === 'native' ? <Badge variant="outline">Built-in</Badge> : null}
+            {expired ? (
+              <Badge variant="outline" className="border-destructive/50 text-destructive">
+                Needs reconnect
+              </Badge>
+            ) : ready ? (
+              <Badge variant="outline">Ready, no setup needed</Badge>
+            ) : (
+              <Badge variant="default">Connected</Badge>
+            )}
+            {missing.length ? (
+              <Badge variant="outline" className="text-muted-foreground">
+                Some features need a reconnect
+              </Badge>
+            ) : null}
+          </div>
+          <dl className="mt-3 grid gap-3 text-xs sm:grid-cols-2 lg:grid-cols-4">
+            <div>
+              <dt className="font-medium text-foreground">What it&apos;s used for</dt>
+              <dd className="mt-0.5 text-muted-foreground">
+                {app.description || (app.categories?.length ? app.categories.join(', ') : 'Available to your agent in chat.')}
+              </dd>
+            </div>
+            <div>
+              <dt className="font-medium text-foreground">Connected since</dt>
+              <dd className="mt-0.5 text-muted-foreground">{connectedSince ?? '—'}</dd>
+            </div>
+            <div>
+              <dt className="font-medium text-foreground">Triggers</dt>
+              <dd className="mt-0.5 text-muted-foreground">
+                {triggers.length
+                  ? `${activeTriggers} on · ${triggers.length - activeTriggers} paused`
+                  : 'None set up'}
+              </dd>
+            </div>
+            <div>
+              <dt className="font-medium text-foreground">Sync activity</dt>
+              <dd className="mt-0.5 text-muted-foreground">
+                Not reported — the connection partner provides no last-sync time or direction for this app.
+              </dd>
+            </div>
+          </dl>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            {expired || missing.length ? (
+              <Button type="button" size="sm" disabled={busy} onClick={() => onConnect(app)}>
+                {busy ? 'Working…' : 'Reconnect'}
+              </Button>
+            ) : null}
+            {!ready ? (
+              <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => onDisconnect(app)}>
+                {busy ? 'Working…' : 'Disconnect'}
+              </Button>
+            ) : null}
+          </div>
+          {on && !expired && missing.length ? (
+            <p className="mt-2 text-xs text-muted-foreground">
+              Works as connected. To use more features, reconnect and allow: {missing.slice(0, 6).join(', ')}
+              {missing.length > 6 ? ` and ${missing.length - 6} more` : ''}. You can leave any of them unticked.
+            </p>
+          ) : null}
+          {triggers.length ? (
+            <ul className="mt-3 flex flex-col gap-3 border-t pt-3" aria-label={`${app.name} triggers`}>
+              {triggers.map((t) => (
+                <li key={triggerKey(t)} className="flex flex-col gap-1.5 text-xs">
+                  <span className="min-w-0 font-medium">
+                    {triggerLabel(t.slug)}
+                    {t.routine_name ? <span className="text-muted-foreground"> → {t.routine_name}</span> : null}
+                  </span>
+                  <TriggerControls
+                    t={t}
+                    busy={busyTrigger === triggerKey(t)}
+                    saveStatus={saveKey === triggerKey(t) ? saveStatus : 'idle'}
+                    onToggleTrigger={onToggleTrigger}
+                    onToggleAutoDo={onToggleAutoDo}
+                  />
+                </li>
+              ))}
             </ul>
           ) : null}
         </div>
@@ -341,6 +569,11 @@ export function AgentLabConnections() {
   const [dead, setDead] = useState<DeadEvent[]>([])
   const [busyTrigger, setBusyTrigger] = useState<string | null>(null)
   const [connectHint, setConnectHint] = useState<CatalogApp | null>(null)
+  // W6/W9: trigger toggles save on change — the row that changed shows Saving… → Saved in place.
+  const { status: triggerSaveStatus, begin: saveBegin, done: saveDone, fail: saveFail } = useSaveStatus()
+  const [saveKey, setSaveKey] = useState<string | null>(null)
+  // W10: disconnect confirms through the shared ConfirmDialog, never the native browser confirm.
+  const [disconnectApp, setDisconnectApp] = useState<CatalogApp | null>(null)
   const oauthSlug = useRef<string | null>(null)
   const oauthTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const oauthPoll = useRef<ReturnType<typeof setInterval> | null>(null)
@@ -523,22 +756,7 @@ export function AgentLabConnections() {
 
   const shown = useMemo(() => filtered.slice(0, visible), [filtered, visible])
 
-  const grouped = useMemo(() => {
-    const map = new Map<string, CatalogApp[]>()
-    for (const app of shown) {
-      const keys = (app.categories || []).filter(Boolean)
-      const key = keys[0] || 'Uncategorized'
-      const list = map.get(key) || []
-      list.push(app)
-      map.set(key, list)
-    }
-    const names = [...map.keys()].sort((a, b) => {
-      if (a === 'Uncategorized') return 1
-      if (b === 'Uncategorized') return -1
-      return a.localeCompare(b)
-    })
-    return names.map((name) => ({ name, apps: map.get(name)! }))
-  }, [shown])
+  const grouped = useMemo(() => groupApps(shown), [shown])
 
   const oneClick = (DATA.counts.one_click || 0) + (DATA.counts.native || 0)
   const connectedCount = Object.keys(connected).length
@@ -548,6 +766,7 @@ export function AgentLabConnections() {
     () => apps.filter((app) => Boolean(connected[app.slug])),
     [apps, connected],
   )
+  const connectedGrouped = useMemo(() => groupApps(connectedApps), [connectedApps])
 
 
   const isNoAuth = useCallback(
@@ -568,6 +787,8 @@ export function AgentLabConnections() {
     async (t: TriggerItem) => {
       setActionError(null)
       setBusyTrigger(triggerKey(t))
+      setSaveKey(triggerKey(t))
+      saveBegin()
       try {
         await api('/api/agent-lab/connections/trigger-pause', {
           method: 'POST',
@@ -575,19 +796,23 @@ export function AgentLabConnections() {
           body: JSON.stringify({ trigger_id: t.trigger_id, routine_id: t.routine_id, paused: t.status === 'active' }),
         })
         await refreshStatus({ force: true })
+        saveDone()
       } catch (err) {
+        saveFail()
         setActionError(err instanceof Error ? err.message : 'Could not change the trigger')
       } finally {
         setBusyTrigger(null)
       }
     },
-    [refreshStatus],
+    [refreshStatus, saveBegin, saveDone, saveFail],
   )
 
   const onToggleAutoDo = useCallback(
     async (t: TriggerItem) => {
       setActionError(null)
       setBusyTrigger(triggerKey(t))
+      setSaveKey(triggerKey(t))
+      saveBegin()
       try {
         await api('/api/agent-lab/connections/trigger-auto-do', {
           method: 'POST',
@@ -595,13 +820,15 @@ export function AgentLabConnections() {
           body: JSON.stringify({ trigger_id: t.trigger_id, routine_id: t.routine_id, auto_do: !(t.auto_do || t.auto_calls) }),
         })
         await refreshStatus({ force: true })
+        saveDone()
       } catch (err) {
+        saveFail()
         setActionError(err instanceof Error ? err.message : 'Could not change automatic actions')
       } finally {
         setBusyTrigger(null)
       }
     },
-    [refreshStatus],
+    [refreshStatus, saveBegin, saveDone, saveFail],
   )
 
   const onRetry = useCallback(
@@ -762,26 +989,37 @@ export function AgentLabConnections() {
     else void refreshStatus({ force: true })
   }, [refreshStatus, verifyAndNote])
 
-  const onDisconnect = useCallback(
-    async (app: CatalogApp) => {
-      if (!window.confirm(`Disconnect ${app.name}? The agent will not be able to use it until you connect again.`)) return
-      setActionError(null)
-      setBusy(app.slug)
-      try {
-        await api('/api/agent-lab/connections/disconnect', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ toolkit: app.slug }),
-        })
-        await refreshStatus({ force: true })
-      } catch (err) {
-        setActionError(err instanceof Error ? err.message : 'Could not disconnect')
-      } finally {
-        setBusy(null)
-      }
-    },
-    [refreshStatus],
-  )
+  // W10: clicking Disconnect only opens the shared ConfirmDialog; the
+  // disconnect itself runs in performDisconnect after the user confirms.
+  const onDisconnect = useCallback((app: CatalogApp) => {
+    setDisconnectApp(app)
+  }, [])
+
+  const performDisconnect = useCallback(async () => {
+    const app = disconnectApp
+    if (!app) return
+    setActionError(null)
+    setBusy(app.slug)
+    try {
+      await api('/api/agent-lab/connections/disconnect', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ toolkit: app.slug }),
+      })
+      setDisconnectApp(null)
+      await refreshStatus({ force: true })
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Could not disconnect')
+    } finally {
+      setBusy(null)
+    }
+  }, [disconnectApp, refreshStatus])
+
+  const clearFilters = useCallback(() => {
+    setQ('')
+    setType('all')
+    setCategory('all')
+  }, [])
 
   async function submitApiKey() {
     if (!modalApp) return
@@ -878,9 +1116,9 @@ export function AgentLabConnections() {
         </p>
       ) : null}
       {connectSuccess ? (
-        <div className="flex items-start justify-between gap-3 rounded-lg border border-emerald-600/30 bg-emerald-500/5 px-3 py-2 text-sm text-emerald-700 dark:text-emerald-400" role="status">
+        <div className="flex items-start justify-between gap-3 rounded-lg border border-success/30 bg-success/5 px-3 py-2 text-sm" role="status">
           <p className="flex items-start gap-2">
-            <CheckCircle2 className="mt-0.5 size-4 shrink-0" />
+            <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-success" />
             <span>{connectSuccess} is connected — verified just now. Your agent can use it.</span>
           </p>
           <button type="button" className="shrink-0 text-xs underline" onClick={() => setConnectSuccess(null)}>
@@ -979,36 +1217,53 @@ export function AgentLabConnections() {
       </div>
 
       {type === 'all' && (statusLoading || connectedApps.length) ? (
-        <section className="flex flex-col gap-3" aria-label="Connected apps">
+        <section className="flex flex-col gap-4" aria-label="Connected apps">
           <h2 className="text-section-title font-semibold">Connected</h2>
           {statusLoading && !connectedApps.length ? (
             <p className="text-sm text-muted-foreground">Loading status…</p>
           ) : (
-            <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
-              {connectedApps.map((app) => (
-                <AppCard
-                  key={`connected-${app.source}-${app.slug}`}
-                  app={app}
-                  ready={isNoAuth(app)}
-                  on={Boolean(connected[app.slug]) && connected[app.slug]?.status !== 'EXPIRED'}
-                  busy={busy === app.slug}
-                  expired={connected[app.slug]?.status === 'EXPIRED'}
-                  missing={connected[app.slug]?.missing || NO_MISSING}
-                  triggers={triggersBy.get(app.slug) || NO_TRIGGERS}
-                  busyTrigger={busyTrigger}
-                  onConnect={onConnect}
-                  onDisconnect={onDisconnect}
-                  onToggleTrigger={onToggleTrigger}
-                  onToggleAutoDo={onToggleAutoDo}
-                />
-              ))}
-            </ul>
+            connectedGrouped.map((group) => (
+              <div key={group.name} className="flex flex-col gap-2">
+                <h3 className="text-sm font-semibold capitalize">{group.name}</h3>
+                <ul className="divide-y overflow-hidden rounded-xl border bg-card shadow-sm">
+                  {group.apps.map((app) => (
+                    <ConnectedRow
+                      key={`connected-${app.source}-${app.slug}`}
+                      app={app}
+                      ready={isNoAuth(app)}
+                      on={Boolean(connected[app.slug]) && connected[app.slug]?.status !== 'EXPIRED'}
+                      busy={busy === app.slug}
+                      expired={connected[app.slug]?.status === 'EXPIRED'}
+                      missing={connected[app.slug]?.missing || NO_MISSING}
+                      connectedAt={connected[app.slug]?.connected_at}
+                      triggers={triggersBy.get(app.slug) || NO_TRIGGERS}
+                      busyTrigger={busyTrigger}
+                      saveStatus={triggerSaveStatus}
+                      saveKey={saveKey}
+                      onConnect={onConnect}
+                      onDisconnect={onDisconnect}
+                      onToggleTrigger={onToggleTrigger}
+                      onToggleAutoDo={onToggleAutoDo}
+                    />
+                  ))}
+                </ul>
+              </div>
+            ))
           )}
         </section>
       ) : null}
 
       {filtered.length === 0 && !(type === 'all' && connectedApps.length) ? (
-        <p className="text-sm text-muted-foreground">No apps match those filters.</p>
+        <EmptyState
+          icon={Search}
+          title="No apps match those filters"
+          description="Nothing in the catalogue matches the current search, type and category together. Clear them to see every app again."
+          action={
+            <Button type="button" variant="outline" onClick={clearFilters} className="max-md:h-11">
+              Clear search &amp; filters
+            </Button>
+          }
+        />
       ) : filtered.length === 0 ? null : (
         <div className="flex flex-col gap-8">
           {grouped.map((group) => (
@@ -1026,10 +1281,12 @@ export function AgentLabConnections() {
                     missing={connected[app.slug]?.missing || NO_MISSING}
                     triggers={triggersBy.get(app.slug) || NO_TRIGGERS}
                     busyTrigger={busyTrigger}
+                    saveStatus={triggerSaveStatus}
+                    saveKey={saveKey}
                     onConnect={onConnect}
                     onDisconnect={onDisconnect}
                     onToggleTrigger={onToggleTrigger}
-                  onToggleAutoDo={onToggleAutoDo}
+                    onToggleAutoDo={onToggleAutoDo}
                   />
                 ))}
               </ul>
@@ -1044,6 +1301,23 @@ export function AgentLabConnections() {
           ) : null}
         </div>
       )}
+
+      <ConfirmDialog
+        open={disconnectApp !== null}
+        title={disconnectApp ? `Disconnect ${disconnectApp.name}?` : 'Disconnect app?'}
+        description={
+          disconnectApp
+            ? `Your agent will not be able to use ${disconnectApp.name} until you connect it again. Automations and triggers that rely on it will stop working. You can reconnect it at any time from this page.`
+            : undefined
+        }
+        confirmLabel="Disconnect"
+        destructive
+        busy={disconnectApp ? busy === disconnectApp.slug : false}
+        onConfirm={() => void performDisconnect()}
+        onClose={() => {
+          if (!busy) setDisconnectApp(null)
+        }}
+      />
 
       <Dialog
         open={modalApp !== null}
