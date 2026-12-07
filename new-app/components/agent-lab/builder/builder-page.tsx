@@ -187,13 +187,11 @@ function BuilderHome() {
   const fileInput = useRef<HTMLInputElement>(null)
   const area = useRef<HTMLTextAreaElement>(null)
   const homeScroll = useRef<HTMLDivElement>(null)
-  // Home always opens at the top. Nothing in this page scrolls on purpose, but on the return trip from a project the
-  // browser takes this scroller's position on its own — restored from the earlier visit, or dragged when the late
-  // content lands — and the first fix's one-shot mount assert landed BEFORE that, so Home came to rest partway down
-  // with the hero above the fold and unreachable. Home therefore asserts its position at every point the position
-  // can be taken from it: on mount, when the projects fetch settles (the moment the wrong rest position appeared),
-  // and on a back-forward-cache restore, where no effect or fetch runs at all. The scroller also opts out of scroll
-  // anchoring (see its class), so content growing in below can never pull the view off the top.
+  // Home always opens at the top: these asserts return the scroller to 0 on mount, when the projects fetch settles,
+  // and on a back-forward-cache restore (where no effect or fetch runs at all), and the scroller opts out of scroll
+  // anchoring (see its class). They are NOT what keeps the hero reachable — rounds 2–3 chased this as a scroll bug,
+  // but the real defect was layout (see the shrink-0 note on the hero below): the hero flex item collapsed to ~0px,
+  // so there was no top to scroll back to. With the layout fixed, the asserts just guarantee Home opens at its top.
   const assertHomeTop = useCallback(() => {
     const el = homeScroll.current
     if (el) el.scrollTop = 0
@@ -238,7 +236,12 @@ function BuilderHome() {
   }
   return (
     <div ref={homeScroll} className="flex min-h-0 flex-1 flex-col overflow-y-auto [overflow-anchor:none]" data-builder="home">
-      <div className="relative isolate overflow-hidden">
+      {/* shrink-0 on every Home section is load-bearing, above all on this hero: this root is a height-constrained
+          flex column, and a flex item whose overflow is not visible gets an automatic minimum size of 0 — so the
+          hero (overflow-hidden, to clip its decorative band) was the ONLY shrinkable section, and flex shrink took
+          the whole overflow out of it, collapsing the prompt box to ~0px and clipping it away. Sections never
+          shrink here; the root scrolls instead. */}
+      <div className="relative isolate shrink-0 overflow-hidden">
         {/* REA study: the Harbor band cut across the top right (the page's one signature moment), fading into the page */}
         <HeroBand className="-z-10" />
         <div aria-hidden className="pointer-events-none absolute inset-0 -z-10 bg-gradient-to-b from-transparent via-background/60 to-background" />
@@ -333,7 +336,7 @@ function BuilderHome() {
           </div>
         </div>
       </div>
-      <div className="mx-auto w-full max-w-5xl px-4 pb-4">
+      <div className="mx-auto w-full max-w-5xl shrink-0 px-4 pb-4">
         <h2 className="mb-4 text-section-title font-semibold">Start from an idea</h2>
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {STARTERS.map((s) => {
@@ -359,7 +362,7 @@ function BuilderHome() {
           })}
         </div>
       </div>
-      <div className="mx-auto w-full max-w-5xl px-4 pb-16">
+      <div className="mx-auto w-full max-w-5xl shrink-0 px-4 pb-16">
         <div className="mb-4 flex items-center justify-between border-t border-border pt-8">
           <h2 className="text-section-title font-semibold">Your projects</h2>
           {projects?.length ? <span className="rounded-md bg-accent px-1.5 py-0.5 text-[11px] font-medium text-accent-foreground tabular-nums">{projects.length}</span> : null}
