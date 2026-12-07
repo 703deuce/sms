@@ -95,6 +95,14 @@ export type StepFace = { preview?: string; chips: string[] }
 
 /** The face detail for one step: a short preview of its real content plus chips. */
 export function stepFace(type: string, config: Record<string, any>): StepFace {
+  const face = stepFaceRaw(type, config)
+  // Consumers read `.chips.length` directly, so the face must always be
+  // complete: several step types below have no chips and returned none, which
+  // crashed the builder canvas and the template pages at render time.
+  return { preview: face.preview, chips: face.chips ?? [] }
+}
+
+function stepFaceRaw(type: string, config: Record<string, any>): Partial<StepFace> {
   switch (type) {
     case 'sms':
       return { preview: clipText(String(config.body ?? '')), chips: config.marketing ? ['Marketing'] : [] }
