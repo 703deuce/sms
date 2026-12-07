@@ -13,7 +13,7 @@ import SessionRemote from '@deepseek-ai/dsh-api-session-controller/remote'
 import FilesRemote from '@deepseek-ai/dsh-api-workspace-files/remote'
 import { Agent, fetch as tlsFetch } from 'undici'
 import WebSocket from 'ws'
-import { AgentLabError } from '@/lib/server/agent-lab'
+import { AgentLabError, runnerJson } from '@/lib/server/agent-lab'
 import { fileLink, friendlyFileTitle } from '@/lib/server/agent-lab-files'
 import { HostFileError, listChatFiles, readChatFileBytes, streamChatFile } from '@/lib/server/agent-lab-host-files'
 import { watchSocketLiveness } from '@/lib/server/agent-lab-socket-liveness'
@@ -61,9 +61,25 @@ async function launcher<T>(path: string, body?: unknown, timeoutMs = 150_000): P
   return data
 }
 
+/** The launcher call with an explicit method (the soul routes use PUT/DELETE, which launcher() above cannot express). Same token handling: AGENT_LAB_TOKEN stays on this server, never in the browser. */
+async function launcherMethod<T>(method: string, path: string, body?: unknown, timeoutMs = 60_000): Promise<T> {
+  const token = process.env.AGENT_LAB_TOKEN?.trim()
+  if (!token) throw new AgentLabError('AgentLab is not configured', 503)
+  const res = await tlsFetch(`${launcherBase()}${path}`, {
+    method,
+    headers: { 'X-Session-API-Key': token, 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    dispatcher,
+    signal: AbortSignal.timeout(timeoutMs),
+  })
+  const data = (await res.json().catch(() => ({}))) as T & { error?: string }
+  if (!res.ok) throw new AgentLabError(data.error || `AgentLab launcher error (${res.status})`, res.status === 401 ? 502 : res.status)
+  return data
+}
+
 type Ensure = { url: string; token: string; sessionId: string; fresh: boolean }
 /** One chat as the launcher lists it; title, turn and updatedAt come from the chat's own durable session log (stock title events). */
-type Chat = { id: string; agentId?: string | null; profile?: string | null; createdAt?: string | null; running: boolean; title?: string | null; turn?: string | null; limit?: string | null; updatedAt?: string | null }
+type Chat = { id: string; customer?: string | null; agentId?: string | null; profile?: string | null; createdAt?: string | null; running: boolean; title?: string | null; turn?: string | null; limit?: string | null; updatedAt?: string | null }
 
 let chatsCache: { at: number; ids: Set<string>; chats: Chat[] } | null = null
 export async function harnessChats(fresh = false): Promise<Chat[]> {
@@ -670,4 +686,85 @@ export async function harnessDrafts(id: string, signal: AbortSignal, onText: (t:
     else continue
     onText(toPagePaths(draft))
   }
+}
+
+// ---- Your-agent page: agent profile (PROFILE.md), curated memory (memory/) and profile proposals ----
+// Launcher soul routes (slices 3 + 5): the customer is resolved by the launcher from the chat's registry entry;
+// there is no customer parameter anywhere. Writes land in the chat's home as the customer's own user, with a
+// timestamped backup per write on the launcher side.
+
+export type SoulFile = { customer: string; file: string; content: string; size: number; updatedAt: string }
+export type SoulFileMeta = { name: string; size: number; updatedAt: string }
+export type SoulMemoryIndex = {
+  customer: string
+  core: { content: string; size: number; updatedAt: string } | null
+  people: SoulFileMeta[]
+  topics: SoulFileMeta[]
+  log: SoulFileMeta[]
+}
+export type SoulProposal = {
+  id: string
+  at: string
+  section: string
+  proposed_text: string
+  reason: string
+  status: 'pending' | 'approved' | 'dismissed' | string
+  decidedAt?: string
+  appliedText?: string
+  edited?: boolean
+}
+
+export async function harnessSoulProfile(id: string): Promise<SoulFile> {
+  return launcherMethod<SoulFile>('GET', `/chats/${encodeURIComponent(id)}/profile`, undefined, 30_000)
+}
+export async function harnessSoulProfileSave(id: string, content: string): Promise<{ ok: boolean; size: number; updatedAt: string; backup: string | null }> {
+  return launcherMethod('PUT', `/chats/${encodeURIComponent(id)}/profile`, { content }, 30_000)
+}
+export async function harnessSoulMemoryIndex(id: string): Promise<SoulMemoryIndex> {
+  return launcherMethod<SoulMemoryIndex>('GET', `/chats/${encodeURIComponent(id)}/memory`, undefined, 30_000)
+}
+export async function harnessSoulMemoryCore(id: string): Promise<SoulFile & { kind: string }> {
+  return launcherMethod('GET', `/chats/${encodeURIComponent(id)}/memory/core`, undefined, 30_000)
+}
+export async function harnessSoulMemoryCoreSave(id: string, content: string): Promise<{ ok: boolean; size: number; updatedAt: string; backup: string | null }> {
+  return launcherMethod('PUT', `/chats/${encodeURIComponent(id)}/memory/core`, { content }, 30_000)
+}
+export type SoulMemoryKind = 'people' | 'topics' | 'log'
+export async function harnessSoulMemoryFile(id: string, kind: SoulMemoryKind, name: string): Promise<SoulFile & { kind: string; name: string }> {
+  return launcherMethod('GET', `/chats/${encodeURIComponent(id)}/memory/${kind}/${encodeURIComponent(name)}`, undefined, 30_000)
+}
+export async function harnessSoulMemoryFileSave(id: string, kind: 'people' | 'topics', name: string, content: string): Promise<{ ok: boolean; size: number; updatedAt: string; backup: string | null }> {
+  return launcherMethod('PUT', `/chats/${encodeURIComponent(id)}/memory/${kind}/${encodeURIComponent(name)}`, { content }, 30_000)
+}
+/** Archive (never delete) a people/topic file: the launcher moves it under memory/.archive/. */
+export async function harnessSoulMemoryFileArchive(id: string, kind: 'people' | 'topics', name: string): Promise<{ ok: boolean; archived: string }> {
+  return launcherMethod('DELETE', `/chats/${encodeURIComponent(id)}/memory/${kind}/${encodeURIComponent(name)}`, undefined, 30_000)
+}
+export async function harnessSoulProposals(id: string): Promise<SoulProposal[]> {
+  const r = await launcherMethod<{ proposals?: SoulProposal[] }>('GET', `/chats/${encodeURIComponent(id)}/profile/proposals`, undefined, 30_000)
+  return r.proposals ?? []
+}
+/** Approve (optionally with owner-edited text) or dismiss one of the agent's profile proposals (slice 5 routes). */
+export async function harnessSoulProposalDecide(id: string, proposalId: string, action: 'approve' | 'dismiss', text?: string): Promise<unknown> {
+  return launcherMethod('POST', `/chats/${encodeURIComponent(id)}/profile/proposals/${encodeURIComponent(proposalId)}/${action}`, action === 'approve' && text !== undefined ? { text } : {}, 30_000)
+}
+
+/**
+ * The signed-in customer's own agent chat, resolved the way the rest of the app resolves agent context:
+ * the team store's agents (via the runner) name each agent's main conversation; the customer's regular agent
+ * is the non-operator agent whose main conversation is a harness chat. The admin row is the owner's operator
+ * agent and is never the customer's agent here. Fallback: the newest non-Builder harness chat in a
+ * non-operator home. Returns null when the customer has no chat yet (the page offers to start one).
+ */
+export async function harnessSoulChatId(): Promise<string | null> {
+  const chats = await harnessChats(true).catch(() => [] as Chat[])
+  const usable = new Map(chats.filter((c) => !c.profile).map((c) => [c.id, c]))
+  const doc = await runnerJson<{ items?: Array<{ id: string; conversation_id?: string | null }>; default_id?: string }>('/gb14/agents', { timeoutMs: 8_000 }).catch(() => null)
+  const agents = (doc?.items ?? []).filter((a) => a.id !== 'admin' && a.conversation_id && usable.has(a.conversation_id))
+  const preferred = agents.find((a) => a.id === doc?.default_id) ?? agents[0]
+  if (preferred?.conversation_id) return preferred.conversation_id
+  const own = chats
+    .filter((c) => !c.profile && c.customer && c.customer !== 'admin')
+    .sort((a, b) => String(b.updatedAt ?? b.createdAt ?? '').localeCompare(String(a.updatedAt ?? a.createdAt ?? '')))
+  return own[0]?.id ?? null
 }
