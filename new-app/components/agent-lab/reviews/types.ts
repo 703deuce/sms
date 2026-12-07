@@ -1,7 +1,7 @@
 export type Review = {
   id: string; site_id?: string | null; source: string; external_id?: string | null; author?: string | null; rating?: number | null; title?: string | null
   body?: string | null; url?: string | null; posted_at: string; reply_body?: string | null; reply_at?: string | null; reply_state: string; reply_by?: string | null
-  draft_reply?: string | null; sentiment?: string | null; tags: string[] | null; flagged: boolean; flag_reason?: string | null; contact_id?: string | null
+  draft_reply?: string | null; sentiment?: string | null; language?: string | null; translated_body?: string | null; tags: string[] | null; flagged: boolean; flag_reason?: string | null; contact_id?: string | null
   request_id?: string | null; staff_id?: string | null; status: string; notes?: string | null; featured: boolean; site_name?: string | null; contact_name?: string | null; staff_name?: string | null; archived_at?: string | null
 }
 export type Stats = {
