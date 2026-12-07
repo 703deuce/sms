@@ -344,6 +344,17 @@ export function buildFlow(g: GraphData, opts: { stats?: Record<string, NodeStat>
     heights.set(n.id, h)
     nodes.push({
       id: n.id, type: 'step', position: { x: 0, y: 0 }, draggable: false,
+      // initialWidth/initialHeight are the same estimates dagre lays out
+      // with, stamped on the node as its pre-measurement dimensions. They
+      // matter because React Flow re-adopts any node whose object identity
+      // changed and resets its measured size in the process — and a node
+      // with no dimensions at all renders visibility:hidden until the
+      // ResizeObserver measures it again. With the estimates stamped on,
+      // a re-adopted node still counts as dimensioned and stays on screen
+      // while it re-measures. (The reconcile in FlowCanvas keeps unchanged
+      // nodes from being re-adopted at all; this is the safety net for the
+      // ones that did change.)
+      initialWidth: W, initialHeight: h,
       data: { node: n, stat, run, nextRunAt: n.type === 'trigger' ? opts.nextRunAt : undefined, aiChip: opts.aiChip, issues: (opts.issues ?? []).filter((i) => i.step_id === n.id), state: opts.states?.[n.id], selected: opts.selected === n.id, trigger: n.type === 'trigger' } satisfies StepData,
     })
   }
@@ -373,7 +384,7 @@ export function buildFlow(g: GraphData, opts: { stats?: Record<string, NodeStat>
   // open ends and empty paths get a "+" slot
   const addSlot = (id: string, from: string, label: string, kind: string, spec: InsertSpec, where: string) => {
     heights.set(id, SLOT)
-    nodes.push({ id, type: 'slot', position: { x: 0, y: 0 }, draggable: false, data: { spec, where } satisfies SlotData })
+    nodes.push({ id, type: 'slot', position: { x: 0, y: 0 }, draggable: false, initialWidth: SLOT, initialHeight: SLOT, data: { spec, where } satisfies SlotData })
     edges.push({ id: `${id}-e`, source: from, target: id, type: 'add', sourceHandle: 'b', targetHandle: 't', data: { label, kind: kind === 'next' ? 'next' : kind, insert: null, path: null, on: false, source: from, target: id } satisfies EdgeData })
   }
   for (const n of g.nodes) {
@@ -487,10 +498,54 @@ class FlowBoundary extends Component<{ children: ReactNode; onReset: () => void 
   }
 }
 
+/** A content signature for a built node/edge: two builds whose signatures
+ * match are interchangeable, so the previous object can be reused as-is. */
+function flowSig(data: unknown): string {
+  try {
+    return JSON.stringify(data) ?? ''
+  } catch {
+    return ''
+  }
+}
+
 export function FlowCanvas({ graph, stats, runInfo, nextRunAt, aiChip, issues, states, selected, readonly, actions, className }: {
   graph: GraphData; stats?: Record<string, NodeStat>; runInfo?: Record<string, NodeRun>; nextRunAt?: string | null; aiChip?: string; issues?: Issue[]; states?: Record<string, string>; selected?: string | null; readonly?: boolean; actions: Omit<Actions, 'readonly'>; className?: string
 }) {
-  const flow = useMemo(() => buildFlow(graph, { stats, runInfo, nextRunAt, aiChip, issues, states, selected }), [graph, stats, runInfo, nextRunAt, aiChip, issues, states, selected])
+  // Reconcile every rebuild against the previous one, reusing the previous
+  // node/edge object whenever its content signature and position are
+  // unchanged. This is load-bearing, not a speed tweak: React Flow (v13)
+  // re-adopts any node whose object identity changed and resets its
+  // measured size and handle bounds in the process, and a node with no
+  // measured size renders visibility:hidden (edges to it do not draw at
+  // all) until the ResizeObserver re-measures it. buildFlow returns fresh
+  // objects on every rebuild, and rebuilds are constant while editing —
+  // the live overlay on every keystroke, the issues list's identity on
+  // every render, the graph refetch after every save — so without this,
+  // every rebuild hid the whole canvas and bet it on a full
+  // re-measurement cycle landing; in the burst of rebuilds around a save
+  // that cycle could fail to complete and the canvas stayed blank until a
+  // full page reload. With the reconcile, an unchanged node keeps its
+  // identity, React Flow's equality check keeps its internals (measured
+  // size included), and only the node that actually changed is
+  // re-adopted — and it stays visible while it re-measures thanks to the
+  // initialWidth/initialHeight buildFlow stamps on it.
+  const prevFlow = useRef<{ nodes: Node[]; edges: Edge[] }>({ nodes: [], edges: [] })
+  const flow = useMemo(() => {
+    const fresh = buildFlow(graph, { stats, runInfo, nextRunAt, aiChip, issues, states, selected })
+    const prevNodes = new Map(prevFlow.current.nodes.map((n) => [n.id, n]))
+    const nodes = fresh.nodes.map((n) => {
+      const p = prevNodes.get(n.id)
+      return p && p.type === n.type && p.position.x === n.position.x && p.position.y === n.position.y && flowSig(p.data) === flowSig(n.data) ? p : n
+    })
+    const prevEdges = new Map(prevFlow.current.edges.map((e) => [e.id, e]))
+    const edges = fresh.edges.map((e) => {
+      const p = prevEdges.get(e.id)
+      return p && p.source === e.source && p.target === e.target && p.sourceHandle === e.sourceHandle && p.targetHandle === e.targetHandle && flowSig(p.data) === flowSig(e.data) ? p : e
+    })
+    const out = { nodes, edges }
+    prevFlow.current = out
+    return out
+  }, [graph, stats, runInfo, nextRunAt, aiChip, issues, states, selected])
   const sig = useMemo(() => flow.nodes.map((n) => n.id).join('|'), [flow.nodes])
   const value = useMemo(() => ({ ...actions, readonly: !!readonly }), [actions, readonly])
   const box = useRef<HTMLDivElement>(null)
