@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Bell, CheckCircle2, CornerDownLeft, KeyRound, Monitor, Trash2, X } from 'lucide-react'
+import { ArrowLeft, Bell, CheckCircle2, CornerDownLeft, CreditCard, Globe, KeyRound, Monitor, Trash2, X } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -310,24 +310,55 @@ export function LiveScreen({ onClose }: { onClose: () => void }) {
   )
 }
 
-type VaultSecret = { name: string; description: string }
+type VaultItem =
+  | { kind: 'api'; name: string; description: string; hosts: string[] }
+  | { kind: 'login'; id: string; site: string; fields: string[] }
+  | { kind: 'card'; id: string; label: string; brand: string | null; last4: string | null; limit: string | null; fields: string[] }
+  | { kind: 'other'; name: string; description: string }
+
+type VaultKind = 'api' | 'login' | 'card'
+
+const KIND_CHOICES: { id: VaultKind; label: string; blurb: string; icon: typeof KeyRound }[] = [
+  { id: 'api', label: 'API key or token', blurb: 'For a service with an API — your agent sends it only to that service.', icon: KeyRound },
+  { id: 'card', label: 'Credit card', blurb: 'Typed only into a checkout you approved. Never shown, never read out.', icon: CreditCard },
+  { id: 'login', label: 'Email or site login', blurb: 'Username and password for a website — your agent signs in without seeing them.', icon: Globe },
+]
 
 /**
- * Vault: encrypted keys the agent can use (e.g. for MCP servers) without ever seeing them in chat.
- * Values are write-only here: the list shows names only.
+ * Vault: credentials the agent can use without ever seeing them in chat. Adding starts with the TYPE
+ * (API key / credit card / site login); each type has its own fields and its own safe way back out.
+ * Values are write-only here: lists show names, hosts, and for cards only brand + last 4.
  */
 export function VaultPanel({ onClose }: { onClose: () => void }) {
-  const [items, setItems] = useState<VaultSecret[]>([])
-  const [name, setName] = useState('')
-  const [value, setValue] = useState('')
-  const [description, setDescription] = useState('')
+  const [items, setItems] = useState<VaultItem[]>([])
+  const [adding, setAdding] = useState<VaultKind | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [confirmKey, setConfirmKey] = useState<string | null>(null)
+
+  // api form
+  const [aName, setAName] = useState('')
+  const [aValue, setAValue] = useState('')
+  const [aHost, setAHost] = useState('')
+  const [aNote, setANote] = useState('')
+  // login form
+  const [lSite, setLSite] = useState('')
+  const [lUser, setLUser] = useState('')
+  const [lPass, setLPass] = useState('')
+  const [lTotp, setLTotp] = useState('')
+  // card form
+  const [cLabel, setCLabel] = useState('')
+  const [cNumber, setCNumber] = useState('')
+  const [cExp, setCExp] = useState('')
+  const [cCvc, setCCvc] = useState('')
+  const [cName, setCName] = useState('')
+  const [cZip, setCZip] = useState('')
+  const [cLimit, setCLimit] = useState('')
 
   const load = useCallback(async () => {
     try {
-      const data = await call<{ secrets: VaultSecret[] }>('/api/agent-lab/vault')
-      setItems(data.secrets)
+      const data = await call<{ items?: VaultItem[] }>('/api/agent-lab/vault')
+      setItems(data.items ?? [])
       setError(null)
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
@@ -338,13 +369,25 @@ export function VaultPanel({ onClose }: { onClose: () => void }) {
     void load()
   }, [load])
 
+  const resetForms = () => {
+    setAName(''); setAValue(''); setAHost(''); setANote('')
+    setLSite(''); setLUser(''); setLPass(''); setLTotp('')
+    setCLabel(''); setCNumber(''); setCExp(''); setCCvc(''); setCName(''); setCZip(''); setCLimit('')
+  }
+
   const save = async () => {
+    if (!adding) return
     setBusy(true)
     try {
-      await call('/api/agent-lab/vault', { method: 'POST', body: JSON.stringify({ name, value, description }) })
-      setName('')
-      setValue('')
-      setDescription('')
+      const body =
+        adding === 'api'
+          ? { kind: 'api', name: aName, value: aValue, host: aHost, note: aNote }
+          : adding === 'login'
+            ? { kind: 'login', site: lSite, username: lUser, password: lPass, totp: lTotp }
+            : { kind: 'card', label: cLabel, number: cNumber, exp: cExp, cvc: cCvc, cardName: cName, zip: cZip, limit: cLimit }
+      await call('/api/agent-lab/vault', { method: 'POST', body: JSON.stringify(body) })
+      resetForms()
+      setAdding(null)
       await load()
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
@@ -353,15 +396,39 @@ export function VaultPanel({ onClose }: { onClose: () => void }) {
     }
   }
 
-  const remove = async (n: string) => {
-    if (!window.confirm(`Delete ${n} from the vault?`)) return
+  const remove = async (item: VaultItem) => {
     try {
-      await call(`/api/agent-lab/vault?name=${encodeURIComponent(n)}`, { method: 'DELETE' })
+      if (item.kind === 'api' || item.kind === 'other') {
+        await call(`/api/agent-lab/vault?name=${encodeURIComponent(item.name)}`, { method: 'DELETE' })
+      } else {
+        await call(`/api/agent-lab/vault?kind=${item.kind}&id=${encodeURIComponent(item.id)}`, { method: 'DELETE' })
+      }
+      setConfirmKey(null)
       await load()
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     }
   }
+
+  const itemKey = (item: VaultItem) => (item.kind === 'api' || item.kind === 'other' ? `name:${item.name}` : `${item.kind}:${item.id}`)
+  const itemTitle = (item: VaultItem) =>
+    item.kind === 'api' ? item.name : item.kind === 'other' ? item.name : item.kind === 'card' ? item.label : item.site
+  const itemDetail = (item: VaultItem) => {
+    if (item.kind === 'api') return item.hosts.length ? `May be sent to ${item.hosts.join(', ')}` : item.description || 'No API host set yet'
+    if (item.kind === 'card') return `${item.brand ?? 'Card'}${item.last4 ? ` ···· ${item.last4}` : ''}${item.limit ? ` · limit $${item.limit}` : ''}`
+    if (item.kind === 'login') return item.fields.map((f) => (f === 'user' ? 'username' : f === 'pass' ? 'password' : '2FA seed')).join(' + ') + ' saved'
+    return item.description
+  }
+
+  const canSave =
+    adding === 'api' ? Boolean(aName && aValue) : adding === 'login' ? Boolean(lSite && lUser && lPass) : Boolean(cLabel && cNumber && cExp && cCvc)
+
+  const sections: { title: string; kinds: VaultItem['kind'][] }[] = [
+    { title: 'API keys & tokens', kinds: ['api'] },
+    { title: 'Credit cards', kinds: ['card'] },
+    { title: 'Site logins', kinds: ['login'] },
+    { title: 'Other', kinds: ['other'] },
+  ]
 
   return (
     <div className="rounded-xl border border-border bg-card p-3">
@@ -373,40 +440,120 @@ export function VaultPanel({ onClose }: { onClose: () => void }) {
           <X />
         </Button>
       </div>
-      <p className="mb-2 text-xs text-muted-foreground">
-        Keys stored encrypted on the agent server. The agent uses them by name (for example in MCP servers); values are never shown again.
+      <p className="mb-3 text-xs text-muted-foreground">
+        Credentials your agent can use without ever seeing them — not in chat, not on this page after you save.
+        Pick the type, fill it in once, and it stays encrypted on the agent server.
       </p>
-      <form
-        className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_minmax(0,1fr)_auto]"
-        onSubmit={(e) => {
-          e.preventDefault()
-          if (name && value && !busy) void save()
-        }}
-      >
-        <Input
-          placeholder="NAME (e.g. GITHUB_TOKEN)"
-          value={name}
-          onChange={(e) => setName(e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, '_'))}
-          autoComplete="off"
-        />
-        <Input type="password" placeholder="Value" value={value} onChange={(e) => setValue(e.target.value)} autoComplete="new-password" />
-        <Input placeholder="What it is for (optional)" value={description} onChange={(e) => setDescription(e.target.value)} />
-        <Button size="sm" type="submit" disabled={!name || !value || busy}>
-          {busy ? 'Saving' : 'Save'}
-        </Button>
-      </form>
-      {error ? <p className="mt-2 text-xs text-destructive">{error}</p> : null}
-      <div className="mt-3 flex max-h-[40vh] flex-col gap-1 overflow-auto">
-        {items.length === 0 ? <p className="text-xs text-muted-foreground">No keys yet.</p> : null}
-        {items.map((s) => (
-          <div key={s.name} className="flex items-center gap-2 rounded-md border border-border/70 px-2 py-1.5 text-xs">
-            <span className="font-mono font-medium">{s.name}</span>
-            <span className="min-w-0 flex-1 truncate text-muted-foreground">{s.description}</span>
-            <Button size="icon-sm" variant="ghost" onClick={() => void remove(s.name)} aria-label={`Delete ${s.name}`}>
-              <Trash2 />
+
+      {adding === null ? (
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+          {KIND_CHOICES.map((k) => (
+            <button
+              key={k.id}
+              type="button"
+              onClick={() => setAdding(k.id)}
+              className="rounded-lg border border-border/70 p-2.5 text-left transition-colors hover:border-primary/50 hover:bg-accent/40"
+            >
+              <span className="flex items-center gap-1.5 text-xs font-medium">
+                <k.icon className="size-4" /> {k.label}
+              </span>
+              <span className="mt-1 block text-[11px] leading-snug text-muted-foreground">{k.blurb}</span>
+            </button>
+          ))}
+        </div>
+      ) : (
+        <form
+          className="rounded-lg border border-border/70 p-2.5"
+          onSubmit={(e) => {
+            e.preventDefault()
+            if (canSave && !busy) void save()
+          }}
+        >
+          <div className="mb-2 flex items-center justify-between">
+            <span className="text-xs font-medium">{KIND_CHOICES.find((k) => k.id === adding)?.label}</span>
+            <Button size="xs" variant="ghost" type="button" onClick={() => setAdding(null)}>
+              <ArrowLeft /> Back
             </Button>
           </div>
-        ))}
+          {adding === 'api' ? (
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <Input placeholder="NAME (e.g. SPACESHIP_TOKEN)" value={aName} onChange={(e) => setAName(e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, '_'))} autoComplete="off" />
+              <Input type="password" placeholder="Key or token value" value={aValue} onChange={(e) => setAValue(e.target.value)} autoComplete="new-password" />
+              <Input placeholder="Service API host (e.g. api.spaceship.com)" value={aHost} onChange={(e) => setAHost(e.target.value)} autoComplete="off" />
+              <Input placeholder="What it is for (optional)" value={aNote} onChange={(e) => setANote(e.target.value)} autoComplete="off" />
+              <p className="text-[11px] text-muted-foreground sm:col-span-2">Your agent may send this key only to the API host you name here — nowhere else.</p>
+            </div>
+          ) : adding === 'login' ? (
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <Input placeholder="Website (e.g. github.com)" value={lSite} onChange={(e) => setLSite(e.target.value)} autoComplete="off" />
+              <Input placeholder="Username or email" value={lUser} onChange={(e) => setLUser(e.target.value)} autoComplete="off" />
+              <Input type="password" placeholder="Password" value={lPass} onChange={(e) => setLPass(e.target.value)} autoComplete="new-password" />
+              <Input placeholder="2FA seed (optional)" value={lTotp} onChange={(e) => setLTotp(e.target.value)} autoComplete="off" />
+              <p className="text-[11px] text-muted-foreground sm:col-span-2">When your agent signs in to this site, the login is typed for it — the agent never sees the password.</p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <Input placeholder="Label (e.g. Main card)" value={cLabel} onChange={(e) => setCLabel(e.target.value)} autoComplete="off" />
+              <Input placeholder="Card number" inputMode="numeric" value={cNumber} onChange={(e) => setCNumber(e.target.value)} autoComplete="cc-number" />
+              <div className="grid grid-cols-2 gap-2">
+                <Input placeholder="Expiry MM/YY" value={cExp} onChange={(e) => setCExp(e.target.value)} autoComplete="cc-exp" />
+                <Input placeholder="CVC" inputMode="numeric" value={cCvc} onChange={(e) => setCCvc(e.target.value)} autoComplete="cc-csc" />
+              </div>
+              <Input placeholder="Name on card (optional)" value={cName} onChange={(e) => setCName(e.target.value)} autoComplete="cc-name" />
+              <Input placeholder="Billing ZIP (optional)" value={cZip} onChange={(e) => setCZip(e.target.value)} autoComplete="off" />
+              <Input placeholder="Spend limit $ (optional)" inputMode="decimal" value={cLimit} onChange={(e) => setCLimit(e.target.value)} autoComplete="off" />
+              <p className="text-[11px] text-muted-foreground sm:col-span-2">
+                Only the brand and last 4 are ever shown. The number is typed only into a checkout you approved, and never above the limit if you set one.
+              </p>
+            </div>
+          )}
+          <div className="mt-2 flex justify-end">
+            <Button size="sm" type="submit" disabled={!canSave || busy}>
+              {busy ? 'Saving' : 'Save to vault'}
+            </Button>
+          </div>
+        </form>
+      )}
+
+      {error ? <p className="mt-2 text-xs text-destructive">{error}</p> : null}
+
+      <div className="mt-3 flex max-h-[40vh] flex-col gap-3 overflow-auto">
+        {items.length === 0 ? <p className="text-xs text-muted-foreground">Nothing in the vault yet.</p> : null}
+        {sections.map((s) => {
+          const rows = items.filter((i) => s.kinds.includes(i.kind))
+          if (!rows.length) return null
+          return (
+            <div key={s.title}>
+              <p className="mb-1 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{s.title}</p>
+              <div className="flex flex-col gap-1">
+                {rows.map((item) => {
+                  const key = itemKey(item)
+                  return (
+                    <div key={key} className="flex items-center gap-2 rounded-md border border-border/70 px-2 py-1.5 text-xs">
+                      <span className="font-mono font-medium">{itemTitle(item)}</span>
+                      <span className="min-w-0 flex-1 truncate text-muted-foreground">{itemDetail(item)}</span>
+                      {confirmKey === key ? (
+                        <>
+                          <span className="text-muted-foreground">Delete?</span>
+                          <Button size="xs" variant="destructive" onClick={() => void remove(item)}>
+                            Delete
+                          </Button>
+                          <Button size="xs" variant="ghost" onClick={() => setConfirmKey(null)}>
+                            Keep
+                          </Button>
+                        </>
+                      ) : (
+                        <Button size="icon-sm" variant="ghost" onClick={() => setConfirmKey(key)} aria-label={`Delete ${itemTitle(item)}`}>
+                          <Trash2 />
+                        </Button>
+                      )}
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
+          )
+        })}
       </div>
     </div>
   )
