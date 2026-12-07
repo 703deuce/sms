@@ -2,18 +2,24 @@
 
 import { useState } from 'react'
 import { toast } from 'sonner'
+import { Plus, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { cn } from '@/lib/utils'
 import { cal, useCal } from '@/lib/calendar/client'
 import { DOW, hm, prettyDate, ymd } from '@/lib/calendar/format'
-import type { Override, Schedule, TimeOff } from '@/lib/calendar/types'
+import type { BookingType, Override, Schedule, TimeOff } from '@/lib/calendar/types'
 import { CalFrame, inputCls } from './cal-frame'
 import { FieldRow, Modal } from './cal-dialogs'
 
 export function AvailabilityPage() {
   const schedules = useCal<{ items: Schedule[] }>('schedules', ['schedule'])
-  const overrides = useCal<{ items: Override[] }>('overrides', ['schedule'])
+  const types = useCal<{ items: BookingType[] }>('booking-types', ['booking_type'])
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const schedItems = schedules.data?.items ?? []
+  const sched = schedItems.find((x) => x.id === selectedId) ?? schedItems.find((x) => x.is_default) ?? schedItems[0]
+  const overrides = useCal<{ items: Override[] }>(sched ? `overrides?schedule_id=${sched.id}` : null, ['schedule'])
   const off = useCal<{ items: TimeOff[] }>('time-off', ['schedule'])
-  const sched = schedules.data?.items?.[0]
+  const typesFor = (sc: Schedule) => (types.data?.items ?? []).filter((t) => (t.schedule_id ? t.schedule_id === sc.id : sc.is_default))
   const tz = sched?.tz ?? 'America/New_York'
   const [dialog, setDialog] = useState<'override' | 'off' | null>(null)
   // Do not render the week with no schedule loaded: every day shows
@@ -29,10 +35,10 @@ export function AvailabilityPage() {
       </CalFrame>
     )
   }
-  async function setWeekly(dow: number, enabled: boolean, ranges: [string, string][]) {
+  async function setWeekly(dow: number, ranges: [string, string][]) {
     if (!sched) return
     const weekly = (sched.weekly ?? []).filter((w) => w.dow !== dow)
-    if (enabled) weekly.push({ dow, ranges })
+    if (ranges.length) weekly.push({ dow, ranges })
     weekly.sort((a, b) => a.dow - b.dow)
     try {
       await cal(`schedules/${sched.id}`, { method: 'PATCH', body: { weekly } })
@@ -52,28 +58,68 @@ export function AvailabilityPage() {
       }
     >
       <div className="flex flex-col gap-10">
+        {schedItems.length > 1 && (
+          <div className="flex flex-wrap gap-2" role="tablist" aria-label="Schedules">
+            {schedItems.map((sc) => (
+              <button
+                key={sc.id}
+                type="button"
+                role="tab"
+                aria-selected={sched?.id === sc.id}
+                onClick={() => setSelectedId(sc.id)}
+                className={cn('rounded-[var(--radius-control)] border px-3 py-2 text-left', sched?.id === sc.id ? 'border-primary bg-muted/50' : 'border-border')}
+              >
+                <span className="block text-sm font-medium">{sc.name}</span>
+                <span className="block text-meta text-muted-foreground">Used by {typesFor(sc).length} booking types</span>
+              </button>
+            ))}
+          </div>
+        )}
         <section>
           <h2 className="text-section-title">{sched?.name ?? 'Working hours'}</h2>
           <p className="mt-1 text-sm text-muted-foreground">Timezone: {sched?.tz ?? 'America/New_York'}</p>
+          <p className="mt-1 text-sm text-muted-foreground">
+            {sched && typesFor(sched).length > 0 ? `Used by: ${typesFor(sched).map((t) => t.title).join(', ')}` : 'Not used by any booking type yet.'}
+          </p>
           <ul className="mt-4 divide-y divide-border border-y border-border">
             {DOW.map((name, dow) => {
               const row = sched?.weekly.find((w) => w.dow === dow)
-              const on = Boolean(row && row.ranges.length)
-              const range = row?.ranges[0] ?? (['09:00', '17:00'] as [string, string])
+              const ranges: [string, string][] = row?.ranges ?? []
+              const on = ranges.length > 0
+              const addRange = () => {
+                const lastEnd = ranges[ranges.length - 1]?.[1] ?? '09:00'
+                const [lh, lm] = lastEnd.split(':').map(Number)
+                const endMin = Math.min((lh || 0) * 60 + (lm || 0) + 120, 23 * 60 + 59)
+                const end = `${String(Math.floor(endMin / 60)).padStart(2, '0')}:${String(endMin % 60).padStart(2, '0')}`
+                void setWeekly(dow, [...ranges, [lastEnd, end] as [string, string]])
+              }
               return (
-                <li key={dow} className="flex flex-wrap items-center gap-3 py-3">
-                  <label className="flex w-40 items-center gap-2 text-sm">
-                    <input type="checkbox" checked={on} onChange={(e) => void setWeekly(dow, e.target.checked, [range])} />
+                <li key={dow} className="flex flex-wrap items-start gap-3 py-3">
+                  <label className="flex w-40 items-center gap-2 pt-2 text-sm">
+                    <input type="checkbox" checked={on} onChange={(e) => void setWeekly(dow, e.target.checked ? [['09:00', '17:00']] : [])} />
                     {name}
                   </label>
-                  {on && (
-                    <div className="flex items-center gap-2">
-                      <input type="time" className={inputCls + ' w-32'} value={range[0]} onChange={(e) => void setWeekly(dow, true, [[e.target.value, range[1]]])} />
-                      <span className="text-muted-foreground">to</span>
-                      <input type="time" className={inputCls + ' w-32'} value={range[1]} onChange={(e) => void setWeekly(dow, true, [[range[0], e.target.value]])} />
+                  {on ? (
+                    <div className="flex flex-col gap-2">
+                      {ranges.map((range, ri) => (
+                        <div key={ri} className="flex items-center gap-2">
+                          <input type="time" className={inputCls + ' w-32'} value={range[0]} onChange={(e) => void setWeekly(dow, ranges.map((r, j) => (j === ri ? [e.target.value, r[1]] as [string, string] : r)))} />
+                          <span className="text-muted-foreground">to</span>
+                          <input type="time" className={inputCls + ' w-32'} value={range[1]} onChange={(e) => void setWeekly(dow, ranges.map((r, j) => (j === ri ? [r[0], e.target.value] as [string, string] : r)))} />
+                          {ranges.length > 1 && (
+                            <button type="button" aria-label="Remove these hours" title="Remove these hours" className="grid size-8 place-items-center text-muted-foreground hover:text-destructive" onClick={() => void setWeekly(dow, ranges.filter((_, j) => j !== ri))}>
+                              <X className="size-4" />
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                      <button type="button" className="flex items-center gap-1 self-start text-sm text-primary" onClick={addRange}>
+                        <Plus className="size-4" /> Add hours
+                      </button>
                     </div>
+                  ) : (
+                    <span className="pt-2 text-sm text-muted-foreground">Unavailable</span>
                   )}
-                  {!on && <span className="text-sm text-muted-foreground">Unavailable</span>}
                 </li>
               )
             })}

@@ -184,3 +184,7 @@ export type Notice = {
   active: boolean
   kind?: string | null
 }
+
+export type BookingPreviewSlot = { start: string; end: string; host_id?: string; host_name?: string; seats_remaining?: number }
+export type BookingPreviewDay = { date: string; bookable: boolean; reason_code: string | null; reason: string | null; slots: BookingPreviewSlot[] }
+export type BookingPreview = { tz: string; title: string; slug: string; days: BookingPreviewDay[] }

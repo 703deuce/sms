@@ -7,20 +7,60 @@ import { toast } from 'sonner'
 import { Check, Copy, ExternalLink, Plus, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { cal, useCal } from '@/lib/calendar/client'
-import type { BookingType, Host, Schedule, Settings } from '@/lib/calendar/types'
+import type { BookingPreview, BookingType, Host, Schedule, Settings } from '@/lib/calendar/types'
 import { cn } from '@/lib/utils'
 import { CalFrame, inputCls } from './cal-frame'
 import { ConfirmDialog } from './cal-dialogs'
 
+export function slugifyTitle(title: string) {
+  return title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
+}
+
+export function humanizeMinutes(min: number): string {
+  if (min <= 0) return 'None'
+  if (min < 60) return `${min} minute${min === 1 ? '' : 's'}`
+  if (min % 1440 === 0) { const d = min / 1440; return `${d} day${d === 1 ? '' : 's'}` }
+  if (min % 60 === 0) { const h = min / 60; return `${h} hour${h === 1 ? '' : 's'}` }
+  const h = Math.round(min / 60)
+  return `${h} hour${h === 1 ? '' : 's'}`
+}
+
+async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text)
+    return true
+  } catch {
+    try {
+      const ta = document.createElement('textarea')
+      ta.value = text
+      document.body.appendChild(ta)
+      ta.select()
+      const ok = document.execCommand('copy')
+      ta.remove()
+      return ok
+    } catch {
+      return false
+    }
+  }
+}
+
+type NewKind = 'single' | 'group' | 'team'
+
 export function BookingTypesPage() {
   const { data, error, loading, reload } = useCal<{ items: BookingType[] }>('booking-types', ['booking_type'])
   const archived = useCal<{ items: BookingType[] }>('booking-types?archived=1', ['booking_type'])
+  const settings = useCal<Settings>('settings', ['settings'])
+  const hostsList = useCal<{ items: Host[] }>('hosts?all=1', ['host'])
+  const bizSlug = settings.data?.business_slug || 'transovo'
+  const base = (settings.data?.public_base || `https://transovo.ai/book/${bizSlug}`).replace(/\/$/, '')
+  const [baseCopied, setBaseCopied] = useState(false)
   const items = data?.items ?? []
   const archivedItems = archived.data?.items ?? []
   const router = useRouter()
   const [restoring, setRestoring] = useState<string | null>(null)
   const [newOpen, setNewOpen] = useState(false)
   const [newTitle, setNewTitle] = useState('New booking type')
+  const [newKind, setNewKind] = useState<NewKind>('single')
   const [creating, setCreating] = useState(false)
   // A new type is only created once the owner confirms a title — clicking "New type"
   // used to create a blank record immediately, which left blank types behind.
@@ -28,9 +68,16 @@ export function BookingTypesPage() {
     const title = newTitle.trim() || 'New booking type'
     setCreating(true)
     try {
-      const t = await cal<BookingType>('booking-types', { method: 'POST', body: { title, duration_min: 30, location_kind: 'google_meet' } })
+      const body: Record<string, unknown> = { title, duration_min: 30, location_kind: 'google_meet' }
+      if (newKind === 'group') body.seat_capacity = 10
+      if (newKind === 'team') {
+        body.team_mode = 'round_robin'
+        body.team_host_ids = (hostsList.data?.items ?? []).filter((h) => h.active).map((h) => h.id)
+      }
+      const t = await cal<BookingType>('booking-types', { method: 'POST', body })
       setNewOpen(false)
-      router.push(`/app/agent-lab/calendar/booking/${t.id}`)
+      const focus = newKind === 'group' ? '?focus=group' : newKind === 'team' ? '?focus=team' : ''
+      router.push(`/app/agent-lab/calendar/booking/${t.id}${focus}`)
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Could not create')
     } finally {
@@ -55,12 +102,30 @@ export function BookingTypesPage() {
       title="Booking types"
       subtitle="What people can book, with a live preview of the public page."
       actions={
-        <Button onClick={() => { setNewTitle('New booking type'); setNewOpen(true) }}>
+        <Button onClick={() => { setNewTitle('New booking type'); setNewKind('single'); setNewOpen(true) }}>
           <Plus className="size-4" />
           New type
         </Button>
       }
     >
+      <div className="mb-5 flex flex-wrap items-center gap-2 text-sm">
+        <span className="text-muted-foreground">Your booking page:</span>
+        <span className="font-medium">{base}</span>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={async () => {
+            if (await copyText(base)) {
+              setBaseCopied(true)
+              setTimeout(() => setBaseCopied(false), 1500)
+            } else {
+              toast.error('Could not copy — select the address and copy it yourself')
+            }
+          }}
+        >
+          {baseCopied ? <Check className="size-4" /> : <Copy className="size-4" />} {baseCopied ? 'Copied' : 'Copy'}
+        </Button>
+      </div>
       {error && <p className="text-sm text-destructive">{error}</p>}
       {loading && !data ? (
         <div className="divide-y divide-border border-y border-border">{[0, 1, 2].map((i) => <div key={i} className="skeleton-shimmer h-14" />)}</div>
@@ -69,8 +134,8 @@ export function BookingTypesPage() {
       ) : (
         <ul className="divide-y divide-border border-y border-border">
           {items.map((t) => (
-            <li key={t.id}>
-              <Link href={`/app/agent-lab/calendar/booking/${t.id}`} className="flex items-center gap-4 px-2 py-3.5 hover:bg-muted/50 max-md:min-h-11">
+            <li key={t.id} className="flex items-center gap-2 pr-2">
+              <Link href={`/app/agent-lab/calendar/booking/${t.id}`} className="flex flex-1 items-center gap-4 px-2 py-3.5 hover:bg-muted/50 max-md:min-h-11">
                 <span className="size-2.5 rounded-sm" style={{ background: t.color }} />
                 <div className="min-w-0 flex-1">
                   <div className="font-medium">{t.title}</div>
@@ -83,6 +148,7 @@ export function BookingTypesPage() {
                 </div>
                 <span className={cn('text-meta', t.active ? 'text-success' : 'text-muted-foreground')}>{t.active ? 'On' : 'Off'}</span>
               </Link>
+              <RowActions url={`${base}/${t.slug}`} />
             </li>
           ))}
         </ul>
@@ -119,13 +185,53 @@ export function BookingTypesPage() {
           onConfirm={() => void add()}
           onClose={() => setNewOpen(false)}
         >
-          <label className="flex flex-col gap-1.5 text-sm">
-            <span className="text-meta font-medium text-muted-foreground">Title</span>
-            <input className={inputCls} value={newTitle} autoFocus onChange={(e) => setNewTitle(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') void add() }} />
-          </label>
+          <div className="flex flex-col gap-4">
+            <label className="flex flex-col gap-1.5 text-sm">
+              <span className="text-meta font-medium text-muted-foreground">Title</span>
+              <input className={inputCls} value={newTitle} autoFocus onChange={(e) => setNewTitle(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') void add() }} />
+              <span className="text-meta text-muted-foreground">Your address will be: {base}/{slugifyTitle(newTitle.trim() || 'new-booking-type')}</span>
+            </label>
+            <div className="flex flex-col gap-2" role="radiogroup" aria-label="How does this booking work?">
+              {([
+                { kind: 'single' as NewKind, head: 'Just me', line: 'one customer books time with one host. Good for: estimates, consultations, service calls.' },
+                { kind: 'group' as NewKind, head: 'A class or group', line: 'several customers book the same time, up to a seat limit. Good for: classes, inspection days, group sessions.' },
+                { kind: 'team' as NewKind, head: 'My team', line: "bookings are shared across team members, fairly or by the customer's pick. Good for: shops with more than one tech." },
+              ]).map((o) => (
+                <label key={o.kind} className={cn('flex cursor-pointer items-start gap-3 rounded-[var(--radius-control)] border p-3 text-sm', newKind === o.kind ? 'border-primary bg-muted/50' : 'border-border')}>
+                  <input type="radio" name="new-kind" className="mt-0.5" checked={newKind === o.kind} onChange={() => setNewKind(o.kind)} />
+                  <span><span className="font-medium">{o.head}</span> — {o.line}</span>
+                </label>
+              ))}
+            </div>
+          </div>
         </ConfirmDialog>
       )}
     </CalFrame>
+  )
+}
+
+function RowActions({ url }: { url: string }) {
+  const [copied, setCopied] = useState(false)
+  return (
+    <span className="flex shrink-0 items-center gap-1">
+      <Button
+        variant="outline"
+        size="sm"
+        onClick={async () => {
+          if (await copyText(url)) {
+            setCopied(true)
+            setTimeout(() => setCopied(false), 1500)
+          } else {
+            toast.error('Could not copy — open the page and copy the address yourself')
+          }
+        }}
+      >
+        {copied ? <Check className="size-4" /> : <Copy className="size-4" />} {copied ? 'Copied' : 'Copy link'}
+      </Button>
+      <a href={url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 px-2 text-sm text-primary">
+        View page <ExternalLink className="size-3.5" />
+      </a>
+    </span>
   )
 }
 
@@ -164,6 +270,16 @@ export function BookingTypeEditor() {
     setDepDollars(data.deposit_kind === 'fixed' && data.deposit_value ? (data.deposit_value / 100).toFixed(2).replace(/\.00$/, '') : '')
     setDepPct(data.deposit_kind === 'percent' && data.deposit_value ? String(data.deposit_value) : '')
   }, [data])
+
+  const focusDone = useRef(false)
+  useEffect(() => {
+    if (!t || focusDone.current || typeof window === 'undefined') return
+    const focus = new URLSearchParams(window.location.search).get('focus')
+    if (focus !== 'group' && focus !== 'team') return
+    focusDone.current = true
+    const el = document.getElementById(focus === 'group' ? 'section-group' : 'section-team')
+    if (el) setTimeout(() => el.scrollIntoView({ behavior: 'smooth', block: 'start' }), 150)
+  }, [t])
 
   function send(field: string) {
     if (timers.current[field]) {
@@ -285,8 +401,30 @@ export function BookingTypeEditor() {
           <Field label="Description">
             <textarea className={cn(inputCls, 'h-auto py-2')} rows={3} value={t.description ?? ''} onChange={(e) => edit('description', e.target.value)} onBlur={() => flush('description')} />
           </Field>
+          <div className="flex flex-col divide-y divide-border border-y border-border">
+            <RuleRow name="Duration" consequence="How long each appointment lasts." valueWords={`${t.duration_min || 30} minutes`}>
+              <input {...num('duration_min', 30)} />
+            </RuleRow>
+            <RuleRow name="Slot interval" consequence="How often start times are offered." valueWords={`Every ${t.slot_interval_min || 30} minutes`}>
+              <input {...num('slot_interval_min', 30)} />
+            </RuleRow>
+            <RuleRow name="Buffer before" consequence="Free time kept clear before each appointment." valueWords={humanizeMinutes(t.buffer_before_min ?? 0)}>
+              <input {...num('buffer_before_min', 0)} />
+            </RuleRow>
+            <RuleRow name="Buffer after" consequence="Free time kept clear after each appointment." valueWords={humanizeMinutes(t.buffer_after_min ?? 0)}>
+              <input {...num('buffer_after_min', 0)} />
+            </RuleRow>
+            <RuleRow name="Minimum notice" consequence={`Customers can't book within ${humanizeMinutes(t.min_notice_min ?? 120).toLowerCase()} of the start.`} valueWords={humanizeMinutes(t.min_notice_min ?? 120)}>
+              <input {...num('min_notice_min', 120)} />
+            </RuleRow>
+            <RuleRow name="Days ahead" consequence="How far ahead customers can book." valueWords={`${t.days_ahead ?? 60} days`}>
+              <input {...num('days_ahead', 60)} />
+            </RuleRow>
+            <RuleRow name="Max per day" consequence="The most bookings you'll take in one day." valueWords={t.max_per_day == null ? 'No limit' : `${t.max_per_day} bookings`}>
+              <input {...num('max_per_day', null, true)} />
+            </RuleRow>
+          </div>
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Duration (minutes)"><input {...num('duration_min', 30)} /></Field>
             <Field label="Price (USD, blank for free)">
               <input
                 type="number"
@@ -304,12 +442,6 @@ export function BookingTypeEditor() {
                 onBlur={() => flush('price_cents')}
               />
             </Field>
-            <Field label="Slot interval"><input {...num('slot_interval_min', 30)} /></Field>
-            <Field label="Buffer before"><input {...num('buffer_before_min', 0)} /></Field>
-            <Field label="Buffer after"><input {...num('buffer_after_min', 0)} /></Field>
-            <Field label="Minimum notice (min)"><input {...num('min_notice_min', 120)} /></Field>
-            <Field label="Days ahead"><input {...num('days_ahead', 60)} /></Field>
-            <Field label="Max per day"><input {...num('max_per_day', null, true)} /></Field>
             <Field label="Location">
               <select className={inputCls} value={t.location_kind ?? 'phone'} onChange={(e) => edit('location_kind', e.target.value, 'now')}>
                 <option value="phone">Phone</option>
@@ -383,7 +515,7 @@ export function BookingTypeEditor() {
               <p className="mt-2 text-sm text-muted-foreground">Due at booking: ${(((t.price_cents * (t.deposit_value ?? 0)) / 100) / 100).toFixed(2)} of the ${((t.price_cents ?? 0) / 100).toFixed(2)} price.</p>
             ) : null}
           </div>
-          <div className="border-t border-border pt-5">
+          <div id="section-group" className="border-t border-border pt-5">
             <p className="text-section-title">Group / class</p>
             <p className="mt-1 text-sm text-muted-foreground">
               Give the session a seat capacity and several people can book the same time. When every seat is taken, the time closes. Leave blank for one-to-one bookings.
@@ -394,7 +526,7 @@ export function BookingTypeEditor() {
               </Field>
             </div>
           </div>
-          <div className="border-t border-border pt-5">
+          <div id="section-team" className="border-t border-border pt-5">
             <p className="text-section-title">Who takes the booking</p>
             <p className="mt-1 text-sm text-muted-foreground">
               Round robin shares bookings fairly across the team — each new booking goes to the member with the fewest bookings who is free at that time. Or let the booker pick their person.
@@ -453,7 +585,7 @@ export function BookingTypeEditor() {
             </Button>
           </div>
         </div>
-        <LivePreview slug={t.slug || ''} title={t.title || ''} duration={t.duration_min || 30} description={t.description || ''} priceCents={t.price_cents ?? null} accent={settings.data?.accent} />
+        <LivePreview typeId={id} t={t} businessName={settings.data?.business_name || 'Your business'} logoUrl={settings.data?.logo_url} />
       </div>
       {confirmArchive && (
         <ConfirmDialog
@@ -537,6 +669,24 @@ function QuestionsEditor({ questions, onChange }: { questions: { label: string; 
   )
 }
 
+function RuleRow({ name, consequence, valueWords, children }: { name: string; consequence: string; valueWords: string; children: React.ReactNode }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <div className="py-3.5">
+      <div className="flex items-start justify-between gap-4">
+        <div className="min-w-0">
+          <p className="text-sm font-medium">{name} <span className="font-normal text-muted-foreground">— {valueWords}</span></p>
+          <p className="mt-0.5 text-sm text-muted-foreground">{consequence}</p>
+        </div>
+        <button type="button" className="shrink-0 text-sm text-primary" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+          {open ? 'Done' : 'Edit'}
+        </button>
+      </div>
+      {open && <div className="mt-3 max-w-55">{children}</div>}
+    </div>
+  )
+}
+
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <label className="flex flex-col gap-1.5 text-sm">
@@ -589,29 +739,122 @@ function EmbedSnippet({ url, business, slug }: { url: string; business: string; 
   )
 }
 
-function LivePreview({ slug, title, duration, description, priceCents, accent }: { slug: string; title: string; duration: number; description: string; priceCents: number | null; accent?: string }) {
+function LivePreview({ typeId, t, businessName, logoUrl }: { typeId: string; t: Partial<BookingType>; businessName: string; logoUrl?: string }) {
+  const [data, setData] = useState<BookingPreview | null>(null)
+  const [fetching, setFetching] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const [selected, setSelected] = useState<string | null>(null)
+  const seq = useRef(0)
+  const typeKey = JSON.stringify({
+    title: t.title ?? '', slug: t.slug ?? '', duration_min: t.duration_min ?? 30, slot_interval_min: t.slot_interval_min ?? 30,
+    buffer_before_min: t.buffer_before_min ?? 0, buffer_after_min: t.buffer_after_min ?? 0, min_notice_min: t.min_notice_min ?? 120,
+    max_per_day: t.max_per_day ?? null, days_ahead: t.days_ahead ?? 60, schedule_id: t.schedule_id ?? null, host_id: t.host_id ?? null,
+    seat_capacity: t.seat_capacity ?? null, team_mode: t.team_mode ?? 'single', team_host_ids: t.team_host_ids ?? [],
+  })
+  useEffect(() => {
+    if (!typeId) return
+    const parsed = JSON.parse(typeKey) as Record<string, unknown>
+    const timer = setTimeout(() => {
+      const n = ++seq.current
+      setFetching(true)
+      const now = new Date()
+      const to = new Date(now.getTime() + 35 * 24 * 60 * 60 * 1000)
+      cal<BookingPreview>('booking-types/preview', {
+        method: 'POST',
+        body: { type_id: typeId, type: parsed, from: now.toISOString(), to: to.toISOString() },
+      })
+        .then((d) => {
+          if (n !== seq.current) return
+          setData(d)
+          setFailed(false)
+          setSelected((cur) => (cur && d.days.some((day) => day.date === cur) ? cur : d.days.find((day) => day.bookable)?.date ?? d.days[0]?.date ?? null))
+        })
+        .catch(() => {
+          if (n === seq.current) setFailed(true)
+        })
+        .finally(() => {
+          if (n === seq.current) setFetching(false)
+        })
+    }, 800)
+    return () => clearTimeout(timer)
+  }, [typeId, typeKey])
+
+  const tz = data?.tz ?? 'America/New_York'
+  const days = data?.days ?? []
+  const sel = days.find((d) => d.date === selected) ?? days.find((d) => d.bookable) ?? days[0]
+  const todayStr = (() => {
+    try { return new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(new Date()) } catch { return '' }
+  })()
+  const firstWeekday = days.length ? (new Date(`${days[0].date}T12:00:00Z`).getUTCDay() + 6) % 7 : 0
+  const monthLabel = days.length
+    ? new Intl.DateTimeFormat('en-US', { timeZone: tz, month: 'long', year: 'numeric' }).format(new Date(`${days[0].date}T12:00:00Z`))
+    : ''
+  const slotFmt = new Intl.DateTimeFormat('en-US', { timeZone: tz, hour: 'numeric', minute: '2-digit' })
   return (
     <div className="lg:sticky lg:top-6">
-      <p className="mb-3 text-meta font-medium uppercase tracking-wide text-muted-foreground">Live preview</p>
+      <p className="mb-3 text-meta font-medium uppercase tracking-wide text-muted-foreground">Preview — this is the page your customers book on.</p>
       <div className="overflow-hidden rounded-[var(--radius-card)] border border-border bg-background">
         <div className="h-1.5 bg-brand-gradient" />
         <div className="p-6">
-          <p className="text-meta text-muted-foreground">Transovo</p>
-          <h3 className="mt-1 text-page-title tracking-tight">{title}</h3>
-          <p className="mt-1 text-sm text-muted-foreground">{duration} minutes{priceCents ? ` · $${(priceCents / 100).toFixed(2).replace(/\.00$/, '')}` : ''}</p>
-          {description && <p className="mt-3 text-sm">{description}</p>}
-          <div className="mt-6 grid grid-cols-7 gap-1 text-center text-xs">
-            {['S','M','T','W','T','F','S'].map((d, i) => <div key={i} className="text-muted-foreground">{d}</div>)}
-            {Array.from({ length: 35 }, (_, i) => (
-              <div key={i} className={cn('grid size-8 place-items-center rounded-full', i === 15 && 'bg-primary text-primary-foreground')}>{((i + 1) % 31) || 31}</div>
-            ))}
-          </div>
-          <div className="mt-4 flex flex-col gap-1.5">
-            {['9:00 AM', '9:30 AM', '10:00 AM'].map((t) => (
-              <div key={t} className="rounded-[var(--radius-control)] border border-border px-3 py-2 text-sm">{t}</div>
-            ))}
-          </div>
-          <p className="mt-4 text-meta text-muted-foreground">/{slug}</p>
+          {logoUrl ? <img src={logoUrl} alt={businessName} className="mb-2 h-9 w-auto object-contain" /> : null}
+          <p className="text-meta text-muted-foreground">{businessName}</p>
+          <h3 className="mt-1 text-page-title tracking-tight">{t.title || ''}</h3>
+          <p className="mt-1 text-sm text-muted-foreground">{t.duration_min || 30} minutes{t.price_cents ? ` · $${(t.price_cents / 100).toFixed(2).replace(/\.00$/, '')}` : ''}</p>
+          {t.description && <p className="mt-3 text-sm">{t.description}</p>}
+          {fetching && <p className="mt-3 text-meta text-muted-foreground">Updating…</p>}
+          {failed && <p className="mt-3 text-meta text-muted-foreground">{data ? 'Preview could not refresh — showing the last update.' : 'Preview is unavailable right now.'}</p>}
+          {days.length > 0 && (
+            <>
+              <p className="mt-5 text-sm font-medium">{monthLabel}</p>
+              <div className="mt-2 grid grid-cols-7 gap-1 text-center text-xs">
+                {['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((d, i) => <div key={i} className="text-muted-foreground">{d}</div>)}
+                {Array.from({ length: firstWeekday }, (_, i) => <div key={`blank-${i}`} />)}
+                {days.map((day) => {
+                  const isPast = todayStr !== '' && day.date < todayStr
+                  const isSel = sel?.date === day.date
+                  return (
+                    <button
+                      key={day.date}
+                      type="button"
+                      title={day.bookable ? undefined : day.reason ?? undefined}
+                      onClick={() => setSelected(day.date)}
+                      className={cn(
+                        'grid size-8 place-items-center rounded-full',
+                        isSel && 'bg-primary text-primary-foreground',
+                        !day.bookable && !isSel && 'text-muted-foreground/50 line-through decoration-transparent',
+                        isPast && 'opacity-40',
+                      )}
+                    >
+                      {Number(day.date.slice(8, 10))}
+                    </button>
+                  )
+                })}
+              </div>
+              {sel && (
+                <div className="mt-4">
+                  {sel.bookable ? (
+                    sel.slots.length > 0 ? (
+                      <div className="flex flex-col gap-1.5">
+                        {sel.slots.map((slot, i) => (
+                          <div key={i} className="rounded-[var(--radius-control)] border border-border px-3 py-2 text-sm">
+                            {slotFmt.format(new Date(slot.start))}
+                            {slot.host_name ? <span className="text-muted-foreground"> · {slot.host_name}</span> : null}
+                            {typeof slot.seats_remaining === 'number' ? <span className="text-muted-foreground"> · {slot.seats_remaining} seats left</span> : null}
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="text-sm text-muted-foreground">No times left on this day.</p>
+                    )
+                  ) : (
+                    <p className="text-sm text-muted-foreground">{sel.reason ?? 'Not available on this day.'}</p>
+                  )}
+                </div>
+              )}
+            </>
+          )}
+          {!days.length && !failed && <p className="mt-5 text-sm text-muted-foreground">Loading the live preview…</p>}
+          <p className="mt-4 text-meta text-muted-foreground">/{t.slug || ''}</p>
         </div>
       </div>
     </div>
