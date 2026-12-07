@@ -10,13 +10,13 @@ export type CampaignStats = {
 }
 export type Campaign = {
   id: string; name: string; body: string; from: string; audience: Audience; status: string; scheduled_at: string | null; created_by: string
-  created_at: string; sent_at: string | null; media: string[]; footer: string | null; recurrence: { freq: string; every: number; until: string | null } | null
+  created_at: string; sent_at: string | null; media: string[]; footer: string | null; recurrence: { freq: string; every: number; until: string | null; count?: number | null } | null
   timezone: string | null; parent_id: string | null; track_links: boolean; stats: CampaignStats
   links?: { code: string; url: string; clicks: number; unique: number }[]
 }
 /** A Contacts (CRM) list or segment as SMS sees it: reachable people and how many opted out. */
 export type ListRow = { id: string; name: string; contacts: number; opted_out: number }
-export type Audiences = { items: ListRow[]; segments: ListRow[]; keywords: { keyword: string; contacts: number }[]; subscribed: number; contacts: number; crm_error?: string | null }
+export type Audiences = { items: ListRow[]; segments: ListRow[]; keywords: { keyword: string; contacts: number }[]; tags: { tag: string; contacts: number }[]; subscribed: number; contacts: number; crm_error?: string | null }
 
 export const STATUS_LABEL: Record<string, string> = {
   draft: 'Draft', scheduled: 'Scheduled', sending: 'Sending', sent: 'Sent', dry_run: 'Sent (dry run)', canceled: 'Canceled', failed: 'Failed',
