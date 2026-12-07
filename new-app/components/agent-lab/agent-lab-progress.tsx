@@ -7,7 +7,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Check, ChevronRight, Circle, Loader2, Sparkles, Terminal } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import { deriveProgress, fmtElapsed, type PlanStep, type ProgressItem } from '@/lib/agent-lab/progress'
+import { deriveProgress, fmtClock, type PlanStep, type ProgressItem } from '@/lib/agent-lab/progress'
 
 const ADMIN_KEY = 'agentlab.admin'
 
@@ -40,7 +40,7 @@ export function useAdminDetail(): { isAdmin: boolean; detail: boolean; setDetail
   return { isAdmin, detail, setDetail }
 }
 
-function useNow(active: boolean): number {
+export function useNow(active: boolean): number {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
     if (!active) return
@@ -139,10 +139,11 @@ export function ProgressDock({
           {p.waiting ? <Circle className="size-3.5 shrink-0 text-warning" /> : <Loader2 className="size-3.5 shrink-0 animate-spin text-primary" />}
           {/* key = the words, so each new line fades in over the old one: one line that overwrites itself */}
           <span key={line} className="min-w-0 flex-1 truncate animate-in fade-in duration-300">{line}…</span>
-          {/* The running clock: how long this turn has been going, with the step count — "6 steps · 3m 12s", from the turn's first message. */}
+          {/* The running clock: the step count and how long this turn has been going — "6 steps · 3:12", from the turn's first message.
+              Always shown while live (even at 0 steps, while the agent is still getting ready), so the count never silently vanishes. */}
           {live && p.startedAt ? (
             <span className="shrink-0 text-xs tabular-nums text-muted-foreground" data-testid="elapsed">
-              {p.steps ? `${p.steps} step${p.steps === 1 ? '' : 's'} · ` : ''}{fmtElapsed(secs)}
+              {p.steps} step{p.steps === 1 ? '' : 's'} · {fmtClock(secs)}
             </span>
           ) : null}
         </div>

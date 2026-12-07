@@ -14,7 +14,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { displayName, formatWhen } from '@/lib/agent-lab/ops'
 import { cn } from '@/lib/utils'
 import { AVATARS, HANDOFF_OPEN, agentHref, fmtNum, goalPct, handoffLabel, type BrainEntry, type Goal, type Handoff, type TeamAgent } from '@/lib/agent-lab/team'
-import { MODE_LABEL, fromUnix, gbPost, gbUrl, type Mode } from '@/components/agent-lab/ops/gb14'
+import { MODE_BLURB, MODE_LABEL, fromUnix, gbPost, gbUrl, type Mode } from '@/components/agent-lab/ops/gb14'
 import { Drawer, Kpi, KpiGrid, Panel, PropList, Segmented, Toolbar } from '@/components/agent-lab/ops/ops-kit'
 import { OpsCard, OpsEmpty, OpsError, OpsLoading, OpsPage, Pill } from '@/components/agent-lab/ops/ops-ui'
 import { usePolled } from '@/components/agent-lab/ops/use-ops-data'
@@ -26,12 +26,6 @@ import { teamChanged, useAgents } from './use-team'
 
 const when = (t: number | null | undefined) => (t ? formatWhen(fromUnix(t)) : '—')
 const MODES: Mode[] = ['supervised', 'selective', 'full']
-/** One plain sentence under the Autonomy control saying what the picked level actually does (GrokBot pattern, Dec 6 2026). */
-const MODE_BLURB: Record<Mode, string> = {
-  supervised: 'Asks you before it does anything in your apps — nothing happens on its own.',
-  selective: 'Handles routine work on its own, and asks you before anything unusual, new or hard to undo.',
-  full: 'Acts on its own without asking first. Everything it did is in its activity for you to check.',
-}
 const MODELS = [
   { value: '', label: 'Automatic' },
   { value: 'ember', label: 'Ember' },
@@ -403,22 +397,27 @@ function AgentDrawer({ id, onClose, onChanged }: { id: string | null; onClose: (
               <div className="flex flex-col gap-2 border-t border-border pt-6">
                 <h3 className="text-section-title font-semibold">Autonomy</h3>
                 <p className="text-xs text-muted-foreground">How much this agent may do on its own with your apps. Default follows your workspace setting on Permissions.</p>
-                <div className="mt-1 inline-flex flex-wrap self-start rounded-lg border border-border bg-surface-raised p-0.5">
+                <div className="mt-1 flex flex-col gap-1.5" role="radiogroup" aria-label="Autonomy">
                   {[null, ...MODES].map((m) => (
                     <button
                       key={m ?? 'default'}
                       type="button"
+                      role="radio"
+                      aria-checked={mode === m}
                       disabled={busy}
                       onClick={() => void run(() => gbPost('permissions/set', { scope: 'member', member_id: a.id, mode: m ?? '' }), 'Autonomy updated')}
-                      className={cn('rounded-md px-3 py-1.5 text-[13px] font-medium transition-colors duration-300 max-md:min-h-10', mode === m ? 'bg-primary text-primary-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground')}
+                      className={cn(
+                        'flex flex-col gap-0.5 rounded-lg border px-3 py-2 text-left transition-colors duration-300 max-md:min-h-10',
+                        mode === m ? 'border-primary bg-primary/[0.07] ring-1 ring-primary/40' : 'border-border hover:bg-muted/50',
+                      )}
                     >
-                      {m ? MODE_LABEL[m] : 'Default'}
+                      <span className="text-[13px] font-medium">{m ? MODE_LABEL[m] : 'Default'}</span>
+                      <span className="text-xs leading-relaxed text-muted-foreground">
+                        {m ? MODE_BLURB[m] : 'Follows your workspace setting on Permissions — or pick a level just for this agent.'}
+                      </span>
                     </button>
                   ))}
                 </div>
-                <p className="text-xs leading-relaxed text-muted-foreground">
-                  {mode ? MODE_BLURB[mode] : 'Follows your workspace setting on Permissions — or pick a level just for this agent.'}
-                </p>
               </div>
             </div>
           )}

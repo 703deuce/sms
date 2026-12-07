@@ -9,7 +9,7 @@ import { buttonVariants } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
 import { displayName, formatWhen } from '@/lib/agent-lab/ops'
 import { cn } from '@/lib/utils'
-import { MODE_LABEL, fromUnix, gbPost, gbUrl, money, type HistoryRow, type KnowledgeItem, type Mode, type PermissionsDoc, type Skill, type SpendSummary } from './gb14'
+import { MODE_BLURB, MODE_LABEL, fromUnix, gbPost, gbUrl, money, type HistoryRow, type KnowledgeItem, type Mode, type PermissionsDoc, type Skill, type SpendSummary } from './gb14'
 import { AgentTag, inAgentScope, useAgentScope } from './agent-scope'
 import { Drawer, Panel, PropList, SearchBox, Segmented, Toolbar, isOpaqueId } from './ops-kit'
 import { OpsCard, OpsEmpty, OpsError, OpsLoading, OpsPage, Pill, SectionHeading } from './ops-ui'
@@ -18,12 +18,6 @@ import { LIVE_ACTIVITY, usePolled } from './use-ops-data'
 // ---------------- Permissions ----------------
 
 const MODES: Mode[] = ['supervised', 'selective', 'full']
-
-const MODE_HINT: Record<Mode, string> = {
-  supervised: 'Direct asks run. Scheduled work asks before changing anything outside, and money or deleting always asks.',
-  selective: 'Direct asks run. Scheduled work asks only before money or deleting.',
-  full: 'Never asks. Only your own rules and spending limits apply.',
-}
 
 type RuleState = 'allow' | 'ask' | 'deny'
 const RULE_CYCLE: Record<RuleState | 'default', RuleState> = { default: 'ask', ask: 'allow', allow: 'deny', deny: 'ask' }
@@ -36,17 +30,27 @@ const RULE_STYLE: Record<RuleState | 'default', { label: string; cls: string; do
 
 function ModePicker({ value, onChange, allowInherit, disabled }: { value: Mode | null; onChange: (m: Mode | '') => void; allowInherit?: boolean; disabled?: boolean }) {
   return (
-    <div className="inline-flex flex-wrap rounded-lg border border-border bg-card p-0.5">
-      {allowInherit && (
-        <button type="button" disabled={disabled} onClick={() => onChange('')} className={cn('rounded-md px-2.5 py-1 text-xs font-medium', value === null ? 'bg-foreground text-background' : 'text-muted-foreground hover:text-foreground')}>
-          Default
-        </button>
-      )}
-      {MODES.map((m) => (
-        <button key={m} type="button" disabled={disabled} onClick={() => onChange(m)} className={cn('rounded-md px-2.5 py-1 text-xs font-medium', value === m ? 'bg-foreground text-background' : 'text-muted-foreground hover:text-foreground')}>
-          {MODE_LABEL[m]}
-        </button>
-      ))}
+    <div className="flex flex-col gap-1.5">
+      <div className="inline-flex flex-wrap self-start rounded-lg border border-border bg-card p-0.5">
+        {allowInherit && (
+          <button type="button" disabled={disabled} onClick={() => onChange('')} className={cn('rounded-md px-2.5 py-1 text-xs font-medium', value === null ? 'bg-foreground text-background' : 'text-muted-foreground hover:text-foreground')}>
+            Default
+          </button>
+        )}
+        {MODES.map((m) => (
+          <button key={m} type="button" disabled={disabled} onClick={() => onChange(m)} className={cn('rounded-md px-2.5 py-1 text-xs font-medium', value === m ? 'bg-foreground text-background' : 'text-muted-foreground hover:text-foreground')}>
+            {MODE_LABEL[m]}
+          </button>
+        ))}
+      </div>
+      {/* Every level's behaviour sentence sits under the options here too — the same shared words as everywhere else. */}
+      <div className="flex flex-col gap-0.5">
+        {MODES.map((m) => (
+          <p key={m} className="text-[11px] leading-snug text-muted-foreground">
+            <span className="font-medium text-foreground/80">{MODE_LABEL[m]}:</span> {MODE_BLURB[m]}
+          </p>
+        ))}
+      </div>
     </div>
   )
 }
@@ -186,7 +190,7 @@ export function PermissionsPage() {
                           {current && <span className="size-2 rounded-full bg-primary" />}
                         </span>
                       </span>
-                      <span className="text-xs leading-relaxed text-muted-foreground">{info?.text || MODE_HINT[m]}</span>
+                      <span className="text-xs leading-relaxed text-muted-foreground">{info?.text || MODE_BLURB[m]}</span>
                     </button>
                   )
                 })}

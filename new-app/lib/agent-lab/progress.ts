@@ -441,3 +441,11 @@ export function fmtElapsed(ms: number): string {
   const m = Math.floor(s / 60)
   return m < 60 ? `${m}m ${String(s % 60).padStart(2, '0')}s` : `${Math.floor(m / 60)}h ${m % 60}m`
 }
+
+/** Clock format for the live working lines: m:ss, or h:mm:ss past an hour ("0:42", "3:12", "1:02:12"). One helper, every surface. */
+export function fmtClock(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000))
+  const sec = String(s % 60).padStart(2, '0')
+  if (s < 3600) return `${Math.floor(s / 60)}:${sec}`
+  return `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}:${sec}`
+}

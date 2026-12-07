@@ -146,3 +146,14 @@ export function fromUnix(t: number | string | null | undefined): string | null {
 }
 
 export const MODE_LABEL: Record<Mode, string> = { full: 'Full', selective: 'Selective', supervised: 'Supervised' }
+
+/**
+ * One plain sentence per autonomy level — the Permissions page's wording, and the ONLY copy in the front end.
+ * Every place a level is picked (Permissions cards, per-app picker, the Team agent drawer) shows these under
+ * the options, so a level is never a bare button whose behaviour you have to guess.
+ */
+export const MODE_BLURB: Record<Mode, string> = {
+  supervised: 'Reads and prepares work freely; asks before any outside change in scheduled or triggered work, and before money or deleting anything even when you asked directly.',
+  selective: 'Does what you ask and its responsibilities on its own; asks before money or deleting anything in work that runs on a schedule or trigger.',
+  full: 'Works on its own within your connected accounts, your rules and your spending limits.',
+}

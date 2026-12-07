@@ -29,8 +29,8 @@ import { gbUrl } from '@/components/agent-lab/ops/gb14'
 import { LIVE_ACTIVITY } from '@/components/agent-lab/ops/use-ops-data'
 import { parseHandoff, parseRelayMessage, type Handoff, type TeamAgent } from '@/lib/agent-lab/team'
 import { conversationBelongsTo, resolveChatAddress, type OwnerContext } from '@/lib/agent-lab/conversation-owner'
-import { DetailToggle, ProgressDock, TurnSummary, useAdminDetail } from '@/components/agent-lab/agent-lab-progress'
-import { splitTurns, summarizeTurn, visibleAgentMessageIds, type StepInfo } from '@/lib/agent-lab/progress'
+import { DetailToggle, ProgressDock, TurnSummary, useAdminDetail, useNow } from '@/components/agent-lab/agent-lab-progress'
+import { fmtClock, parseEventTime, splitTurns, summarizeTurn, visibleAgentMessageIds, type StepInfo } from '@/lib/agent-lab/progress'
 
 /** GB-18: which named agent this chat belongs to (avatar + name on its messages), and the team (hand-off cards). */
 const ChatAgentContext = createContext<{ agent: TeamAgent | null; agents: TeamAgent[] }>({ agent: null, agents: [] })
@@ -427,9 +427,10 @@ const ToolRow = memo(function ToolRow({ title, text, isError, defaultOpen }: { t
   )
 })
 
-function ActivityGroup({ steps, last, live, children }: { steps: number; errors: number; last: string; live: boolean; children: ReactNode }) {
+function ActivityGroup({ steps, last, live, startedAt = null, children }: { steps: number; errors: number; last: string; live: boolean; startedAt?: number | null; children: ReactNode }) {
   // Steps are only built in the page while the group is open: a long run has thousands of them.
   const [open, setOpen] = useState(live)
+  const now = useNow(live)
   useEffect(() => {
     if (live) setOpen(true)
   }, [live])
@@ -440,6 +441,7 @@ function ActivityGroup({ steps, last, live, children }: { steps: number; errors:
         <Terminal className="size-3 shrink-0" />
         <span className="shrink-0 font-medium">
           {live ? 'Working' : 'Worked'} · {steps} step{steps === 1 ? '' : 's'}
+          {live && startedAt ? <span className="tabular-nums"> · {fmtClock(Math.max(0, now - startedAt))}</span> : null}
         </span>
         {last ? <span className="min-w-0 truncate opacity-80">· {last}</span> : null}
       </summary>
@@ -463,20 +465,20 @@ function ChatThread({ items: allItems, live = false }: { items: Item[]; live?: b
       </button>,
     )
   }
-  let group: { key: string; rows: ReactNode[]; errors: number; last: string } | null = null
+  let group: { key: string; rows: ReactNode[]; errors: number; last: string; startAt: number | null } | null = null
   const flush = (isLast: boolean) => {
     if (!group) return
     out.push(
-      <ActivityGroup key={`act-${group.key}`} steps={group.rows.length} errors={group.errors} last={group.last} live={live && isLast}>
+      <ActivityGroup key={`act-${group.key}`} steps={group.rows.length} errors={group.errors} last={group.last} live={live && isLast} startedAt={group.startAt}>
         {group.rows}
       </ActivityGroup>,
     )
     group = null
   }
   const nodes = {
-    push(node: ReactNode, meta?: { tool: boolean; title?: string; error?: boolean; key: string }) {
+    push(node: ReactNode, meta?: { tool: boolean; title?: string; error?: boolean; key: string; ts?: string }) {
       if (meta?.tool) {
-        if (!group) group = { key: meta.key, rows: [], errors: 0, last: '' }
+        if (!group) group = { key: meta.key, rows: [], errors: 0, last: '', startAt: meta.ts ? parseEventTime(meta.ts) : null }
         group.rows.push(node)
         if (meta.error) group.errors += 1
         if (meta.title) group.last = meta.title
@@ -511,7 +513,7 @@ function ChatThread({ items: allItems, live = false }: { items: Item[]; live?: b
         const text = [item.text, next.text].filter((s) => s && s.trim()).join('\n\n')
         nodes.push(
           <ToolRow key={item.id} title={title} text={text} isError={next.isError} defaultOpen={item.tool === 'helper' || next.tool === 'helper'} />,
-          { tool: true, title, error: next.isError, key: item.id },
+          { tool: true, title, error: next.isError, key: item.id, ts: item.ts },
         )
         i += 1
         continue
@@ -521,6 +523,7 @@ function ChatThread({ items: allItems, live = false }: { items: Item[]; live?: b
         title: item.title || item.tool || 'Tool',
         error: item.isError,
         key: item.id,
+        ts: item.ts,
       })
       continue
     }
@@ -534,7 +537,7 @@ function ChatThread({ items: allItems, live = false }: { items: Item[]; live?: b
           isError={item.isError}
           defaultOpen={item.tool === 'helper'}
         />,
-        { tool: true, title: item.title ?? 'Output', error: item.isError, key: item.id },
+        { tool: true, title: item.title ?? 'Output', error: item.isError, key: item.id, ts: item.ts },
       )
       continue
     }
@@ -543,6 +546,7 @@ function ChatThread({ items: allItems, live = false }: { items: Item[]; live?: b
       title: item.title || 'Error',
       error: true,
       key: item.id,
+      ts: item.ts,
     })
   }
   flush(true)
