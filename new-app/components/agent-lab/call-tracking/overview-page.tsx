@@ -11,7 +11,7 @@ import type { BreakdownRow, CallList, Insights, RevenueReport, Setup, Stats } fr
 import { toast } from 'sonner'
 import { callTitle, channelLabel, dur, money, pct, relTime } from '@/lib/calltrack/format'
 import { CtFrame } from './ct-frame'
-import { HeatStrip, TrendChart } from './charts'
+import { TrendChart } from './charts'
 import { Delta, ErrorLine, Loading, Segmented, inputCls } from './ct-ui'
 
 const ROOT = '/app/agent-lab/call-tracking'
@@ -236,11 +236,6 @@ export function OverviewPage() {
               </div>
               {rev.data ? (
                 <>
-                  <div className="mb-4 grid grid-cols-3 divide-border overflow-hidden rounded-card border border-border bg-card max-md:divide-y md:divide-x">
-                    <Metric label="Quoted" value={money(rev.data.totals.estimate_value_cents)} hint="Estimate totals" />
-                    <Metric label="Paid" value={money(rev.data.totals.paid_value_cents)} hint="Collected on invoices" />
-                    <Metric label="Invoiced" value={money(rev.data.totals.invoiced_value_cents)} hint="Invoice totals" />
-                  </div>
                   <div className="overflow-x-auto rounded-card border border-border bg-card">
                     <table className="w-full min-w-[640px] text-sm">
                       <thead>
@@ -268,6 +263,16 @@ export function OverviewPage() {
                           </tr>
                         ))}
                       </tbody>
+                      <tfoot>
+                        <tr className="border-t border-border bg-muted/30 font-medium">
+                          <td className="px-4 py-2.5">All {revDim === 'campaign' ? 'campaigns' : revDim === 'source' ? 'sources' : 'channels'}</td>
+                          <td className="px-4 py-2.5 text-right tabular">{rev.data.totals.calls}</td>
+                          <td className="px-4 py-2.5 text-right tabular">{rev.data.totals.qualified}</td>
+                          <td className="px-4 py-2.5 text-right tabular">{money(rev.data.totals.estimate_value_cents)}</td>
+                          <td className="px-4 py-2.5 text-right tabular">{money(rev.data.totals.invoiced_value_cents)}</td>
+                          <td className="px-4 py-2.5 text-right tabular">{money(rev.data.totals.paid_value_cents)}</td>
+                        </tr>
+                      </tfoot>
                     </table>
                   </div>
                   <p className="mt-2 text-xs text-muted-foreground">Quoted is the estimate total, paid is what invoices actually collected. Totals come from billing — never guessed. Refresh re-reads every call in this range from billing.</p>
@@ -283,8 +288,8 @@ export function OverviewPage() {
                   <h2 id="themes" className="text-section-title font-semibold">What callers talk about</h2>
                   <span className="text-xs text-muted-foreground">From the AI analysis of {insights.data.analyzed} call{insights.data.analyzed === 1 ? '' : 's'}{insights.data.spam ? ` · ${insights.data.spam} spam` : ''}</span>
                 </div>
-                <div className="grid gap-4 md:grid-cols-3">
-                  <div className="rounded-card border border-border bg-card p-4">
+                <div className="grid overflow-hidden rounded-card border border-border bg-card md:grid-cols-3 md:divide-x md:divide-border">
+                  <div className="p-4 max-md:border-b max-md:border-border">
                     <h3 className="mb-3 text-xs font-semibold tracking-wide text-muted-foreground uppercase">Sentiment</h3>
                     <ul className="flex flex-col gap-2">
                       {insights.data.sentiment.map((s) => {
@@ -299,7 +304,7 @@ export function OverviewPage() {
                       })}
                     </ul>
                   </div>
-                  <div className="rounded-card border border-border bg-card p-4">
+                  <div className="p-4 max-md:border-b max-md:border-border">
                     <h3 className="mb-3 text-xs font-semibold tracking-wide text-muted-foreground uppercase">Why they called</h3>
                     {insights.data.intents.length ? (
                       <ul className="flex flex-col gap-1.5 text-sm">
@@ -309,7 +314,7 @@ export function OverviewPage() {
                       </ul>
                     ) : <p className="text-sm text-muted-foreground">No intents recorded yet.</p>}
                   </div>
-                  <div className="rounded-card border border-border bg-card p-4">
+                  <div className="p-4">
                     <h3 className="mb-3 text-xs font-semibold tracking-wide text-muted-foreground uppercase">Topics on calls</h3>
                     {insights.data.topics.length ? (
                       <div className="flex flex-wrap gap-1.5">
@@ -323,19 +328,12 @@ export function OverviewPage() {
               </section>
             )}
 
-            <div className="grid grid-cols-[minmax(0,1fr)] gap-8 xl:grid-cols-[minmax(0,1fr)_minmax(0,420px)]">
-              <section aria-labelledby="heat">
-                <h2 id="heat" className="mb-3 text-section-title font-semibold">When people call</h2>
-                <div className="rounded-card border border-border bg-card p-4">
-                  <HeatStrip heat={stats.data?.heat ?? []} />
-                </div>
-              </section>
-              <section aria-labelledby="follow">
+            <section aria-labelledby="follow">
                 <div className="mb-3 flex items-center justify-between">
                   <h2 id="follow" className="text-section-title font-semibold">Needs a call back</h2>
                   <Link href={`${ROOT}/calls?status=missed`} className="text-sm text-primary">All missed</Link>
                 </div>
-                <div className="rounded-card border border-border bg-card">
+                <div className="border-y border-border">
                   {follow.loading && !follow.data ? (
                     <p className="px-4 py-8 text-center text-sm text-muted-foreground">Checking for calls that need a call back…</p>
                   ) : (follow.data?.items ?? []).length === 0 ? (
@@ -357,8 +355,7 @@ export function OverviewPage() {
                     </ul>
                   )}
                 </div>
-              </section>
-            </div>
+            </section>
           </>
         )}
       </div>

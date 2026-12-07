@@ -10,6 +10,8 @@ import { ct, useCt } from '@/lib/calltrack/client'
 import type { AskQuestion, Blocked, Flow, Rule, RuleActions, RuleConditions, Settings, Tag, TextbackTemplate, Textbacks } from '@/lib/calltrack/types'
 import { SOURCE_CHANNELS, channelLabel, money, phoneFmt } from '@/lib/calltrack/format'
 import { cn } from '@/lib/utils'
+import { TimezoneSelect } from '@/components/app/timezone-select'
+import { SaveIndicator, useSaveStatus } from '@/components/app/save-state'
 import { CtFrame } from './ct-frame'
 import { FlowEditor } from './flow-editor'
 import { Chip, CopyButton, ErrorLine, Field, Loading, Segmented, SettingRow, SettingsCard, Toggle, inputCls } from './ct-ui'
@@ -44,6 +46,34 @@ function TextSetting({ k, value, save, placeholder, type = 'text', suffix }: { k
       <input type={type} inputMode={type === 'number' ? 'numeric' : undefined} min={type === 'number' ? 0 : undefined} value={v} placeholder={placeholder} onChange={(e) => setV(e.target.value)} onBlur={() => v !== value && save({ [k]: v })} className={cn(inputCls, suffix && 'pr-16')} />
       {suffix && <span className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-xs text-muted-foreground">{suffix}</span>}
     </div>
+  )
+}
+
+/** Business timezone: the shared full-IANA select (W11), saved on change with an in-place Saving→Saved state. */
+function TzSetting({ value }: { value: string }) {
+  const saveStatus = useSaveStatus()
+  const [v, setV] = useState(value)
+  useEffect(() => setV(value), [value])
+  return (
+    <span className="flex w-full items-center gap-2">
+      <TimezoneSelect
+        value={v}
+        ariaLabel="Business time zone"
+        onChange={(tz) => {
+          if (tz === v) return
+          const prev = v
+          setV(tz)
+          saveStatus.begin()
+          ct('settings', { method: 'PATCH', body: { tz } })
+            .then(() => saveStatus.done())
+            .catch(() => {
+              saveStatus.fail()
+              setV(prev)
+            })
+        }}
+      />
+      <SaveIndicator status={saveStatus.status} />
+    </span>
   )
 }
 
@@ -394,7 +424,7 @@ function TelnyxTab({ s, save }: { s: Settings; save: (b: Record<string, unknown>
       </SettingsCard>
       <SettingsCard title="Business">
         <SettingRow label="Business name"><TextSetting k="business_name" value={String(s.business_name ?? '')} save={save} /></SettingRow>
-        <SettingRow label="Time zone" hint="Used for reports, business hours and the daily chart."><TextSetting k="tz" value={String(s.tz ?? 'America/New_York')} save={save} /></SettingRow>
+        <SettingRow label="Time zone" hint="Used for reports, business hours and the daily chart. Pick from the list — a typed name with a typo used to silently break reports."><TzSetting value={String(s.tz ?? 'America/New_York')} /></SettingRow>
       </SettingsCard>
     </div>
   )
