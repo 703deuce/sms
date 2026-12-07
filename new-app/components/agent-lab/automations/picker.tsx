@@ -1,13 +1,14 @@
 'use client'
 
 import { useEffect, useMemo, useState } from 'react'
-import { ArrowLeft, Bot, Search, Zap } from 'lucide-react'
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
+import { ArrowLeft, Bot, LayoutGrid, Search, X, Zap, type LucideIcon } from 'lucide-react'
+import { Sheet, SheetContent } from '@/components/ui/sheet'
 import { cn } from '@/lib/utils'
 import { auto } from './api'
 import { appsBySlug, ConnectedBadge, useConnected, type AppRow } from './connect'
-import type { Catalog, StepDef, Trigger, TriggerDef } from './types'
-import { APP_ICON, STEP_ICON } from './ui'
+import { ACTION_GROUP_ORDER, GroupedStepTiles, GroupedTriggerTiles, LIBRARY_TABS, tabOfStep } from './palette'
+import type { Catalog, Trigger } from './types'
+import { APP_ICON, KIND_CHIP } from './ui'
 
 export type Pick =
   | { kind: 'step'; type: string; config?: Record<string, unknown>; name?: string }
@@ -44,22 +45,6 @@ function Section({ title, hint, children }: { title: string; hint?: string; chil
       {hint && <p className="px-2.5 pb-1.5 text-meta text-muted-foreground">{hint}</p>}
       {children}
     </div>
-  )
-}
-
-function GroupRows({ g, list, mode, pick }: { g: string; list: (StepDef | TriggerDef)[]; mode: 'step' | 'trigger'; pick: (p: Pick) => void }) {
-  return (
-    <Section title={g}>
-      {list.map((d) => (
-        <Row
-          key={d.type}
-          icon={mode === 'step' ? STEP_ICON[d.type] ?? Zap : Zap}
-          title={d.label}
-          desc={d.description}
-          onClick={() => pick(mode === 'step' ? { kind: 'step', type: d.type } : { kind: 'trigger', trigger: { type: d.type } })}
-        />
-      ))}
-    </Section>
   )
 }
 
@@ -115,6 +100,7 @@ export function Picker({ open, onOpenChange, mode, cat, onPick, onAsk }: {
 }) {
   const [q, setQ] = useState('')
   const [app, setApp] = useState<AppRow | null>(null)
+  const [tab, setTab] = useState<string>(mode === 'trigger' ? 'starts' : 'actions')
   const conn = useConnected()
   const [connectedRows, setConnectedRows] = useState<AppRow[]>([])
 
@@ -122,8 +108,10 @@ export function Picker({ open, onOpenChange, mode, cat, onPick, onAsk }: {
     if (!open) {
       setQ('')
       setApp(null)
+    } else {
+      setTab(mode === 'trigger' ? 'starts' : 'actions')
     }
-  }, [open])
+  }, [open, mode])
 
   // The customer's usable apps: connected accounts (plus no-auth toolkits the
   // service reports as usable), in the service's own order. Expired
@@ -152,20 +140,10 @@ export function Picker({ open, onOpenChange, mode, cat, onPick, onAsk }: {
     const list = (cat?.steps ?? []).filter((s) => s.type !== 'app_action')
     return ql ? list.filter((s) => s.label.toLowerCase().includes(ql) || s.description.toLowerCase().includes(ql) || s.type.includes(ql)) : list
   }, [cat, ql])
-  const stepGroups = useMemo(() => {
-    const m = new Map<string, StepDef[]>()
-    for (const s of steps) m.set(s.group, [...(m.get(s.group) ?? []), s])
-    return [...m.entries()]
-  }, [steps])
   const triggers = useMemo(() => {
     const list = (cat?.triggers ?? []).filter((t) => t.type !== 'app_event')
     return ql ? list.filter((t) => t.label.toLowerCase().includes(ql) || t.description.toLowerCase().includes(ql) || t.group.toLowerCase().includes(ql)) : list
   }, [cat, ql])
-  const trigGroups = useMemo(() => {
-    const m = new Map<string, TriggerDef[]>()
-    for (const t of triggers) m.set(t.group, [...(m.get(t.group) ?? []), t])
-    return [...m.entries()]
-  }, [triggers])
 
   // Search runs over the connected apps only: name, slug, description, category.
   const matchedApps = useMemo(() => {
@@ -189,7 +167,18 @@ export function Picker({ open, onOpenChange, mode, cat, onPick, onAsk }: {
     return [...m.entries()].sort((x, y) => y[1].length - x[1].length || x[0].localeCompare(y[0]))
   }, [connectedRows])
 
-  const nothing = ql && !stepGroups.length && !trigGroups.length && !matchedApps.length && conn.ready
+  const nothing = ql && !steps.length && !triggers.length && !matchedApps.length && conn.ready
+  const searching = ql.length > 0
+  const tabs: { key: string; label: string; icon: LucideIcon; explainer: string }[] = mode === 'trigger'
+    ? [
+        { ...LIBRARY_TABS[0] },
+        { key: 'apps', label: 'Your apps', icon: LayoutGrid, explainer: 'Starts from the apps you have connected — a new email, a new form entry, a new order. Only connected apps appear here.' },
+      ]
+    : [
+        ...LIBRARY_TABS.slice(1),
+        { key: 'apps', label: 'Your apps', icon: LayoutGrid, explainer: 'Actions from the apps you have connected — send with Gmail, post to Slack, update your CRM. Only connected apps appear here.' },
+      ]
+  const activeTab = tabs.find((t) => t.key === tab) ?? tabs[0]
   const pick = (p: Pick) => {
     onPick(p)
     onOpenChange(false)
@@ -237,23 +226,75 @@ export function Picker({ open, onOpenChange, mode, cat, onPick, onAsk }: {
   )
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex max-h-[min(40rem,88vh)] flex-col gap-0 overflow-hidden p-0 sm:max-w-xl">
-        <DialogTitle className="sr-only">{mode === 'trigger' ? 'Choose what starts this' : 'Add a step'}</DialogTitle>
-        <DialogDescription className="sr-only">Search built-in steps and the apps you have connected.</DialogDescription>
+    <Sheet open={open} onOpenChange={onOpenChange}>
+      <SheetContent side="right" showCloseButton={false} className="w-full gap-0 p-0 sm:max-w-md" aria-label={mode === 'trigger' ? 'Choose what starts this' : 'Add a step'}>
         {app ? (
           <AppView app={app} mode={mode} onBack={() => setApp(null)} onPick={pick} />
         ) : (
           <>
-            <div className="flex items-center gap-2 border-b border-border px-4 py-3">
-              <Search className="size-4 text-muted-foreground" />
-              <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder={mode === 'trigger' ? 'What should start this? Search events and your apps…' : 'Search steps and your apps (Gmail, Slack, HubSpot…)'} className="h-8 flex-1 bg-transparent text-base outline-none placeholder:text-muted-foreground sm:text-sm" />
+            <div className="border-b border-border px-4 pt-4 pb-3">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-base font-semibold">{mode === 'trigger' ? 'Choose what starts this' : 'Add a step'}</p>
+                  <p className="mt-0.5 text-[12.5px] leading-snug text-muted-foreground">
+                    {mode === 'trigger'
+                      ? 'A start decides who enters this automation and when. Pick one — you set its details right after.'
+                      : 'Pick a block to add at this point in the flow. The same library lives in the panel on the left while you build.'}
+                  </p>
+                </div>
+                <button type="button" onClick={() => onOpenChange(false)} aria-label="Close" className="grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground max-md:size-11">
+                  <X className="size-4" />
+                </button>
+              </div>
+              <div className="mt-3 flex items-center gap-2 rounded-lg border border-border bg-background px-2.5">
+                <Search className="size-4 shrink-0 text-muted-foreground" />
+                <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder={mode === 'trigger' ? 'What should start this? Search events and your apps…' : 'Search steps and your apps (Gmail, Slack, HubSpot…)'} className="h-9 flex-1 bg-transparent text-base outline-none placeholder:text-muted-foreground sm:text-sm" />
+              </div>
             </div>
+            {!searching && (
+              <div role="tablist" aria-label="Kinds of blocks" className="flex border-b border-border px-2">
+                {tabs.map((t) => (
+                  <button
+                    key={t.key}
+                    type="button"
+                    role="tab"
+                    aria-selected={tab === t.key}
+                    onClick={() => setTab(t.key)}
+                    className={cn(
+                      '-mb-px flex flex-1 items-center justify-center gap-1 border-b-2 px-1 py-2 text-[12px] font-medium transition-colors max-md:min-h-11',
+                      tab === t.key ? 'border-primary text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground',
+                    )}
+                  >
+                    <t.icon className={cn('size-3.5', tab === t.key && 'text-primary')} />
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+            )}
             <div className="flex-1 overflow-y-auto px-2 py-1">
-              {(mode === 'trigger' ? trigGroups : stepGroups).slice(0, 2).map(([g, list]) => <GroupRows key={g} g={g} list={list as never} mode={mode} pick={pick} />)}
-              {appsSection}
-              {(mode === 'trigger' ? trigGroups : stepGroups).slice(2).map(([g, list]) => <GroupRows key={g} g={g} list={list as never} mode={mode} pick={pick} />)}
-              {nothing && <p className="px-3 py-8 text-center text-sm text-muted-foreground">Nothing you have matches “{q}”.</p>}
+              {searching ? (
+                <>
+                  {mode === 'step' && steps.length > 0 && <GroupedStepTiles list={steps} onAdd={(type) => pick({ kind: 'step', type })} />}
+                  {mode === 'trigger' && triggers.length > 0 && <GroupedTriggerTiles list={triggers} onPick={(type) => pick({ kind: 'trigger', trigger: { type } })} />}
+                  {appsSection}
+                  {nothing && <p className="px-3 py-8 text-center text-sm text-muted-foreground">Nothing you have matches “{q}”.</p>}
+                </>
+              ) : (
+                <>
+                  <div className="px-2 pt-2 pb-1">
+                    <p className="flex items-center gap-2 text-[13px] font-semibold">
+                      <span className={cn('grid size-6 place-items-center', KIND_CHIP[tab === 'starts' ? 'start' : tab === 'logic' ? 'logic' : tab === 'timing' ? 'timing' : 'action'])}><activeTab.icon className="size-3.5" /></span>
+                      {activeTab.label}
+                    </p>
+                    <p className="mt-1.5 text-[12px] leading-snug text-muted-foreground">{activeTab.explainer}</p>
+                  </div>
+                  {tab === 'starts' && <GroupedTriggerTiles list={triggers} onPick={(type) => pick({ kind: 'trigger', trigger: { type } })} />}
+                  {(tab === 'actions' || tab === 'logic' || tab === 'timing') && (
+                    <GroupedStepTiles list={steps.filter((s) => tabOfStep(s) === tab)} order={tab === 'actions' ? ACTION_GROUP_ORDER : undefined} onAdd={(type) => pick({ kind: 'step', type })} />
+                  )}
+                  {tab === 'apps' && appsSection}
+                </>
+              )}
             </div>
             <button
               type="button"
@@ -273,8 +314,8 @@ export function Picker({ open, onOpenChange, mode, cat, onPick, onAsk }: {
             </button>
           </>
         )}
-      </DialogContent>
-    </Dialog>
+      </SheetContent>
+    </Sheet>
   )
 }
 

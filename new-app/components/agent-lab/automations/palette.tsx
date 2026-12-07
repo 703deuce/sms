@@ -29,7 +29,7 @@ export function tabOfStep(s: StepDef): LibraryTabKey {
   return 'actions'
 }
 
-const ACTION_GROUP_ORDER = ['Messages', 'Contact', 'Alerts', 'Calendar', 'Connect', 'Agent', 'Data']
+export const ACTION_GROUP_ORDER = ['Messages', 'Contact', 'Alerts', 'Calendar', 'Connect', 'Agent', 'Data']
 
 /** One block as a tile: a big icon in its kind's tinted shape, name under it. Click adds; drag drops onto the canvas. */
 export function StepTile({ s, onAdd, onDragItem }: {

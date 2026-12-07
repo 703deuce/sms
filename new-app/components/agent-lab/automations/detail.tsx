@@ -4,7 +4,7 @@ import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import { Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import { toast } from 'sonner'
-import { Archive, ArrowLeft, Copy, FlaskConical, LayoutTemplate, Loader2, MoreHorizontal, Pause, Play, Plus, Rocket, Settings2, Sparkles, Undo2, X } from 'lucide-react'
+import { Archive, ArrowLeft, Copy, FlaskConical, LayoutTemplate, Loader2, MoreHorizontal, Pause, Play, Plus, Rocket, Settings2, Sparkles, Undo2, Workflow, X } from 'lucide-react'
 import { Page } from '@/components/app/page-primitives'
 import { ConfirmDialog } from '@/components/app/confirm-dialog'
 import { SaveIndicator, useSaveStatus } from '@/components/app/save-state'
@@ -470,10 +470,20 @@ function Inner({ id }: { id: string }) {
               className="h-[calc(100vh-18rem)] min-h-[34rem] max-lg:h-[calc(100dvh-16rem)] max-lg:min-h-[28rem]"
             />
             {steps.length === 0 && !showReplay && (
-              <div className="absolute top-4 left-4 max-w-xs rounded-lg border border-primary/30 bg-card/95 p-3.5 text-sm shadow-sm">
-                <p className="font-medium">Now add what happens next</p>
-                <p className="mt-1 text-meta leading-relaxed text-muted-foreground">Pick a step from the panel, tap the + under the trigger, or tell your agent and it builds the steps for you.</p>
-                <Button size="sm" onClick={() => add({ first: true })} className="mt-2.5 max-md:h-10"><Plus className="size-4" />Add your first step</Button>
+              <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center p-4">
+                <div className="pointer-events-auto w-full max-w-sm rounded-2xl border-2 border-dashed border-primary/40 bg-card/95 p-6 text-center shadow-sm">
+                  <span className="mx-auto grid size-14 place-items-center rounded-full bg-primary/10 text-primary"><Workflow className="size-7" /></span>
+                  <p className="mt-3 text-base font-semibold">Build your flow</p>
+                  <p className="mx-auto mt-1 max-w-xs text-[13px] leading-relaxed text-muted-foreground">
+                    Your start is at the top. Add what happens next — pick from the library on the left, or tap below and choose. Everything you add appears here, in order.
+                  </p>
+                  <div className="mt-4 flex flex-col items-center gap-1">
+                    <Button onClick={() => add({ first: true })} className="max-md:h-11"><Plus className="size-4" />Add your first step</Button>
+                    <button type="button" onClick={() => setPicker({ mode: 'trigger' })} className="px-2 py-1.5 text-[13px] font-medium text-primary hover:underline max-md:min-h-11">
+                      Change what starts this
+                    </button>
+                  </div>
+                </div>
               </div>
             )}
             {!showReplay && (
