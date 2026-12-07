@@ -331,11 +331,15 @@ function Inner({ id }: { id: string }) {
   // keep coming from the saved config). The face — preview, chips, and the
   // "Not configured" test — is computed from this config, so it now agrees
   // with the panel at every moment, not just after the autosave lands.
-  const graph = useMemo(() => {
-    if (!liveEdit || showReplay || !baseGraph) return baseGraph
-    if (!baseGraph.nodes.some((n) => n.id === liveEdit.id)) return baseGraph
-    return { ...baseGraph, nodes: baseGraph.nodes.map((n) => (n.id === liveEdit.id ? { ...n, config: { ...(n.config ?? {}), ...liveEdit.config } } : n)) }
-  }, [baseGraph, liveEdit, showReplay])
+  // NOTE: the overlay must stay a plain expression, NOT a useMemo — this code
+  // sits below the loading/error early returns above, so a hook here runs on
+  // the post-load render but not on the skeleton render. React then throws
+  // "Rendered more hooks than during the previous render" and the error
+  // boundary takes the whole editor down (that is what 2a90c301 shipped).
+  // The merge is a cheap map over nodes; it does not need memoizing.
+  const graph = !liveEdit || showReplay || !baseGraph.nodes.some((n) => n.id === liveEdit.id)
+    ? baseGraph
+    : { ...baseGraph, nodes: baseGraph.nodes.map((n) => (n.id === liveEdit.id ? { ...n, config: { ...(n.config ?? {}), ...liveEdit.config } } : n)) }
   const states = view ? { trigger: 'ok', ...stepStates(view.run.steps) } : undefined
   const selStep = sel?.kind === 'step' ? findStep(sel.id) : null
   const selRuns = view && sel ? (view.run.steps ?? []).filter((s) => s.step_id === (sel.kind === 'trigger' ? 'trigger' : sel.kind === 'step' ? sel.id : '')) : []
