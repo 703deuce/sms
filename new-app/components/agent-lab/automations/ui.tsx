@@ -3,7 +3,8 @@
 import {
   Bell, Bot, CalendarPlus, CircleStop, Clock, Code2, Database, Filter, Flag, GitFork, Kanban, Layers, Mail, MessageSquare, MessagesSquare, Milestone,
   Plug, Repeat, Route, ScanSearch, Sparkles, Split, SquareCheck, Tag, UserCheck, UserPen, UserPlus,
-  Variable, StickyNote, WandSparkles, Webhook, Workflow, Zap, Phone, Radar, Receipt, Users, CalendarDays, Globe, type LucideIcon,
+  Variable, StickyNote, WandSparkles, Webhook, Workflow, Zap, Phone, Radar, Receipt, Users, CalendarDays, Globe,
+  CalendarCheck2, CalendarClock, CalendarX2, CircleDollarSign, Hourglass, ListChecks, MousePointerClick, PhoneCall, PhoneMissed, Star, Tags, UserX, Voicemail, type LucideIcon,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import type { Step, Trigger } from './types'
@@ -18,6 +19,49 @@ export const STEP_ICON: Record<string, LucideIcon> = {
 /** Icon for any step type, including catalog types added after this page shipped. */
 export function stepIcon(type: string): LucideIcon {
   return STEP_ICON[type] ?? Workflow
+}
+
+export const TRIGGER_ICON: Record<string, LucideIcon> = {
+  manual: MousePointerClick,
+  'contact.created': UserPlus, 'contact.tag_added': Tag, 'contact.tag_removed': Tags, 'contact.updated': UserPen,
+  'message.received': MessageSquare, 'message.failed': MessageSquare,
+  'call.missed': PhoneMissed, 'call.completed': PhoneCall, 'voicemail.received': Voicemail, 'tracking_call.attributed': Radar,
+  'appointment.booked': CalendarPlus, 'appointment.rescheduled': CalendarClock, 'appointment.canceled': CalendarX2,
+  'appointment.completed': CalendarCheck2, 'appointment.no_show': UserX, 'meeting.summary_ready': StickyNote,
+  'estimate.sent': Receipt, 'estimate.viewed': Receipt, 'estimate.accepted': Receipt, 'estimate.declined': Receipt, 'estimate.expired': Receipt,
+  'invoice.sent': Receipt, 'invoice.viewed': Receipt, 'invoice.overdue': Receipt,
+  'invoice.paid': CircleDollarSign, 'invoice.partially_paid': CircleDollarSign, 'payment.recorded': CircleDollarSign, 'payment.failed': CircleDollarSign,
+  'deal.created': Kanban, 'deal.stage_changed': Kanban, 'task.completed': SquareCheck,
+  'review.received': Star, 'app_event': Plug, 'form.submitted': ListChecks, 'webhook.received': Webhook,
+  schedule: Clock, 'date_reached': CalendarDays, inactivity: Hourglass,
+}
+
+/** Icon for any trigger type, including ones added after this page shipped. */
+export function triggerIcon(type: string): LucideIcon {
+  return TRIGGER_ICON[type] ?? Zap
+}
+
+// ------------------------------------------------------------- block kinds
+// The library and the canvas cards share one kind system (the SlickText
+// pattern: a different shape per kind, so a flow can be read at a glance).
+// Starts are circles, actions are rounded squares, logic is a hexagon,
+// timing is a soft circle in the primary tint.
+
+export type StepKind = 'start' | 'action' | 'logic' | 'timing'
+
+export function stepKind(type: string): StepKind {
+  if (type === 'trigger') return 'start'
+  if (type === 'wait') return 'timing'
+  if (['branch', 'router', 'split', 'filter', 'goal', 'goto', 'approve', 'loop', 'end'].includes(type)) return 'logic'
+  return 'action'
+}
+
+/** The icon chip for a kind: shape + Harbor tint. Pair with a size class. */
+export const KIND_CHIP: Record<StepKind, string> = {
+  start: 'rounded-full bg-primary text-primary-foreground',
+  action: 'rounded-lg bg-accent text-accent-foreground',
+  logic: 'bg-warning/15 text-warning-foreground [clip-path:polygon(50%_0,93%_25%,93%_75%,50%_100%,7%_75%,7%_25%)]',
+  timing: 'rounded-full bg-primary/10 text-primary',
 }
 
 export const APP_ICON: Record<string, LucideIcon> = {

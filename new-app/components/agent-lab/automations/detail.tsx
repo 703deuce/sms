@@ -18,7 +18,7 @@ import { auto, AutoError, useAuto } from './api'
 import { PublishDialog } from './diff-dialog'
 import { FlowCanvas, type InsertSpec, type NodeRun, type NodeStat } from './graph'
 import { NodePanel, type NodeActions } from './node-panel'
-import { Palette } from './palette'
+import { Palette, type DragItem } from './palette'
 import { Picker, type Pick } from './picker'
 import { ApprovalBar, RunDrawer, RunSteps, RunsTable, stepStates } from './runs'
 import { SlotCard } from './slots'
@@ -60,7 +60,7 @@ function Inner({ id }: { id: string }) {
   const [drawer, setDrawer] = useState<string | null>(null)
   const [tab, setTab] = useState<'flow' | 'runs'>('flow')
   const [slotsOpen, setSlotsOpen] = useState(false)
-  const [dragType, setDragType] = useState<string | null>(null)
+  const [dragItem, setDragItem] = useState<DragItem | null>(null)
   const [dropAfter, setDropAfter] = useState<string | null>(null)
   // Which model the AI steps run on, for the node faces: the customer's own
   // provider key when they saved one (BYOK), otherwise the platform default.
@@ -131,6 +131,17 @@ function Inner({ id }: { id: string }) {
     const s = spec ?? (sel?.kind === 'step' ? { after: sel.id } : steps.length ? { after: steps[steps.length - 1].id } : { first: true })
     const r = await call<{ node_id: string }>('nodes', 'POST', { type, ...s }).catch(() => null)
     if (r?.node_id) setSel({ kind: 'step', id: r.node_id })
+  }
+
+  // The palette's Starts tab (and a Start dragged onto the canvas): picking a
+  // start makes it the automation's trigger and opens it for setting up. An
+  // app start needs the app picker, which drills into connected apps.
+  const pickTriggerType = (type: string) => {
+    if (type === 'app_event') {
+      setPicker({ mode: 'trigger' })
+      return
+    }
+    void call('', 'PATCH', { trigger: { type } }).then(() => setSel({ kind: 'trigger' })).catch(() => undefined)
   }
 
   // Whole-definition writes for the places the node endpoints don't address
@@ -410,15 +421,21 @@ function Inner({ id }: { id: string }) {
             <Palette
               cat={cat}
               onAdd={(t) => void addStepType(t)}
+              onPickTrigger={pickTriggerType}
               onOpenApps={() => add(steps.length ? { after: steps[steps.length - 1].id } : { first: true })}
-              onDragType={setDragType}
+              onDragItem={setDragItem}
             />
           )}
           <div
             className="relative min-w-0 flex-1"
             onDragOver={(e) => {
-              if (!dragType) return
+              if (!dragItem) return
               e.preventDefault()
+              if (dragItem.kind === 'trigger') {
+                // A dragged Start lands on the trigger itself, wherever it drops.
+                setDropAfter('trigger')
+                return
+              }
               // Highlight the step the drop would land after: the nearest
               // node whose middle is at or above the pointer.
               let best: string | null = null
@@ -433,8 +450,9 @@ function Inner({ id }: { id: string }) {
             onDragLeave={() => setDropAfter(null)}
             onDrop={(e) => {
               e.preventDefault()
-              if (dragType) void addStepType(dragType, dropAfter === 'trigger' ? { first: true } : dropAfter ? { after: dropAfter } : undefined)
-              setDragType(null)
+              if (dragItem?.kind === 'trigger') pickTriggerType(dragItem.type)
+              else if (dragItem) void addStepType(dragItem.type, dropAfter === 'trigger' ? { first: true } : dropAfter ? { after: dropAfter } : undefined)
+              setDragItem(null)
               setDropAfter(null)
             }}
           >
