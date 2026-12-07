@@ -11,6 +11,7 @@ import { billing, billingUpload, useBillingLive } from "@/lib/billing/client"
 import type { Estimate, Expense, ExpenseSummary, Invoice, RecurringSchedule, Stats } from "@/lib/billing/types"
 import { money, relativeTime, shortDate } from "@/lib/billing/format"
 import { AgentMark, BillingPage, Empty, ErrorLine, StatBand, StatusPill, inputCls } from "./ui"
+import { ConfirmDialog } from "@/components/app/confirm-dialog"
 
 type Kind = "estimate" | "invoice"
 type Row = Estimate | Invoice
@@ -48,6 +49,7 @@ export function ListPage({ kind }: { kind: Kind }) {
   const [showRecForm, setShowRecForm] = useState(false)
   const [recTemplates, setRecTemplates] = useState<Invoice[] | null>(null)
   const [recBusy, setRecBusy] = useState(false)
+  const [cancelScheduleId, setCancelScheduleId] = useState<string | null>(null)
   const [recForm, setRecForm] = useState({ invoice: "", interval: "month", every: "1", next: "", autoSend: false, endAfter: "", endOn: "" })
   const [expenses, setExpenses] = useState<Expense[] | null>(null)
   const [expSummary, setExpSummary] = useState<ExpenseSummary | null>(null)
@@ -157,7 +159,7 @@ export function ListPage({ kind }: { kind: Kind }) {
   }
 
   const setScheduleStatus = async (id: string, status: string) => {
-    if (status === "cancelled" && !confirm("Cancel this schedule? No more invoices will be generated from it.")) return
+    if (status === "cancelled") { setCancelScheduleId(id); return }
     try {
       await billing(`recurring/${id}`, { method: "PATCH", body: { status } })
       await load()
@@ -275,6 +277,7 @@ export function ListPage({ kind }: { kind: Kind }) {
 
   return (
     <BillingPage>
+      <ConfirmDialog open={!!cancelScheduleId} title="Cancel this schedule?" description="No more invoices will be generated from it. Invoices already created stay as they are." confirmLabel="Cancel schedule" destructive onClose={() => setCancelScheduleId(null)} onConfirm={() => { const id = cancelScheduleId; setCancelScheduleId(null); if (id) void (async () => { try { await billing(`recurring/${id}`, { method: "PATCH", body: { status: "cancelled" } }); await load() } catch (e) { setErr(e instanceof Error ? e.message : "Could not update schedule") } })() }} />
       <PageHeader
         title={isEst ? "Estimates" : "Invoices"}
         description={isEst ? "Send a quote the customer can approve, then turn it into an invoice." : "Collect what's owed, record payments, and keep a clear history."}

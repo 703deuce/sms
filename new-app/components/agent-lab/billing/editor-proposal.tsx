@@ -7,6 +7,7 @@ import { billing } from "@/lib/billing/client"
 import type { Section } from "@/lib/billing/types"
 import { areaCls, inputCls } from "./ui"
 import { ArrowDown, ArrowUp, BookOpen, Plus, Trash2 } from "lucide-react"
+import { ConfirmDialog } from "@/components/app/confirm-dialog"
 
 type Block = { id: string; name: string; kind: string; title?: string | null; body: string }
 
@@ -33,6 +34,7 @@ export function ProposalTab({ sections, onChange, title, financingOn, onFinancin
   disabled?: boolean
 }) {
   const [blocks, setBlocks] = useState<Block[]>([])
+  const [confirmReset, setConfirmReset] = useState(false)
   useEffect(() => { void billing<{ blocks: Block[] }>("content-blocks").then((r) => setBlocks(r.blocks)).catch(() => {}) }, [])
   const set = (i: number, p: Partial<Section>) => onChange(sections.map((s, n) => (n === i ? { ...s, ...p } : s)))
   const move = (i: number, d: -1 | 1) => {
@@ -97,7 +99,8 @@ export function ProposalTab({ sections, onChange, title, financingOn, onFinancin
       ) : null}
       <label className="flex min-h-11 items-center justify-between gap-3 text-sm"><span>Show the financing line on this proposal</span>
         <input type="checkbox" className="size-5" checked={financingOn} disabled={disabled} onChange={(e) => onFinancing(e.target.checked)} /></label>
-      <Button type="button" variant="ghost" size="sm" className="h-11" disabled={disabled} onClick={() => { if (confirm("Remove all proposal sections and go back to the standard layout?")) onChange([]) }}>Back to the standard layout</Button>
+      <Button type="button" variant="ghost" size="sm" className="h-11" disabled={disabled} onClick={() => setConfirmReset(true)}>Back to the standard layout</Button>
+      <ConfirmDialog open={confirmReset} title="Back to the standard layout?" description="This removes all proposal sections from this estimate. The line items and totals stay as they are." confirmLabel="Remove sections" destructive onClose={() => setConfirmReset(false)} onConfirm={() => { setConfirmReset(false); onChange([]) }} />
     </section>
   )
 }

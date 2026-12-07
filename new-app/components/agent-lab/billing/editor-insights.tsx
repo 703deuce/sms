@@ -15,6 +15,7 @@ import { reportDelivery, useSendChoice } from "./send-sheet"
 import { payLabel } from "./document"
 import { Check, Copy, Download } from "lucide-react"
 import { toast } from "sonner"
+import { ConfirmDialog } from "@/components/app/confirm-dialog"
 
 type Rev = { id: string; revision: number; note?: string | null; actor: string; created_at: string; line_count: number; approx_subtotal_cents: number }
 
@@ -41,6 +42,7 @@ export function EstimateInsights({ doc, onDoc, onSaveTemplate }: { doc: Estimate
   const [note, setNote] = useState("")
   const [busy, setBusy] = useState(false)
   const [loadErr, setLoadErr] = useState<string | null>(null)
+  const [restoreRev, setRestoreRev] = useState<Rev | null>(null)
 
   // comments and versions load on their own, so one failing never hides the other
   const load = useCallback(async () => {
@@ -65,6 +67,7 @@ export function EstimateInsights({ doc, onDoc, onSaveTemplate }: { doc: Estimate
 
   return (
     <div className="space-y-4">
+      <ConfirmDialog open={!!restoreRev} title={restoreRev ? `Restore version ${restoreRev.revision}?` : "Restore version?"} description="Your current version is saved first, so you can come back to it." confirmLabel={restoreRev ? `Restore version ${restoreRev.revision}` : "Restore"} busy={busy} onClose={() => setRestoreRev(null)} onConfirm={() => { const r = restoreRev; if (!r) return; setRestoreRev(null); void run(async () => { const x = await billing<{ estimate: Estimate }>(`estimates/${doc.id}/revisions/${r.revision}/restore`, { method: "POST", body: {} }); onDoc(x.estimate); await load() }, `Restored version ${r.revision}`) }} />
       {loadErr ? <p className="text-meta text-muted-foreground">{loadErr}</p> : null}
       <Card title="Customer activity" aside={t?.last_viewed_at ? <span className="text-meta text-muted-foreground">Last opened {relativeTime(t.last_viewed_at)}</span> : null}>
         {t && t.views > 0 ? (
@@ -126,7 +129,7 @@ export function EstimateInsights({ doc, onDoc, onSaveTemplate }: { doc: Estimate
           {revs.map((r) => (
             <li key={r.id} className="flex min-h-12 items-center justify-between gap-3 py-2 text-sm">
               <div><div className="font-medium">Version {r.revision}{r.note ? `, ${r.note}` : ""}</div><div className="text-meta text-muted-foreground">{shortDate(r.created_at)} by {r.actor}, {r.line_count} lines, {money(r.approx_subtotal_cents, doc.currency)}</div></div>
-              <Button variant="ghost" size="sm" className="h-11" disabled={busy} onClick={() => { if (confirm(`Restore version ${r.revision}? Your current version is saved first.`)) void run(async () => { const x = await billing<{ estimate: Estimate }>(`estimates/${doc.id}/revisions/${r.revision}/restore`, { method: "POST", body: {} }); onDoc(x.estimate); await load() }, `Restored version ${r.revision}`) }}>Restore</Button>
+              <Button variant="ghost" size="sm" className="h-11" disabled={busy} onClick={() => setRestoreRev(r)}>Restore</Button>
             </li>
           ))}
           {revs.length === 0 ? <li className="py-2 text-sm text-muted-foreground">No saved versions yet. Sending saves one automatically.</li> : null}

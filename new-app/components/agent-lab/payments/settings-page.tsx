@@ -11,6 +11,8 @@ import { Switch } from "@/components/ui/switch"
 import { pay, usePayLive } from "@/lib/payments/client"
 import type { Merchant } from "@/lib/payments/types"
 import { ErrorLine, Field, PayPage, areaCls } from "./ui"
+import { ConfirmDialog } from "@/components/app/confirm-dialog"
+import { SaveIndicator, useSaveStatus } from "@/components/app/save-state"
 import { PayHero } from "./chrome"
 
 type Settings = Record<string, string>
@@ -34,6 +36,35 @@ function Toggle({ label, hint, checked, onChange }: { label: string; hint?: stri
   )
 }
 
+/**
+ * Fee fields in human units (W12). Storage stays in the service's units:
+ * fee_bps is basis points and fee_fixed_cents is cents. These two fields
+ * convert at the UI boundary only — display percent = stored bps / 100,
+ * display dollars = stored cents / 100 — and convert back on save
+ * (percent x 100 -> bps, dollars x 100 -> cents, rounded to whole units).
+ * Round-trip check: 290 bps -> "2.9" -> 290 bps; 30 cents -> "0.30" -> 30 cents.
+ */
+function FeePercentField({ stored, onSave }: { stored: string; onSave: (bps: string) => void }) {
+  const [v, setV] = useState(() => { const n = parseFloat(stored || "0"); return Number.isFinite(n) ? String(n / 100) : "" })
+  useEffect(() => { const n = parseFloat(stored || "0"); setV(Number.isFinite(n) ? String(n / 100) : "") }, [stored])
+  const pct = parseFloat(v || "0")
+  return (
+    <Field label="Percent fee (%)" hint={Number.isFinite(pct) ? `${pct}% of each payment` : "Percent of each payment"}>
+      <Input className="h-11 max-w-40 sm:h-9" inputMode="decimal" step="0.01" value={v} onChange={(e) => setV(e.target.value.replace(/[^0-9.]/g, ""))} onBlur={() => { if (Number.isFinite(pct)) onSave(String(Math.round(pct * 100))) }} />
+    </Field>
+  )
+}
+
+function FeeFixedField({ stored, onSave }: { stored: string; onSave: (cents: string) => void }) {
+  const [v, setV] = useState(() => { const n = parseFloat(stored || "0"); return Number.isFinite(n) ? (n / 100).toFixed(2) : "" })
+  useEffect(() => { const n = parseFloat(stored || "0"); setV(Number.isFinite(n) ? (n / 100).toFixed(2) : "") }, [stored])
+  return (
+    <Field label="Fixed fee ($)" hint="Added to each payment, in dollars">
+      <Input className="h-11 max-w-40 sm:h-9" inputMode="decimal" step="0.01" value={v} onChange={(e) => setV(e.target.value.replace(/[^0-9.]/g, ""))} onBlur={() => { const d = parseFloat(v || "0"); if (Number.isFinite(d)) onSave(String(Math.round(d * 100))) }} />
+    </Field>
+  )
+}
+
 const STATUS_COPY: Record<string, string> = {
   not_connected: "Not connected", connecting: "Waiting for you to finish in Stripe", active: "Connected", expired: "Needs to be reconnected", disconnected: "Disconnected",
 }
@@ -44,6 +75,8 @@ export function PaymentsSettingsPage() {
   const [info, setInfo] = useState<Info | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
+  const [confirmDisconnect, setConfirmDisconnect] = useState(false)
+  const saveStatus = useSaveStatus()
 
   const load = useCallback(async () => {
     try {
@@ -61,7 +94,8 @@ export function PaymentsSettingsPage() {
 
   const save = async (patch: Settings) => {
     setS((x) => ({ ...x, ...patch }))
-    try { await pay("settings", { method: "PATCH", body: patch }); toast.success("Saved") } catch (e) { toast.error(e instanceof Error ? e.message : "Could not save"); void load() }
+    saveStatus.begin()
+    try { await pay("settings", { method: "PATCH", body: patch }); saveStatus.done() } catch (e) { saveStatus.fail(); toast.error(e instanceof Error ? e.message : "Could not save"); void load() }
   }
   const text = (k: string, props: { rows?: number } = {}) => (
     <textarea className={areaCls} rows={props.rows ?? 3} value={s[k] ?? ""} onChange={(e) => setS((x) => ({ ...x, [k]: e.target.value }))} onBlur={(e) => void save({ [k]: e.target.value })} />
@@ -79,11 +113,10 @@ export function PaymentsSettingsPage() {
   }
 
   const connected = m?.status === "active"
-  const feePct = ((parseFloat(s.fee_bps || "0") || 0) / 100).toFixed(2).replace(/\.00$/, "")
 
   return (
     <PayPage>
-      <PayHero icon={Settings2} kicker="Payments / Settings" title="Payment settings" description="Your Stripe connection, payment texts, fees and refund rules." actions={<Button size="sm" className="max-md:h-11" render={<Link href="/app/agent-lab/payments" />}>All payments</Button>} />
+      <PayHero icon={Settings2} kicker="Payments / Settings" title="Payment settings" description="Your Stripe connection, payment texts, fees and refund rules." actions={<span className="inline-flex items-center gap-3"><SaveIndicator status={saveStatus.status} /><Button size="sm" className="max-md:h-11" render={<Link href="/app/agent-lab/payments" />}>All payments</Button></span>} />
       <ErrorLine>{err}</ErrorLine>
       <div className="mt-6" />
 
@@ -110,7 +143,8 @@ export function PaymentsSettingsPage() {
             ) : null}
             {m.last_error ? <p className="text-sm text-destructive">{m.last_error}</p> : null}
             <p className="text-meta text-muted-foreground">{m.processors?.find((p) => p.id === "square")?.note} Card readers and Tap to Pay need Stripe's own app or hardware, which is not driven from here.</p>
-            {connected ? <button type="button" className="inline-flex h-11 items-center text-meta text-muted-foreground underline-offset-2 transition-colors hover:text-destructive hover:underline sm:h-8" onClick={() => { if (window.confirm("Disconnect Stripe? Online payments stop until you connect it again.")) void act("disconnect", "merchant/disconnect", { confirm: true }) }}>Disconnect Stripe</button> : null}
+            {connected ? <button type="button" className="inline-flex h-11 items-center text-meta text-muted-foreground underline-offset-2 transition-colors hover:text-destructive hover:underline sm:h-8" onClick={() => setConfirmDisconnect(true)}>Disconnect Stripe</button> : null}
+            <ConfirmDialog open={confirmDisconnect} title="Disconnect Stripe?" description="Online payments stop until you connect it again." confirmLabel="Disconnect Stripe" destructive busy={busy === "disconnect"} onClose={() => setConfirmDisconnect(false)} onConfirm={() => { setConfirmDisconnect(false); void act("disconnect", "merchant/disconnect", { confirm: true }) }} />
           </>
         )}
       </Group>
@@ -130,8 +164,8 @@ export function PaymentsSettingsPage() {
 
       <Group icon={Receipt} title="Fees" description="Shown next to each payment until Stripe reports the real fee, which replaces the estimate.">
         <div className="flex flex-wrap gap-6">
-          <Field label="Percent fee (basis points)" hint={`${feePct}% of each payment`}>{num("fee_bps")}</Field>
-          <Field label="Fixed fee (cents)" hint="Added to each payment">{num("fee_fixed_cents")}</Field>
+          <FeePercentField stored={s.fee_bps ?? ""} onSave={(bps) => void save({ fee_bps: bps })} />
+          <FeeFixedField stored={s.fee_fixed_cents ?? ""} onSave={(cents) => void save({ fee_fixed_cents: cents })} />
         </div>
       </Group>
 

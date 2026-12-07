@@ -14,7 +14,7 @@ import { Check, Download, FileText, LogOut, Receipt } from "lucide-react"
  * customer, what is still due, and every payment on record. Detail and pay
  * actions live on the existing public pages (/e/, /i/) — the portal is the
  * history view that ties them together. Stripe-study language: white ground,
- * navy ink, one violet accent, quiet tables, one gradient band in the hero.
+ * navy ink, quiet tables, one Harbor gradient band in the hero.
  */
 export function PortalView({ token, initial }: { token: string; initial: PortalData }) {
   const router = useRouter()
@@ -81,7 +81,7 @@ export function PortalView({ token, initial }: { token: string; initial: PortalD
 
       {/* Hero: one gradient band, then the numbers. */}
       <section className="mt-6 overflow-hidden rounded-[var(--radius-panel)] border border-border bg-background">
-        <div className="h-1.5 bg-[linear-gradient(100deg,#f97316,#ec4899,#533afd,#0ea5e9)]" aria-hidden />
+        <div className="h-1.5 bg-brand-gradient" aria-hidden />
         <div className="flex flex-wrap items-end justify-between gap-4 p-6">
           <div>
             <p className="text-sm text-muted-foreground">Amount due</p>

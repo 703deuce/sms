@@ -17,6 +17,7 @@ import { LivePreview, TemplateGallery } from "./template-gallery"
 import type { DocStyle } from "./document"
 import { ImagePlus, Trash2 } from "lucide-react"
 import { toast } from "sonner"
+import { SaveIndicator, useSaveStatus } from "@/components/app/save-state"
 
 const TABS = [
   { value: "business", label: "Business" },
@@ -84,6 +85,7 @@ export function SettingsPage() {
   const [blockName, setBlockName] = useState("")
   const [blockKind, setBlockKind] = useState("intro")
   const [blockBody, setBlockBody] = useState("")
+  const saveStatus = useSaveStatus()
 
   const load = useCallback(async () => {
     try {
@@ -109,16 +111,24 @@ export function SettingsPage() {
 
   const set = (k: string, v: string) => { dirty.current.add(k); setSettings((s) => ({ ...s, [k]: v })) }
   const save = async () => {
+    const body = Object.fromEntries([...dirty.current].map((k) => [k, settings[k] ?? ""]))
+    if (Object.keys(body).length === 0) { saveStatus.done(); return }
+    saveStatus.begin()
     try {
-      const body = Object.fromEntries([...dirty.current].map((k) => [k, settings[k] ?? ""]))
-      if (Object.keys(body).length === 0) { toast.success("Nothing to save"); return }
       await billing("settings", { method: "PATCH", body })
       dirty.current.clear()
-      toast.success("Settings saved")
+      saveStatus.done()
       void load()
     } catch (e) {
+      saveStatus.fail()
       setErr(e instanceof Error ? e.message : "Save failed")
     }
+  }
+  // Instant-save tabs (library, taxes, catalog) run through the same
+  // indicator, so every tab shows Saving… / Saved in place (W9).
+  const instant = async (fn: () => Promise<unknown>) => {
+    await saveStatus.run(fn)
+    void load()
   }
 
   const text = (k: string, label: string, hint?: string) => (
@@ -144,10 +154,10 @@ export function SettingsPage() {
 
   async function pickImage(kind: "logo" | "cover", file?: File | null) {
     if (!file) return
-    try { await billingUpload(kind, file); setNonce((n) => n + 1); toast.success(kind === "logo" ? "Logo uploaded" : "Cover image uploaded"); await load() } catch (e) { toast.error(e instanceof Error ? e.message : "Upload failed") }
+    saveStatus.begin(); try { await billingUpload(kind, file); setNonce((n) => n + 1); saveStatus.done(); await load() } catch (e) { saveStatus.fail(); toast.error(e instanceof Error ? e.message : "Upload failed") }
   }
   async function clearImage(kind: "logo" | "cover") {
-    try { await billing("settings", { method: "PATCH", body: { [`${kind}_path`]: "" } }); setNonce((n) => n + 1); await load() } catch (e) { toast.error(e instanceof Error ? e.message : "Could not remove") }
+    saveStatus.begin(); try { await billing("settings", { method: "PATCH", body: { [`${kind}_path`]: "" } }); setNonce((n) => n + 1); saveStatus.done(); await load() } catch (e) { saveStatus.fail(); toast.error(e instanceof Error ? e.message : "Could not remove") }
   }
 
   const tip = (() => { try { return (JSON.parse(settings.tip_options || "[10,15,20]") as number[]).join(", ") } catch { return "10, 15, 20" } })()
@@ -159,7 +169,7 @@ export function SettingsPage() {
     <BillingPage>
       <PageHeader title="Invoice settings" description="Business details, designed templates, document defaults, reminders, the products catalog, and how documents are delivered."
         breadcrumbs={[{ label: "Invoices", href: "/app/agent-lab/invoices" }, { label: "Settings" }]}
-        actions={SAVE_TABS.includes(tab) ? <Button size="sm" className="max-md:h-11" onClick={() => void save()}>Save changes</Button> : undefined} />
+        actions={<span className="inline-flex items-center gap-3"><SaveIndicator status={saveStatus.status} />{SAVE_TABS.includes(tab) ? <Button size="sm" className="max-md:h-11" onClick={() => void save()}>Save changes</Button> : null}</span>} />
       <ErrorLine>{err}</ErrorLine>
 
       <Tabs value={tab} onValueChange={(v) => router.replace(`/app/agent-lab/invoices/settings?tab=${v}`)} className="gap-6">
@@ -306,14 +316,14 @@ export function SettingsPage() {
                 {blocks.map((b) => (
                   <li key={b.id} className="flex min-h-12 items-center justify-between gap-3 py-2 text-sm">
                     <div className="min-w-0"><div className="font-medium">{b.name}</div><div className="truncate text-meta capitalize text-muted-foreground">{b.kind}, {b.body.slice(0, 70)}</div></div>
-                    <Button variant="ghost" size="sm" className="h-11" onClick={() => billing(`content-blocks/${b.id}`, { method: "PATCH", body: { active: false } }).then(load)}>Archive</Button>
+                    <Button variant="ghost" size="sm" className="h-11" onClick={() => void instant(() => billing(`content-blocks/${b.id}`, { method: "PATCH", body: { active: false } }))}>Archive</Button>
                   </li>
                 ))}
                 {blocks.length === 0 ? <li className="py-4 text-sm text-muted-foreground">No sections saved yet.</li> : null}
               </ul>
             </Panel>
             <Panel title="Add a section" description="Written once, reused everywhere.">
-              <form className="grid gap-3" onSubmit={async (e) => { e.preventDefault(); await billing("content-blocks", { method: "POST", body: { name: blockName, kind: blockKind, title: blockName, body: blockBody } }); setBlockName(""); setBlockBody(""); void load() }}>
+              <form className="grid gap-3" onSubmit={async (e) => { e.preventDefault(); await instant(() => billing("content-blocks", { method: "POST", body: { name: blockName, kind: blockKind, title: blockName, body: blockBody } })); setBlockName(""); setBlockBody("") }}>
                 <Input value={blockName} onChange={(e) => setBlockName(e.target.value)} placeholder="Name" className="h-11" required />
                 <select className={`${inputCls} h-11`} value={blockKind} onChange={(e) => setBlockKind(e.target.value)}>
                   {["intro", "scope", "terms", "text", "signature"].map((k) => <option key={k} value={k}>{k[0].toUpperCase() + k.slice(1)}</option>)}
@@ -330,7 +340,7 @@ export function SettingsPage() {
                   <div><div className="font-medium">{t.name}</div><div className="text-meta text-muted-foreground">{t.line_count} items, {t.section_count} sections, used {t.uses} times</div></div>
                   <div className="flex gap-2">
                     <Button variant="outline" size="sm" className="h-11" onClick={async () => { const r = await billing<{ estimate: { id: string } }>(`estimate-templates/${t.id}/use`, { method: "POST", body: {} }).catch((e: Error) => { toast.error(e.message); return null }); if (r?.estimate) router.push(`/app/agent-lab/estimates/${r.estimate.id}`) }}>Use</Button>
-                    <Button variant="ghost" size="sm" className="h-11" onClick={() => billing(`estimate-templates/${t.id}`, { method: "PATCH", body: { active: false } }).then(load)}>Archive</Button>
+                    <Button variant="ghost" size="sm" className="h-11" onClick={() => void instant(() => billing(`estimate-templates/${t.id}`, { method: "PATCH", body: { active: false } }))}>Archive</Button>
                   </div>
                 </li>
               ))}
@@ -345,7 +355,7 @@ export function SettingsPage() {
               {taxes.map((x) => (
                 <li key={x.id} className="flex h-12 items-center justify-between gap-3 text-sm">
                   <span>{x.name}, {(x.percent_bp / 100).toFixed(2)}% {x.inclusive ? "inclusive" : "exclusive"}</span>
-                  <Switch checked={x.active} onCheckedChange={(v) => billing(`tax-rates/${x.id}`, { method: "PATCH", body: { active: v } }).then(load)} aria-label={`${x.name} active`} />
+                  <Switch checked={x.active} onCheckedChange={(v) => void instant(() => billing(`tax-rates/${x.id}`, { method: "PATCH", body: { active: v } }))} aria-label={`${x.name} active`} />
                 </li>
               ))}
               {taxes.length === 0 ? <li className="py-4 text-muted-foreground">No tax rates yet.</li> : null}
@@ -356,8 +366,8 @@ export function SettingsPage() {
               e.preventDefault()
               const form = e.currentTarget
               const fd = new FormData(form)
-              await billing("tax-rates", { method: "POST", body: { name: fd.get("name"), percent: Number(fd.get("percent")) } })
-              form.reset(); void load()
+              await instant(() => billing("tax-rates", { method: "POST", body: { name: fd.get("name"), percent: Number(fd.get("percent")) } }))
+              form.reset()
             }}>
               <Input name="name" placeholder="Name" className="h-11 max-w-56" required />
               <Input name="percent" type="number" step="0.01" placeholder="8.25" className="h-11 w-28" required />
@@ -380,7 +390,7 @@ export function SettingsPage() {
                       <td className="pr-6 text-muted-foreground">{c.unit || "ea"}</td>
                       <td className="pr-6 text-right tabular-nums">{money(c.unit_price_cents)}</td>
                       <td className="pr-6 text-right tabular-nums text-muted-foreground">{c.cost_cents ? money(c.cost_cents) : ""}</td>
-                      <td><Switch checked={c.active} onCheckedChange={(v) => billing(`catalog/${c.id}`, { method: "PATCH", body: { active: v } }).then(load)} aria-label={`${c.name} active`} /></td>
+                      <td><Switch checked={c.active} onCheckedChange={(v) => void instant(() => billing(`catalog/${c.id}`, { method: "PATCH", body: { active: v } }))} aria-label={`${c.name} active`} /></td>
                     </tr>
                   ))}
                   {catalog.length === 0 ? <tr><td colSpan={5} className="py-4 text-muted-foreground">No items yet. Add your first below.</td></tr> : null}
@@ -391,8 +401,8 @@ export function SettingsPage() {
           <Panel title="Add an item">
             <form className="flex flex-wrap gap-2" onSubmit={async (e) => {
               e.preventDefault()
-              await billing("catalog", { method: "POST", body: { name, unit, unit_price: Number(price) } })
-              setName(""); setPrice(""); void load()
+              await instant(() => billing("catalog", { method: "POST", body: { name, unit, unit_price: Number(price) } }))
+              setName(""); setPrice("")
             }}>
               <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Item name" className="h-11 max-w-72" required />
               <Input value={unit} onChange={(e) => setUnit(e.target.value)} placeholder="Unit" className="h-11 w-24" />
@@ -409,6 +419,7 @@ export function SettingsPage() {
                 <div><dt className="text-meta text-muted-foreground">Mode</dt><dd className="mt-1">{!processor ? "Checking" : processor.email?.dry_run ? "Preview only. Emails are recorded, not sent." : "Live. Emails go to the customer when you press send."}</dd></div>
                 {processor?.email?.from ? <div><dt className="text-meta text-muted-foreground">Sent from</dt><dd className="mt-1">{processor.email.from}</dd></div> : null}
               </dl>
+              <p className="mt-3 text-meta text-muted-foreground">The sender name and reply-to address are set by the email service — there is no stored setting for them yet, so they are shown here as status, not as editable fields.</p>
             </Panel>
             <Panel title="Text messages" description="Sent through Transovo SMS with a short link to the document.">
               <dl className="grid gap-4 text-sm">
@@ -420,9 +431,10 @@ export function SettingsPage() {
           <Panel title="Card and bank payments" description="Customers pay into their own Stripe or Square account through Composio. Transovo never holds the money.">
             <dl className="grid gap-4 text-sm lg:grid-cols-3">
               <div><dt className="text-meta text-muted-foreground">Online payments</dt><dd className="mt-1">{!processor ? "Checking" : processor.online_payments ? "On. Customers can pay from the invoice page." : "Off. The Pay button tells customers online payment is not set up yet. Cash, checks, and Zelle can still be recorded."}</dd></div>
-              <div><dt className="text-meta text-muted-foreground">Methods supported</dt><dd className="mt-1">Card, bank account, Apple Pay, Google Pay</dd></div>
+              <div><dt className="text-meta text-muted-foreground">Methods supported</dt><dd className="mt-1">{processor?.methods ? Object.entries(processor.methods).map(([k, v]) => `${k.replace(/_/g, " ")} ${v ? "on" : "off"}`).join(", ") : "Card, bank account, Apple Pay, Google Pay"}</dd></div>
               <div><dt className="text-meta text-muted-foreground">Your Stripe account</dt><dd className="mt-1">{!processor ? "Checking" : processor.stripe_connected ? "Connected" : processor.stripe_status === "pending" ? "Started, waiting on Stripe to finish setup" : processor.stripe_status === "unknown" ? "Could not check just now" : "Not connected"}</dd></div>
             </dl>
+            <p className="mt-4 text-meta text-muted-foreground">Which methods are accepted is set in your payment account. The billing service reports the methods above as status; it does not store an on/off setting for them yet, so there are no toggles here rather than switches that would not change anything.</p>
             {processor && !processor.stripe_connected ? <p className="mt-4 text-sm"><Link className="text-primary underline-offset-4 hover:underline" href="/app/agent-lab/payments/settings">Connect Stripe in Payments settings</Link></p> : null}
           </Panel>
           <p className="text-meta text-muted-foreground">Templates available: {TEMPLATES.map((t) => t.name).join(", ")}.</p>

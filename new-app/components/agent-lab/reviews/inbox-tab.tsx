@@ -51,7 +51,7 @@ export function InboxTab() {
   return (
     <RvCard icon={Inbox} title="Reviews inbox" description="Every review from Google, Facebook, Yelp, your own page and more" flush
       actions={<Button size="sm" variant="outline" onClick={() => setAddOpen(true)}><Plus className="size-4" />Add a review</Button>}>
-      <div className="grid min-h-[640px] lg:grid-cols-[360px_minmax(0,1fr)]">
+      <div className="grid min-h-[640px] lg:grid-cols-[320px_minmax(0,1fr)] xl:grid-cols-[360px_minmax(0,1fr)]">
         <div className={cn('flex min-w-0 flex-col border-border lg:border-r', sel && 'max-lg:hidden')}>
           <div className="space-y-3 border-b border-border p-4">
             <div className="relative"><Search className="absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search reviews" className={cn(inputCls, 'h-9 pl-9')} aria-label="Search reviews" /></div>
@@ -112,7 +112,7 @@ function ReviewDetail({ id, onBack }: { id: string; onBack: () => void }) {
     try { await fn(); await reload() } catch (e) { toast.error(e instanceof Error ? e.message : 'Something went wrong') } finally { setBusy(null) }
   }
   return (
-    <div className="grid xl:grid-cols-[minmax(0,1fr)_280px]">
+    <div className="grid lg:grid-cols-[minmax(0,1fr)_280px]">
       <div className="min-w-0 p-5 sm:p-6">
         <button type="button" onClick={onBack} className="mb-4 inline-flex items-center gap-1.5 text-sm text-muted-foreground lg:hidden max-md:min-h-11"><ArrowLeft className="size-4" />All reviews</button>
         <div className="flex items-start gap-3">
@@ -145,7 +145,19 @@ function ReviewDetail({ id, onBack }: { id: string; onBack: () => void }) {
           <p className="mt-2 text-[11px] text-muted-foreground">Replies never offer anything in exchange for changing a review (FTC rule, Google policy).</p>
         </div>
       </div>
-      <aside className="space-y-5 border-t border-border p-5 sm:p-6 xl:border-t-0 xl:border-l">
+      <aside className="space-y-5 border-t border-border p-5 sm:p-6 lg:border-t-0 lg:border-l" aria-label="Review context">
+        <section>
+          <h4 className="mb-2 text-xs font-medium text-muted-foreground">About this review</h4>
+          <dl className="space-y-1.5 text-sm">
+            <div className="flex justify-between gap-3"><dt className="text-muted-foreground">Site</dt><dd className="font-medium">{r.site_name || sourceLabel(r.source)}</dd></div>
+            <div className="flex justify-between gap-3"><dt className="text-muted-foreground">Rating</dt><dd><Stars value={r.rating} size="xs" /></dd></div>
+            <div className="flex justify-between gap-3"><dt className="text-muted-foreground">Posted</dt><dd className="font-medium">{when(r.posted_at)}</dd></div>
+            {r.sentiment ? <div className="flex justify-between gap-3"><dt className="text-muted-foreground">Tone</dt><dd className="font-medium capitalize">{r.sentiment}</dd></div> : null}
+            <div className="flex justify-between gap-3"><dt className="text-muted-foreground">Status</dt><dd className="font-medium capitalize">{r.status.replace(/_/g, ' ')}</dd></div>
+            <div className="flex justify-between gap-3"><dt className="text-muted-foreground">Reply</dt><dd className="font-medium">{r.reply_body ? (r.reply_state === 'posted' ? 'Posted' : 'Saved, not posted') : 'Not replied yet'}</dd></div>
+            {r.flagged ? <div className="flex justify-between gap-3"><dt className="text-muted-foreground">Flagged</dt><dd className="font-medium">{r.flag_reason || 'Flagged as suspicious'}</dd></div> : null}
+          </dl>
+        </section>
         <section>
           <h4 className="mb-2 text-xs font-medium text-muted-foreground">Customer</h4>
           {data.contact ? (
