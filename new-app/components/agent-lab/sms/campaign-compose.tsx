@@ -64,6 +64,17 @@ function Step({ n, title, hint, done, children }: { n: number; title: string; hi
   )
 }
 
+type AudiencePreview = { recipients: number; excluded_opted_out: number; excluded_no_phone: number; selected: number; sample: { name: string | null } | null }
+
+/** Plain-words explanation when fewer people will get the text than were picked
+ *  ("Of 27 picked — 11 have no phone number"). Empty when everyone picked will get it. */
+function skipSummary(p: AudiencePreview): string {
+  const parts: string[] = []
+  if (p.excluded_no_phone > 0) parts.push(`${p.excluded_no_phone.toLocaleString()} ${p.excluded_no_phone === 1 ? 'has' : 'have'} no phone number`)
+  if (p.excluded_opted_out > 0) parts.push(`${p.excluded_opted_out.toLocaleString()} opted out`)
+  return parts.length ? `Of ${p.selected.toLocaleString()} picked — ${parts.join(', ')}` : ''
+}
+
 /** "New campaign": choose number, choose who, write it, choose when; live phone preview and counts on the right. */
 export function CampaignCompose() {
   const router = useRouter()
@@ -95,7 +106,7 @@ export function CampaignCompose() {
   const [templates, setTemplates] = useState<{ id: string; name: string; body: string }[]>([])
   const [balance, setBalance] = useState<{ balance: string; currency: string } | null>(null)
   const [config, setConfig] = useState<any>(null)
-  const [preview, setPreview] = useState<{ recipients: number; excluded_opted_out: number; sample: { name: string | null } | null } | null>(null)
+  const [preview, setPreview] = useState<AudiencePreview | null>(null)
   const [saving, setSaving] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   const [note, setNote] = useState<string | null>(null)
@@ -319,7 +330,8 @@ export function CampaignCompose() {
               <h2 className="text-[13px] font-medium text-muted-foreground">Audience</h2>
               <div className="min-w-0 text-sm">
                 <p>{audienceLabel(audience, aud)}</p>
-                <p className="mt-0.5 text-[13px] text-muted-foreground"><b className="text-foreground tabular-nums">{recipients.toLocaleString()}</b> {recipients === 1 ? 'person' : 'people'} will get this{preview?.excluded_opted_out ? ` · ${preview.excluded_opted_out.toLocaleString()} skipped (opted out)` : ''}</p>
+                <p className="mt-0.5 text-[13px] text-muted-foreground"><b className="text-foreground tabular-nums">{recipients.toLocaleString()}</b> {recipients === 1 ? 'person' : 'people'} will get this</p>
+                {preview && skipSummary(preview) && <p className="mt-0.5 text-[13px] text-muted-foreground">{skipSummary(preview)} — they won't be texted.</p>}
               </div>
               {editBtn}
             </section>
@@ -363,6 +375,7 @@ export function CampaignCompose() {
               <ul className="mt-2 flex list-disc flex-col gap-1 pl-5 text-[13px] text-muted-foreground">
                 {config?.dry_run && <li>Dry run is on: this will be recorded with results, but carriers won’t receive it.</li>}
                 {!!preview?.excluded_opted_out && <li>{preview.excluded_opted_out.toLocaleString()} {preview.excluded_opted_out === 1 ? 'person who opted' : 'people who opted'} out {preview.excluded_opted_out === 1 ? 'is' : 'are'} skipped — opted-out contacts are never texted.</li>}
+                {!!preview?.excluded_no_phone && <li>{preview.excluded_no_phone.toLocaleString()} {preview.excluded_no_phone === 1 ? 'person is' : 'people are'} skipped — they have no phone number, so there's nothing to text.</li>}
                 {fromRow?.caution && <li>{fromRow.caution}</li>}
                 {!footerOn && <li>The opt-out line is off. Carriers expect marketing texts to say how to stop them.</li>}
                 <li>Anyone who replies STOP later is opted out automatically, right away.</li>
@@ -448,7 +461,7 @@ export function CampaignCompose() {
               {hasAudience && preview ? (
                 <>
                   <span><b className="text-base font-semibold tabular-nums">{preview.recipients.toLocaleString()}</b> {preview.recipients === 1 ? 'person' : 'people'} will get this</span>
-                  {preview.excluded_opted_out > 0 && <span className="text-muted-foreground">{preview.excluded_opted_out.toLocaleString()} skipped (opted out)</span>}
+                  {skipSummary(preview) && <span className="text-muted-foreground">{skipSummary(preview)}</span>}
                 </>
               ) : (
                 <span className="text-muted-foreground">Choose who gets this text.</span>

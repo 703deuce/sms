@@ -393,7 +393,7 @@ function CampaignReport({ id, aud, onClose, reload }: { id: string | null; aud: 
             <dl className="grid grid-cols-[110px_1fr] gap-x-3 gap-y-2.5 text-[13px]">
               <dt className="text-muted-foreground">From</dt><dd>{formatPhone(c.from) || '–'}</dd>
               <dt className="text-muted-foreground">To</dt><dd>{audienceLabel(c.audience, aud)} <span className="text-muted-foreground">· {people(done ? s!.recipients : s!.audience_size)}{s!.excluded_opted_out ? `, ${s!.excluded_opted_out} opted out (skipped)` : ''}</span></dd>
-              <dt className="text-muted-foreground">Size</dt><dd>{s!.mms ? 'MMS (picture message · counts as 3 segments each)' : `${s!.segments_per_message} segment${s!.segments_per_message === 1 ? '' : 's'} per text`} · ~{fmt(s!.estimated_segments)} total</dd>
+              <dt className="text-muted-foreground">Size</dt><dd>{s!.mms ? 'MMS (picture message · counts as 3 segments each)' : `${s!.segments_per_message} segment${s!.segments_per_message === 1 ? '' : 's'} per text · ~${fmt(s!.estimated_segments)} total`}</dd>
               {c.recurrence && <><dt className="text-muted-foreground">Repeats</dt><dd>Every {c.recurrence.every > 1 ? `${c.recurrence.every} ` : ''}{({ daily: 'day', weekly: 'week', monthly: 'month' } as Record<string, string>)[c.recurrence.freq]}{c.recurrence.every > 1 ? 's' : ''}{c.recurrence.until ? ` until ${whenLabel(c.recurrence.until, c.timezone)}` : ''}</dd></>}
             </dl>
             <div>
