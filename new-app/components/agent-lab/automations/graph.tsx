@@ -7,11 +7,11 @@ import {
   type Edge, type EdgeProps, type Node, type NodeProps,
 } from '@xyflow/react'
 import { Component, createContext, memo, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { AlertTriangle, Maximize, Pencil, Play, Plus, Sparkles } from 'lucide-react'
+import { AlertTriangle, ArrowRight, GitFork, Maximize, Pencil, Play, Plus, Sparkles } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { plainError } from '@/lib/plain-error'
 import type { GEdge, GNode, GraphData, Issue } from './types'
-import { STEP_ICON, stepFace, stepLabel, triggerFace, when } from './ui'
+import { KIND_CHIP, STEP_ICON, stepFace, stepKind, stepLabel, triggerFace, triggerIcon, when } from './ui'
 
 export type InsertSpec = { after?: string; first?: boolean; into?: { node: string; path: number | 'else' | 'fallback' } }
 export type NodeStat = { reached?: number; failed?: number }
@@ -31,8 +31,8 @@ const Ctx = createContext<Actions | null>(null)
 const useActions = () => useContext(Ctx) as Actions
 
 const W = 304
-const H_STEP = 178
-const H_STAT = 218
+const H_STEP = 192
+const H_STAT = 232
 const SLOT = 32
 
 type StepData = { node: GNode; stat?: NodeStat; run?: NodeRun; nextRunAt?: string | null; aiChip?: string; issues: Issue[]; state?: string; selected: boolean; trigger?: boolean }
@@ -61,7 +61,6 @@ const STATE_RING: Record<string, string> = {
 const StepNode = memo(function StepNode({ data }: NodeProps<Node<StepData>>) {
   const a = useActions()
   const { node, stat, run, nextRunAt, aiChip, issues, state, selected, trigger } = data
-  const Icon = STEP_ICON[node.type] ?? STEP_ICON.trigger
   const err = issues.find((i) => i.level === 'error')
   const warn = issues[0]
   // The label is a short summary; an agent/AI prompt or a note can be long, so the full text is one click away (not cut off).
@@ -81,6 +80,24 @@ const StepNode = memo(function StepNode({ data }: NodeProps<Node<StepData>>) {
   const face = trigger ? { preview: triggerFace(cfg) } : stepFace(node.type, cfg)
   const faceChips = trigger ? [] : stepFace(node.type, cfg).chips
   const modelChip = node.type === 'ai' ? (aiChip ?? 'Ember') : node.type === 'agent' ? 'Your agent · Ember' : null
+  // The node's icon wears its kind's shape (circle start, hexagon logic,
+  // soft circle timing, rounded square action) — the same shapes the library
+  // tiles use, so the canvas reads like the palette it was built from.
+  const Icon = trigger ? triggerIcon(typeof cfg.type === 'string' ? cfg.type : '') : (STEP_ICON[node.type] ?? STEP_ICON.trigger)
+  // "Not configured" is a state the node itself must say out loud (the
+  // SlickText pattern): no summary, no chips, and nothing set in the config.
+  // Containers show their exits instead; End needs nothing.
+  const hasValue = (v: unknown): boolean =>
+    typeof v === 'string' ? v.trim().length > 0
+    : typeof v === 'number' ? true
+    : typeof v === 'boolean' ? v
+    : Array.isArray(v) ? v.length > 0
+    : v != null && typeof v === 'object' ? Object.keys(v as object).length > 0
+    : false
+  const notConfigured = !trigger && node.type !== 'end' && !node.container && !face.preview && faceChips.length === 0 && !full && !Object.values(cfg).some(hasValue)
+  // A branch's split is drawn ON the node: each exit is a labelled row that
+  // selects that path, not structure you have to guess from the edges.
+  const exits = node.container ? pathLabels(node) : []
   return (
     <div
       onClick={() => a.selectNode(node.id)}
@@ -97,8 +114,8 @@ const StepNode = memo(function StepNode({ data }: NodeProps<Node<StepData>>) {
       <Handle id="r-in" type="target" position={Position.Right} className="!size-1 !border-0 !bg-transparent" />
       <Handle id="r-out" type="source" position={Position.Right} className="!size-1 !border-0 !bg-transparent" />
       <div className="flex items-start gap-2.5">
-        <span className={cn('grid size-8 shrink-0 place-items-center rounded-lg', trigger ? 'bg-primary text-primary-foreground' : 'bg-accent text-accent-foreground')}>
-          <Icon className="size-4" />
+        <span className={cn('grid size-10 shrink-0 place-items-center', trigger ? KIND_CHIP.start : KIND_CHIP[stepKind(node.type)])}>
+          <Icon className="size-5" />
         </span>
         <div className="min-w-0 flex-1">
           <p className="flex items-center gap-1.5 text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
@@ -108,6 +125,11 @@ const StepNode = memo(function StepNode({ data }: NodeProps<Node<StepData>>) {
           </p>
           <p className="mt-0.5 line-clamp-2 text-[13px] leading-snug font-medium" title={full ?? node.label}>{node.label}</p>
           {face.preview && <p className="mt-1 line-clamp-2 text-[12px] leading-snug text-muted-foreground">{face.preview}</p>}
+          {notConfigured && (
+            <p className="mt-1 flex items-center gap-1 text-[12px] font-medium text-warning-foreground">
+              <AlertTriangle className="size-3.5 shrink-0" />Not configured — tap to set it up
+            </p>
+          )}
           {(faceChips.length > 0 || modelChip) && (
             <p className="mt-1.5 flex flex-wrap gap-1">
               {faceChips.slice(0, 3).map((c) => <span key={c} className="rounded bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">{c}</span>)}
@@ -132,6 +154,23 @@ const StepNode = memo(function StepNode({ data }: NodeProps<Node<StepData>>) {
         {(err || warn) && <AlertTriangle className={cn('size-4 shrink-0', err ? 'text-destructive' : 'text-warning')} aria-label={(err ?? warn)?.message} />}
         {!a.readonly && <Pencil className="size-4 shrink-0 text-muted-foreground/60 transition-opacity duration-300 group-hover:text-primary md:size-3.5 md:opacity-0 md:group-hover:opacity-100" aria-label="Tap to edit this step" />}
       </div>
+      {exits.length > 0 && (
+        <div className="mt-2.5 border-t border-border">
+          {exits.slice(0, 3).map((p) => (
+            <button
+              key={String(p.path)}
+              type="button"
+              onClick={(e) => { e.stopPropagation(); if (!a.readonly) a.selectPath(node.id, p.path) }}
+              className="nodrag flex w-full items-center gap-1.5 border-b border-border/60 py-1.5 text-left text-[12px] last:border-b-0"
+            >
+              <GitFork className="size-3.5 shrink-0 text-warning-foreground" />
+              <span className="min-w-0 flex-1 truncate font-medium">{p.label}</span>
+              <ArrowRight className="size-3.5 shrink-0 text-muted-foreground" />
+            </button>
+          ))}
+          {exits.length > 3 && <p className="py-1 text-[11.5px] text-muted-foreground">+{exits.length - 3} more paths — tap the step to see them all</p>}
+        </div>
+      )}
       {run ? (
         <div className="mt-2.5 border-t border-border pt-2">
           <p className="flex items-center gap-2 text-meta">
@@ -296,7 +335,12 @@ export function buildFlow(g: GraphData, opts: { stats?: Record<string, NodeStat>
   for (const n of g.nodes) {
     const stat = opts.stats?.[n.id]
     const run = opts.runInfo?.[n.id]
-    const h = run || (stat && (stat.reached ?? 0) > 0) ? H_STAT : H_STEP
+    let h = run || (stat && (stat.reached ?? 0) > 0) ? H_STAT : H_STEP
+    if (n.container) {
+      // Room for the exit rows drawn on the node itself.
+      const ex = pathLabels(n).length
+      if (ex > 0) h += 12 + Math.min(ex, 3) * 26 + (ex > 3 ? 18 : 0)
+    }
     heights.set(n.id, h)
     nodes.push({
       id: n.id, type: 'step', position: { x: 0, y: 0 }, draggable: false,
