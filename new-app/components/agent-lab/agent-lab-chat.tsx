@@ -4,13 +4,12 @@ import { agentFileUrl } from '@/lib/agent-lab/file-url'
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
-import { Bot, Check, ChevronRight, Copy, FileText, Flag, Folder, Loader2, Menu, MessageSquare, MessagesSquare, Monitor, Mic, Paperclip, Plus, RefreshCw, Send, SkipForward, Terminal, User, X } from 'lucide-react'
+import { Bot, Check, CheckCircle2, ChevronRight, Copy, FileText, Flag, Folder, KeyRound, Loader2, Menu, MessageSquare, MessagesSquare, Monitor, Mic, Paperclip, Plus, RefreshCw, Send, SkipForward, Sparkles, Terminal, User, X } from 'lucide-react'
 import { AgentMarkdown } from '@/components/agent-lab/agent-lab-markdown'
 import { PreviewCards } from '@/components/agent-lab/agent-lab-preview-card'
 import { FileCards, VideoPlayer, type DeliveredFile } from '@/components/agent-lab/agent-lab-file-cards'
 import { ReadAloudButton } from '@/components/agent-lab/agent-lab-voice'
 import {
-  HandoffNotice,
   LiveScreen,
   VaultPanel,
   useDesktopStatus,
@@ -58,6 +57,8 @@ type Item = {
   step?: StepInfo
 }
 type Conversation = { id: string; title: string; status: string; createdAt: string | null; updatedAt?: string | null }
+/** One responsibility row from the runner (gb14 `responsibilities?agent=`), for the empty thread's starter chips. */
+type RespRow = { id: string; name?: string | null; title?: string | null; status?: string; paused?: boolean; done?: boolean }
 type BackgroundJob = { n: number; name: string; status: string; progress: string; elapsed: string }
 type JobsPollResult = { ok: true; active: number } | { ok: false; stale: true } | { ok: false; error: true }
 
@@ -555,7 +556,7 @@ const PLAIN_ERROR = 'Something went wrong on our side; please try again'
  * The customer's thread: their messages, the agent's answers, and nothing in between. Tool calls and the agent's step-by-step
  * narration are not rows here; they feed the one status line (ProgressDock). A finished turn gets a small "What I did" summary.
  */
-export function CustomerThread({ items, live = false }: { items: Item[]; live?: boolean }) {
+export function CustomerThread({ items, live = false, onMakeReusable }: { items: Item[]; live?: boolean; onMakeReusable?: (lines: string[]) => void }) {
   const [shown, setShown] = useState(THREAD_WINDOW)
   const turns = splitTurns(items)
   const out: ReactNode[] = []
@@ -584,7 +585,7 @@ export function CustomerThread({ items, live = false }: { items: Item[]; live?: 
     })
     if (!turnLive) {
       const lines = summarizeTurn(turn)
-      if (lines.length) out.push(<TurnSummary key={`sum-${turn[0].id}`} lines={lines} />)
+      if (lines.length) out.push(<TurnSummary key={`sum-${turn[0].id}`} lines={lines} onMakeReusable={onMakeReusable ? () => onMakeReusable(lines) : undefined} />)
     }
   })
   const hidden = Math.max(0, out.length - shown)
@@ -597,6 +598,67 @@ export function CustomerThread({ items, live = false }: { items: Item[]; live?: 
       ) : null}
       {hidden ? out.slice(hidden) : out}
     </>
+  )
+}
+
+/**
+ * The structured needs-you card (competitor study, Dec 6 2026): when the agent is waiting on the user, the thread itself
+ * says what it needs — in the agent's own sentence, the one it handed off with — and what is still moving meanwhile, with
+ * the way to answer right on the card. The ProgressDock mirrors the waiting line under the composer.
+ */
+function NeedsYouCard({
+  agentName,
+  need,
+  meanwhile,
+  onOpenScreen,
+  onDone,
+}: {
+  agentName: string
+  need: string
+  meanwhile: string
+  onOpenScreen: () => void
+  onDone: () => Promise<void>
+}) {
+  const [busy, setBusy] = useState(false)
+  return (
+    <div className="ml-9 max-w-[92%] rounded-2xl rounded-bl-md border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm" data-testid="needs-you-card">
+      <div className="flex flex-wrap items-baseline gap-x-2">
+        <span className="flex items-center gap-2 font-medium">
+          <KeyRound className="size-4 shrink-0 self-center text-amber-600" />
+          Waiting on you
+        </span>
+        <span className="text-xs text-muted-foreground">{agentName} is paused until this is done</span>
+      </div>
+      <dl className="mt-2.5 flex flex-col gap-2">
+        <div>
+          <dt className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">What I need</dt>
+          <dd className="mt-0.5 leading-snug">{need}</dd>
+        </div>
+        <div>
+          <dt className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">What I&apos;m doing meanwhile</dt>
+          <dd className="mt-0.5 leading-snug text-muted-foreground">{meanwhile}</dd>
+        </div>
+      </dl>
+      <div className="mt-3 flex flex-wrap gap-2">
+        <Button size="sm" variant="outline" onClick={onOpenScreen}>
+          <Monitor /> Open live screen
+        </Button>
+        <Button
+          size="sm"
+          disabled={busy}
+          onClick={async () => {
+            setBusy(true)
+            try {
+              await onDone()
+            } finally {
+              setBusy(false)
+            }
+          }}
+        >
+          <CheckCircle2 /> I&apos;m done
+        </Button>
+      </div>
+    </div>
   )
 }
 
@@ -726,6 +788,11 @@ export function AgentLabChat() {
   const [agentWaitExpired, setAgentWaitExpired] = useState<string | null>(null)
   const missingReloadedFor = useRef<{ agent: string; data: unknown } | null>(null)
   const [handoffs, setHandoffs] = useState<Handoff[]>([])
+  // Starter chips for an empty thread: this agent's enabled responsibilities, offered as first messages.
+  const [respChips, setRespChips] = useState<{ id: string; label: string; ask: string }[]>([])
+  // Pinned result pane (desktop): the newest file the agent presented, kept beside the chat until it is closed.
+  const [pinned, setPinned] = useState<DeliveredFile | null>(null)
+  const dismissedPin = useRef<string | null>(null)
   const [agentId, setAgentId] = useState<string | null>(null)
   const openedFor = useRef<string | null>(null)
   const freshChat = useRef(false)
@@ -958,6 +1025,34 @@ export function AgentLabChat() {
     if (activeId) void loadHandoffs(activeId)
   }, [activeId, loadHandoffs])
 
+  // Starter chips derive from the open agent's enabled responsibilities — the standing work it owns — never a
+  // hard-coded list. Loaded once per agent; the chips only render while a thread is empty.
+  useEffect(() => {
+    if (!agentId) return
+    let cancelled = false
+    void (async () => {
+      try {
+        const d = await api<{ items: RespRow[] }>(gbUrl(`responsibilities?agent=${encodeURIComponent(agentId)}`))
+        if (cancelled) return
+        const chips = (d.items ?? [])
+          .filter((r) => !r.done && !r.paused && r.status !== 'paused')
+          .slice(0, 4)
+          .map((r) => {
+            const label = displayName(r.name || r.title) || (r.name ?? r.title ?? '')
+            const ask = label.length > 60 || /[.!?]$/.test(label) ? label : `Let's do this now: ${label}`
+            return { id: r.id, label, ask }
+          })
+          .filter((c) => c.label)
+        setRespChips(chips)
+      } catch {
+        if (!cancelled) setRespChips([])
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [agentId])
+
   useEffect(() => {
     filesUserClosed.current = false
     setMobileFiles(false)
@@ -1011,6 +1106,23 @@ export function AgentLabChat() {
 
   useEffect(() => {
     setPreview(null)
+  }, [activeId])
+
+  // Pinned result pane: the newest presented file opens (or swaps into) the pane beside the chat on desktop, and
+  // stays while the conversation continues. Closing it dismisses that file; a newer presentation reopens the pane.
+  const latestPresented = useMemo(() => {
+    for (let i = items.length - 1; i >= 0; i--) {
+      const f = items[i].files
+      if (items[i].type === 'files' && f?.length) return f[f.length - 1]
+    }
+    return null
+  }, [items])
+  useEffect(() => {
+    if (latestPresented && latestPresented.url !== dismissedPin.current) setPinned(latestPresented)
+  }, [latestPresented])
+  useEffect(() => {
+    dismissedPin.current = null
+    setPinned(null)
   }, [activeId])
 
   /** Status from the history load or the live stream; also kept on the conversation's row in the list. */
@@ -1480,6 +1592,24 @@ export function AgentLabChat() {
     })
   }
 
+  /**
+   * "Turn this into a reusable skill" under a finished turn: sends the taught phrase with that turn's own summary
+   * prefilled, so the agent confirms the name and how it should run before saving anything. When the user already
+   * has words in the composer, the phrase is appended there instead of sending over their draft.
+   */
+  function makeReusable(lines: string[]) {
+    const phrase = [
+      'Turn what you just did into a reusable skill.',
+      '',
+      'Here is what you just did:',
+      ...lines.map((l) => `- ${l}`),
+      '',
+      'Confirm the name for it and how it should run with me before you save it.',
+    ].join('\n')
+    if (draft.trim()) setDraft((d) => `${d}\n\n${phrase}`)
+    else send(phrase)
+  }
+
   // A recording becomes text (Whisper on the agent server) and is then sent exactly like typed words, through send().
   const sendRef = useRef(send)
   sendRef.current = send
@@ -1519,6 +1649,12 @@ export function AgentLabChat() {
   }, [currentAgent?.id, seenAt, phoneHome]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const backgroundActive = jobsActiveCount > 0
+  // For the needs-you card: what is still moving while the agent waits on the user, said in words. The agent itself is
+  // blocked on the hand-off, so only background jobs count; with none, it is honestly paused.
+  const meanwhileLine = useMemo(() => {
+    const active = jobs.filter((j) => !/finished|done|completed|failed|error|cancelled|canceled|stopped/i.test(j.status))
+    return active.length ? active.map((j) => jobStripLine(j)).join(' · ') : 'Paused — nothing else running'
+  }, [jobs])
   const agentName = currentAgent?.name ?? 'your agent'
   const isMainChat = Boolean(activeId && currentAgent?.conversation_id === activeId)
   const activeTitle = !activeId || isMainChat
@@ -1722,18 +1858,7 @@ export function AgentLabChat() {
           </div>
         </div>
       ) : null}
-      {handoffWaiting ? (
-        <div className="shrink-0 px-3 pt-2">
-          <HandoffNotice
-            message={desk.status?.message ?? ''}
-            onOpenScreen={() => setShowScreen(true)}
-            onDone={async () => {
-              await api('/api/agent-lab/desktop/done', { method: 'POST', body: '{}' }).catch((e) => setError(String(e)))
-              await desk.reload()
-            }}
-          />
-        </div>
-      ) : null}
+      {/* The sign-in hand-off no longer lives up here as a banner: it is the needs-you card in the thread below. */}
       {showVault ? (
         <div className="shrink-0 overflow-y-auto border-b border-border">
           <VaultPanel onClose={() => setShowVault(false)} />
@@ -1920,10 +2045,30 @@ export function AgentLabChat() {
                         ? `This is your direct chat with ${currentAgent.name}${currentAgent.role ? ` (${currentAgent.role.replace(/\.$/, '')})` : ''}. Ask for anything, or have it work with your other agents.`
                         : 'Ask for anything.'}
                   </p>
+                  {!activeId && respChips.length ? (
+                    <div className="mt-5 flex flex-col items-center gap-2">
+                      <p className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                        <Sparkles className="size-3.5" /> Start with work {agentName} already owns
+                      </p>
+                      <div className="flex flex-wrap justify-center gap-2">
+                        {respChips.map((c) => (
+                          <button
+                            key={c.id}
+                            type="button"
+                            disabled={sending}
+                            onClick={() => send(c.ask)}
+                            className="rounded-full border border-border bg-card px-3.5 py-2 text-left text-[13px] shadow-sm transition hover:border-primary/40 hover:bg-primary/[0.04] disabled:opacity-50"
+                          >
+                            {c.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ) : null}
                 </div>
               ) : (
                 <ChatAgentContext.Provider value={{ agent: currentAgent, agents }}>
-                  {showDetail ? <ChatThread items={detailItems} live={running} /> : <CustomerThread items={items} live={running} />}
+                  {showDetail ? <ChatThread items={detailItems} live={running} /> : <CustomerThread items={items} live={running} onMakeReusable={makeReusable} />}
                 </ChatAgentContext.Provider>
               )}
               {running && streamText.trim() ? (
@@ -1931,10 +2076,22 @@ export function AgentLabChat() {
                   <AgentMarkdown text={streamText} />
                 </div>
               ) : null}
+              {handoffWaiting ? (
+                <NeedsYouCard
+                  agentName={agentName}
+                  need={desk.status?.message || 'Please finish the step on the live screen.'}
+                  meanwhile={meanwhileLine}
+                  onOpenScreen={() => setShowScreen(true)}
+                  onDone={async () => {
+                    await api('/api/agent-lab/desktop/done', { method: 'POST', body: '{}' }).catch((e) => setError(String(e)))
+                    await desk.reload()
+                  }}
+                />
+              ) : null}
               <div ref={endRef} />
             </div>
           </div>
-          <ProgressDock items={items} live={running} backgroundActive={backgroundActive} needsYou={handoffWaiting} stats={showDetail} />
+          <ProgressDock items={items} live={running} backgroundActive={backgroundActive} needsYou={handoffWaiting} need={handoffWaiting ? (desk.status?.message ?? null) : null} stats={showDetail} />
           {attachments.length ? (
             <div className="flex shrink-0 flex-wrap gap-1.5 border-t border-border px-3 pt-2">
               {attachments.map((f, i) => (
@@ -2004,6 +2161,54 @@ export function AgentLabChat() {
         >
           {filesOpen ? <div className="flex h-full min-h-0 w-72 flex-col">{filesBody}</div> : null}
         </aside>
+
+        {/* Pinned result pane (desktop only): the newest presented file stays beside the chat while the
+            conversation continues; a newer presentation swaps it, Close dismisses that file. */}
+        {pinned ? (
+          <aside className="hidden h-full w-[24rem] shrink-0 flex-col border-l border-border bg-card lg:flex" data-testid="pinned-result">
+            <div className="flex items-center justify-between gap-2 px-3 py-2">
+              <span className="min-w-0 flex-1 truncate text-sm font-medium">{pinned.title || displayName(pinned.name) || pinned.name}</span>
+              <a className="shrink-0 text-xs underline" href={pinned.downloadUrl}>
+                Download
+              </a>
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                aria-label="Close result"
+                onClick={() => {
+                  dismissedPin.current = pinned.url
+                  setPinned(null)
+                }}
+              >
+                <X />
+              </Button>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto p-3">
+              {pinned.kind === 'video' ? (
+                <VideoPlayer key={pinned.url} url={pinned.url} downloadUrl={pinned.downloadUrl} title={pinned.title || pinned.name} className="max-h-[70vh] w-full rounded bg-black" inline />
+              ) : pinned.kind === 'image' ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={pinned.url} alt={pinned.title || pinned.name} className="w-full rounded" />
+              ) : pinned.kind === 'audio' ? (
+                <audio key={pinned.url} src={pinned.url} controls className="w-full" />
+              ) : (
+                <div className="flex flex-col items-center gap-3 rounded-lg border border-border px-3 py-8 text-center">
+                  <FileText className="size-6 text-muted-foreground" />
+                  <p className="text-xs text-muted-foreground">No preview for this file type here.</p>
+                  <div className="flex gap-2">
+                    <a className="rounded-lg border border-border px-2.5 py-1.5 text-xs hover:bg-muted/60" href={pinned.url} target="_blank" rel="noopener">
+                      Open
+                    </a>
+                    <a className="rounded-lg bg-primary px-2.5 py-1.5 text-xs font-medium text-primary-foreground" href={pinned.downloadUrl}>
+                      Download
+                    </a>
+                  </div>
+                </div>
+              )}
+              {pinned.description ? <p className="mt-2 text-xs leading-relaxed text-muted-foreground">{pinned.description}</p> : null}
+            </div>
+          </aside>
+        ) : null}
       </div>
     </div>
   )

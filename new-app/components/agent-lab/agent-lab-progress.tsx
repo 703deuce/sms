@@ -5,7 +5,7 @@
  * The data comes from lib/agent-lab/progress.ts (plain labels made on the server from the engine's tool events).
  */
 import { useEffect, useMemo, useState } from 'react'
-import { Check, ChevronRight, Circle, Loader2, Terminal } from 'lucide-react'
+import { Check, ChevronRight, Circle, Loader2, Sparkles, Terminal } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { deriveProgress, fmtElapsed, type PlanStep, type ProgressItem } from '@/lib/agent-lab/progress'
 
@@ -95,6 +95,7 @@ export function ProgressDock({
   live,
   backgroundActive = false,
   needsYou = false,
+  need = null,
   stats = false,
   line: lineOverride = null,
 }: {
@@ -102,6 +103,8 @@ export function ProgressDock({
   live: boolean
   backgroundActive?: boolean
   needsYou?: boolean
+  /** The agent's own sentence for what it needs from the user, shown under the waiting line (the needs-you card's mirror). */
+  need?: string | null
   /** LC11: a platform status that replaces the derived line (e.g. "Checking your website" while the finish check runs). */
   line?: string | null
   /** Admin detail: show counts of calls by kind. Never for customers. */
@@ -136,8 +139,14 @@ export function ProgressDock({
           {p.waiting ? <Circle className="size-3.5 shrink-0 text-warning" /> : <Loader2 className="size-3.5 shrink-0 animate-spin text-primary" />}
           {/* key = the words, so each new line fades in over the old one: one line that overwrites itself */}
           <span key={line} className="min-w-0 flex-1 truncate animate-in fade-in duration-300">{line}…</span>
-          {secs >= 10_000 ? <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{fmtElapsed(secs)}</span> : null}
+          {/* The running clock: how long this turn has been going, with the step count — "6 steps · 3m 12s", from the turn's first message. */}
+          {live && p.startedAt ? (
+            <span className="shrink-0 text-xs tabular-nums text-muted-foreground" data-testid="elapsed">
+              {p.steps ? `${p.steps} step${p.steps === 1 ? '' : 's'} · ` : ''}{fmtElapsed(secs)}
+            </span>
+          ) : null}
         </div>
+        {needsYou && need ? <p className="px-2 text-xs leading-snug text-muted-foreground">{need}</p> : null}
         <p className="px-2 text-[11px] text-muted-foreground">
           You can add to this while it works. To cancel, just type <span className="font-medium">stop</span>.
         </p>
@@ -154,7 +163,7 @@ export function ProgressDock({
 }
 
 /** "What I did": a short plain-English summary under a finished answer. Closed by default. */
-export function TurnSummary({ lines }: { lines: string[] }) {
+export function TurnSummary({ lines, onMakeReusable }: { lines: string[]; onMakeReusable?: () => void }) {
   const [open, setOpen] = useState(false)
   if (!lines.length) return null
   return (
@@ -166,6 +175,11 @@ export function TurnSummary({ lines }: { lines: string[] }) {
         <ul className="mt-1 flex flex-col gap-0.5 border-l border-border pl-3">
           {lines.map((l, i) => <li key={i}>{l}</li>)}
         </ul>
+      ) : null}
+      {onMakeReusable ? (
+        <button type="button" className="mt-1.5 flex items-center gap-1 hover:text-foreground" onClick={onMakeReusable} title="Ask the agent to save this job as a skill it can run again">
+          <Sparkles className="size-3" /> Turn this into a reusable skill
+        </button>
       ) : null}
     </div>
   )

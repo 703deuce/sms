@@ -26,6 +26,12 @@ import { teamChanged, useAgents } from './use-team'
 
 const when = (t: number | null | undefined) => (t ? formatWhen(fromUnix(t)) : '—')
 const MODES: Mode[] = ['supervised', 'selective', 'full']
+/** One plain sentence under the Autonomy control saying what the picked level actually does (GrokBot pattern, Dec 6 2026). */
+const MODE_BLURB: Record<Mode, string> = {
+  supervised: 'Asks you before it does anything in your apps — nothing happens on its own.',
+  selective: 'Handles routine work on its own, and asks you before anything unusual, new or hard to undo.',
+  full: 'Acts on its own without asking first. Everything it did is in its activity for you to check.',
+}
 const MODELS = [
   { value: '', label: 'Automatic' },
   { value: 'ember', label: 'Ember' },
@@ -410,6 +416,9 @@ function AgentDrawer({ id, onClose, onChanged }: { id: string | null; onClose: (
                     </button>
                   ))}
                 </div>
+                <p className="text-xs leading-relaxed text-muted-foreground">
+                  {mode ? MODE_BLURB[mode] : 'Follows your workspace setting on Permissions — or pick a level just for this agent.'}
+                </p>
               </div>
             </div>
           )}
