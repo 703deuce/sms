@@ -23,11 +23,36 @@ import { Palette, type DragItem } from './palette'
 import { Picker, type Pick } from './picker'
 import { ApprovalBar, RunDrawer, RunSteps, RunsTable, stepStates } from './runs'
 import { SlotCard } from './slots'
-import type { Automation, GraphData, Run, Step, Template } from './types'
+import type { Automation, GraphData, Run, Step, Template, Trigger } from './types'
 import { SettingsPanel, TriggerPanel } from './trigger-panel'
-import { StatusPill, stepLabel, ago, displaySummary } from './ui'
+import { StatusPill, stepLabel, ago, describeFlow, describeStep, describeTrigger, displaySummary } from './ui'
 import { useCatalog } from './use-catalog'
 import { availableVars, flatten, locate } from './vars'
+
+/** The step tree with one step's config replaced by the panel's live merge
+ * (merge, not replace: the step panel strips container paths/else from its
+ * own copy, so those keys keep coming from the saved config — the same merge
+ * the canvas overlay applies). Child steps live in config.paths[].steps,
+ * config.else.steps, config.exits[].steps and step.fallback.steps. */
+function swapStepConfig(list: Step[], id: string, live: Record<string, any>): Step[] {
+  return list.map((s) => {
+    let config = s.config ?? {}
+    if (s.id === id) config = { ...config, ...live }
+    if (Array.isArray(config.paths)) config = { ...config, paths: config.paths.map((p: any) => (p && Array.isArray(p.steps) ? { ...p, steps: swapStepConfig(p.steps, id, live) } : p)) }
+    if (config.else && Array.isArray(config.else.steps)) config = { ...config, else: { ...config.else, steps: swapStepConfig(config.else.steps, id, live) } }
+    if (Array.isArray(config.exits)) config = { ...config, exits: config.exits.map((e: any) => (e && Array.isArray(e.steps) ? { ...e, steps: swapStepConfig(e.steps, id, live) } : e)) }
+    const fallback = s.fallback && Array.isArray(s.fallback.steps) ? { steps: swapStepConfig(s.fallback.steps, id, live) } : s.fallback
+    return { ...s, config, fallback }
+  })
+}
+
+/** The definition as the open panel currently holds it, for deriving the
+ * header summary from the same live-merged config the canvas face uses. */
+function defWithLiveConfig(au: Automation, live: { id: string; config: Record<string, any> }): { trigger: Trigger; steps: Step[]; exit: Automation['exit']; stop_on_response?: boolean; concurrency?: string } {
+  const base = { exit: au.exit, stop_on_response: au.stop_on_response, concurrency: au.concurrency }
+  if (live.id === 'trigger') return { ...base, trigger: { ...au.trigger, ...live.config }, steps: au.steps }
+  return { ...base, trigger: au.trigger, steps: swapStepConfig(au.steps, live.id, live.config) }
+}
 
 type Sel = { kind: 'trigger' } | { kind: 'step'; id: string; path?: number | string | null } | { kind: 'settings' } | null
 type View = { run: Run; mode: 'test' | 'replay' } | null
@@ -146,6 +171,61 @@ function Inner({ id }: { id: string }) {
     for (const s of view?.run.steps ?? []) m[s.step_id] = { status: s.status, error: s.error, duration_ms: s.duration_ms }
     return m
   }, [view])
+
+  // The graph the canvas draws, with the open panel's live config overlaid.
+  // The overlay merges the panel's config onto its node (merge, not replace:
+  // the step panel strips container paths from its own copy, so those keys
+  // keep coming from the saved config) AND re-derives the node's title
+  // (label) and summary from the merged config, via the client port of the
+  // service's describe logic in ui.tsx. Title and summary used to be service
+  // strings computed from the SAVED definition, so they lagged the face —
+  // which already read the merged config — by the autosave debounce plus a
+  // refetch: edit an email subject and the preview updated instantly while
+  // the title (and the header summary, derived the same live way below)
+  // kept quoting the previously saved subject. Now title, summary and face
+  // all read the same config, for every step type.
+  //
+  // Two placement rules, both learned from real breakage:
+  // 1. This hook sits ABOVE the loading/error early returns below, with the
+  //    component's other hooks. A hook below them runs on the post-load
+  //    render but not the skeleton render, React throws "Rendered more
+  //    hooks than during the previous render" (#310), and the error
+  //    boundary takes the whole editor down — that is what the first
+  //    version of this overlay shipped as (2a90c301).
+  // 2. It is memoized on the saved graph's identity, not recomputed as a
+  //    plain expression per render. As a plain expression, EVERY render
+  //    while a panel was open (each keystroke's state echo, every SSE
+  //    refetch, every drag hover) handed the canvas a brand-new graph
+  //    object, so FlowCanvas rebuilt every React Flow node — dagre layout
+  //    included — and React Flow re-adopted and re-measured all of them,
+  //    continuously. A node mid-re-measure can drop out of the canvas DOM
+  //    for a beat, which is the transient vanishing node the editor-
+  //    recovery retest saw right after a panel closed (the close flushes a
+  //    save, the save's SSE event refetches, each refetch rebuilt the
+  //    world). With the memo, the graph's identity changes only when the
+  //    saved graph or the live edit actually changes.
+  // When the panel's value equals the saved one (dirty=false) the saved
+  // graph is returned untouched — the service's label/summary already
+  // describe that exact config, and the identity stays stable.
+  const baseGraph = view?.mode === 'replay' && view?.run.graph ? view.run.graph : g.data?.graph
+  const liveGraph = useMemo(() => {
+    if (!baseGraph || !liveEdit?.dirty || view?.mode === 'replay') return baseGraph
+    if (!baseGraph.nodes.some((n) => n.id === liveEdit.id)) return baseGraph
+    return {
+      ...baseGraph,
+      nodes: baseGraph.nodes.map((n) => {
+        if (n.id !== liveEdit.id) return n
+        const config = { ...(n.config ?? {}), ...liveEdit.config }
+        if (n.id === 'trigger') {
+          const text = describeTrigger(config as Trigger)
+          return { ...n, config, label: text, summary: text }
+        }
+        const text = describeStep({ type: n.type, config })
+        const nm = flat.find((f) => f.id === n.id)?.name
+        return { ...n, config, summary: text, label: nm && nm.trim() ? nm : text }
+      }),
+    }
+  }, [baseGraph, liveEdit, view, flat])
 
   const aiChip = aiKeyQ.data?.set
     ? `Your ${{ openai: 'OpenAI', anthropic: 'Anthropic', google: 'Google AI', deepseek: 'DeepSeek', xai: 'xAI', mistral: 'Mistral', openrouter: 'OpenRouter' }[aiKeyQ.data.provider ?? ''] ?? aiKeyQ.data.provider} key`
@@ -325,21 +405,15 @@ function Inner({ id }: { id: string }) {
   const tpl = au.template_id ? (tplQ.data?.items ?? []).find((t) => t.slug === au.template_id) : undefined
   const showReplay = view?.mode === 'replay'
   const showSlotCard = tab === 'flow' && !showReplay && !!tpl?.slots?.length && (!!au.slots_pending || slotsOpen)
-  const baseGraph = showReplay && view?.run.graph ? view.run.graph : g.data.graph
-  // Overlay the open panel's live config onto its node (merge, not replace:
-  // the step panel strips container paths from its own copy, so those keys
-  // keep coming from the saved config). The face — preview, chips, and the
-  // "Not configured" test — is computed from this config, so it now agrees
-  // with the panel at every moment, not just after the autosave lands.
-  // NOTE: the overlay must stay a plain expression, NOT a useMemo — this code
-  // sits below the loading/error early returns above, so a hook here runs on
-  // the post-load render but not on the skeleton render. React then throws
-  // "Rendered more hooks than during the previous render" and the error
-  // boundary takes the whole editor down (that is what 2a90c301 shipped).
-  // The merge is a cheap map over nodes; it does not need memoizing.
-  const graph = !liveEdit || showReplay || !baseGraph.nodes.some((n) => n.id === liveEdit.id)
-    ? baseGraph
-    : { ...baseGraph, nodes: baseGraph.nodes.map((n) => (n.id === liveEdit.id ? { ...n, config: { ...(n.config ?? {}), ...liveEdit.config } } : n)) }
+  // The overlaid graph itself is computed above the early returns (the
+  // liveGraph memo — see its comment for the two placement rules). Past the
+  // guards above, g.data is present, so the graph is too.
+  const graph = liveGraph ?? g.data.graph
+  // The header summary, derived from the same live-merged config while the
+  // panel holds unsaved edits (describeFlow over the definition with the
+  // edited step's config swapped in); the service's summary otherwise. This
+  // is a plain expression on purpose — it must stay one (rule 1 above).
+  const liveSummary = liveEdit?.dirty ? describeFlow(defWithLiveConfig(au, liveEdit)) : null
   const states = view ? { trigger: 'ok', ...stepStates(view.run.steps) } : undefined
   const selStep = sel?.kind === 'step' ? findStep(sel.id) : null
   const selRuns = view && sel ? (view.run.steps ?? []).filter((s) => s.step_id === (sel.kind === 'trigger' ? 'trigger' : sel.kind === 'step' ? sel.id : '')) : []
@@ -382,7 +456,7 @@ function Inner({ id }: { id: string }) {
               <div className="flex-1 overflow-y-auto px-4 py-3">{view && <RunSteps run={view.run} picked={sel.kind === 'step' ? sel.id : 'trigger'} />}</div>
             </div>
           ) : sel.kind === 'trigger' ? (
-            <TriggerPanel autoDef={au} label={g.data.graph.nodes.find((n) => n.id === 'trigger')?.label} cat={cat} vars={vars} onPatch={(p) => call('', 'PATCH', p)} onChange={() => setPicker({ mode: 'trigger' })} onAsk={() => ask({ title: 'Change what starts this', context: askCtx('The trigger.'), prompt: 'Change what starts this: ' })} onClose={() => setSel(null)} onLive={onLive} />
+            <TriggerPanel autoDef={au} label={graph.nodes.find((n) => n.id === 'trigger')?.label} cat={cat} vars={vars} onPatch={(p) => call('', 'PATCH', p)} onChange={() => setPicker({ mode: 'trigger' })} onAsk={() => ask({ title: 'Change what starts this', context: askCtx('The trigger.'), prompt: 'Change what starts this: ' })} onClose={() => setSel(null)} onLive={onLive} />
           ) : selStep ? (
             <NodePanel key={selStep.id} step={selStep as Step} autoDef={au} cat={cat} vars={vars} runs={selRuns} actions={actions} focusPath={sel.path} onClose={() => setSel(null)} onLive={onLive} />
           ) : null
@@ -405,7 +479,7 @@ function Inner({ id }: { id: string }) {
               <StatusPill status={au.status} />
               {au.dirty && !neverPublished && <span className="inline-flex h-5 items-center rounded bg-accent px-1.5 text-[11px] font-semibold text-accent-foreground">Unpublished changes</span>}
             </div>
-            <p className="mt-2 line-clamp-2 max-w-3xl text-[15px] text-muted-foreground">{displaySummary(g.data.summary)}</p>
+            <p className="mt-2 line-clamp-2 max-w-3xl text-[15px] text-muted-foreground">{displaySummary(liveSummary ?? g.data.summary)}</p>
             <p className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-meta text-muted-foreground tabular-nums">
               <span>{headStats ? `${headStats.runs.toLocaleString()} runs` : '— runs'}</span>
               <span>{headStats ? `${headStats.active} in progress` : '— in progress'}</span>
