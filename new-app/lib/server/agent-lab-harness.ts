@@ -13,7 +13,8 @@ import SessionRemote from '@deepseek-ai/dsh-api-session-controller/remote'
 import FilesRemote from '@deepseek-ai/dsh-api-workspace-files/remote'
 import { Agent, fetch as tlsFetch } from 'undici'
 import WebSocket from 'ws'
-import { AgentLabError, runnerJson } from '@/lib/server/agent-lab'
+import { AgentLabError, plainLabelOr, runnerJson } from '@/lib/server/agent-lab'
+import { stepFromHarnessTool } from '@/lib/agent-lab/progress'
 import { fileLink, friendlyFileTitle } from '@/lib/server/agent-lab-files'
 import { HostFileError, listChatFiles, readChatFileBytes, streamChatFile } from '@/lib/server/agent-lab-host-files'
 import { watchSocketLiveness } from '@/lib/server/agent-lab-socket-liveness'
@@ -459,9 +460,17 @@ export function harnessItems(events: WireEvent[], limit?: OurLimit, rejectedSeqs
       if (text && !rejected.has(e.seq)) out.push({ id, ts, type: 'message', role: 'agent', text: toPagePaths(text), ...(calls.length ? {} : { final: true }) })
       calls.forEach((b: any, i: number) => {
         let args: any = {}
-        try { args = JSON.parse(b.arguments || '{}') } catch { /* raw */ }
-        out.push({ id: `${id}-t${i}`, ts, type: 'action', tool: b.name, title: args.description ?? b.name, text: toPagePaths(String(args.command ?? b.arguments ?? '')) })
+        try { args = typeof b.arguments === 'string' ? JSON.parse(b.arguments || '{}') : (b.arguments ?? {}) } catch { args = {} }
+        // The step half of the call (lib/agent-lab/progress): the page's one status line, plan and step count read it.
+        // The log's tool/result for the same call id closes it (the tool/result branch below).
+        const step = stepFromHarnessTool(b.name, args, String(b.id ?? `${id}-t${i}`), plainLabelOr)
+        out.push({ id: `${id}-t${i}`, ts, type: 'action', tool: b.name, title: args.description ?? b.name, text: toPagePaths(String(args.command ?? b.arguments ?? '')), step })
       })
+    } else if (e.type === 'tool/result') {
+      // A call's end state, carried on a row-less item: the call's own item (above) holds the label and the page
+      // merges the two by callId (coalesceSteps in lib/agent-lab/progress). The result body never leaves the server.
+      const callId = String(e.data?.message?.toolCallId ?? '')
+      if (callId) out.push({ id, ts, type: 'observation', text: '', step: { callId, state: e.data?.message?.isError ? 'failed' : 'done' } })
     } else if (e.type === 'deliverables/presented') {
       // The agent's own `present` call: the files it declared as final, shown as cards (with a picture or player) in the thread.
       const files = (Array.isArray(e.data?.files) ? e.data.files : []).flatMap((f: any) => {
@@ -618,8 +627,8 @@ export async function harnessHistory(id: string) {
   return { status, title: title as string | undefined, items: harnessItems(events, limit), lastTs: events.length ? new Date(events.at(-1)!.time).toISOString() : null, queued: queuedOf(state) }
 }
 
-/** The Session event types the history needs: what harnessItems shows, the title, and the finish check's records (LC11). */
-export const HISTORY_TYPES = ['user/message', 'assistant/message', 'deliverables/presented', 'turn/end', 'session/title', 'plugin:agentlab/builder']
+/** The Session event types the history needs: what harnessItems shows, the title, the finish check's records (LC11), and tool/result — the step end states the live progress line closes on. */
+export const HISTORY_TYPES = ['user/message', 'assistant/message', 'deliverables/presented', 'turn/end', 'session/title', 'plugin:agentlab/builder', 'tool/result']
 
 /** Item 8: the customer's "after this run" messages still waiting (stock queue state; the request id the page sent is the rpcId). */
 function queuedOf(state: any): Array<{ id: string; text: string }> {

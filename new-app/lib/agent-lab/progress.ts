@@ -157,6 +157,57 @@ export function stepFromAcp(e: Record<string, any>, plain: Plain): StepInfo | nu
   return mk('other', 'Working on it')
 }
 
+/**
+ * A stock-harness tool call (the session log's assistant/message tool-call blocks) into a plain step, the start half:
+ * state is always 'running' here; the log's tool/result for the same callId arrives as its own item carrying only the
+ * end state, and coalesceSteps merges the two. Labels follow the same discipline as stepFromAcp: built from structured
+ * pieces only (the agent's own `description` of a command, a file's base name, a page's host), never the raw input.
+ */
+export function stepFromHarnessTool(name: string, args: Record<string, any>, callId: string, plain: Plain): StepInfo {
+  const tool = String(name ?? '')
+  const a = args && typeof args === 'object' ? args : {}
+  const mk = (kind: StepInfo['kind'], label: string, extra: Partial<StepInfo> = {}): StepInfo => ({ callId, kind, state: 'running', label, detail: tool, ...extra })
+  const desc = clean(a.description)
+  const file = base(a.file_path ?? a.path ?? a.filePath ?? '')
+
+  if (tool === 'todo_write') return mk('plan', 'Updating the plan', { quiet: true, plan: planOf(a.todos, plain) })
+  if (tool === 'skill' || tool === 'think' || tool === 'list_agents') return mk('quiet', 'Getting ready', { quiet: true })
+  if (tool === 'bash') return mk('run', desc ? plain(short(desc, 80), 'Working on it') : 'Working on it', { detail: short(clean(a.command), 160) || tool })
+  if (tool === 'read') return mk('read', file ? `Reading ${short(file, 50)}` : 'Reading a file')
+  if (tool === 'read_image') return mk('look', file ? `Looking at ${short(file, 50)}` : 'Looking at an image')
+  if (tool === 'write') return mk('write', file ? `Writing ${short(file, 50)}` : 'Writing a file')
+  if (tool === 'edit') return mk('edit', file ? `Updating ${short(file, 50)}` : 'Updating a file')
+  if (tool === 'grep' || tool === 'glob') return mk('look', 'Looking through the files')
+  if (tool === 'web_search') {
+    const q = clean(a.query ?? (Array.isArray(a.queries) ? a.queries[0] : ''))
+    return mk('search', q ? `Searching the web for ${plain(short(q, 70), 'what you asked about')}` : 'Searching the web')
+  }
+  if (tool === 'web_fetch') {
+    const h = host(a.url ?? '')
+    return mk('fetch', h ? `Reading ${h}` : 'Reading a web page', { detail: short(clean(a.url), 160) || tool })
+  }
+  if (tool === 'memory') return mk('other', 'Checking what it knows about you')
+  if (tool === 'recall') return mk('look', 'Looking back at earlier conversations')
+  if (tool === 'present') return mk('other', 'Sharing the finished files')
+  if (tool === 'subagent') return mk('other', 'Tackling a bigger piece of the work')
+  if (tool === 'wait_agent') return mk('other', 'Waiting for the rest of the work to finish')
+  if (tool === 'job_output') return mk('look', 'Checking on the work in progress')
+  if (tool === 'job_kill') return mk('other', 'Stopping a background task')
+  if (tool === 'session_send_message') return mk('other', 'Passing part of the work along')
+  if (tool.startsWith('mcp__playwright-mcp__')) {
+    if (tool.endsWith('browser_snapshot')) return mk('read', 'Reading the web page')
+    const h = host(a.url ?? '')
+    return mk('other', h ? `Browsing ${h}` : 'Browsing the web', { detail: short(clean(a.url), 160) || tool })
+  }
+  if (tool.startsWith('mcp__agentlab__')) {
+    const inner = tool.slice('mcp__agentlab__'.length)
+    if (/^(COMPOSIO_SEARCH_TOOLS|COMPOSIO_GET_TOOL_SCHEMAS|load_tools|vault_)/.test(inner)) return mk('quiet', 'Getting ready', { quiet: true })
+    return mk('other', 'Using a connected app')
+  }
+  if (tool.startsWith('mcp__')) return mk('other', 'Using a connected app')
+  return mk('other', desc ? plain(short(desc, 80), 'Working on it') : 'Working on it')
+}
+
 /** An OpenHands-era action (older chats): the title is already plain; the task tracker carries a plan. */
 export function stepFromLegacy(e: Record<string, any>, title: string, plain: Plain): StepInfo {
   const a = (e.action ?? {}) as Record<string, any>
