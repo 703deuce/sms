@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { toast } from 'sonner'
 import {
   CalendarDays, ChevronLeft, ChevronRight, Copy, FileText, FlaskConical, Hash, Inbox, ListChecks, Loader2, Megaphone, MoreHorizontal,
-  Pencil, Plus, Repeat, Search, Trash2, UserPlus, Users, Workflow, X,
+  Pencil, Plus, Repeat, Search, Settings2, Trash2, UserPlus, Users, Workflow, X,
 } from 'lucide-react'
 import { HeroHeader, StatStrip } from '@/components/app/hero-header'
 import { EmptyState } from '@/components/app/page-primitives'
@@ -94,6 +94,9 @@ export function SmsCampaigns() {
             </Link>
             <Link href="/app/agent-lab/inbox" className={cn(buttonVariants({ variant: 'outline' }), 'max-md:h-11')}>
               <Inbox className="size-4" /> Inbox
+            </Link>
+            <Link href="/app/agent-lab/sms/settings" className={cn(buttonVariants({ variant: 'outline' }), 'max-md:h-11')}>
+              <Settings2 className="size-4" /> Texting settings
             </Link>
             <Link href="/app/agent-lab/sms/new" className={cn(buttonVariants(), 'shadow-sm max-md:h-11')} data-testid="new-campaign">
               <Plus className="size-4" /> New campaign

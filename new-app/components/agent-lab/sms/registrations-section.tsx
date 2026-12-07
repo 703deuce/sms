@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ClipboardList, FlaskConical, Loader2, Send } from 'lucide-react'
+import { ClipboardList, FlaskConical, Info, Loader2, Send } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { fullTime, smsApi } from './api'
@@ -124,6 +124,14 @@ export function RegistrationsSection() {
         </div>
       </div>
       <p className="flex items-center gap-2 border-b border-border bg-warning/10 px-4 py-2 text-[12.5px] text-warning-foreground"><FlaskConical className="size-4 shrink-0" />Test mode: submissions are built and checked here in dry mode — the exact Telnyx payload is prepared and stored, but nothing is sent to Telnyx and no number can text until a registration is approved. Your existing registrations are never changed from here.</p>
+      <div className="border-b border-border px-4 py-3 text-[12.5px] leading-relaxed text-muted-foreground">
+        <p className="mb-1.5 flex items-center gap-2 font-medium text-foreground"><Info className="size-4 shrink-0 text-primary" />What registration is, in plain words</p>
+        <ul className="flex list-disc flex-col gap-1 pl-5">
+          <li><b className="text-foreground">What it is:</b> registration tells the phone carriers who your business is and what you will text about. For a local number this is called A2P 10DLC (a brand plus a campaign, kept by The Campaign Registry); a toll-free number goes through toll-free verification instead. Telnyx carries your registration to the carriers.</li>
+          <li><b className="text-foreground">Why it is needed:</b> carriers block texts from numbers that are not registered, so a number cannot text until its registration is approved. Registering here does not sign anyone up to receive texts — that is separate, and still comes from each person opting in.</li>
+          <li><b className="text-foreground">What happens next:</b> save a draft (nothing leaves Transovo), then “Check &amp; mark ready to submit”, then submit. The status shows below and on the compliance page — a number shows “Can text” only after approval. If a registration is rejected, the reason names the fields to fix, and “Fix &amp; resubmit” brings you back here.</li>
+        </ul>
+      </div>
 
       <div className="px-4 py-4">
         {editingReg?.rejection_reason && (
