@@ -7,9 +7,13 @@ import type { Estimate, Invoice } from "@/lib/billing/types"
 import { Check, X } from "lucide-react"
 
 /**
- * The document's life as a track under the editor header (Billing fix 2).
- * Every timestamp comes from the document the billing service returned —
- * the milestones it recorded, never a number computed here.
+ * The document's life as a track under the editor header (Billing fix 2), and
+ * the Jobber-style next-action bar (fix 3). Both render "what happens next"
+ * from the ONE derivation below (`deriveNext`) — they used to compute it
+ * independently (track from milestones, bar and the track's button from status
+ * alone) and disagreed: an open-but-unsent invoice's track said "Next: sent"
+ * while its bar offered Record a payment. Every timestamp and total here comes
+ * from the document the billing service returned, never a number computed here.
  */
 
 type Step = { label: string; at?: string | null; done: boolean; bad?: boolean }
@@ -41,15 +45,78 @@ function invoiceSteps(doc: Invoice): Step[] {
   return steps
 }
 
-export function LifecycleTrack({ kind, doc, nextAction }: {
+export type NextHandlers = {
+  onSend?: () => void
+  onConvert?: () => void
+  onDuplicate?: () => void
+  onPay?: () => void
+}
+
+type NextActionKind = "send" | "sendAgain" | "convert" | "duplicate" | "pay"
+
+export type NextStep = {
+  /** the track step this next action completes, when it is one of the track steps */
+  step: string | null
+  /** the words after "next:" in the bar; the track falls back to these when there is no step */
+  words: string
+  action: NextActionKind | null
+  actionLabel: string | null
+  primary: boolean
+}
+
+/**
+ * THE one derivation of what happens next for a document. Rules of thumb it
+ * encodes: an invoice's next action is Send until it has actually been sent —
+ * Record a payment leads only once the document is out the door (sent, or a
+ * part payment already landed); an estimate's next action follows its
+ * milestones the same way, and a declined/expired estimate's next step is a
+ * fresh version, never "Converted".
+ */
+export function deriveNext(kind: "estimate" | "invoice", doc: Estimate | Invoice): NextStep | null {
+  if (kind === "estimate") {
+    const d = doc as Estimate
+    const who = d.contact?.name || "the customer"
+    if (d.status === "converted" || d.status === "archived") return null
+    if (d.status === "accepted") return { step: "Converted", words: "convert to invoice", action: "convert", actionLabel: "Convert to invoice", primary: true }
+    if (d.status === "declined") return { step: null, words: "try a new version", action: "duplicate", actionLabel: "Duplicate", primary: false }
+    if (d.status === "expired") return { step: null, words: "duplicate it and send a fresh one", action: "duplicate", actionLabel: "Duplicate", primary: false }
+    if (d.status === "draft") return { step: "Sent", words: `send it to ${who}`, action: "send", actionLabel: "Send", primary: true }
+    if (d.first_viewed_at) return { step: "Accepted", words: `follow up with ${who}`, action: "sendAgain", actionLabel: "Send again", primary: false }
+    if (d.sent_at) return { step: "Viewed", words: "send a reminder", action: "sendAgain", actionLabel: "Send again", primary: false }
+    return { step: "Sent", words: `send it to ${who}`, action: "send", actionLabel: "Send", primary: true }
+  }
+  const d = doc as Invoice
+  if (d.status === "paid" || d.status === "void" || d.status === "archived") return null
+  if (d.status === "draft") return { step: "Sent", words: "send it", action: "send", actionLabel: "Send", primary: true }
+  if ((d.amount_paid_cents ?? 0) > 0) return { step: "Paid", words: `collect the remaining ${money(d.amount_due_cents, d.currency)}`, action: "pay", actionLabel: "Record a payment", primary: true }
+  const m = d.milestones ?? {}
+  const sent = !!((m.sent ?? d.sent_at))
+  if (!sent) return { step: "Sent", words: "send it", action: "send", actionLabel: "Send", primary: true }
+  const pastDue = !!d.due_date && new Date(d.due_date) < new Date() && (d.amount_due_cents ?? 0) > 0
+  if (pastDue) return { step: "Paid", words: "chase the payment", action: "pay", actionLabel: "Record a payment", primary: false }
+  const viewed = !!((m.viewed ?? d.first_viewed_at))
+  if (!viewed) return { step: "Viewed", words: "send a reminder", action: "sendAgain", actionLabel: "Send a reminder", primary: false }
+  return { step: "Paid", words: "record the payment when it lands", action: "pay", actionLabel: "Record a payment", primary: false }
+}
+
+function NextButton({ next, handlers }: { next: NextStep; handlers: NextHandlers }) {
+  if (!next.action || !next.actionLabel) return null
+  const fn = next.action === "send" || next.action === "sendAgain" ? handlers.onSend
+    : next.action === "convert" ? handlers.onConvert
+    : next.action === "duplicate" ? handlers.onDuplicate
+    : handlers.onPay
+  if (!fn) return null
+  return <Button size="sm" variant={next.primary ? "default" : "outline"} className="h-11 sm:h-9" onClick={fn}>{next.actionLabel}</Button>
+}
+
+export function LifecycleTrack({ kind, doc, onSend, onConvert, onDuplicate, onPay }: {
   kind: "estimate" | "invoice"
   doc: Estimate | Invoice
-  /** the primary next action, rendered beside the "Next:" label when the journey is unfinished */
-  nextAction?: React.ReactNode
-}) {
+} & NextHandlers) {
   const steps = kind === "estimate" ? estimateSteps(doc as Estimate) : invoiceSteps(doc as Invoice)
-  const current = steps.findIndex((s) => !s.done)
-  const next = current >= 0 ? steps[current] : null
+  const next = deriveNext(kind, doc)
+  const current = next?.step ? steps.findIndex((s) => s.label === next.step) : -1
+  const handlers: NextHandlers = { onSend, onConvert, onDuplicate, onPay }
   return (
     <div className="rounded-[var(--radius-card)] border border-border p-4">
       <ol className="flex flex-wrap items-start gap-y-3">
@@ -68,58 +135,61 @@ export function LifecycleTrack({ kind, doc, nextAction }: {
       </ol>
       {next ? (
         <div className="mt-3 flex flex-wrap items-center gap-3 border-t border-border pt-3">
-          <p className="text-sm text-muted-foreground">Next: <span className="font-medium text-foreground">{next.label.toLowerCase()}</span></p>
-          {nextAction}
+          <p className="text-sm text-muted-foreground">Next: <span className="font-medium text-foreground">{next.step ? next.step.toLowerCase() : next.words}</span></p>
+          <NextButton next={next} handlers={handlers} />
         </div>
       ) : null}
     </div>
   )
 }
 
+/** Where the document stands, in words — the state half of the bar's sentence. The "next:" half is deriveNext's. */
+function stateSentence(kind: "estimate" | "invoice", doc: Estimate | Invoice): string {
+  if (kind === "estimate") {
+    const d = doc as Estimate
+    const who = d.contact?.name || "the customer"
+    if (d.status === "draft") return "Draft"
+    if (d.status === "converted") return "Converted to an invoice"
+    if (d.status === "accepted") return `Accepted on ${shortDate(d.accepted_at)}`
+    if (d.status === "declined") return `Declined${d.declined_reason ? ` — ${d.declined_reason}` : ""}`
+    if (d.status === "expired") return `Expired ${shortDate(d.expires_at)}`
+    if (d.status === "archived") return "Archived"
+    if (d.first_viewed_at) return `Viewed ${shortDate(d.first_viewed_at)}`
+    if (d.sent_at) return `Sent ${shortDate(d.sent_at)} — waiting for ${who} to view it`
+    return "Not sent yet"
+  }
+  const d = doc as Invoice
+  const total = money(d.total_cents, d.currency)
+  const due = money(d.amount_due_cents, d.currency)
+  if (d.status === "draft") return "Draft"
+  if (d.status === "paid") return `Paid in full${d.paid_at ? ` on ${shortDate(d.paid_at)}` : ""}`
+  if (d.status === "void") return "Void — it stays on record"
+  if (d.status === "archived") return "Archived"
+  if ((d.amount_paid_cents ?? 0) > 0) return `${money(d.amount_paid_cents, d.currency)} paid of ${total}`
+  const pastDue = !!d.due_date && new Date(d.due_date) < new Date() && (d.amount_due_cents ?? 0) > 0
+  if (pastDue) return `Past due — ${due} was due ${shortDate(d.due_date)}`
+  return `${due} due ${d.due_date ? shortDate(d.due_date) : "on receipt"}`
+}
+
 /**
  * Jobber-style state header (Billing fix 3): the document's number, its
- * service-computed total, where it stands in words, and the one next action.
+ * service-computed total, where it stands in words, and the one next action —
+ * the same next step and action the lifecycle track shows, from deriveNext.
  */
 export function NextActionBar({ kind, doc, onSend, onConvert, onDuplicate, onPay }: {
   kind: "estimate" | "invoice"
   doc: Estimate | Invoice
-  onSend?: () => void
-  onConvert?: () => void
-  onDuplicate?: () => void
-  onPay?: () => void
-}) {
+} & NextHandlers) {
   const total = money(doc.total_cents, doc.currency)
-  let sentence = ""
-  let action: React.ReactNode = null
-  const btn = "h-11 sm:h-9"
-  if (kind === "estimate") {
-    const d = doc as Estimate
-    const who = d.contact?.name || "the customer"
-    if (d.status === "draft") { sentence = `Draft — next: send it to ${who}`; action = onSend ? <Button size="sm" className={btn} onClick={onSend}>Send</Button> : null }
-    else if (d.status === "converted") { sentence = "Converted to an invoice"; action = d.invoice_id ? <Button size="sm" variant="outline" className={btn} render={<Link href={`/app/agent-lab/invoices/${d.invoice_id}`} />}>Open the invoice</Button> : null }
-    else if (d.status === "accepted") { sentence = `Accepted on ${shortDate(d.accepted_at)} — next: convert to invoice`; action = onConvert ? <Button size="sm" className={btn} onClick={onConvert}>Convert to invoice</Button> : null }
-    else if (d.status === "declined") { sentence = `Declined${d.declined_reason ? ` — ${d.declined_reason}` : ""} — next: try a new version`; action = onDuplicate ? <Button size="sm" variant="outline" className={btn} onClick={onDuplicate}>Duplicate</Button> : null }
-    else if (d.status === "expired") { sentence = `Expired ${shortDate(d.expires_at)} — next: duplicate it and send a fresh one`; action = onDuplicate ? <Button size="sm" variant="outline" className={btn} onClick={onDuplicate}>Duplicate</Button> : null }
-    else if (d.status === "archived") { sentence = "Archived" }
-    else if (d.first_viewed_at) { sentence = `Viewed ${shortDate(d.first_viewed_at)} — next: follow up with ${who}`; action = onSend ? <Button size="sm" variant="outline" className={btn} onClick={onSend}>Send again</Button> : null }
-    else if (d.sent_at) { sentence = `Sent ${shortDate(d.sent_at)} — waiting for ${who} to view it`; action = onSend ? <Button size="sm" variant="outline" className={btn} onClick={onSend}>Send again</Button> : null }
-    else sentence = "Not sent yet"
-  } else {
-    const d = doc as Invoice
-    const due = money(d.amount_due_cents, d.currency)
-    const pastDue = d.status !== "paid" && d.status !== "void" && d.status !== "draft" && !!d.due_date && new Date(d.due_date) < new Date() && (d.amount_due_cents ?? 0) > 0
-    if (d.status === "draft") { sentence = "Draft — next: send it"; action = onSend ? <Button size="sm" className={btn} onClick={onSend}>Send</Button> : null }
-    else if (d.status === "paid") { sentence = `Paid in full${d.paid_at ? ` on ${shortDate(d.paid_at)}` : ""}` }
-    else if (d.status === "void") { sentence = "Void — it stays on record" }
-    else if (d.status === "archived") { sentence = "Archived" }
-    else if ((d.amount_paid_cents ?? 0) > 0) { sentence = `${money(d.amount_paid_cents, d.currency)} paid of ${total} — next: collect the remaining ${due}`; action = onPay ? <Button size="sm" className={btn} onClick={onPay}>Record a payment</Button> : null }
-    else if (pastDue) { sentence = `Past due — ${due} was due ${shortDate(d.due_date)} — next: chase the payment`; action = onPay ? <Button size="sm" variant="outline" className={btn} onClick={onPay}>Record a payment</Button> : null }
-    else { sentence = `${due} due ${d.due_date ? shortDate(d.due_date) : "on receipt"} — next: record the payment when it lands`; action = onPay ? <Button size="sm" variant="outline" className={btn} onClick={onPay}>Record a payment</Button> : null }
-  }
+  const next = deriveNext(kind, doc)
+  const state = stateSentence(kind, doc)
+  const handlers: NextHandlers = { onSend, onConvert, onDuplicate, onPay }
+  const est = kind === "estimate" ? (doc as Estimate) : null
   return (
     <div className="flex flex-wrap items-center gap-3">
-      <p className="text-sm"><span className="font-medium">{doc.number}</span> <span className="text-muted-foreground">·</span> <span className="tabular-nums">{total}</span> <span className="text-muted-foreground">·</span> {sentence}</p>
-      {action}
+      <p className="text-sm"><span className="font-medium">{doc.number}</span> <span className="text-muted-foreground">·</span> <span className="tabular-nums">{total}</span> <span className="text-muted-foreground">·</span> {state}{next ? <> — next: {next.words}</> : null}</p>
+      {next ? <NextButton next={next} handlers={handlers} /> : null}
+      {!next && est?.status === "converted" && est.invoice_id ? <Button size="sm" variant="outline" className="h-11 sm:h-9" render={<Link href={`/app/agent-lab/invoices/${est.invoice_id}`} />}>Open the invoice</Button> : null}
     </div>
   )
 }

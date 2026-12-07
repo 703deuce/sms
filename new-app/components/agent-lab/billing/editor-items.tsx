@@ -61,8 +61,8 @@ export function ItemsTab({ lines, catalog, taxRates = [], isEst, discountCents, 
   }
 
   // Options first (Billing fix 4) and Services / Materials grouping (fix 5):
-  // the list renders in blocks — one per option group on estimates, or one
-  // per kind when the lines include both services and materials. Editing
+  // the list renders in blocks — one per option group on estimates — and each
+  // block sub-groups by kind when it mixes services and materials. Editing
   // always works on the original line indexes, so nothing about the saved
   // document changes shape.
   const optionGroupsPresent: string[] = isEst ? [...new Set(lines.map((l) => (l.option_group || "").trim()).filter(Boolean))] : []
@@ -72,20 +72,31 @@ export function ItemsTab({ lines, catalog, taxRates = [], isEst, discountCents, 
     while (existing.has(`Option ${n}`)) n++
     onChange([...lines, { ...emptyLine(), option_group: `Option ${n}` }])
   }
-  type Block = { key: string; heading?: string; items: { l: Line; i: number }[] }
+  type Indexed = { l: Line; i: number }
+  type Sub = { key: string; subheading?: string; items: Indexed[] }
+  type Block = { key: string; heading?: string; subs: Sub[] }
   const indexed = lines.map((l, i) => ({ l, i }))
+  // Within any one section (the whole list, the Included lines, or one option
+  // group), lines sub-group under Services / Materials headings when that
+  // section mixes both kinds among its named lines — the same rule the
+  // customer document applies (fix 5). A single-kind section stays flat, and
+  // ordering controls keep working on the original line indexes throughout.
+  const kindSubs = (items: Indexed[]): Sub[] => {
+    const named = items.filter((x) => x.l.name.trim())
+    const both = named.some((x) => (x.l.kind || "other") === "labor") && named.some((x) => (x.l.kind || "other") === "material")
+    if (!both) return [{ key: "__flat", items }]
+    return ([["labor", "Services"], ["material", "Materials"], ["other", "Other"]] as const)
+      .map(([k, label]) => ({ key: k, subheading: label, items: items.filter((x) => (x.l.kind || "other") === k) }))
+      .filter((s) => s.items.length > 0)
+  }
   let blocks: Block[]
   if (optionGroupsPresent.length > 0) {
     blocks = [
       { key: "__base", heading: "Included in every option", items: indexed.filter((x) => !(x.l.option_group || "").trim()) },
       ...optionGroupsPresent.map((g) => ({ key: g, heading: g, items: indexed.filter((x) => (x.l.option_group || "").trim() === g) })),
-    ].filter((b) => b.items.length > 0)
-  } else if (lines.some((l) => l.name.trim() && (l.kind || "other") === "labor") && lines.some((l) => l.name.trim() && (l.kind || "other") === "material")) {
-    blocks = ([["labor", "Services"], ["material", "Materials"], ["other", "Other"]] as const)
-      .map(([k, label]) => ({ key: k, heading: label, items: indexed.filter((x) => (x.l.kind || "other") === k) }))
-      .filter((b) => b.items.length > 0)
+    ].filter((b) => b.items.length > 0).map((b) => ({ key: b.key, heading: b.heading, subs: kindSubs(b.items) }))
   } else {
-    blocks = [{ key: "__all", items: indexed }]
+    blocks = [{ key: "__all", subs: kindSubs(indexed) }]
   }
   const renderLine = (l: Line, i: number) => (
         <li key={l.id ?? i} className="space-y-2 py-3">
@@ -186,9 +197,14 @@ export function ItemsTab({ lines, catalog, taxRates = [], isEst, discountCents, 
         {blocks.map((b) => (
           <div key={b.key}>
             {b.heading ? <div className="border-b border-border bg-muted/30 py-2 text-meta font-medium uppercase tracking-[0.08em] text-muted-foreground">{b.heading}</div> : null}
-            <ul className="divide-y divide-border">
-              {b.items.map(({ l, i }) => renderLine(l, i))}
-            </ul>
+            {b.subs.map((s) => (
+              <div key={s.key}>
+                {s.subheading ? <div className="py-1.5 text-meta font-medium text-muted-foreground">{s.subheading}</div> : null}
+                <ul className="divide-y divide-border">
+                  {s.items.map(({ l, i }) => renderLine(l, i))}
+                </ul>
+              </div>
+            ))}
           </div>
         ))}
         {lines.length === 0 ? <p className="py-6 text-sm text-muted-foreground">No lines yet. Add one above.</p> : null}

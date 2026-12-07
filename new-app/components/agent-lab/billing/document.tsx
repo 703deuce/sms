@@ -90,7 +90,12 @@ export function Document({ kind, doc, branding, receipt, style, interactive, cho
   const paid = isInv && (receipt || doc.status === "paid")
   const label = receipt ? "Receipt" : isInv ? "Invoice" : "Estimate"
   const amount = receipt ? (doc.amount_paid_cents ?? doc.total_cents) : isInv ? (doc.amount_due_cents ?? doc.total_cents) : doc.total_cents
-  const amountLabel = receipt ? "Amount paid" : isInv ? (doc.status === "paid" ? "Paid in full" : "Amount due") : "Total"
+  // An estimate with option packages prices its total from the included lines
+  // until the customer picks a package (the service counts only the chosen
+  // group's lines), so the total is a floor — label it "from" rather than
+  // letting it read as the price of the package on display.
+  const totalFrom = !isInv && !doc.chosen_option_group && doc.lines.some((l) => l.option_group && l.name?.trim())
+  const amountLabel = receipt ? "Amount paid" : isInv ? (doc.status === "paid" ? "Paid in full" : "Amount due") : totalFrom ? "Total from" : "Total"
   const due = receipt ? doc.paid_at : isInv ? doc.due_date : doc.expires_at
   const dueLabel = receipt ? "Paid on" : isInv ? "Due" : "Expires"
   const depositDue = !isInv && (doc.deposit_cents ?? 0) > 0 ? doc.deposit_cents ?? 0 : 0
@@ -365,7 +370,7 @@ export function Document({ kind, doc, branding, receipt, style, interactive, cho
         {isInv && !receipt && (doc.deposit_credit_cents ?? 0) > 0 ? <div className="flex justify-between text-muted-foreground"><span>Less deposit{doc.deposit_invoices?.length ? ` (${doc.deposit_invoices.map((d) => d.number).join(", ")})` : ""}</span><span className="tabular-nums">-{money(doc.deposit_credit_cents ?? 0, doc.currency)}</span></div> : null}
         {isInv && !receipt && (doc.amount_paid_cents ?? 0) > 0 ? <div className="flex justify-between text-muted-foreground"><span>Paid</span><span className="tabular-nums">-{money(doc.amount_paid_cents ?? 0, doc.currency)}</span></div> : null}
         <div className={cn("flex items-center justify-between pt-2", t.id === "bold" ? "rounded-md bg-[var(--doc-accent)] px-3 py-2.5 text-[var(--doc-on)]" : t.id === "creative" ? "rounded-xl bg-foreground px-4 py-3 text-background" : t.id === "trades" ? "border border-foreground border-t-[3px] border-t-[var(--doc-accent)] px-3 py-2.5" : t.id === "classic" ? "border-y-2 border-double border-foreground py-3" : "border-t border-foreground")}>
-          <span className="font-semibold" style={{ fontFamily: hf }}>{isInv ? (receipt ? "Amount paid" : "Amount due") : "Total"}</span>
+          <span className="font-semibold" style={{ fontFamily: hf }}>{isInv ? (receipt ? "Amount paid" : "Amount due") : totalFrom ? "Total from" : "Total"}</span>
           <span className="text-lg font-semibold tabular-nums" style={{ fontFamily: hf }}>{money(isInv ? amount : doc.total_cents, doc.currency)}</span>
         </div>
       </div>

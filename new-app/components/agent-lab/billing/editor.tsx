@@ -35,7 +35,10 @@ export function Editor({ kind, id }: { kind: Kind; id?: string }) {
   const listHref = isEst ? "/app/agent-lab/estimates" : "/app/agent-lab/invoices"
   const [doc, setDoc] = useState<Doc | null>(id ? null : {
     id: "", number: "Draft", status: "draft", currency: "usd", title: "", contact_id: "",
-    lines: [emptyLine()], subtotal_cents: 0, discount_cents: 0, tax_cents: 0, total_cents: 0,
+    // A new estimate opens framed as options (Billing fix 4): its first line
+    // already belongs to "Option 1", so the group exists from the start. The
+    // line is unnamed, so an untouched draft saves exactly as before.
+    lines: [isEst ? { ...emptyLine(), option_group: "Option 1" } : emptyLine()], subtotal_cents: 0, discount_cents: 0, tax_cents: 0, total_cents: 0,
     deposit_kind: "none", deposit_value: 0, deposit_cents: 0, notes: "", terms: "",
     amount_paid_cents: 0, amount_due_cents: 0, created_at: new Date().toISOString(),
     created_by: "owner", public_token: "", view_count: 0, updated_at: "", sections: [],
@@ -376,12 +379,7 @@ export function Editor({ kind, id }: { kind: Kind; id?: string }) {
       {doc.id ? (
         <div className="mb-6 space-y-4">
           <NextActionBar kind={kind} doc={doc} onSend={canSend ? () => void openSend() : undefined} onConvert={isEst ? () => void act(`estimates/${doc.id}/convert`, {}, "Converted") : undefined} onDuplicate={isEst ? () => void duplicateEstimate() : () => void act(`invoices/${doc.id}/duplicate`)} onPay={!isEst ? () => setPayOpen(true) : undefined} />
-          <LifecycleTrack kind={kind} doc={doc} nextAction={
-            isEst
-              ? doc.status === "accepted" ? <Button size="sm" className="h-11 sm:h-9" disabled={busy} onClick={() => void act(`estimates/${doc.id}/convert`, {}, "Converted")}>Convert to invoice</Button>
-                : canSend ? <Button size="sm" className="h-11 sm:h-9" disabled={busy} onClick={() => void openSend()}>{doc.sent_at ? "Send again" : "Send"}</Button> : undefined
-              : doc.status !== "paid" && doc.status !== "void" && doc.status !== "archived" ? <Button size="sm" variant="outline" className="h-11 sm:h-9" disabled={busy} onClick={() => setPayOpen(true)}>Record a payment</Button> : undefined
-          } />
+          <LifecycleTrack kind={kind} doc={doc} onSend={canSend ? () => void openSend() : undefined} onConvert={isEst ? () => void act(`estimates/${doc.id}/convert`, {}, "Converted") : undefined} onDuplicate={isEst ? () => void duplicateEstimate() : () => void act(`invoices/${doc.id}/duplicate`)} onPay={!isEst ? () => setPayOpen(true) : undefined} />
         </div>
       ) : null}
 

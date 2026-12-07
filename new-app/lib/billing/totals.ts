@@ -27,10 +27,14 @@ export function computeTotals(lines: Line[], rates: TaxRate[], docDiscount: numb
   const counted: { i: number; amount: number; bp: number; inclusive: boolean }[] = []
   lines.forEach((l, i) => {
     if (!l.name?.trim()) return
+    // A line's amount is the line's own price, always — whether it counts
+    // toward the document total is a separate question, answered by the
+    // `counted` set below (mirrors totals.rs: an unchosen option group's
+    // lines, and unselected add-ons, still show their real price).
+    amounts[i] = lineAmount(l)
     if (l.optional && !l.selected) return
     if (l.option_group && l.option_group !== chosenGroup) return
-    const amount = lineAmount(l)
-    amounts[i] = amount
+    const amount = amounts[i]
     const r = l.tax_rate_id ? byId.get(l.tax_rate_id) : undefined
     counted.push({ i, amount, bp: r?.percent_bp ?? 0, inclusive: !!r?.inclusive })
   })
