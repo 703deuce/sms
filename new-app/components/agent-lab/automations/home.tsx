@@ -3,10 +3,9 @@
 import Link from 'next/link'
 import { Suspense, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import { Activity, ArrowUp, Bot, CalendarDays, ChevronRight, Droplets, LayoutTemplate, PencilRuler, Plug, Plus, Receipt, RotateCcw, Search, Shapes, Sparkles, Star, Users, Workflow, Zap } from 'lucide-react'
-import { StatStrip } from '@/components/app/hero-header'
-import { HeroSurface } from '@/components/app/hero-header'
-import { EmptyState, Page } from '@/components/app/page-primitives'
+import { Activity, Archive, ArrowUp, Bot, CalendarDays, ChevronRight, Droplets, LayoutTemplate, PencilRuler, Plug, Plus, Receipt, RotateCcw, Search, Shapes, Sparkles, Star, Users, Workflow, Zap } from 'lucide-react'
+import { EmptyState, Page, PageHeader } from '@/components/app/page-primitives'
+import { plainError } from '@/lib/plain-error'
 import { ResponsibilitiesPage } from '@/components/agent-lab/ops/work-pages'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -17,8 +16,8 @@ import { auto, useAuto } from './api'
 import { ConnectionsTab, SuggestionsTab } from './connections-tab'
 import { AutoTabs, useActiveTab } from './frame'
 import { RunDrawer, RunsTable } from './runs'
-import type { Automation } from './types'
-import { ago, Segmented, STEP_ICON, StatusPill, when } from './ui'
+import type { Automation, Run } from './types'
+import { ago, channelWords, Segmented, STEP_ICON, StatusPill, triggerWords, when } from './ui'
 import { useCatalog } from './use-catalog'
 
 export const NEW_CONTEXT = 'The owner is on the Automations page and wants a new automation. Build it as a draft with the automations tool, show the plain-English summary, run a dry-run test, and ask before turning it on.'
@@ -49,16 +48,27 @@ export function AutomationsHome() {
 
 function Body() {
   const tab = useActiveTab()
+  const panel = useAgentPanel()
   const list = useAuto<{ items: Automation[] }>('automations', ['automation.updated'])
+  const stats = useAuto<{ automations: { active: number; total: number }; runs: { last7: number; success_rate: number | null } }>('stats', ['run.updated', 'automation.updated'])
   const items = list.data?.items ?? []
-  const counts = { automations: items.length, drips: items.filter((a) => a.kind === 'drip').length }
+  const counts = { automations: items.filter((a) => a.status !== 'archived').length, drips: items.filter((a) => a.kind === 'drip' && a.status !== 'archived').length }
+  const kind = tab === 'drips' ? 'drip' : 'automation'
+  const newOne = () => panel.ask({ title: kind === 'drip' ? 'New drip sequence' : 'New automation', context: NEW_CONTEXT + (kind === 'drip' ? ' It should be a drip sequence (kind drip): message steps with waits, a send window, and stop-on-reply.' : ''), prompt: kind === 'drip' ? 'Build a drip sequence: ' : undefined })
+  const st = stats.data
   return (
     <Page fluid className="gap-6 pb-16">
-      <Hero />
+      <PageHeader
+        title="Automations"
+        description="Your automations, what starts them, and who is in them. Ask your agent to build a new one, or start from a template."
+        icon={Workflow}
+        meta={st ? <span className="text-xs text-muted-foreground tabular-nums">{st.automations.active} live of {st.automations.total} · {st.runs.last7.toLocaleString()} runs this week{st.runs.success_rate != null ? ` · ${st.runs.success_rate}% succeeded` : ''}</span> : undefined}
+        actions={<Button onClick={newOne} className="max-md:h-11"><Plus className="size-4" />{kind === 'drip' ? 'New drip sequence' : 'New automation'}</Button>}
+      />
       <div className="flex flex-col gap-6">
         <AutoTabs counts={counts} />
-        {tab === 'automations' && <><TemplatesDoorway /><AutomationList items={items} loading={list.loading && !list.data} error={list.error} kind="automation" /></>}
-        {tab === 'drips' && <AutomationList items={items.filter((a) => a.kind === 'drip')} loading={list.loading && !list.data} error={list.error} kind="drip" />}
+        {tab === 'automations' && <><TemplatesDoorway /><AutomationList items={items} loading={list.loading && !list.data} error={list.error} kind="automation" /><Composer /></>}
+        {tab === 'drips' && <><AutomationList items={items.filter((a) => a.kind === 'drip')} loading={list.loading && !list.data} error={list.error} kind="drip" /><Composer /></>}
         {tab === 'runs' && <Runs />}
         {tab === 'connections' && <ConnectionsTab />}
         {tab === 'suggestions' && <SuggestionsTab />}
@@ -78,14 +88,12 @@ function Runs() {
   )
 }
 
-function Hero() {
+function Composer() {
   const cat = useCatalog()
   const panel = useAgentPanel()
-  const stats = useAuto<{ automations: { active: number; total: number; draft: number; paused: number }; runs: { last7: number; running: number; success_rate: number | null; failed: number }; messages7: number; live: boolean }>('stats', ['run.updated', 'automation.updated'])
   const [text, setText] = useState('')
   const [blankBusy, setBlankBusy] = useState(false)
   const ref = useRef<HTMLTextAreaElement>(null)
-  const s = stats.data
   const build = () => {
     const t = text.trim()
     if (!t) return
@@ -103,11 +111,9 @@ function Hero() {
     }
   }
   return (
-    <HeroSurface>
-      <div className="px-4 pt-7 pb-6 sm:px-10 sm:pt-9 sm:pb-8">
-        <p className="flex items-center gap-2 text-xs font-medium text-primary"><Workflow className="size-3.5" aria-hidden />Automations</p>
-        <h1 className="mt-2 text-3xl font-light tracking-[-0.02em] sm:text-[2.5rem] sm:leading-[1.1]">Describe what you want automated</h1>
-        <p className="mt-2 max-w-2xl text-[15px] text-muted-foreground">Tell your agent in plain words. It builds the flow, tests it, and you watch every run here. Edit any step by hand whenever you like.</p>
+    <section aria-label="Describe a new automation" className="rounded-xl border border-border bg-card px-4 py-5 sm:px-6">
+        <h2 className="flex items-center gap-2 text-base font-semibold"><Sparkles className="size-4 text-primary" aria-hidden />Describe what you want automated</h2>
+        <p className="mt-1 max-w-2xl text-sm text-muted-foreground">Tell your agent in plain words. It builds the flow, tests it, and you watch every run here. Edit any step by hand whenever you like.</p>
         <form
           onSubmit={(e) => { e.preventDefault(); build() }}
           className="mt-6 max-w-3xl rounded-xl border border-border bg-background p-2 shadow-xs transition-shadow focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/30"
@@ -146,18 +152,7 @@ function Hero() {
           {!cat && [0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-8 w-44 rounded-full" />)}
         </div>
         <p className="mt-3 max-w-3xl text-xs text-muted-foreground">These are ideas, not limits. Your agent can do pretty much anything it can do in chat: browse and read websites, research, use your connected apps, run commands on servers you have set up, email and call for you. If you can say it, ask.</p>
-        <div className="mt-7">
-          <StatStrip
-            items={[
-              { label: 'Live automations', value: s ? s.automations.active : '—', hint: s ? `${s.automations.total} in total` : undefined },
-              { label: 'Runs this week', value: s ? s.runs.last7.toLocaleString() : '—', hint: s?.runs.running ? `${s.runs.running} in progress` : undefined },
-              { label: 'Success rate', value: s?.runs.success_rate != null ? `${s.runs.success_rate}%` : '—', hint: s?.runs.failed ? `${s.runs.failed} failed` : undefined },
-              { label: 'Texts and emails', value: s ? s.messages7.toLocaleString() : '—', hint: s && !s.live ? 'Dry run: nothing sent yet' : 'Last 7 days' },
-            ]}
-          />
-        </div>
-      </div>
-    </HeroSurface>
+    </section>
   )
 }
 
@@ -166,6 +161,7 @@ const STATUS_FILTER = [
   { value: 'active', label: 'Live' },
   { value: 'paused', label: 'Paused' },
   { value: 'draft', label: 'Drafts' },
+  { value: 'archived', label: 'Archived' },
 ] as const
 
 /** The business jobs the page is organized by (approved design). `agent` is the scheduled, contact-less agent work. */
@@ -183,7 +179,7 @@ function AutomationList({ items, loading, error, kind }: { items: Automation[]; 
   const panel = useAgentPanel()
   const [q, setQ] = useState('')
   const [f, setF] = useState<(typeof STATUS_FILTER)[number]['value']>('all')
-  const shown = useMemo(() => items.filter((a) => (f === 'all' || a.status === f) && (!q || `${a.name} ${a.summary}`.toLowerCase().includes(q.toLowerCase()))), [items, q, f])
+  const shown = useMemo(() => items.filter((a) => (f === 'archived' ? a.status === 'archived' : a.status !== 'archived' && (f === 'all' || a.status === f)) && (!q || `${a.name} ${a.summary}`.toLowerCase().includes(q.toLowerCase()))), [items, q, f])
   const knownJobs = new Set<string>(JOBS.map((j) => j.value))
   const byJob = useMemo(() => JOBS.map((j) => ({
     ...j,
@@ -224,9 +220,8 @@ function AutomationList({ items, loading, error, kind }: { items: Automation[]; 
           </div>
         )}
         <div className="flex items-center gap-2">
-          {items.length > 3 && <Segmented value={f} onChange={setF} options={[...STATUS_FILTER]} />}
+          {items.length > 0 && <Segmented value={f} onChange={setF} options={[...STATUS_FILTER]} />}
           <Button variant="outline" onClick={() => void newBlank()} disabled={blankBusy} className="max-md:h-11"><PencilRuler className="size-4" />{blankBusy ? 'Starting…' : 'Build it myself'}</Button>
-          <Button onClick={newOne} className="max-md:h-11"><Plus className="size-4" />{kind === 'drip' ? 'New drip sequence' : 'New automation'}</Button>
         </div>
       </div>
       {items.length === 0 ? (
@@ -234,12 +229,12 @@ function AutomationList({ items, loading, error, kind }: { items: Automation[]; 
           <EmptyState
             icon={kind === 'drip' ? Droplets : Workflow}
             title={kind === 'drip' ? 'No drip sequences yet' : 'Nothing automated yet'}
-            description={kind === 'drip' ? 'Ask your agent for a welcome series, a reminder cadence or a win-back, and it will build the steps and waits for you.' : 'Describe a job above and your agent builds it, or start from a ready-made template in the gallery above. It can do pretty much anything it can do in chat, from texting missed callers to checking a website every Monday.'}
-            action={<><Button onClick={newOne}><Sparkles className="size-4" />Tell your agent</Button><Button variant="outline" nativeButton={false} render={<Link href="/app/agent-lab/automations/templates" />}><LayoutTemplate className="size-4" />Browse the template gallery</Button><Button variant="outline" onClick={() => void newBlank()} disabled={blankBusy}><PencilRuler className="size-4" />Build it myself</Button><Button variant="outline" nativeButton={false} render={<Link href="/app/agent-lab/automations?tab=suggestions" />}>See suggestions</Button></>}
+            description={kind === 'drip' ? 'Ask your agent for a welcome series, a reminder cadence or a win-back, and it will build the steps and waits for you.' : 'Describe a job in the composer below and your agent builds it, or start from a ready-made template in the gallery. It can do pretty much anything it can do in chat, from texting missed callers to checking a website every Monday.'}
+            action={<><Button variant="outline" onClick={newOne}><Sparkles className="size-4" />Tell your agent</Button><Button variant="outline" nativeButton={false} render={<Link href="/app/agent-lab/automations/templates" />}><LayoutTemplate className="size-4" />Browse the template gallery</Button><Button variant="outline" onClick={() => void newBlank()} disabled={blankBusy}><PencilRuler className="size-4" />Build it myself</Button><Button variant="outline" nativeButton={false} render={<Link href="/app/agent-lab/automations?tab=suggestions" />}>See suggestions</Button></>}
           />
         </div>
       ) : shown.length === 0 ? (
-        <p className="py-10 text-center text-sm text-muted-foreground">Nothing matches.</p>
+        <p className="py-10 text-center text-sm text-muted-foreground">{f === 'archived' ? 'Nothing archived. Archived automations show up here, and you can restore them.' : 'Nothing matches.'}</p>
       ) : (
         <>
           <WhatHappened />
@@ -300,7 +295,33 @@ function TemplatesDoorway() {
 }
 
 function Row({ a, onToggle, drip }: { a: Automation; onToggle: () => void; drip: boolean }) {
+  const cat = useCatalog()
   const types = (a.steps ?? []).map((s) => s.type).filter((t, i, arr) => arr.indexOf(t) === i).slice(0, 5)
+  const channels = channelWords(a.steps)
+  const trigLabel = cat?.triggers.find((t) => t.type === a.trigger?.type)?.label
+  // Counts come from run history itself — the same `runs` endpoint the Runs
+  // view and the builder's Runs tab read — not from the list payload's stats
+  // block. The list stats said "0 runs / Not run yet" for an automation whose
+  // history held 5 runs (audit W5): two sources, one of them stale. One
+  // source now: runs?automation_id=<id>, the exact query RunsTable makes for
+  // this automation. While it loads (or if it fails) the list stats show.
+  const runsQ = useAuto<{ items: Run[] }>(`runs?automation_id=${a.id}&limit=50&status=all`, ['run.created', 'run.updated'])
+  const runs = runsQ.data?.items
+  const runCount = runs ? runs.length : a.stats.runs
+  const enrolled = runs ? runs.filter((r) => r.status === 'active' || r.status === 'waiting').length : a.stats.active
+  const completed = runs ? runs.filter((r) => r.status === 'completed').length : a.stats.completed
+  const lastRunAt = runs?.[0]?.created_at ?? a.stats.last_run_at
+  const [restoring, setRestoring] = useState(false)
+  const restore = async () => {
+    setRestoring(true)
+    try {
+      await auto(`automations/${a.id}/restore`, { method: 'POST', body: {} })
+      toast.success('Restored. It is back in your list as a draft.')
+    } catch (e) {
+      toast.error(plainError(e).message)
+      setRestoring(false)
+    }
+  }
   return (
     <li className="flex items-center gap-4 px-4 py-4 transition-colors duration-300 hover:bg-muted/40 max-md:flex-wrap">
       <Link href={`/app/agent-lab/automations/${a.id}`} className="flex min-w-0 flex-1 items-start gap-3.5 max-md:min-h-11">
@@ -313,16 +334,24 @@ function Row({ a, onToggle, drip }: { a: Automation; onToggle: () => void; drip:
             {a.created_by === 'agent' && <span className="inline-flex items-center gap-1 text-meta text-muted-foreground"><Sparkles className="size-3" />Built by agent</span>}
           </span>
           <span className="mt-1 line-clamp-2 text-[13px] text-muted-foreground">{a.summary}</span>
+          <span className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-meta text-muted-foreground">
+            <span><span className="font-medium text-foreground">Starts:</span> {triggerWords(a.trigger, trigLabel)}</span>
+            {channels.length > 0 && <span><span className="font-medium text-foreground">Uses:</span> {channels.join(' · ')}</span>}
+          </span>
           {drip ? <DripBars a={a} /> : types.length > 0 && <span className="mt-2 flex items-center gap-1.5">{types.map((t) => { const I = STEP_ICON[t]; return I ? <span key={t} className="grid size-6 place-items-center rounded bg-muted text-muted-foreground"><I className="size-3.5" /></span> : null })}<span className="text-meta text-muted-foreground">{a.step_count} {a.step_count === 1 ? 'step' : 'steps'}{a.has_branches ? ' · branches' : ''}</span></span>}
         </span>
       </Link>
       <div className="flex shrink-0 items-center gap-5 max-md:w-full max-md:justify-between max-md:pl-14">
         <div className="text-right text-meta text-muted-foreground tabular-nums">
-          <p><span className="text-[13px] font-medium text-foreground">{a.stats.runs.toLocaleString()}</span> runs</p>
-          <p>{a.stats.last_run_at ? `Last ${ago(a.stats.last_run_at).toLowerCase()}` : 'Not run yet'}</p>
+          <p><span className="text-[13px] font-medium text-foreground">{runCount.toLocaleString()}</span> runs · <span className="text-[13px] font-medium text-foreground">{enrolled.toLocaleString()}</span> in it now · <span className="text-[13px] font-medium text-foreground">{completed.toLocaleString()}</span> completed</p>
+          <p>{lastRunAt ? `Last ${ago(lastRunAt).toLowerCase()}` : 'Not run yet'}</p>
           {a.stats.next_run_at && <p>Next {when(a.stats.next_run_at)}</p>}
         </div>
-        <Switch checked={a.status === 'active'} onCheckedChange={onToggle} aria-label={a.status === 'active' ? 'Pause' : 'Turn on'} />
+        {a.status === 'archived' ? (
+          <Button variant="outline" size="sm" onClick={() => void restore()} disabled={restoring} className="max-md:h-11"><Archive className="size-4" />{restoring ? 'Restoring…' : 'Restore'}</Button>
+        ) : (
+          <Switch checked={a.status === 'active'} onCheckedChange={onToggle} aria-label={a.status === 'active' ? 'Pause' : 'Turn on'} />
+        )}
         <ChevronRight className="size-4 text-muted-foreground max-md:hidden" />
       </div>
     </li>

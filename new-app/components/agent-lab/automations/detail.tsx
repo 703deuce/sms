@@ -6,6 +6,8 @@ import { Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import { toast } from 'sonner'
 import { Archive, ArrowLeft, Copy, FlaskConical, LayoutTemplate, Loader2, MoreHorizontal, Pause, Play, Plus, Rocket, Settings2, Sparkles, Undo2, X } from 'lucide-react'
 import { Page } from '@/components/app/page-primitives'
+import { ConfirmDialog } from '@/components/app/confirm-dialog'
+import { SaveIndicator, useSaveStatus } from '@/components/app/save-state'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
@@ -22,7 +24,7 @@ import { ApprovalBar, RunDrawer, RunSteps, RunsTable, stepStates } from './runs'
 import { SlotCard } from './slots'
 import type { Automation, GraphData, Run, Step, Template } from './types'
 import { SettingsPanel, TriggerPanel } from './trigger-panel'
-import { StatusPill, stepLabel, ago } from './ui'
+import { StatusPill, stepLabel, ago, displaySummary } from './ui'
 import { useCatalog } from './use-catalog'
 import { availableVars, flatten, locate } from './vars'
 
@@ -51,6 +53,8 @@ function Inner({ id }: { id: string }) {
   const [view, setView] = useState<View>(null)
   const [picker, setPicker] = useState<{ mode: 'step'; spec: InsertSpec; exitOf?: { node: string; idx: number } } | { mode: 'trigger' } | null>(null)
   const [publishOpen, setPublishOpen] = useState(false)
+  const [archiveOpen, setArchiveOpen] = useState(false)
+  const [archiving, setArchiving] = useState(false)
   const [confirm, setConfirm] = useState<string | null>(null)
   const [testing, setTesting] = useState(false)
   const [drawer, setDrawer] = useState<string | null>(null)
@@ -324,7 +328,7 @@ function Inner({ id }: { id: string }) {
               <StatusPill status={au.status} />
               {au.dirty && !neverPublished && <span className="inline-flex h-5 items-center rounded bg-accent px-1.5 text-[11px] font-semibold text-accent-foreground">Unpublished changes</span>}
             </div>
-            <p className="mt-2 line-clamp-2 max-w-3xl text-[15px] text-muted-foreground">{g.data.summary}</p>
+            <p className="mt-2 line-clamp-2 max-w-3xl text-[15px] text-muted-foreground">{displaySummary(g.data.summary)}</p>
             <p className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-meta text-muted-foreground tabular-nums">
               <span>{(au.stats?.runs ?? 0).toLocaleString()} runs</span>
               <span>{au.stats?.active ?? 0} in progress</span>
@@ -342,7 +346,7 @@ function Inner({ id }: { id: string }) {
               <DropdownMenuContent align="end">
                 {!!tpl?.slots?.length && <DropdownMenuItem onClick={() => { setTab('flow'); setSlotsOpen(true) }}><LayoutTemplate className="size-4" />Template choices</DropdownMenuItem>}
                 <DropdownMenuItem onClick={() => void call('duplicate').then((r) => { const n = (r as unknown as { automation?: Automation }).automation; if (n) window.location.href = `/app/agent-lab/automations/${n.id}` })}><Copy className="size-4" />Duplicate</DropdownMenuItem>
-                <DropdownMenuItem onClick={() => void call('archive').then(() => { window.location.href = '/app/agent-lab/automations' })}><Archive className="size-4" />Archive</DropdownMenuItem>
+                <DropdownMenuItem onClick={() => setArchiveOpen(true)}><Archive className="size-4" />Archive</DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
             {au.dirty && !neverPublished && (
@@ -473,6 +477,19 @@ function Inner({ id }: { id: string }) {
         </div>
       )}
 
+      <ConfirmDialog
+        open={archiveOpen}
+        title={`Archive “${au.name}”?`}
+        description="It stops running and leaves your list. You can bring it back any time from the Archived view on the Automations page — archiving never deletes it."
+        confirmLabel="Archive"
+        destructive
+        busy={archiving}
+        onClose={() => setArchiveOpen(false)}
+        onConfirm={() => {
+          setArchiving(true)
+          void call('archive').then(() => { window.location.href = '/app/agent-lab/automations' }).catch(() => setArchiving(false))
+        }}
+      />
       <Picker
         open={!!picker}
         onOpenChange={(o) => !o && setPicker(null)}
@@ -501,15 +518,21 @@ function Inner({ id }: { id: string }) {
 
 function NameField({ value, onSave }: { value: string; onSave: (v: string) => Promise<void> }) {
   const [v, setV] = useState(value)
+  const save = useSaveStatus()
   useEffect(() => setV(value), [value])
   return (
-    <input
-      value={v}
-      onChange={(e) => setV(e.target.value)}
-      onBlur={() => v.trim() && v !== value && void onSave(v.trim())}
-      onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
-      aria-label="Automation name"
-      className="min-w-24 max-w-full rounded-md bg-transparent px-1 py-0.5 text-lg font-normal md:text-2xl md:font-light tracking-[-0.02em] outline-none transition-shadow field-sizing-content hover:bg-muted/50 focus:bg-background focus:shadow-glow sm:text-[1.9rem]"
-    />
+    <span className="inline-flex items-center gap-2">
+      <input
+        value={v}
+        onChange={(e) => setV(e.target.value)}
+        onBlur={() => {
+          if (v.trim() && v !== value) void save.run(() => onSave(v.trim()))
+        }}
+        onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
+        aria-label="Automation name"
+        className="min-w-24 max-w-full rounded-md bg-transparent px-1 py-0.5 text-lg font-normal md:text-2xl md:font-light tracking-[-0.02em] outline-none transition-shadow field-sizing-content hover:bg-muted/50 focus:bg-background focus:shadow-glow sm:text-[1.9rem]"
+      />
+      <SaveIndicator status={save.status} />
+    </span>
   )
 }

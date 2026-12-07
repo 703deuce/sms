@@ -9,6 +9,7 @@ import {
 import { Component, createContext, memo, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { AlertTriangle, Maximize, Pencil, Play, Plus, Sparkles } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { plainError } from '@/lib/plain-error'
 import type { GEdge, GNode, GraphData, Issue } from './types'
 import { STEP_ICON, stepFace, stepLabel, triggerFace, when } from './ui'
 
@@ -65,7 +66,15 @@ const StepNode = memo(function StepNode({ data }: NodeProps<Node<StepData>>) {
   const warn = issues[0]
   // The label is a short summary; an agent/AI prompt or a note can be long, so the full text is one click away (not cut off).
   const cfg = ((node as unknown as { config?: Record<string, unknown> }).config ?? {}) as Record<string, any>
-  const fullRaw = node.type === 'agent' || node.type === 'ai' ? cfg.prompt : node.type === 'note' ? cfg.body : undefined
+  const fullRaw =
+    node.type === 'agent' || node.type === 'ai' ? cfg.prompt
+    : node.type === 'note' ? cfg.body
+    : node.type === 'sms' ? cfg.body
+    : node.type === 'email' ? [cfg.subject, cfg.body].filter(Boolean).join(' — ')
+    : node.type === 'notify' ? cfg.message
+    : node.type === 'task' ? cfg.title
+    : node.type === 'end' ? cfg.reason
+    : undefined
   const full = typeof fullRaw === 'string' && fullRaw.trim().length > 50 ? fullRaw : null
   // The face: the node's own configuration in plain words (message preview, wait
   // timing, branch names, app + action), computed from the config itself.
@@ -102,19 +111,26 @@ const StepNode = memo(function StepNode({ data }: NodeProps<Node<StepData>>) {
           {(faceChips.length > 0 || modelChip) && (
             <p className="mt-1.5 flex flex-wrap gap-1">
               {faceChips.slice(0, 3).map((c) => <span key={c} className="rounded bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">{c}</span>)}
-              {faceChips.length > 3 && <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">+{faceChips.length - 3} more</span>}
+              {faceChips.length > 3 && (
+                <span className="nodrag inline-flex" onClick={(e) => e.stopPropagation()}>
+                  <details className="relative">
+                    <summary className="cursor-pointer list-none rounded bg-muted px-1.5 py-0.5 text-[11px] font-medium text-primary">+{faceChips.length - 3} more</summary>
+                    <span className="mt-1 flex max-w-56 flex-wrap gap-1">{faceChips.slice(3).map((c) => <span key={c} className="rounded bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">{c}</span>)}</span>
+                  </details>
+                </span>
+              )}
               {modelChip && <span className="inline-flex items-center gap-1 rounded bg-primary/10 px-1.5 py-0.5 text-[11px] font-medium text-primary"><Sparkles className="size-3" />{modelChip}</span>}
             </p>
           )}
           {full ? (
             <details className="nodrag mt-1 text-[12px] leading-snug text-muted-foreground" onClick={(e) => e.stopPropagation()}>
-              <summary className="cursor-pointer text-primary">{node.type === 'note' ? 'Show full note' : 'Show full prompt'}</summary>
+              <summary className="cursor-pointer text-primary">{node.type === 'note' ? 'Show full note' : node.type === 'sms' || node.type === 'email' ? 'Show full message' : 'Show full prompt'}</summary>
               <p className="mt-1 whitespace-pre-wrap break-words">{full}</p>
             </details>
           ) : null}
         </div>
         {(err || warn) && <AlertTriangle className={cn('size-4 shrink-0', err ? 'text-destructive' : 'text-warning')} aria-label={(err ?? warn)?.message} />}
-        {!a.readonly && <Pencil className="size-3.5 shrink-0 text-muted-foreground/50 transition-opacity duration-300 group-hover:text-primary md:opacity-0 md:group-hover:opacity-100" aria-label="Tap to edit this step" />}
+        {!a.readonly && <Pencil className="size-4 shrink-0 text-muted-foreground/60 transition-opacity duration-300 group-hover:text-primary md:size-3.5 md:opacity-0 md:group-hover:opacity-100" aria-label="Tap to edit this step" />}
       </div>
       {run ? (
         <div className="mt-2.5 border-t border-border pt-2">
@@ -123,7 +139,15 @@ const StepNode = memo(function StepNode({ data }: NodeProps<Node<StepData>>) {
             {run.duration_ms != null && <span className="text-muted-foreground tabular-nums">{fmtDur(run.duration_ms)}</span>}
             {run.status === 'failed' && !run.error && <span className="text-destructive">Open the step to see why</span>}
           </p>
-          {run.error && <p className="mt-1.5 line-clamp-2 rounded-md bg-destructive/10 px-2 py-1 text-[11.5px] leading-snug text-destructive" title={run.error}>{run.error}</p>}
+          {run.error && (() => { const pe = plainError(run.error); return (
+            <div className="nodrag mt-1.5 rounded-md bg-destructive/10 px-2 py-1 text-[11.5px] leading-snug text-destructive" onClick={(e) => e.stopPropagation()}>
+              <p>{pe.message}</p>
+              <details className="mt-0.5">
+                <summary className="cursor-pointer font-medium text-primary">Show error</summary>
+                <p className="mt-1 break-words whitespace-pre-wrap">{pe.detail ?? run.error}</p>
+              </details>
+            </div>
+          ) })()}
         </div>
       ) : stat && (stat.reached ?? 0) > 0 ? (
         <div className="mt-2.5 flex items-center gap-3 border-t border-border pt-2 text-meta text-muted-foreground tabular-nums">
@@ -153,7 +177,7 @@ const StepNode = memo(function StepNode({ data }: NodeProps<Node<StepData>>) {
             e.stopPropagation()
             a.askNode(node)
           }}
-          className="nodrag absolute -top-3 -right-2 flex h-6 items-center gap-1 rounded-full border border-border bg-card px-2 text-[11px] font-medium text-muted-foreground opacity-0 shadow-xs transition-all duration-300 group-hover:opacity-100 hover:text-primary focus-visible:opacity-100 max-md:hidden"
+          className="nodrag absolute -top-3 -right-2 flex h-6 items-center gap-1 rounded-full border border-border bg-card px-2 text-[11px] font-medium text-muted-foreground shadow-xs transition-all duration-300 hover:text-primary focus-visible:opacity-100 max-md:min-h-8 max-md:px-2.5 md:opacity-0 md:group-hover:opacity-100"
           aria-label="Ask the agent about this step"
         >
           <Sparkles className="size-3" />

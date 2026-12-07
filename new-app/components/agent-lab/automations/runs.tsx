@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Activity, Check, ChevronDown, Loader2, Network, Play, RotateCcw, SkipForward, Square, UserCheck, X } from 'lucide-react'
 import { EmptyState } from '@/components/app/page-primitives'
+import { ErrorNote } from '@/components/app/error-note'
+import { plainError } from '@/lib/plain-error'
 import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -74,7 +76,21 @@ export function ApprovalBar({ run, onDone }: { run: Run; onDone?: () => void }) 
 export function contactLabel(r: Run): string {
   if (r.contact?.name) return r.contact.name
   if (r.contact?.phone) return r.contact.phone
-  return r.contact_id === '-' ? 'No contact' : r.contact_id === 'sample' ? 'Sample record' : r.contact_id
+  if (r.contact_id === '-') return 'No contact'
+  if (r.contact_id === 'sample') return 'Sample record'
+  // A raw contact ID (ct_…) is an internal identifier, not a name (audit W5):
+  // when the run carries no name or phone, say so in plain words instead.
+  return 'A contact'
+}
+
+function fmtRunDuration(r: Run): string {
+  if (!r.finished_at) return r.status === 'active' || r.status === 'waiting' ? 'Still going' : '—'
+  const ms = new Date(r.finished_at).getTime() - new Date(r.created_at).getTime()
+  if (!Number.isFinite(ms) || ms < 0) return '—'
+  if (ms < 1000) return `${ms} ms`
+  if (ms < 60_000) return `${Math.round(ms / 1000)}s`
+  if (ms < 3_600_000) return `${Math.round(ms / 60_000)}m`
+  return `${(ms / 3_600_000).toFixed(1)}h`
 }
 
 export function RunsTable({ automationId, onOpen, compact }: { automationId?: string; onOpen: (r: Run) => void; compact?: boolean }) {
@@ -101,22 +117,52 @@ export function RunsTable({ automationId, onOpen, compact }: { automationId?: st
           <EmptyState icon={Activity} title="No runs yet" description="When an automation starts for someone it shows up here, step by step. Use Test on any automation to see one right now." />
         </div>
       ) : (
-        <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
-          {items.map((r) => (
-            <li key={r.id}>
-              <button type="button" onClick={() => onOpen(r)} className="grid w-full grid-cols-[1fr_auto] items-center gap-x-4 gap-y-1 px-4 py-3 text-left transition-colors duration-300 hover:bg-muted/50 max-md:min-h-14 md:grid-cols-[minmax(0,1.2fr)_minmax(0,1.4fr)_7rem_6rem_6rem]">
-                <span className="flex min-w-0 items-center gap-2">
-                  <span className="truncate text-sm font-medium">{contactLabel(r)}</span>
-                  {r.is_test && <span className="rounded bg-muted px-1.5 text-[11px] font-semibold text-muted-foreground">Test</span>}
-                </span>
-                <span className="order-3 col-span-2 truncate text-[13px] text-muted-foreground md:order-none md:col-span-1">{r.last_error ? <span className="text-destructive">{r.last_error}</span> : r.automation_name}</span>
-                <span className="order-2 md:order-none"><StatusPill status={r.status} /></span>
-                <span className="hidden text-[13px] text-muted-foreground tabular-nums md:block">{r.steps_done ?? 0} steps</span>
-                <span className="hidden text-right text-[13px] text-muted-foreground md:block">{ago(r.created_at)}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
+        <div className="overflow-auto rounded-xl border border-border bg-card">
+          <table className="w-full border-collapse text-left">
+            <thead className="sticky top-0 z-10 bg-card shadow-[0_1px_0_var(--color-border)]">
+              <tr className="text-meta font-medium text-muted-foreground">
+                <th scope="col" className="px-4 py-2.5">Contact</th>
+                <th scope="col" className="px-4 py-2.5 max-md:hidden">Automation</th>
+                <th scope="col" className="px-4 py-2.5">Status</th>
+                <th scope="col" className="px-4 py-2.5 max-md:hidden">Step</th>
+                <th scope="col" className="px-4 py-2.5 max-md:hidden">Started</th>
+                <th scope="col" className="px-4 py-2.5 text-right max-md:hidden">Duration</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border">
+              {items.map((r) => {
+                const err = r.last_error ? plainError(r.last_error) : null
+                return (
+                  <tr key={r.id} onClick={() => onOpen(r)} className="cursor-pointer transition-colors duration-300 hover:bg-muted/50">
+                    <td className="px-4 py-3">
+                      <span className="flex min-w-0 items-center gap-2">
+                        <span className="truncate text-sm font-medium">{contactLabel(r)}</span>
+                        {r.is_test && <span className="rounded bg-muted px-1.5 text-[11px] font-semibold text-muted-foreground">Test</span>}
+                      </span>
+                      <span className="mt-0.5 block truncate text-[13px] text-muted-foreground md:hidden">{r.automation_name}</span>
+                      {err && (
+                        <span className="mt-1 block text-[13px] text-destructive" onClick={(e) => e.stopPropagation()}>
+                          {err.message}
+                          {err.detail && (
+                            <details className="mt-0.5 text-xs font-normal text-muted-foreground">
+                              <summary className="cursor-pointer select-none">Details</summary>
+                              <span className="mt-1 block break-words whitespace-pre-wrap">{err.detail}</span>
+                            </details>
+                          )}
+                        </span>
+                      )}
+                    </td>
+                    <td className="max-w-56 truncate px-4 py-3 text-[13px] text-muted-foreground max-md:hidden">{r.automation_name}</td>
+                    <td className="px-4 py-3"><StatusPill status={r.status} /></td>
+                    <td className="px-4 py-3 text-[13px] text-muted-foreground tabular-nums max-md:hidden">{r.steps_done ?? 0} steps done</td>
+                    <td className="px-4 py-3 text-[13px] whitespace-nowrap text-muted-foreground max-md:hidden" title={when(r.created_at)}>{ago(r.created_at)}</td>
+                    <td className="px-4 py-3 text-right text-[13px] text-muted-foreground tabular-nums max-md:hidden">{fmtRunDuration(r)}</td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
       )}
     </div>
   )
@@ -166,7 +212,12 @@ export function RunSteps({ run, onPick, picked }: { run: Run; onPick?: (id: stri
             </button>
             {isOpen && (
               <div className="mb-3 ml-2 flex flex-col gap-2">
-                {s.error && <p className="rounded-lg bg-destructive/10 p-2.5 text-sm text-destructive">{s.error}</p>}
+                {s.error && (() => { const pe = plainError(s.error); return (
+                  <div className="rounded-lg bg-destructive/10 p-2.5 text-sm text-destructive">
+                    <p>{pe.message}</p>
+                    {pe.detail && <details className="mt-1 text-xs text-muted-foreground"><summary className="cursor-pointer select-none">Details</summary><p className="mt-1 break-words whitespace-pre-wrap">{pe.detail}</p></details>}
+                  </div>
+                ) })()}
                 <div><p className="mb-1 text-meta font-medium text-muted-foreground">Went in</p><Json value={s.input} /></div>
                 <div><p className="mb-1 text-meta font-medium text-muted-foreground">Came out</p><Json value={s.output} /></div>
               </div>
@@ -204,7 +255,7 @@ export function RunDrawer({ runId, onClose, onShowOnGraph }: { runId: string | n
       void d
       void reload()
     } catch (e) {
-      setMsg(e instanceof Error ? e.message : 'Failed')
+      setMsg(plainError(e).message)
     } finally {
       setBusy(null)
     }
@@ -218,19 +269,14 @@ export function RunDrawer({ runId, onClose, onShowOnGraph }: { runId: string | n
         </div>
         <div className="flex flex-col gap-4 px-5 py-4">
           {loading && !run && !error && <div className="flex flex-col gap-2">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-12 rounded-lg" />)}</div>}
-          {error && (
-            <div className="flex flex-col items-start gap-3 rounded-lg border border-destructive/30 bg-destructive/10 p-3">
-              <p className="text-sm text-destructive">Couldn’t load this run: {error}</p>
-              <Button size="sm" variant="outline" onClick={() => void reload()} className="max-md:h-11">Try again</Button>
-            </div>
-          )}
+          {error && <ErrorNote error={error} onRetry={() => void reload()} />}
           {timedOut && (
             <div className="flex flex-col items-start gap-3 rounded-lg border border-warning/30 bg-warning/10 p-3">
               <p className="text-sm text-warning-foreground">This run is taking a while to load. The request may have stalled.</p>
               <Button size="sm" variant="outline" onClick={() => void reload()} className="max-md:h-11">Try again</Button>
             </div>
           )}
-          {run?.last_error && <p className="rounded-lg bg-destructive/10 p-3 text-sm text-destructive">{run.last_error}</p>}
+          {run?.last_error && <ErrorNote error={run.last_error} />}
           {run?.stop_reason && <p className="rounded-lg bg-muted p-3 text-sm text-muted-foreground">Stopped: {run.stop_reason}</p>}
           {run?.status === 'waiting' && run.next_run_at && !isApprovalWait(run) && <p className="rounded-lg bg-muted p-3 text-sm text-muted-foreground">Waiting until {when(run.next_run_at)}.</p>}
           {run && isApprovalWait(run) && <ApprovalBar run={run} onDone={() => void reload()} />}

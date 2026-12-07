@@ -6,6 +6,7 @@ import {
   Variable, StickyNote, WandSparkles, Webhook, Workflow, Zap, Phone, Radar, Receipt, Users, CalendarDays, Globe, type LucideIcon,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import type { Step, Trigger } from './types'
 
 export const STEP_ICON: Record<string, LucideIcon> = {
   trigger: Zap, sms: MessageSquare, email: Mail, wait: Clock, branch: GitFork, router: Route, split: Split, filter: Filter, tag: Tag, update_contact: UserPen,
@@ -192,6 +193,56 @@ export function triggerFace(config: Record<string, any>): string | undefined {
     case 'form.submitted': return config.form ? `Form: ${config.form}` : undefined
     default: return undefined
   }
+}
+
+/**
+ * The summary line the builder header shows. The service joins step phrases
+ * into a sentence and lower-cases the first letter to continue it, which
+ * mangles a leading "AI" into "aI" ("aI sorts: ."). Fix the acronym back at
+ * display time — the wording itself is the service's, only the case is wrong.
+ */
+export function displaySummary(s?: string | null): string {
+  if (!s) return ''
+  return s.replace(/^aI(?=\s)/, 'AI').replace(/^ai(?=\s)/, 'AI')
+}
+
+const TRIGGER_WORDS: Record<string, string> = {
+  manual: 'Started by hand',
+  'contact.created': 'When a new contact is added',
+  'contact.updated': 'When a contact changes',
+  'message.received': 'When someone replies',
+  'appointment.booked': 'When an appointment is booked',
+  'appointment.canceled': 'When an appointment is canceled',
+  'invoice.paid': 'When an invoice is paid',
+  'estimate.accepted': 'When an estimate is accepted',
+  'form.submitted': 'When a form is submitted',
+}
+
+/** A trigger in plain words for list rows: the catalog label when we have it, else the trigger's own face, else a humanised type. */
+export function triggerWords(trigger: Trigger | undefined, catalogLabel?: string): string {
+  if (!trigger?.type) return 'No trigger set'
+  const face = triggerFace(trigger as Record<string, any>)
+  if (trigger.type === 'schedule') return face ?? 'On a schedule'
+  if (catalogLabel) return catalogLabel.replace(/^When\s+/i, 'When ')
+  if (TRIGGER_WORDS[trigger.type]) return TRIGGER_WORDS[trigger.type]
+  if (face) return face
+  const human = trigger.type.replace(/[._]+/g, ' ').replace(/^./, (c) => c.toUpperCase())
+  return `When ${human.charAt(0).toLowerCase()}${human.slice(1)}`
+}
+
+/** The channels an automation actually uses, from its steps: "Text · Email · HubSpot". */
+export function channelWords(steps: Step[] | undefined): string[] {
+  const out: string[] = []
+  const push = (w: string) => { if (w && !out.includes(w)) out.push(w) }
+  for (const st of steps ?? []) {
+    if (st.type === 'sms') push('Text')
+    else if (st.type === 'email') push('Email')
+    else if (st.type === 'app_action') push(st.config?.toolkit ? humanizeApp(String(st.config.toolkit)) : 'Connected app')
+    else if (st.type === 'book') push('Calendar')
+    else if (st.type === 'webhook') push('Webhook')
+    else if (st.type === 'agent' || st.type === 'ai') push('Agent')
+  }
+  return out
 }
 
 export function ago(iso?: string | null): string {
