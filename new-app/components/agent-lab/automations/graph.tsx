@@ -355,6 +355,22 @@ export function buildFlow(g: GraphData, opts: { stats?: Record<string, NodeStat>
       // nodes from being re-adopted at all; this is the safety net for the
       // ones that did change.)
       initialWidth: W, initialHeight: h,
+      // `measured` (same estimates) does a second, distinct job: on
+      // re-adoption the library rebuilds the node's internals and computes
+      // its handle bounds via parseHandles, which returns the PREVIOUS
+      // internal node's bounds verbatim when the user node carries
+      // `measured` — and undefined when it doesn't. Without this stamp, an
+      // edited node's handle bounds were wiped and its in/out edges
+      // stopped rendering (getEdgePosition returns null for a node with
+      // no handle bounds) until a ResizeObserver delivery re-measured the
+      // node — a delivery that is only guaranteed on mount or on an
+      // actual size change, so a small edit that didn't change the node's
+      // height stranded its edges until a full page reload. With the
+      // stamp, the real previous bounds ride through every re-adoption
+      // and the edges never lose their anchors; if the edit did change
+      // the node's height, the guaranteed size-change delivery refreshes
+      // the bounds to exact within a frame or two.
+      measured: { width: W, height: h },
       data: { node: n, stat, run, nextRunAt: n.type === 'trigger' ? opts.nextRunAt : undefined, aiChip: opts.aiChip, issues: (opts.issues ?? []).filter((i) => i.step_id === n.id), state: opts.states?.[n.id], selected: opts.selected === n.id, trigger: n.type === 'trigger' } satisfies StepData,
     })
   }
@@ -384,7 +400,7 @@ export function buildFlow(g: GraphData, opts: { stats?: Record<string, NodeStat>
   // open ends and empty paths get a "+" slot
   const addSlot = (id: string, from: string, label: string, kind: string, spec: InsertSpec, where: string) => {
     heights.set(id, SLOT)
-    nodes.push({ id, type: 'slot', position: { x: 0, y: 0 }, draggable: false, initialWidth: SLOT, initialHeight: SLOT, data: { spec, where } satisfies SlotData })
+    nodes.push({ id, type: 'slot', position: { x: 0, y: 0 }, draggable: false, initialWidth: SLOT, initialHeight: SLOT, measured: { width: SLOT, height: SLOT }, data: { spec, where } satisfies SlotData })
     edges.push({ id: `${id}-e`, source: from, target: id, type: 'add', sourceHandle: 'b', targetHandle: 't', data: { label, kind: kind === 'next' ? 'next' : kind, insert: null, path: null, on: false, source: from, target: id } satisfies EdgeData })
   }
   for (const n of g.nodes) {
