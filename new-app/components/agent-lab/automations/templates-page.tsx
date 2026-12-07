@@ -163,7 +163,7 @@ export function TemplatesPage() {
             <dl className="flex shrink-0 gap-8 text-right max-sm:text-left">
               <div><dt className="text-meta text-muted-foreground">Templates</dt><dd className="text-2xl font-light tabular-nums">{templates.length || '—'}</dd></div>
               <div><dt className="text-meta text-muted-foreground">Ready to go</dt><dd className="text-2xl font-light tabular-nums">{readyCount || '—'}</dd></div>
-              <div><dt className="text-meta text-muted-foreground">To set up</dt><dd className="text-2xl font-light">A glance</dd></div>
+              <div><dt className="text-meta text-muted-foreground">To set up</dt><dd className="text-2xl font-light tabular-nums">{templates.length ? templates.length - readyCount : '—'}</dd></div>
             </dl>
           </div>
           <div className="relative mt-6 max-w-xl">
@@ -179,7 +179,7 @@ export function TemplatesPage() {
             <a href="#ready-to-go" className="flex items-center font-medium text-primary hover:underline max-md:min-h-11">Ready to go</a>
             {TPL_JOBS.map((j) => (
               <a key={j.value} href={`#job-${j.value}`} className="flex items-center text-muted-foreground transition-colors hover:text-foreground max-md:min-h-11">
-                {j.label} <span className="tabular-nums text-muted-foreground/70">{templates.filter((t) => t.job === j.value).length}</span>
+                {j.label} <span className="tabular-nums text-muted-foreground/70">{templates.filter((t) => t.job === j.value && t.slug !== spotlight?.slug).length}</span>
               </a>
             ))}
           </nav>

@@ -55,7 +55,10 @@ export function TemplateDetail({ slug }: { slug: string }) {
   const useIt = async () => {
     setBusy(true)
     try {
-      const r = await auto<{ automation: Automation }>(`templates/${t.slug}/use`, { method: 'POST', body: slots.length ? { slots: picked } : {} })
+      // Only send choices the customer actually made. Sending the defaults
+      // sight-unseen would mark the draft's choices as settled, and the builder
+      // would never offer the Template choices card on first open.
+      const r = await auto<{ automation: Automation }>(`templates/${t.slug}/use`, { method: 'POST', body: slots.length && choices ? { slots: picked } : {} })
       toast.success(`“${t.name}” created as a draft.`)
       window.location.href = `/app/agent-lab/automations/${r.automation.id}`
     } catch (e) {
