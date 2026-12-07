@@ -102,9 +102,15 @@ export function useReceptionistConfig() {
       const r = await rtApi<any>('config/draft', { method: 'PATCH', body: { ...partial, note: note || 'page save', changed_by: 'owner' } })
       const next = r?.draft ?? r?.config
       if (next) setCfg(next)
-      setHasDraft(true)
+      // The service reports has_draft by DIFFERENCE: an edit that leaves
+      // the draft identical to live drops the draft, and the reply says so.
+      // Trust it — never assume a save created unpublished changes.
+      const nowDraft = Boolean(r?.has_draft)
+      setHasDraft(nowDraft)
+      setDraftMeta(nowDraft ? { updated_at: r?.updated_at, updated_by: r?.updated_by, diff: r?.diff } : {})
+      if (!nowDraft && !next && live) setCfg(live)
       setErr(null)
-      toast.success('Saved as draft — not live yet.')
+      toast.success(nowDraft ? 'Saved as draft — not live yet.' : 'Saved — same as your live setup, so there is nothing to publish.')
     } catch (e) {
       const msg = e instanceof Error ? e.message : 'Could not save'
       setErr(msg)
@@ -169,6 +175,16 @@ export function useReceptionistConfig() {
         const r = await rtApi<any>('config/draft', { method: 'PATCH', body: { call_handling: merged, note: 'call handling (mirrored from live)', changed_by: 'owner' } })
         const next = r?.draft ?? r?.config
         if (next) setCfg(next)
+        // The mirror can make the draft identical to live (call handling
+        // was its only stale block); the service then drops the draft and
+        // reports has_draft false — follow it, or the pages would claim
+        // unpublished changes that no longer exist.
+        const nowDraft = Boolean(r?.has_draft)
+        setHasDraft(nowDraft)
+        if (!nowDraft) {
+          setDraftMeta({})
+          if (!next) setCfg((prev) => (prev ? { ...prev, call_handling: merged } : prev))
+        }
       } else {
         setCfg((prev) => (prev ? { ...prev, call_handling: { ...(prev.call_handling || {}), ...block } } : prev))
       }
