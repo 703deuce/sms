@@ -1,12 +1,12 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { Check, Minus, Plus, Undo2 } from 'lucide-react'
+import { Check, Link2, Minus, Plus, Undo2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet'
 import { ct, useCt } from '@/lib/calltrack/client'
-import type { AccountNumber, Property, Source } from '@/lib/calltrack/types'
+import type { AccountNumber, Flow, Property, Source } from '@/lib/calltrack/types'
 import { SOURCE_CHANNELS, channelLabel, phoneFmt, whenFull } from '@/lib/calltrack/format'
 import { cn } from '@/lib/utils'
 import { FlowEditor } from './flow-editor'
@@ -182,6 +182,67 @@ function DetailsTab({ s, onChanged, onClose }: { s: Source; onChanged: () => voi
   )
 }
 
+function FlowTab({ s, receptionistNumber }: { s: Source; receptionistNumber?: string }) {
+  const flows = useCt<{ items: Flow[] }>(s.flow ? null : 'flows', ['flow', 'source'])
+  const [pick, setPick] = useState('')
+  const [busy, setBusy] = useState(false)
+  if (s.flow) return <FlowEditor flow={s.flow} receptionistNumber={receptionistNumber} onSaved={() => undefined} />
+  async function attach(flowId: string, ok: string) {
+    setBusy(true)
+    try {
+      await ct(`sources/${s.id}`, { method: 'PATCH', body: { flow_id: flowId } })
+      toast.success(ok)
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Could not attach the flow')
+    } finally {
+      setBusy(false)
+    }
+  }
+  async function create() {
+    setBusy(true)
+    try {
+      const f = await ct<Flow>('flows', { method: 'POST', body: { name: `${s.name} flow` } })
+      await attach(f.id, 'New flow created and attached. Now set where calls ring.')
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Could not create the flow')
+      setBusy(false)
+    }
+  }
+  const items = flows.data?.items ?? []
+  return (
+    <div className="flex flex-col gap-5 px-5 pb-5">
+      <p className="text-sm leading-relaxed text-muted-foreground">
+        This source has no call flow of its own yet. Until you attach one, calls land on the built-in default — recorded, transcribed and sent straight to voicemail. They don&apos;t ring anyone.
+      </p>
+      <div className="flex flex-col gap-3">
+        <p className="text-sm font-medium">Use a flow you already have</p>
+        <ErrorLine error={flows.error} />
+        {!flows.data && !flows.error && <div className="skeleton-shimmer h-16 rounded-lg" />}
+        {flows.data && items.length === 0 && <p className="text-xs text-muted-foreground">No flows yet — create the first one below.</p>}
+        {items.length > 0 && (
+          <>
+            <Field label="Existing flows">
+              <select value={pick} onChange={(e) => setPick(e.target.value)} className={inputCls}>
+                <option value="">Choose a flow…</option>
+                {items.map((f) => (
+                  <option key={f.id} value={f.id}>{f.name}{typeof f.sources === 'number' ? ` · used by ${f.sources} source${f.sources === 1 ? '' : 's'}` : ''}</option>
+                ))}
+              </select>
+            </Field>
+            <p className="-mt-1.5 text-xs leading-relaxed text-muted-foreground">A shared flow is one set of steps — editing it later changes every source that uses it.</p>
+            <Button variant="outline" onClick={() => pick && void attach(pick, 'Flow attached')} disabled={!pick || busy}><Link2 className="size-4" />Attach this flow</Button>
+          </>
+        )}
+      </div>
+      <div className="flex flex-col gap-3 border-t border-border/70 pt-4">
+        <p className="text-sm font-medium">Or start a new flow for this source</p>
+        <p className="-mt-1.5 text-xs leading-relaxed text-muted-foreground">A fresh flow with recording, transcription and voicemail on. You set where calls ring right after, in the same step-by-step editor.</p>
+        <Button onClick={() => void create()} disabled={busy}><Plus className="size-4" />Create a new flow</Button>
+      </div>
+    </div>
+  )
+}
+
 export function SourceSheet({ open, source, properties, onClose, onCreated }: { open: boolean; source: Source | null; properties: Property[]; onClose: () => void; onCreated: (id: string) => void }) {
   const [tab, setTab] = useState<Tab>('numbers')
   const settings = useCt<{ receptionist_number?: string }>(open ? 'settings' : null, ['settings'])
@@ -204,7 +265,7 @@ export function SourceSheet({ open, source, properties, onClose, onCreated }: { 
               <Segmented<Tab> label="Source sections" value={tab} onChange={setTab} options={[{ value: 'numbers', label: 'Numbers' }, { value: 'flow', label: 'Call flow' }, { value: 'details', label: 'Details' }]} />
             </div>
             {tab === 'numbers' && <NumbersTab s={source} onChanged={changed} />}
-            {tab === 'flow' && (source.flow ? <FlowEditor flow={source.flow} receptionistNumber={settings.data?.receptionist_number ? phoneFmt(settings.data.receptionist_number) : undefined} onSaved={changed} /> : <p className="px-5 text-sm text-muted-foreground">This source has no call flow yet.</p>)}
+            {tab === 'flow' && <FlowTab s={source} receptionistNumber={settings.data?.receptionist_number ? phoneFmt(settings.data.receptionist_number) : undefined} />}
             {tab === 'details' && <DetailsTab s={source} onChanged={changed} onClose={onClose} />}
           </>
         )}
