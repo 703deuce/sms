@@ -1,9 +1,10 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { Check, Link2, Minus, Plus, Undo2 } from 'lucide-react'
+import { Check, Link2, Minus, Plus, Undo2, Unlink } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
+import { ConfirmDialog } from '@/components/app/confirm-dialog'
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet'
 import { ct, useCt } from '@/lib/calltrack/client'
 import type { AccountNumber, Flow, Property, Source } from '@/lib/calltrack/types'
@@ -182,11 +183,52 @@ function DetailsTab({ s, onChanged, onClose }: { s: Source; onChanged: () => voi
   )
 }
 
+/** The quiet way back out of an attached flow: sits under the editor, not beside
+ * it. Detaching never deletes the flow — calls fall back to the built-in default. */
+function DetachFlow({ s, flow }: { s: Source; flow: Flow }) {
+  const [confirming, setConfirming] = useState(false)
+  const [busy, setBusy] = useState(false)
+  async function detach() {
+    setBusy(true)
+    try {
+      await ct(`sources/${s.id}`, { method: 'PATCH', body: { flow_id: null } })
+      toast.success('Flow removed. Calls now land on the built-in default.')
+      setConfirming(false)
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Could not remove the flow')
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="px-5 pb-5">
+      <div className="flex items-center justify-between gap-4 border-t border-border/70 pt-4">
+        <p className="text-xs leading-relaxed text-muted-foreground">Done with this flow here? Removing it sends calls back to the built-in default.</p>
+        <Button size="sm" variant="ghost" className="shrink-0 text-muted-foreground hover:text-foreground" onClick={() => setConfirming(true)}><Unlink className="size-3.5" />Remove flow</Button>
+      </div>
+      <ConfirmDialog
+        open={confirming}
+        title={`Remove “${flow.name}” from this ${s.kind === 'pool' ? 'pool' : 'source'}?`}
+        description="Calls will fall back to the built-in default — recorded, transcribed and sent straight to voicemail. They won't ring anyone. The flow itself is kept, and you can attach it again any time."
+        confirmLabel="Remove flow"
+        busy={busy}
+        onConfirm={() => void detach()}
+        onClose={() => setConfirming(false)}
+      />
+    </div>
+  )
+}
+
 function FlowTab({ s, receptionistNumber }: { s: Source; receptionistNumber?: string }) {
   const flows = useCt<{ items: Flow[] }>(s.flow ? null : 'flows', ['flow', 'source'])
   const [pick, setPick] = useState('')
   const [busy, setBusy] = useState(false)
-  if (s.flow) return <FlowEditor flow={s.flow} receptionistNumber={receptionistNumber} onSaved={() => undefined} />
+  if (s.flow) return (
+    <>
+      <FlowEditor flow={s.flow} receptionistNumber={receptionistNumber} onSaved={() => undefined} />
+      <DetachFlow s={s} flow={s.flow} />
+    </>
+  )
   async function attach(flowId: string, ok: string) {
     setBusy(true)
     try {
