@@ -265,6 +265,14 @@
   * {
     @apply border-border outline-ring/50;
   }
+  /* Focus safety net (elevation pass, W28): interactive elements that don't
+     carry their own focus-visible style still show a visible focus ring.
+     Primitives that pair outline-none with their own ring are unaffected
+     (the utility wins over this base rule). */
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
   body {
     @apply bg-background text-foreground font-sans;
   }
