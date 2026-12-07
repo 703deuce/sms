@@ -19,6 +19,7 @@ import { Document, type DocShape } from "./document"
 import { ItemsTab, emptyLine } from "./editor-items"
 import { ProposalTab } from "./editor-proposal"
 import { EstimateInsights, InvoiceJourney } from "./editor-insights"
+import { LifecycleTrack, NextActionBar } from "./lifecycle-track"
 import { TemplateGallery } from "./template-gallery"
 import { CustomerPicker } from "./customer-picker"
 import { FileDown, FileText, Link2, Receipt } from "lucide-react"
@@ -262,6 +263,7 @@ export function Editor({ kind, id }: { kind: Kind; id?: string }) {
 
   const contact = useMemo(() => contacts.find((c) => c.id === doc?.contact_id) || doc?.contact, [contacts, doc])
   const locked = !!doc && locked0(doc)
+  const openSend = async () => { if (!locked && !(await save())) return; setSendOpen(true) }
   // Keep the document's money in step while typing; the saved numbers come back from the service on save.
   // The preview is recomputed from the lines only while the document is editable. On a locked document
   // the stored totals are authoritative: recomputing them here made the display depend on the tax-rates
@@ -361,7 +363,7 @@ export function Editor({ kind, id }: { kind: Kind; id?: string }) {
                   )
                 ) : null}
                 <Button variant="outline" size="sm" className="h-11 sm:h-9" disabled={busy || doc.status === "archived"} title={doc.status === "archived" ? "Already archived." : undefined} onClick={() => act(`${isEst ? "estimates" : "invoices"}/${doc.id}/archive`, {}, "Archived")}>Archive</Button>
-                <Button size="sm" className="h-11 sm:h-9" disabled={busy || !canSend} title={canSend ? undefined : isEst ? "This estimate can't be sent in its current state." : "This invoice can't be sent in its current state."} onClick={async () => { if (!locked && !(await save())) return; setSendOpen(true) }}>{doc.sent_at ? "Send again" : "Send"}</Button>
+                <Button size="sm" className="h-11 sm:h-9" disabled={busy || !canSend} title={canSend ? undefined : isEst ? "This estimate can't be sent in its current state." : "This invoice can't be sent in its current state."} onClick={() => void openSend()}>{doc.sent_at ? "Send again" : "Send"}</Button>
               </>
             ) : (
               <Button size="sm" className="h-11 sm:h-9" disabled={busy} onClick={() => void save()}>Save draft</Button>
@@ -370,6 +372,18 @@ export function Editor({ kind, id }: { kind: Kind; id?: string }) {
         }
       />
       <ErrorLine>{err}</ErrorLine>
+
+      {doc.id ? (
+        <div className="mb-6 space-y-4">
+          <NextActionBar kind={kind} doc={doc} onSend={canSend ? () => void openSend() : undefined} onConvert={isEst ? () => void act(`estimates/${doc.id}/convert`, {}, "Converted") : undefined} onDuplicate={isEst ? () => void duplicateEstimate() : () => void act(`invoices/${doc.id}/duplicate`)} onPay={!isEst ? () => setPayOpen(true) : undefined} />
+          <LifecycleTrack kind={kind} doc={doc} nextAction={
+            isEst
+              ? doc.status === "accepted" ? <Button size="sm" className="h-11 sm:h-9" disabled={busy} onClick={() => void act(`estimates/${doc.id}/convert`, {}, "Converted")}>Convert to invoice</Button>
+                : canSend ? <Button size="sm" className="h-11 sm:h-9" disabled={busy} onClick={() => void openSend()}>{doc.sent_at ? "Send again" : "Send"}</Button> : undefined
+              : doc.status !== "paid" && doc.status !== "void" && doc.status !== "archived" ? <Button size="sm" variant="outline" className="h-11 sm:h-9" disabled={busy} onClick={() => setPayOpen(true)}>Record a payment</Button> : undefined
+          } />
+        </div>
+      ) : null}
 
       {locked ? (
         <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-card)] border border-border bg-muted/40 p-4">
@@ -578,6 +592,13 @@ export function Editor({ kind, id }: { kind: Kind; id?: string }) {
       {doc.id ? (
         <SendSheet<{ estimate?: Estimate; invoice?: Invoice }> open={sendOpen} onOpenChange={setSendOpen} contact={contact}
           title={`Send ${doc.number}`} path={`${isEst ? "estimates" : "invoices"}/${doc.id}/send`}
+          preview={preview ? <Document kind={kind} doc={preview} branding={branding} style={{ template: doc.template_id || undefined }} preview /> : undefined}
+          amountLabel={isEst ? "Estimate total" : "Amount due"}
+          amountCents={isEst ? (preview?.total_cents ?? doc.total_cents) : (preview?.amount_due_cents ?? invDoc.amount_due_cents)}
+          currency={doc.currency}
+          amountNote={isEst
+            ? (preview?.deposit_cents ?? 0) > 0 ? `Deposit due on acceptance: ${money(preview?.deposit_cents ?? 0, doc.currency)}` : undefined
+            : (invDoc.amount_paid_cents ?? 0) > 0 ? `${money(invDoc.amount_paid_cents, doc.currency)} already paid of ${money(doc.total_cents, doc.currency)}` : undefined}
           onDone={(r) => { const d = r.estimate || r.invoice; if (d) setDoc(d as Doc) }} />
       ) : null}
       <Sheet open={portalOpen} onOpenChange={setPortalOpen}>
@@ -587,6 +608,11 @@ export function Editor({ kind, id }: { kind: Kind; id?: string }) {
             <p className="text-sm text-muted-foreground">
               One link signs {contact?.name || "this customer"} in to every estimate and invoice they have with you — what is still due, and their payment history. No password; the link works for 30 days.
             </p>
+            <div className="rounded-[var(--radius-card)] border border-border p-3 text-sm">
+              <div className="text-meta text-muted-foreground">Review before you send</div>
+              <p className="mt-1">To: <span className="font-medium">{contact?.email || "no email on file"}</span></p>
+              <p className="mt-1 text-muted-foreground">{contact?.name || "This customer"} will see every estimate and invoice they have with you, what is still due, and their payment history.</p>
+            </div>
             {portalLink ? (
               <>
                 <p className="text-sm">Sent to <span className="font-medium">{portalSentTo}</span>. The link is also below if you want to paste it somewhere yourself.</p>

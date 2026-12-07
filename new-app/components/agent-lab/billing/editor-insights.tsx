@@ -11,8 +11,8 @@ import { money, relativeTime, shortDate } from "@/lib/billing/format"
 import type { Comment, Delivery, Estimate, Invoice } from "@/lib/billing/types"
 import { areaCls, inputCls } from "./ui"
 import { MoneyInput } from "./money-input"
-import { reportDelivery, useSendChoice } from "./send-sheet"
-import { payLabel } from "./document"
+import { PaymentReadiness, reportDelivery, useSendChoice } from "./send-sheet"
+import { Document, payLabel } from "./document"
 import { Check, Copy, Download } from "lucide-react"
 import { toast } from "sonner"
 import { ConfirmDialog } from "@/components/app/confirm-dialog"
@@ -147,8 +147,6 @@ export function EstimateInsights({ doc, onDoc, onSaveTemplate }: { doc: Estimate
   )
 }
 
-const STEPS = [["scheduled_for", "Scheduled"], ["sent", "Sent"], ["delivered", "Delivered"], ["opened", "Email opened"], ["viewed", "Viewed"], ["paid", "Paid"]] as const
-
 export function InvoiceJourney({ doc, onDoc, onPay }: { doc: Invoice; onDoc: (i: Invoice) => void; onPay: () => void }) {
   const [busy, setBusy] = useState(false)
   const send = useSendChoice(doc.contact)
@@ -159,7 +157,6 @@ export function InvoiceJourney({ doc, onDoc, onPay }: { doc: Invoice; onDoc: (i:
   const [methods, setMethods] = useState<{ id: string; brand?: string | null; last4?: string | null }[]>([])
   const paid = (doc.payments ?? []).filter((p) => p.status === "succeeded" && p.method !== "refund" && p.amount_cents > 0)
   const open = !["void", "paid", "draft"].includes(doc.status)
-  const m = doc.milestones ?? {}
 
   useEffect(() => { void billing<{ methods: typeof methods }>(`contacts/${doc.contact_id}/saved-methods`).then((r) => setMethods(r.methods)).catch(() => {}) }, [doc.contact_id])
 
@@ -177,31 +174,27 @@ export function InvoiceJourney({ doc, onDoc, onPay }: { doc: Invoice; onDoc: (i:
 
   return (
     <div className="space-y-4">
-      <Card title="Delivery">
-        <ol className="grid grid-cols-3 gap-3 sm:grid-cols-6">
-          {STEPS.map(([k, label]) => {
-            const at = (m as Record<string, string | null | undefined>)[k]
-            return (
-              <li key={k} className="text-sm">
-                <div className={`flex size-6 items-center justify-center rounded-full text-[11px] ${at ? "bg-primary text-primary-foreground" : "border border-border text-muted-foreground"}`}>{at ? <Check className="size-3.5" /> : ""}</div>
-                <div className={`mt-1.5 font-medium ${at ? "" : "text-muted-foreground"}`}>{label}</div>
-                <div className="text-meta text-muted-foreground">{at ? relativeTime(at) : "Waiting"}</div>
-              </li>
-            )
-          })}
-        </ol>
-        {doc.short_url ? (
-          <div className="mt-4 flex flex-wrap items-center gap-2 text-sm">
-            <span className="text-muted-foreground">Short link</span>
-            <code className="rounded bg-muted px-2 py-1">{doc.short_url.replace(/^https?:\/\//, "")}</code>
-            <Button variant="ghost" size="sm" className="h-11" onClick={() => copy(doc.short_url ?? "", "Link copied")}><Copy className="size-4" /> Copy</Button>
-          </div>
-        ) : null}
-      </Card>
-
       {doc.status !== "void" && doc.status !== "paid" ? (
         <Card title="Send">
           {send.fields}
+          <div className="mt-3">{send.noteField}</div>
+          <div className="mt-4 space-y-3 border-t border-border pt-4">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <span className="text-meta text-muted-foreground">Amount due</span>
+              <span className="text-xl font-light tabular-nums">{money(doc.amount_due_cents, doc.currency)}</span>
+            </div>
+            <PaymentReadiness />
+            <div className="max-h-[28rem] overflow-y-auto rounded-[var(--radius-card)] border border-border">
+              <Document kind="invoice" doc={doc} preview />
+            </div>
+            {doc.short_url ? (
+              <div className="flex flex-wrap items-center gap-2 text-sm">
+                <span className="text-muted-foreground">Short link</span>
+                <code className="rounded bg-muted px-2 py-1">{doc.short_url.replace(/^https?:\/\//, "")}</code>
+                <Button variant="ghost" size="sm" className="h-11" onClick={() => copy(doc.short_url ?? "", "Link copied")}><Copy className="size-4" /> Copy</Button>
+              </div>
+            ) : null}
+          </div>
           <div className="mt-3 flex flex-wrap items-end gap-2">
             <Button className="h-11" disabled={busy || channels.length === 0} onClick={() => run(async () => { const r = await deliver("send", send.choice, doc.sent_at ? "Sent again" : "Sent"); send.reset(); return r })}>{doc.sent_at ? "Resend now" : "Send now"}</Button>
             <label className="text-meta text-muted-foreground">Or schedule it<Input type="datetime-local" className="mt-1 h-11" value={when} onChange={(e) => setWhen(e.target.value)} /></label>

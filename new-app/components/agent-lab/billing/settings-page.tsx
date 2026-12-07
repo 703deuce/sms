@@ -82,6 +82,7 @@ export function SettingsPage() {
   const [name, setName] = useState("")
   const [price, setPrice] = useState("")
   const [unit, setUnit] = useState("ea")
+  const [itemKind, setItemKind] = useState("other")
   const [blockName, setBlockName] = useState("")
   const [blockKind, setBlockKind] = useState("intro")
   const [blockBody, setBlockBody] = useState("")
@@ -381,19 +382,26 @@ export function SettingsPage() {
             <div className="overflow-x-auto">
               <table className="w-full min-w-[480px] text-sm">
                 <thead className="text-left text-meta text-muted-foreground">
-                  <tr className="border-b border-border"><th className="h-11 pr-6 font-medium">Name</th><th className="pr-6 font-medium">Unit</th><th className="pr-6 text-right font-medium">Price</th><th className="pr-6 text-right font-medium">Cost</th><th className="font-medium">Active</th></tr>
+                  <tr className="border-b border-border"><th className="h-11 pr-6 font-medium">Name</th><th className="pr-6 font-medium">Unit</th><th className="pr-6 font-medium">Kind</th><th className="pr-6 text-right font-medium">Price</th><th className="pr-6 text-right font-medium">Cost</th><th className="font-medium">Active</th></tr>
                 </thead>
                 <tbody>
                   {catalog.map((c) => (
                     <tr key={c.id} className="h-12 border-b border-border last:border-0 hover:bg-muted/50">
                       <td className="pr-6">{c.name}</td>
                       <td className="pr-6 text-muted-foreground">{c.unit || "ea"}</td>
+                      <td className="pr-6">
+                        <select className={`${inputCls} h-11`} value={c.kind || "other"} aria-label={`${c.name} kind`} onChange={(e) => void instant(() => billing(`catalog/${c.id}`, { method: "PATCH", body: { kind: e.target.value } }))}>
+                          <option value="labor">Service</option>
+                          <option value="material">Material</option>
+                          <option value="other">Other</option>
+                        </select>
+                      </td>
                       <td className="pr-6 text-right tabular-nums">{money(c.unit_price_cents)}</td>
                       <td className="pr-6 text-right tabular-nums text-muted-foreground">{c.cost_cents ? money(c.cost_cents) : ""}</td>
                       <td><Switch checked={c.active} onCheckedChange={(v) => void instant(() => billing(`catalog/${c.id}`, { method: "PATCH", body: { active: v } }))} aria-label={`${c.name} active`} /></td>
                     </tr>
                   ))}
-                  {catalog.length === 0 ? <tr><td colSpan={5} className="py-4 text-muted-foreground">No items yet. Add your first below.</td></tr> : null}
+                  {catalog.length === 0 ? <tr><td colSpan={6} className="py-4 text-muted-foreground">No items yet. Add your first below.</td></tr> : null}
                 </tbody>
               </table>
             </div>
@@ -401,12 +409,17 @@ export function SettingsPage() {
           <Panel title="Add an item">
             <form className="flex flex-wrap gap-2" onSubmit={async (e) => {
               e.preventDefault()
-              await instant(() => billing("catalog", { method: "POST", body: { name, unit, unit_price: Number(price) } }))
+              await instant(() => billing("catalog", { method: "POST", body: { name, unit, unit_price: Number(price), kind: itemKind } }))
               setName(""); setPrice("")
             }}>
               <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Item name" className="h-11 max-w-72" required />
               <Input value={unit} onChange={(e) => setUnit(e.target.value)} placeholder="Unit" className="h-11 w-24" />
               <Input value={price} onChange={(e) => setPrice(e.target.value)} type="number" step="0.01" placeholder="Price" className="h-11 w-28" required />
+              <select className={`${inputCls} h-11 w-36`} value={itemKind} onChange={(e) => setItemKind(e.target.value)} aria-label="Item kind">
+                <option value="labor">Service</option>
+                <option value="material">Material</option>
+                <option value="other">Other</option>
+              </select>
               <Button type="submit" variant="outline" size="sm" className="h-11">Add item</Button>
             </form>
           </Panel>
