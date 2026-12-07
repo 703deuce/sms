@@ -225,7 +225,7 @@ export type Stats = {
   invoices_open: number
 }
 
-export type CatalogItem = { id: string; name: string; description?: string | null; unit?: string | null; unit_price_cents: number; cost_cents?: number | null; taxable: boolean; tax_rate_id?: string | null; active: boolean }
+export type CatalogItem = { id: string; name: string; description?: string | null; unit?: string | null; unit_price_cents: number; cost_cents?: number | null; taxable: boolean; tax_rate_id?: string | null; active: boolean; kind?: string | null }
 export type TaxRate = { id: string; name: string; percent_bp: number; inclusive: boolean; active: boolean }
 
 /** Client portal (slice 3): magic-link login, full history. Served by GET /v1/portal/{token}. */
