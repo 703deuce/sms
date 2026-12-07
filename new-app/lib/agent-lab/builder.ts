@@ -45,7 +45,7 @@ export function mergePreviews(registered: readonly string[], fromChat: readonly 
  * The preview pane's server state. Filled once by GET /api/agent-lab/builder/previews on page load and on every live-stream
  * reconnect, then kept current by `builder` frames on the chat's live stream (the launcher pushes them; the page never polls).
  */
-export type PreviewEntry = { key: string; name?: string | null; version?: number | null; saved?: number | null; url?: string | null; status?: string | null; updated?: string | null }
+export type PreviewEntry = { key: string; name?: string | null; version?: number | null; saved?: number | null; url?: string | null; status?: string | null; updated?: string | null; published?: { slug: string | null; version: number | null; at: string | null } | null }
 export type RedeployState = { app: string; state: 'building' | 'done' | 'failed'; error?: string | null; at: number }
 export type PreviewState = {
   previews: PreviewEntry[]
@@ -69,7 +69,7 @@ export function applyBuilderEvent(state: PreviewState, ev: BuilderEvent, now = D
   if (ev.kind === 'previews') {
     const previews = (Array.isArray(ev.previews) ? ev.previews : [])
       .filter((p): p is PreviewEntry => !!p && typeof (p as PreviewEntry).key === 'string')
-      .map((p) => ({ key: p.key, name: p.name ?? null, version: typeof p.version === 'number' ? p.version : null, saved: typeof p.saved === 'number' ? p.saved : null, url: p.url ?? null, status: p.status ?? null, updated: p.updated ?? null }))
+      .map((p) => ({ key: p.key, name: p.name ?? null, version: typeof p.version === 'number' ? p.version : null, saved: typeof p.saved === 'number' ? p.saved : null, url: p.url ?? null, status: p.status ?? null, updated: p.updated ?? null, published: p.published ? { slug: p.published.slug ?? null, version: typeof p.published.version === 'number' ? p.published.version : null, at: p.published.at ?? null } : null }))
     const errors = ev.errors && typeof ev.errors === 'object' ? (ev.errors as Record<string, string>) : {}
     return { ...state, previews, pending: strs(ev.pending), failed: strs(ev.failed), errors }
   }

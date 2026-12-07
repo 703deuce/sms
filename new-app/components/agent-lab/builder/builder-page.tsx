@@ -86,10 +86,12 @@ function when(ts: string | null | undefined): string {
 }
 
 /**
- * Publish state (Dec 6 study fix): the preview registry the page reads carries no publish flag — publishing (the agent's
- * `preview --publish`, always-on at the public address) is an act the customer performs here, so the page remembers it per
- * project in this browser: which version was published, when, and at which slug. A newer preview version than the recorded
- * one reads as "updates not published" again.
+ * Publish state: the preview gateway stamps every publish (the agent's `preview --publish`, always-on at the public
+ * address) into the registry itself — slug, registry version and time — and the launcher passes the stamp through on the
+ * preview entry, so the state is true on any browser (publishState below). The per-browser record kept here is only the
+ * fallback for projects published before the stamp existed, and the optimistic record for the moments between clicking
+ * Publish and the agent's publish landing in the registry. A newer version than the recorded one reads as
+ * "updates not published" again.
  */
 type PublishRecord = { version: number; at: number; slug: string }
 const publishKey = (chat: string) => `builder-published-${chat}`
@@ -109,6 +111,24 @@ function writePublishRecord(chat: string, rec: PublishRecord) {
   } catch {
     /* optional */
   }
+}
+
+/**
+ * Whether an entry's current version is published, and when it was published. The registry stamp decides wherever it
+ * exists — compared in the gateway's own units (the stamp's registry version against the entry's registry version);
+ * the browser record is the fallback when the registry has no stamp for the entry (its version is the displayed,
+ * saved-version count, so it is compared against that).
+ */
+function publishState(entry: { version?: number | null; published?: { slug: string | null; version: number | null; at: string | null } | null } | null | undefined, localRec: PublishRecord | null, displayVer: number): { published: boolean; at: number | null } {
+  const stamp = entry?.published
+  if (stamp?.at) {
+    const at = Date.parse(stamp.at)
+    if (!Number.isNaN(at)) {
+      const regVer = entry?.version
+      return { published: typeof stamp.version === 'number' && typeof regVer === 'number' && stamp.version >= regVer, at }
+    }
+  }
+  return { published: !!(localRec && displayVer > 0 && localRec.version >= displayVer), at: localRec?.at ?? null }
 }
 
 export function BuilderPage() {
@@ -349,7 +369,7 @@ function BuilderHome() {
  */
 function ProjectCard({ p }: { p: Project }) {
   const ref = useRef<HTMLAnchorElement>(null)
-  const [info, setInfo] = useState<{ entry: { key: string; version: number | null; saved: number | null; url: string | null } | null; shot: string | null } | null>(null)
+  const [info, setInfo] = useState<{ entry: { key: string; version: number | null; saved: number | null; url: string | null; published: { slug: string | null; version: number | null; at: string | null } | null } | null; shot: string | null } | null>(null)
   useEffect(() => {
     const el = ref.current
     if (!el) return
@@ -360,10 +380,10 @@ function ProjectCard({ p }: { p: Project }) {
         fetch(`/api/agent-lab/builder/selfcheck?chat=${encodeURIComponent(p.id)}`, { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
       ])
       if (!live) return
-      const entries = ((pv as { previews?: { key: string; version?: number | null; saved?: number | null; url?: string | null }[] } | null)?.previews ?? [])
+      const entries = ((pv as { previews?: { key: string; version?: number | null; saved?: number | null; url?: string | null; published?: { slug: string | null; version: number | null; at: string | null } | null }[] } | null)?.previews ?? [])
       const last = entries[entries.length - 1]
       const shots = ((sc as { shots?: { path: string }[] } | null)?.shots ?? [])
-      setInfo({ entry: last ? { key: last.key, version: last.version ?? null, saved: typeof last.saved === 'number' ? last.saved : null, url: last.url ?? null } : null, shot: shots[0]?.path ?? null })
+      setInfo({ entry: last ? { key: last.key, version: last.version ?? null, saved: typeof last.saved === 'number' ? last.saved : null, url: last.url ?? null, published: last.published ?? null } : null, shot: shots[0]?.path ?? null })
     }
     const io = new IntersectionObserver(
       (es) => {
@@ -381,15 +401,16 @@ function ProjectCard({ p }: { p: Project }) {
     }
   }, [p.id])
   const entry = info?.entry ?? null
-  const pub = readPublishRecord(p.id)
+  const localPub = readPublishRecord(p.id)
   // The current version is the saved-version count (the same number History and the workspace quote) — the registry's own
   // version counts deploys and disagreed with it (Rapid Flow: card said Version 3, History said v2).
   const ver = entry?.saved ?? entry?.version ?? null
+  const pubState = publishState(entry, localPub, ver ?? 0)
   const statusLine = !info
     ? when(p.updatedAt)
     : !entry
       ? 'Draft — not published'
-      : pub && ver !== null && pub.version >= ver
+      : pubState.published
         ? `Live · Version ${ver}`
         : `Preview live · Version ${ver ?? '—'} — not published`
   const address = entry?.url ? entry.url.replace(/^https?:\/\//, '').replace(/\/$/, '') : entry ? previewBase(entry.key).replace(/^https?:\/\//, '') : null
@@ -669,9 +690,10 @@ function BuilderWorkspace({ id }: { id: string }) {
   const onSeoReport = useCallback((r: SeoReport) => setPaneData((p) => ({ ...p, seo: r })), [])
   const onFormsData = useCallback((apps: FormApp[]) => setPaneData((p) => ({ ...p, forms: apps })), [])
   const onDbData = useCallback((n: number) => setPaneData((p) => ({ ...p, dbTables: n })), [])
-  // This project's publish record (see readPublishRecord): drives the "Review and publish" chip and the sheet's state line.
-  const [pubRec, setPubRec] = useState<PublishRecord | null>(() => readPublishRecord(id))
-  useEffect(() => setPubRec(readPublishRecord(id)), [id])
+  // This browser's publish record (see readPublishRecord): written optimistically when the customer publishes here. The
+  // registry stamp on the current entry (pubState, derived with the finish chips below) supersedes it wherever it exists.
+  const [localRec, setLocalRec] = useState<PublishRecord | null>(() => readPublishRecord(id))
+  useEffect(() => setLocalRec(readPublishRecord(id)), [id])
   // Item 12: the self-check screenshots shown are the ones taken since the customer's latest message.
   const lastAskAt = useMemo(() => {
     for (let i = items.length - 1; i >= 0; i--) if (items[i].type === 'message' && items[i].role === 'user') return Date.parse(items[i].ts) || 0
@@ -878,7 +900,8 @@ function BuilderWorkspace({ id }: { id: string }) {
   // what actually goes live). The chat-turn count is the fallback while the previews payload has no count yet, and the
   // registry version (a deploy counter) only when there is nothing else.
   const displayVersion = previewSaved(pv, current) ?? (versions.length > 0 ? versions.length : previewVersion(pv, current)) ?? 0
-  const isPublished = !!(curEntry && pubRec && displayVersion > 0 && pubRec.version >= displayVersion)
+  const pubState = publishState(curEntry, localRec, displayVersion)
+  const isPublished = !!curEntry && pubState.published
   const secFindings = (paneData.security ?? []).reduce((n, r) => n + (r.deps?.items?.length ?? 0) + (r.secrets?.items?.length ?? 0), 0)
   const secAsk = (paneData.security ?? []).map((r) => securitySummary(r)).find((s) => s.ask)?.ask ?? null
   const finishChips: { id: string; label: string; ask?: string; publish?: boolean }[] = []
@@ -1097,7 +1120,7 @@ function BuilderWorkspace({ id }: { id: string }) {
               app={currentApp ?? pStatus?.name ?? current}
               entry={curEntry}
               version={displayVersion}
-              pubRec={pubRec}
+              pubState={pubState}
               onClose={() => setPublishOpen(false)}
               onAsk={(t) => {
                 setPublishOpen(false)
@@ -1106,7 +1129,7 @@ function BuilderWorkspace({ id }: { id: string }) {
               onPublishAsk={(t) => void ask(t)}
               onPublished={(rec) => {
                 writePublishRecord(id, rec)
-                setPubRec(rec)
+                setLocalRec(rec)
               }}
               goPane={(p) => {
                 setPane(p)
@@ -1724,12 +1747,12 @@ function PublishCheckRow({ icon: Icon, label, state, tone, onClick }: { icon: ty
  * A failed security check is the only blocker, flagged in words above the button. Domain / export / GitHub are demoted
  * below a ruled "Other ways to share this project" group so Publish is unmistakably the main act.
  */
-function PublishSheet({ chat, app, entry, version, pubRec, onClose, onAsk, onPublishAsk, onPublished, goPane }: {
+function PublishSheet({ chat, app, entry, version, pubState, onClose, onAsk, onPublishAsk, onPublished, goPane }: {
   chat: string
   app: string | null
   entry: PreviewEntry | null
   version: number
-  pubRec: PublishRecord | null
+  pubState: { published: boolean; at: number | null }
   onClose: () => void
   onAsk: (t: string) => void
   onPublishAsk: (t: string) => void
@@ -1737,7 +1760,7 @@ function PublishSheet({ chat, app, entry, version, pubRec, onClose, onAsk, onPub
   goPane: (p: Pane) => void
 }) {
   const currentSlug = entry && !/^p[a-z2-7]{20}$/.test(entry.key) ? entry.key : null
-  const published = !!(entry && pubRec && version > 0 && pubRec.version >= version)
+  const published = pubState.published
   const [slug, setSlug] = useState(() => currentSlug ?? slugifyName(app ?? entry?.name ?? ''))
   const [slugState, setSlugState] = useState<'idle' | 'invalid' | 'checking' | 'free' | 'taken' | 'current'>('idle')
   const [sent, setSent] = useState(false)
@@ -1867,7 +1890,7 @@ function PublishSheet({ chat, app, entry, version, pubRec, onClose, onAsk, onPub
         <button type="button" aria-label="Close" onClick={onClose}><X className="size-4" /></button>
       </div>
       <p className="text-[13px] font-medium" data-publish-status>
-        {published ? `Live · Version ${version} · published ${when(new Date(pubRec!.at).toISOString())}` : 'Not published yet'}
+        {published ? `Live · Version ${version} · published ${when(pubState.at != null ? new Date(pubState.at).toISOString() : null)}` : 'Not published yet'}
       </p>
       {!published && entry ? (
         <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">The preview is reachable at the address below, but it sleeps when idle. Publishing keeps it always on at this address.</p>
