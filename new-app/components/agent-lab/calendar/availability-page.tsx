@@ -20,6 +20,15 @@ export function AvailabilityPage() {
   const overrides = useCal<{ items: Override[] }>(sched ? `overrides?schedule_id=${sched.id}` : null, ['schedule'])
   const off = useCal<{ items: TimeOff[] }>('time-off', ['schedule'])
   const typesFor = (sc: Schedule) => (types.data?.items ?? []).filter((t) => (t.schedule_id ? t.schedule_id === sc.id : sc.is_default))
+  // Usage captions are only rendered once the booking-types fetch has
+  // landed (types.data set): until then the count is unknown, and
+  // "Not used by any booking type yet." must only ever describe a loaded,
+  // genuinely empty result — never a loading state.
+  const usedByText = (sc: Schedule) => {
+    const used = typesFor(sc)
+    if (used.length === 0) return 'Not used by any booking type yet.'
+    return `Used by ${used.length} booking type${used.length === 1 ? '' : 's'}: ${used.map((t) => t.title).join(', ')}`
+  }
   const tz = sched?.tz ?? 'America/New_York'
   const [dialog, setDialog] = useState<'override' | 'off' | null>(null)
   // Do not render the week with no schedule loaded: every day shows
@@ -70,7 +79,7 @@ export function AvailabilityPage() {
                 className={cn('rounded-[var(--radius-control)] border px-3 py-2 text-left', sched?.id === sc.id ? 'border-primary bg-muted/50' : 'border-border')}
               >
                 <span className="block text-sm font-medium">{sc.name}</span>
-                <span className="block text-meta text-muted-foreground">Used by {typesFor(sc).length} booking types</span>
+                {types.data && <span className="block text-meta text-muted-foreground">Used by {typesFor(sc).length} booking type{typesFor(sc).length === 1 ? '' : 's'}</span>}
               </button>
             ))}
           </div>
@@ -78,9 +87,7 @@ export function AvailabilityPage() {
         <section>
           <h2 className="text-section-title">{sched?.name ?? 'Working hours'}</h2>
           <p className="mt-1 text-sm text-muted-foreground">Timezone: {sched?.tz ?? 'America/New_York'}</p>
-          <p className="mt-1 text-sm text-muted-foreground">
-            {sched && typesFor(sched).length > 0 ? `Used by: ${typesFor(sched).map((t) => t.title).join(', ')}` : 'Not used by any booking type yet.'}
-          </p>
+          {sched && types.data && <p className="mt-1 text-sm text-muted-foreground">{usedByText(sched)}</p>}
           <ul className="mt-4 divide-y divide-border border-y border-border">
             {DOW.map((name, dow) => {
               const row = sched?.weekly.find((w) => w.dow === dow)
