@@ -336,7 +336,7 @@ function BookingStep({ cfg, patch }: { cfg: Cfg; patch: Patch }) {
         />
       </FieldRow>
       {apptMode === 'live' && (
-        <FieldRow label="Book into" hint="Only calendars you have connected can be picked.">
+        <FieldRow label="Book into" hint="Each target shows whether live booking can actually reach it right now.">
           <BookIntoPicker booking={booking} onChange={(calendar_toolkit) => patch({ booking: { ...booking, calendar_toolkit } })} />
         </FieldRow>
       )}

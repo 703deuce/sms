@@ -65,7 +65,7 @@ export function KnowledgePage() {
             />
           </FieldRow>
           {apptMode === 'live' && (
-            <FieldRow label="Book into" hint="The calendar live bookings land on. Only calendars you have connected can be picked.">
+            <FieldRow label="Book into" hint="The calendar live bookings land on. Each target shows whether live booking can actually reach it right now.">
               <BookIntoPicker booking={booking} onChange={(calendar_toolkit) => patch({ booking: { ...booking, calendar_toolkit } })} />
             </FieldRow>
           )}
@@ -89,15 +89,27 @@ export function KnowledgePage() {
 
 export type BookIntoOption = { id: string; label: string; hint: string }
 
-export function bookIntoOptions(integrations: any[]): BookIntoOption[] {
-  const connected = (toolkit: string) => integrations.some((i) => i.group === 'booking' && i.toolkit === toolkit && i.status === 'connected')
-  const opts: BookIntoOption[] = [
-    { id: 'microsoft', label: 'Microsoft 365 (direct)', hint: 'Books directly into the Microsoft calendar already connected to your phone line.' },
-  ]
-  if (connected('googlecalendar')) opts.push({ id: 'googlecalendar', label: 'Google Calendar', hint: 'Books into Google Calendar through your connected apps.' })
-  if (connected('outlook')) opts.push({ id: 'outlook', label: 'Outlook', hint: 'Books into Outlook through your connected apps.' })
-  opts.push({ id: 'cal', label: 'Transovo Calendar', hint: 'Books into your Transovo Calendar.' })
-  return opts
+/**
+ * Every booking target there is — booking.calendar_toolkit is validated by
+ * the service to exactly these four values, so all four are always shown.
+ * Whether live booking can actually reach a target is stated per option
+ * from the booking-health snapshot. Options are never hidden because a
+ * connection-status fetch failed or was slow (that gate is how Google
+ * Calendar and Outlook used to vanish from this picker).
+ */
+export const BOOK_INTO_OPTIONS: BookIntoOption[] = [
+  { id: 'microsoft', label: 'Microsoft 365 (direct)', hint: 'Books directly into the Microsoft calendar already connected to your phone line.' },
+  { id: 'googlecalendar', label: 'Google Calendar', hint: 'Books into Google Calendar through your connected apps.' },
+  { id: 'outlook', label: 'Outlook', hint: 'Books into Outlook through your connected apps.' },
+  { id: 'cal', label: 'Transovo Calendar', hint: 'Books into your Transovo Calendar.' },
+]
+
+/** One target's booking health, in words: working / the real reason it isn't / not checked yet. */
+export function toolkitHealthWords(health: BookingHealth | null, toolkit: string): { words: string; ok: boolean | null } {
+  const item = health?.items?.[toolkit]
+  if (!health || !item) return { words: 'Booking health hasn’t been checked yet.', ok: null }
+  if (item.ok) return { words: `Live booking is working — last checked ${relTime(health.checked_at)}.`, ok: true }
+  return { words: item.detail || `Live booking can’t reach ${TOOLKIT_LABEL[toolkit] || toolkit} right now.`, ok: false }
 }
 
 export function useBookingHealth() {
@@ -143,30 +155,34 @@ export function BookingHealthLine({ health, toolkit, onRefresh, refreshing }: { 
 }
 
 export function BookIntoPicker({ booking, onChange }: { booking: Cfg; onChange: (toolkit: string) => void }) {
-  const [integrations, setIntegrations] = useState<any[]>([])
   const { health, refresh, refreshing } = useBookingHealth()
-  useEffect(() => { rtApi<{ items: any[] }>('integrations').then((r) => setIntegrations(r.items || [])).catch(() => {}) }, [])
-  const options = bookIntoOptions(integrations)
-  const value = options.some((o) => o.id === booking.calendar_toolkit) ? (booking.calendar_toolkit as string) : options[0].id
-  const selected = options.find((o) => o.id === value)
+  const value = BOOK_INTO_OPTIONS.some((o) => o.id === booking.calendar_toolkit) ? (booking.calendar_toolkit as string) : 'microsoft'
   return (
     <div className="space-y-3">
       <div className="grid gap-2" role="radiogroup" aria-label="Book into">
-        {options.map((o) => (
-          <button
-            key={o.id}
-            type="button"
-            role="radio"
-            aria-checked={value === o.id}
-            onClick={() => onChange(o.id)}
-            className={`rounded-lg border px-4 py-3 text-left transition-colors ${value === o.id ? 'border-primary bg-primary/5' : 'border-border hover:border-primary/40'}`}
-          >
-            <span className="text-[15px] font-medium">{o.label}</span>
-            <span className="mt-0.5 block text-sm text-muted-foreground">{o.hint}</span>
-          </button>
-        ))}
+        {BOOK_INTO_OPTIONS.map((o) => {
+          const h = toolkitHealthWords(health, o.id)
+          return (
+            <button
+              key={o.id}
+              type="button"
+              role="radio"
+              aria-checked={value === o.id}
+              onClick={() => onChange(o.id)}
+              className={`rounded-lg border px-4 py-3 text-left transition-colors ${value === o.id ? 'border-primary bg-primary/5' : 'border-border hover:border-primary/40'}`}
+            >
+              <span className="text-[15px] font-medium">{o.label}</span>
+              <span className="mt-0.5 block text-sm text-muted-foreground">{o.hint}</span>
+              <span className={`mt-1 block text-sm ${h.ok === false ? 'text-destructive' : 'text-muted-foreground'}`}>{h.words}</span>
+            </button>
+          )
+        })}
       </div>
-      {selected && <BookingHealthLine health={health} toolkit={selected.id} onRefresh={refresh} refreshing={refreshing} />}
+      <p className="text-sm">
+        <button type="button" className="text-primary hover:underline" disabled={refreshing} onClick={refresh}>
+          {refreshing ? 'Checking…' : 'Check again'}
+        </button>
+      </p>
     </div>
   )
 }

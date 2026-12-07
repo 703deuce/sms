@@ -1,7 +1,7 @@
 'use client'
 
 import Link from 'next/link'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Check, Loader2, Mic, Phone, PhoneOff } from 'lucide-react'
 import { ReceptionistFrame, Card } from './frame'
 import { Button, Status, Seg, TOOLKIT_LABEL, fmtPhone, useReceptionistConfig, type Cfg } from './shared'
@@ -60,6 +60,12 @@ export function OverviewPage() {
     >
       <Status err={err} saving={saving} />
       <div className="space-y-6">
+        {/* The tiles and the numbers card are the settled Overview: they stay
+            on the page whether or not the setup wizard is still open. The
+            wizard (or the finished checklist) sits below them — it never
+            replaces them. */}
+        {live && <CapabilityTiles live={live} />}
+        <AssignmentCard live={live} draftNumber={cfg?.phone_number} onNumber={(phone_number) => patch({ phone_number }, 'callback number')} />
         {inWizard && cfg ? (
           <>
             <SetupWizard
@@ -83,8 +89,6 @@ export function OverviewPage() {
                 </div>
               </Card>
             )}
-            {live && <CapabilityTiles live={live} />}
-            <AssignmentCard live={live} draftNumber={cfg?.phone_number} onNumber={(phone_number) => patch({ phone_number }, 'callback number')} />
             <div className="grid gap-6 xl:grid-cols-[minmax(0,1.15fr)_minmax(20rem,0.85fr)]">
               <TestConsoleCard assistantName={live?.assistant_name} />
               <RecentCallsCard />
@@ -133,17 +137,29 @@ function ChecklistCard({ setup, hasDraft }: { setup: SetupState; hasDraft: boole
 
 function CapabilityTiles({ live }: { live: Cfg }) {
   const { health } = useBookingHealth()
-  const [integrations, setIntegrations] = useState<any[]>([])
+  // null = the integrations list hasn't answered (or failed): it proves
+  // nothing either way, so it is only allowed to speak once it has loaded.
+  const [integrations, setIntegrations] = useState<any[] | null>(null)
   useEffect(() => { rtApi<{ items: any[] }>('integrations').then((r) => setIntegrations(r.items || [])).catch(() => {}) }, [])
 
   const booking = live.booking || {}
   const toolkit = (booking.calendar_toolkit as string) || 'microsoft'
   const apptMode = typeof live.options?.appointments === 'string' ? live.options.appointments : live.options?.appointments ? 'live' : 'off'
-  const toolkitConnected = toolkit === 'microsoft' || toolkit === 'cal' || integrations.some((i) => i.group === 'booking' && i.toolkit === toolkit && i.status === 'connected')
+  const toolkitConnected = toolkit === 'microsoft' || toolkit === 'cal' || (integrations !== null && integrations.some((i) => i.group === 'booking' && i.toolkit === toolkit && i.status === 'connected'))
   const healthItem = health?.items?.[toolkit]
 
+  // Booking health is the authority on whether live booking can reach the
+  // chosen calendar — when it has an answer for this toolkit it wins. The
+  // "isn't connected" state is only claimed when the integrations list
+  // actually loaded and says so.
   let appointmentsTile: { state: string; href: string; cta: string } | null = null
-  if (apptMode === 'live' && !toolkitConnected) {
+  if (apptMode === 'live' && healthItem) {
+    appointmentsTile = {
+      state: healthItem.ok ? `On — live-books into ${TOOLKIT_LABEL[toolkit]}` : `Live booking can’t reach ${TOOLKIT_LABEL[toolkit]} right now`,
+      href: '/app/agent-lab/receptionist/knowledge',
+      cta: 'Open',
+    }
+  } else if (apptMode === 'live' && integrations !== null && !toolkitConnected) {
     appointmentsTile = {
       state: `${TOOLKIT_LABEL[toolkit] || 'Your calendar'} isn’t connected, so live booking can’t happen yet`,
       href: '/app/agent-lab/connections',
@@ -151,7 +167,7 @@ function CapabilityTiles({ live }: { live: Cfg }) {
     }
   } else if (apptMode === 'live') {
     appointmentsTile = {
-      state: healthItem ? (healthItem.ok ? `On — live-books into ${TOOLKIT_LABEL[toolkit]}` : `Live booking can’t reach ${TOOLKIT_LABEL[toolkit]} right now`) : `On — ${apptWords(live.options?.appointments, toolkit)}`,
+      state: `On — ${apptWords(live.options?.appointments, toolkit)}`,
       href: '/app/agent-lab/receptionist/knowledge',
       cta: 'Open',
     }
@@ -230,20 +246,45 @@ function CapabilityTiles({ live }: { live: Cfg }) {
 /* ---------------- Assignment (truthful) ---------------- */
 
 function AssignmentCard({ live, draftNumber, onNumber }: { live: Cfg | null; draftNumber?: string; onNumber: (n: string) => void }) {
-  const [items, setItems] = useState<any[]>([])
-  useEffect(() => { rtApi<{ items: any[] }>('numbers').then((r) => setItems(r.items || [])).catch(() => {}) }, [])
+  // null = no answer yet. A failed load is never treated as "this line has
+  // no numbers": it retries once on its own, then says so in words with a
+  // Try again button. "No numbers found" is only shown when a load actually
+  // succeeded and came back empty — and a list that did load is never
+  // thrown away by a later failed refresh.
+  const [items, setItems] = useState<any[] | null>(null)
+  const [loadFailed, setLoadFailed] = useState(false)
+  const load = useCallback(async () => {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const r = await rtApi<{ items: any[] }>('numbers')
+        setItems(r.items || [])
+        setLoadFailed(false)
+        return
+      } catch {
+        if (attempt === 0) await new Promise((res) => setTimeout(res, 1500))
+      }
+    }
+    setLoadFailed(true)
+  }, [])
+  useEffect(() => { load() }, [load])
   const callback = draftNumber || live?.phone_number || ''
   return (
     <Card title="Your numbers" hint="Every number on your phone line is answered by this receptionist — all numbers use the same receptionist setup. There is no separate setup per number.">
       <ul className="divide-y divide-border">
-        {items.map((i) => (
+        {(items || []).map((i) => (
           <li key={i.phone_number} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-3">
             <span className="text-[15px] font-medium tabular-nums">{fmtPhone(i.phone_number)}</span>
             <span className="text-sm text-muted-foreground">Answered by this receptionist — all numbers on your phone line use the same receptionist setup.</span>
             {live?.phone_number === i.phone_number && <span className="rounded-full border border-border px-2 py-0.5 text-[12px]">Callback number</span>}
           </li>
         ))}
-        {items.length === 0 && <li className="py-3 text-[15px] text-muted-foreground">No numbers found on your phone line yet.</li>}
+        {items === null && !loadFailed && <li className="py-3 text-[15px] text-muted-foreground">Loading your numbers…</li>}
+        {items === null && loadFailed && (
+          <li className="py-3 text-[15px] text-muted-foreground">
+            Couldn’t load your numbers just now — the list didn’t come back. <button type="button" className="text-primary hover:underline" onClick={() => { setLoadFailed(false); load() }}>Try again</button>
+          </li>
+        )}
+        {items !== null && items.length === 0 && <li className="py-3 text-[15px] text-muted-foreground">No numbers found on your phone line yet.</li>}
       </ul>
       <div className="space-y-2">
         <p className="text-[15px] font-medium">Callback number</p>
@@ -251,8 +292,8 @@ function AssignmentCard({ live, draftNumber, onNumber }: { live: Cfg | null; dra
           The number your receptionist quotes to callers (for example in booking texts) and recognises as you when you call in. Changing it does <strong>not</strong> change which numbers are answered — every number above is answered either way.
         </p>
         <select className="w-full rounded-md border border-border bg-background px-3 py-2.5 text-[15px]" value={callback} onChange={(e) => onNumber(e.target.value)}>
-          {callback && !items.some((i) => i.phone_number === callback) && <option value={callback}>{fmtPhone(callback)}</option>}
-          {items.map((i) => <option key={i.phone_number} value={i.phone_number}>{fmtPhone(i.phone_number)}</option>)}
+          {callback && !(items || []).some((i) => i.phone_number === callback) && <option value={callback}>{fmtPhone(callback)}</option>}
+          {(items || []).map((i) => <option key={i.phone_number} value={i.phone_number}>{fmtPhone(i.phone_number)}</option>)}
         </select>
         <p className="text-sm">
           <Link className="text-primary hover:underline" href="/app/agent-lab/phone-numbers">Phone numbers</Link>
