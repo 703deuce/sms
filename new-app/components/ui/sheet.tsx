@@ -41,14 +41,19 @@ function SheetContent({
   children,
   side = "right",
   showCloseButton = true,
+  hideOverlay = false,
   ...props
 }: SheetPrimitive.Popup.Props & {
   side?: "top" | "right" | "bottom" | "left"
   showCloseButton?: boolean
+  /** Render no backdrop at all. For panels the page must stay clickable
+   *  through (e.g. a canvas beside the panel): a full-screen backdrop —
+   *  even a non-modal one — swallows every click meant for the page. */
+  hideOverlay?: boolean
 }) {
   return (
     <SheetPortal>
-      <SheetOverlay />
+      {!hideOverlay && <SheetOverlay />}
       <SheetPrimitive.Popup
         data-slot="sheet-content"
         data-side={side}

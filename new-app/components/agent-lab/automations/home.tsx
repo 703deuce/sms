@@ -49,7 +49,11 @@ export function AutomationsHome() {
 function Body() {
   const tab = useActiveTab()
   const panel = useAgentPanel()
-  const list = useAuto<{ items: Automation[] }>('automations', ['automation.updated'])
+  // status=all: the service's default list omits archived rows, but this
+  // page IS the place archived automations are restored from — its tabs
+  // filter the full set client-side (the Archived tab needs rows the
+  // default list never sends).
+  const list = useAuto<{ items: Automation[] }>('automations?status=all', ['automation.updated'])
   const stats = useAuto<{ automations: { active: number; total: number }; runs: { last7: number; success_rate: number | null } }>('stats', ['run.updated', 'automation.updated'])
   const items = list.data?.items ?? []
   const counts = { automations: items.filter((a) => a.status !== 'archived').length, drips: items.filter((a) => a.kind === 'drip' && a.status !== 'archived').length }

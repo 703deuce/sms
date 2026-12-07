@@ -50,20 +50,6 @@ function Inner({ id }: { id: string }) {
   const g = useAuto<{ graph: GraphData; summary: string }>(`automations/${id}/graph`, ['automation.updated'])
   const f = useAuto<{ steps: Record<string, { reached?: number; failed?: number }> }>(`automations/${id}/funnel`, ['run.updated', 'run.step'])
   const au = a.data?.automation
-  // Header counters come from run history itself — the same `runs` endpoint
-  // the Runs tab below and the list rows read — not from the automation
-  // payload's stats block. That block is never updated when runs execute:
-  // it read 0 runs / last_run_at null for an automation whose history held a
-  // completed run, so the header said "0 runs · Last run Never" while the
-  // Runs tab showed the run. One source now, same as the list rows:
-  // runs?automation_id=<id>, the exact query RunsTable makes for this
-  // automation. While it loads (or if it fails) the payload stats show.
-  const runsQ = useAuto<{ items: Run[] }>(`runs?automation_id=${id}&limit=50&status=all`, ['run.created', 'run.updated'])
-  const headRuns = runsQ.data?.items
-  const runCount = headRuns ? headRuns.length : (au?.stats?.runs ?? 0)
-  const inProgress = headRuns ? headRuns.filter((r) => r.status === 'active' || r.status === 'waiting').length : (au?.stats?.active ?? 0)
-  const failedCount = headRuns ? headRuns.filter((r) => r.status === 'failed').length : (au?.stats?.failed ?? 0)
-  const lastRunAt = headRuns?.[0]?.created_at ?? au?.stats?.last_run_at
   const [sel, setSel] = useState<Sel>(null)
   const [view, setView] = useState<View>(null)
   const [picker, setPicker] = useState<{ mode: 'step'; spec: InsertSpec; exitOf?: { node: string; idx: number } } | { mode: 'trigger' } | null>(null)
@@ -326,10 +312,16 @@ function Inner({ id }: { id: string }) {
   // run-replay view when explicitly opened — replay never swallows it.
   // modal="trap-focus": the panel holds keyboard focus, but the canvas stays
   // clickable — clicking another node switches the panel, the way the
-  // builders this page is modelled on behave.
+  // builders this page is modelled on behave. Two more pieces make that
+  // real: hideOverlay (SheetContent's full-screen backdrop would otherwise
+  // swallow every canvas click and Base UI would read it as an outside
+  // press) and disablePointerDismissal (an outside press must select, not
+  // close). The panel closes only via Done/Close/Escape; switching nodes
+  // unmounts the old panel, and useAutosave flushes its pending edit on
+  // unmount, so a switch saves exactly like Done does.
   const sidePanel = (
-    <Sheet open={!!sel} modal="trap-focus" onOpenChange={(o) => { if (!o) setSel(null) }}>
-      <SheetContent side="right" showCloseButton={false} className="w-full gap-0 p-0 sm:max-w-[26rem]" aria-label="Settings for the selected part of the flow">
+    <Sheet open={!!sel} modal="trap-focus" disablePointerDismissal onOpenChange={(o) => { if (!o) setSel(null) }}>
+      <SheetContent side="right" showCloseButton={false} hideOverlay className="w-full gap-0 p-0 sm:max-w-[26rem]" aria-label="Settings for the selected part of the flow">
         {sel ? (
           sel.kind === 'settings' ? (
             <SettingsPanel autoDef={au} cat={cat} vars={vars} onPatch={(p) => call('', 'PATCH', p)} onClose={() => setSel(null)} />
@@ -364,10 +356,10 @@ function Inner({ id }: { id: string }) {
             </div>
             <p className="mt-2 line-clamp-2 max-w-3xl text-[15px] text-muted-foreground">{displaySummary(g.data.summary)}</p>
             <p className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-meta text-muted-foreground tabular-nums">
-              <span>{runCount.toLocaleString()} runs</span>
-              <span>{inProgress} in progress</span>
-              {failedCount > 0 && <span className="text-destructive">{failedCount} failed</span>}
-              <span>Last run {ago(lastRunAt)}</span>
+              <span>{(au.stats?.runs ?? 0).toLocaleString()} runs</span>
+              <span>{au.stats?.active ?? 0} in progress</span>
+              {(au.stats?.failed ?? 0) > 0 && <span className="text-destructive">{au.stats?.failed} failed</span>}
+              <span>Last run {ago(au.stats?.last_run_at)}</span>
               {au.created_by === 'agent' && <span>Built by your agent</span>}
             </p>
           </div>
