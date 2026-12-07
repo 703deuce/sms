@@ -34,11 +34,13 @@ export function TaskCheck({ task, onDone }: { task: Task; onDone?: () => void })
         }
       }}
       className={cn(
-        'grid size-[18px] shrink-0 place-items-center rounded-full border transition-all',
+        // 24px visual with a 44px touch target (the ::after overhang), per the
+        // target-size sweep (audit W15) — same pattern as the shared Switch.
+        'relative grid size-6 shrink-0 place-items-center rounded-full border transition-all after:absolute after:-inset-[10px] after:content-[\'\']',
         done ? 'border-success bg-success text-white' : 'border-input hover:border-primary hover:bg-accent',
       )}
     >
-      {done ? <Check className="size-3" strokeWidth={3} /> : null}
+      {done ? <Check className="size-3.5" strokeWidth={3} /> : null}
     </button>
   )
 }

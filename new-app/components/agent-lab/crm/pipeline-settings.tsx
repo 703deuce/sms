@@ -9,6 +9,7 @@ import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { Archive, ArrowDown, ArrowUp, Bot, CheckSquare, MessageSquareText, Plus, Trophy, Zap } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { ConfirmDialog } from '@/components/app/confirm-dialog'
 import { crm, useCrm } from '@/lib/customers/client'
 import type { Pipeline, Stage } from '@/lib/customers/types'
 import { cn } from '@/lib/utils'
@@ -32,6 +33,7 @@ function Switch({ on, onChange, label }: { on: boolean; onChange: (v: boolean) =
 }
 
 function StageRow({ st, first, last, onMove, onSaved }: { st: Stage; first: boolean; last: boolean; onMove: (dir: -1 | 1) => void; onSaved: () => void }) {
+  const [confirmArchive, setConfirmArchive] = useState(false)
   const [name, setName] = useState(st.name)
   const [prob, setProb] = useState(String(st.probability))
   useEffect(() => (setName(st.name), setProb(String(st.probability))), [st.name, st.probability])
@@ -82,7 +84,7 @@ function StageRow({ st, first, last, onMove, onSaved }: { st: Stage; first: bool
             size="icon-xs"
             aria-label={`Archive ${st.name}`}
             title={st.count ? 'Move its deals out first' : 'Archive this stage'}
-            onClick={() => window.confirm(`Archive the “${st.name}” stage? It disappears from the board; its history is kept.`) && void patch({ archived: true }, `Archived “${st.name}”`)}
+            onClick={() => setConfirmArchive(true)}
           >
             <Archive />
           </Button>
@@ -90,6 +92,18 @@ function StageRow({ st, first, last, onMove, onSaved }: { st: Stage; first: bool
       ) : (
         <span className="w-[84px] text-right text-[11.5px] font-medium uppercase tracking-wide text-muted-foreground">{st.kind}</span>
       )}
+      <ConfirmDialog
+        open={confirmArchive}
+        title={`Archive the “${st.name}” stage?`}
+        description="It disappears from the board; its history is kept."
+        confirmLabel="Archive stage"
+        destructive
+        onConfirm={() => {
+          setConfirmArchive(false)
+          void patch({ archived: true }, `Archived “${st.name}”`)
+        }}
+        onClose={() => setConfirmArchive(false)}
+      />
     </li>
   )
 }

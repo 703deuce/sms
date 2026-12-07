@@ -3,28 +3,46 @@
 import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
+import { LogoUpload } from '@/components/app/logo-upload'
+import { SaveIndicator, useSaveStatus } from '@/components/app/save-state'
+import { SettingsGroup, SettingsRow } from '@/components/app/settings-row'
+import { TimezoneSelect } from '@/components/app/timezone-select'
 import { cal, useCal } from '@/lib/calendar/client'
 import type { CalConnection, Settings } from '@/lib/calendar/types'
 import { CalFrame, inputCls } from './cal-frame'
 import { NotificationsSettings } from './notifications-settings'
 
-const TZ = [
-  'America/New_York', 'America/Chicago', 'America/Denver', 'America/Los_Angeles',
-  'America/Phoenix', 'UTC', 'Europe/London', 'Europe/Paris', 'Asia/Tokyo',
-]
-
 export function SettingsPage() {
   const { data, error, loading, reload } = useCal<Settings>('settings', ['settings'])
   const [s, setS] = useState<Settings>({})
+  const saveState = useSaveStatus()
   useEffect(() => { if (data) setS(data) }, [data])
   async function save(patch: Partial<Settings> = {}) {
+    saveState.begin()
     try {
       await cal('settings', { method: 'PATCH', body: { ...s, ...patch } })
-      toast.success('Saved')
+      saveState.done()
       reload()
     } catch (e) {
+      saveState.fail()
       toast.error(e instanceof Error ? e.message : 'Could not save')
     }
+  }
+  // The cal service stores the logo as a data: URL on logo_url (verified live:
+  // a 40 KB data URL round-trips intact), so uploads read the file in here.
+  function onLogoFile(file: File) {
+    if (file.size > 500_000) {
+      toast.error('That image is too large — pick one under 500 KB.')
+      return
+    }
+    const reader = new FileReader()
+    reader.onload = () => {
+      const url = String(reader.result ?? '')
+      if (!url) return
+      setS((prev) => ({ ...prev, logo_url: url }))
+      void save({ logo_url: url })
+    }
+    reader.readAsDataURL(file)
   }
   if (error && !data) {
     return (
@@ -56,40 +74,42 @@ export function SettingsPage() {
   const baseUrl = (s.public_base || '').replace(/\/[^/]*$/, '') || 'https://transovo.ai/book'
   return (
     <CalFrame title="Calendar settings" subtitle="The public booking address, branding, timezone and the business’s own Google Calendar.">
-      <div className="flex max-w-2xl flex-col gap-6">
-        <label className="flex flex-col gap-1.5 text-sm">
-          <span className="text-meta font-medium text-muted-foreground">Business name</span>
-          <input className={inputCls} value={s.business_name ?? ''} onChange={(e) => setS({ ...s, business_name: e.target.value })} onBlur={() => void save()} />
-        </label>
-        <label className="flex flex-col gap-1.5 text-sm">
-          <span className="text-meta font-medium text-muted-foreground">Booking address</span>
-          <div className="flex items-center gap-2">
-            <span className="whitespace-nowrap text-sm text-muted-foreground">{baseUrl}/</span>
-            <input className={inputCls} value={s.business_slug ?? ''} onChange={(e) => setS({ ...s, business_slug: e.target.value })} onBlur={() => void save()} />
-          </div>
-          {s.public_base && (
-            <a href={s.public_base} target="_blank" rel="noreferrer" className="text-sm text-primary hover:underline">
-              Open your booking page
-            </a>
-          )}
-        </label>
-        <label className="flex flex-col gap-1.5 text-sm">
-          <span className="text-meta font-medium text-muted-foreground">Primary timezone</span>
-          <select className={inputCls} value={s.tz ?? 'America/New_York'} onChange={(e) => { setS({ ...s, tz: e.target.value }); void save({ tz: e.target.value }) }}>
-            {TZ.map((z) => <option key={z}>{z}</option>)}
-          </select>
-        </label>
-        <label className="flex flex-col gap-1.5 text-sm">
-          <span className="text-meta font-medium text-muted-foreground">Secondary timezone (shown on the day/week grid)</span>
-          <select className={inputCls} value={s.secondary_tz ?? ''} onChange={(e) => { setS({ ...s, secondary_tz: e.target.value }); void save({ secondary_tz: e.target.value }) }}>
-            <option value="">None</option>
-            {TZ.map((z) => <option key={z}>{z}</option>)}
-          </select>
-        </label>
-        <label className="flex flex-col gap-1.5 text-sm">
-          <span className="text-meta font-medium text-muted-foreground">Logo URL</span>
-          <input className={inputCls} value={s.logo_url ?? ''} onChange={(e) => setS({ ...s, logo_url: e.target.value })} onBlur={() => void save()} />
-        </label>
+      <div className="flex max-w-2xl flex-col gap-8">
+        <div className="flex items-center justify-between gap-3">
+          <p className="text-sm text-muted-foreground">Changes save as you go.</p>
+          <SaveIndicator status={saveState.status} />
+        </div>
+        <SettingsGroup title="Business & booking page" description="What customers see when they book with you. The name and logo are your business profile — the same ones used on invoices, reviews and texts.">
+          <SettingsRow label="Business name">
+            <input aria-label="Business name" className={inputCls + ' w-64 max-w-[70vw]'} value={s.business_name ?? ''} onChange={(e) => setS({ ...s, business_name: e.target.value })} onBlur={() => void save()} />
+          </SettingsRow>
+          <SettingsRow
+            label="Booking address"
+            description={
+              s.public_base ? (
+                <a href={s.public_base} target="_blank" rel="noreferrer" className="text-primary hover:underline">
+                  Open your booking page
+                </a>
+              ) : undefined
+            }
+          >
+            <div className="flex items-center gap-2">
+              <span className="whitespace-nowrap text-sm text-muted-foreground">{baseUrl}/</span>
+              <input aria-label="Booking address" className={inputCls + ' w-44 max-w-[50vw]'} value={s.business_slug ?? ''} onChange={(e) => setS({ ...s, business_slug: e.target.value })} onBlur={() => void save()} />
+            </div>
+          </SettingsRow>
+          <SettingsRow label="Logo" description="Shown on your booking page.">
+            <LogoUpload src={s.logo_url || undefined} onUpload={onLogoFile} onClear={() => { setS((prev) => ({ ...prev, logo_url: '' })); void save({ logo_url: '' }) }} />
+          </SettingsRow>
+        </SettingsGroup>
+        <SettingsGroup title="Timezones" description="Appointment times are stored in the primary timezone; the secondary one is only shown alongside it on the day and week grids.">
+          <SettingsRow label="Primary timezone">
+            <TimezoneSelect ariaLabel="Primary timezone" className="w-64 max-w-[70vw]" value={s.tz ?? 'America/New_York'} onChange={(tz) => { setS({ ...s, tz }); void save({ tz }) }} />
+          </SettingsRow>
+          <SettingsRow label="Secondary timezone">
+            <TimezoneSelect ariaLabel="Secondary timezone" className="w-64 max-w-[70vw]" includeDefault defaultLabel="None" value={s.secondary_tz ?? ''} onChange={(tz) => { setS({ ...s, secondary_tz: tz }); void save({ secondary_tz: tz }) }} />
+          </SettingsRow>
+        </SettingsGroup>
         {(google || googlePending) && (
         <div className="border-t border-border pt-6">
           <h2 className="text-section-title">Google Calendar</h2>

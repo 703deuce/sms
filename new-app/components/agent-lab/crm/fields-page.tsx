@@ -2,11 +2,12 @@
 
 import { useState } from 'react'
 import { toast } from 'sonner'
-import { Calendar, CheckSquare, DollarSign, Hash, Link2, List, ListChecks, Mail, Phone, Plus, SlidersHorizontal, Type, type LucideIcon } from 'lucide-react'
+import { Calendar, CheckSquare, ChevronDown, DollarSign, Hash, Link2, List, ListChecks, Mail, Phone, Plus, Search, SlidersHorizontal, Type, type LucideIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { crm, useCrm } from '@/lib/customers/client'
 import type { Field } from '@/lib/customers/types'
 import { CrmFrame, Drawer, Empty, ErrorLine, FieldLabel, inputCls, RowsSkeleton, Segmented } from './ui'
+import { cn } from '@/lib/utils'
 
 type Obj = Field['object']
 const TYPE: Record<Field['type'], { label: string; icon: LucideIcon }> = {
@@ -26,7 +27,15 @@ const OBJ_LABEL: Record<Obj, string> = { contact: 'Contacts', company: 'Companie
 export function FieldsPage() {
   const [obj, setObj] = useState<Obj>('contact')
   const [open, setOpen] = useState(false)
+  const [q, setQ] = useState('')
+  const [expanded, setExpanded] = useState<string | null>(null)
   const { data, error, loading, reload } = useCrm<{ items: Field[] }>(`fields?object=${obj}`, ['field'])
+  const items = data?.items ?? []
+  const needle = q.trim().toLowerCase()
+  const visible = items.filter((f) => !needle || `${f.label} ${f.key} ${TYPE[f.type].label} ${f.options.join(' ')}`.toLowerCase().includes(needle))
+  // Grouped by kind so a long field list stays scannable (audit: grouping and
+  // search over hiding — every field stays visible, just organised).
+  const groups = (Object.keys(TYPE) as Field['type'][]).map((t) => ({ type: t, fields: visible.filter((f) => f.type === t) })).filter((g) => g.fields.length)
   return (
     <CrmFrame
       title="Custom fields"
@@ -41,7 +50,11 @@ export function FieldsPage() {
       <Segmented
         label="Object"
         value={obj}
-        onChange={setObj}
+        onChange={(v) => {
+          setObj(v)
+          setQ('')
+          setExpanded(null)
+        }}
         options={[
           { value: 'contact', label: 'Contacts' },
           { value: 'company', label: 'Companies' },
@@ -52,29 +65,89 @@ export function FieldsPage() {
         {error ? <ErrorLine message={error} onRetry={reload} /> : null}
         {loading && !data ? (
           <RowsSkeleton rows={3} />
-        ) : !data?.items.length ? (
+        ) : !items.length ? (
           <Empty icon={SlidersHorizontal} title={`No custom fields on ${OBJ_LABEL[obj].toLowerCase()}`} body="Fields you add show on every record, can be edited inline, and your agent can read and fill them." />
         ) : (
-          <ul className="divide-y divide-border border-y border-border">
-            {data.items.map((f) => {
-              const T = TYPE[f.type]
-              return (
-                <li key={f.id} className="flex items-center gap-4 py-3.5">
-                  <span className="grid size-8 place-items-center rounded-md bg-accent text-primary">
-                    <T.icon className="size-4" />
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <p className="text-[14px] font-medium">{f.label}</p>
-                    <p className="mt-0.5 text-[12.5px] text-muted-foreground">
-                      {T.label}
-                      {f.options.length ? `: ${f.options.join(', ')}` : ''}
-                    </p>
-                  </div>
-                  <code className="rounded bg-muted px-1.5 py-0.5 text-[11.5px] text-muted-foreground">{f.key}</code>
-                </li>
-              )
-            })}
-          </ul>
+          <>
+            <div className="relative max-w-md">
+              <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
+              <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={`Search ${items.length} field${items.length === 1 ? '' : 's'}…`} aria-label="Search fields" className={cn(inputCls, 'pl-9')} />
+            </div>
+            {!visible.length ? (
+              <div className="mt-5">
+                <Empty
+                  icon={Search}
+                  title={`No fields match “${q.trim()}”`}
+                  body="Try the field's name, its key, or one of its options."
+                  action={
+                    <Button variant="outline" onClick={() => setQ('')}>
+                      Clear the search
+                    </Button>
+                  }
+                />
+              </div>
+            ) : (
+              <div className="mt-5 flex flex-col gap-7">
+                {groups.map((g) => {
+                  const T = TYPE[g.type]
+                  return (
+                    <section key={g.type} aria-label={`${T.label} fields`}>
+                      <h2 className="flex items-center gap-2 text-[13px] font-semibold text-muted-foreground">
+                        <T.icon className="size-4 text-primary" />
+                        {T.label}
+                        <span className="tabular-nums text-muted-foreground/70">{g.fields.length}</span>
+                      </h2>
+                      <ul className="mt-1 divide-y divide-border border-y border-border">
+                        {g.fields.map((f) => {
+                          const openRow = expanded === f.id
+                          return (
+                            <li key={f.id}>
+                              <button
+                                type="button"
+                                onClick={() => setExpanded(openRow ? null : f.id)}
+                                aria-expanded={openRow}
+                                className="flex min-h-11 w-full items-center gap-4 py-2.5 text-left"
+                              >
+                                <span className="grid size-8 shrink-0 place-items-center rounded-md bg-accent text-primary">
+                                  <T.icon className="size-4" />
+                                </span>
+                                <span className="min-w-0 flex-1">
+                                  <span className="block text-[14px] font-medium">{f.label}</span>
+                                  <span className="mt-0.5 block truncate text-[12.5px] text-muted-foreground">
+                                    {T.label}
+                                    {f.options.length ? `: ${f.options.join(', ')}` : ''}
+                                  </span>
+                                </span>
+                                <code className="hidden rounded bg-muted px-1.5 py-0.5 text-[11.5px] text-muted-foreground sm:block">{f.key}</code>
+                                <ChevronDown className={cn('size-4 shrink-0 text-muted-foreground transition-transform duration-300', openRow && 'rotate-180')} />
+                              </button>
+                              {openRow && (
+                                <div className="flex flex-col gap-2 pb-3.5 pl-12 pr-2 text-[13px] text-muted-foreground">
+                                  <p>
+                                    Shows on every {obj} record and can be edited inline. Your agent can read and fill it too — the field key is <code className="rounded bg-muted px-1.5 py-0.5 text-[11.5px]">{f.key}</code>.
+                                  </p>
+                                  {f.options.length > 0 && (
+                                    <p className="flex flex-wrap items-center gap-1.5">
+                                      Options:
+                                      {f.options.map((o) => (
+                                        <span key={o} className="rounded-full border border-border px-2 py-0.5 text-[12px] text-foreground">
+                                          {o}
+                                        </span>
+                                      ))}
+                                    </p>
+                                  )}
+                                </div>
+                              )}
+                            </li>
+                          )
+                        })}
+                      </ul>
+                    </section>
+                  )
+                })}
+              </div>
+            )}
+          </>
         )}
       </div>
       <NewFieldDrawer open={open} onClose={() => setOpen(false)} object={obj} />

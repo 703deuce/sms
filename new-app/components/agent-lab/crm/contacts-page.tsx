@@ -7,6 +7,8 @@ import { toast } from 'sonner'
 import { Archive, ArrowDown, ArrowUp, ArrowUpDown, Bot, ChevronLeft, ChevronRight, Columns3, Download, ListPlus, Plus, Search, Tags, Upload, UserPlus, Users, X } from 'lucide-react'
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuGroup, DropdownMenuLabel, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { ImportDrawer } from './contacts-import'
+import { ConfirmDialog } from '@/components/app/confirm-dialog'
+import { toastWithUndo } from '@/lib/undo-toast'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { crm, useCrm } from '@/lib/customers/client'
 import { LIFECYCLE_LABEL, money, prettyPhone, relTime, contactLabel } from '@/lib/customers/format'
@@ -47,6 +49,8 @@ export function ContactsPage() {
   const [size, setSize] = useState(50)
   const [cols, setCols] = useState<ColKey[]>(DEFAULT_COLS)
   const [importOpen, setImportOpen] = useState(false)
+  const [archiveOpen, setArchiveOpen] = useState(false)
+  const [archiving, setArchiving] = useState(false)
   const [tagText, setTagText] = useState('')
   const [newList, setNewList] = useState<string | null>(null)
   const search = useRef<HTMLInputElement>(null)
@@ -140,12 +144,25 @@ export function ContactsPage() {
 
   async function bulkArchive() {
     const ids = [...sel]
-    const results = await Promise.all(ids.map((id) => crm(`contacts/${id}/archive`, { method: 'POST', body: { archived: true } }).then(() => true).catch(() => false)))
-    const ok = results.filter(Boolean).length
-    if (ok) toast.success(`Archived ${ok} contact${ok === 1 ? '' : 's'}`)
-    if (ok < ids.length) toast.error(`Could not archive ${ids.length - ok} contact${ids.length - ok === 1 ? '' : 's'}`)
-    setSel(new Set())
-    void reload()
+    setArchiving(true)
+    try {
+      const results = await Promise.all(ids.map((id) => crm(`contacts/${id}/archive`, { method: 'POST', body: { archived: true } }).then(() => id).catch(() => null)))
+      const okIds = results.filter((x): x is string => !!x)
+      if (okIds.length) {
+        // Archiving is reversible, so the confirmation toast carries Undo
+        // (audit W10: one ConfirmDialog + Undo pattern everywhere).
+        toastWithUndo(`Archived ${okIds.length} contact${okIds.length === 1 ? '' : 's'}`, async () => {
+          await Promise.all(okIds.map((id) => crm(`contacts/${id}/archive`, { method: 'POST', body: { archived: false } }).catch(() => null)))
+          void reload()
+        })
+      }
+      if (okIds.length < ids.length) toast.error(`Could not archive ${ids.length - okIds.length} contact${ids.length - okIds.length === 1 ? '' : 's'}`)
+    } finally {
+      setArchiving(false)
+      setArchiveOpen(false)
+      setSel(new Set())
+      void reload()
+    }
   }
 
   async function createListWithSelected() {
@@ -319,7 +336,7 @@ export function ContactsPage() {
             <button type="button" disabled={!tagText.trim()} onClick={() => void bulkTag('remove')} className="rounded-md px-2 py-1 font-medium hover:bg-white/10 disabled:opacity-40">Remove tag</button>
           </form>
           <span className="mx-2 h-4 w-px bg-white/20" />
-          <button type="button" onClick={() => void bulkArchive()} className="flex items-center gap-1 rounded-md px-2 py-1 font-medium hover:bg-white/10">
+          <button type="button" onClick={() => setArchiveOpen(true)} className="flex items-center gap-1 rounded-md px-2 py-1 font-medium hover:bg-white/10">
             <Archive className="size-3.5" />
             Archive
           </button>
@@ -458,6 +475,16 @@ export function ContactsPage() {
           </div>
         </div>
       )}
+      <ConfirmDialog
+        open={archiveOpen}
+        title={`Archive ${sel.size} contact${sel.size === 1 ? '' : 's'}?`}
+        description="They leave your lists and stop counting as active contacts. Nothing is deleted — you can restore them any time, and Undo is offered right after."
+        confirmLabel="Archive"
+        destructive
+        busy={archiving}
+        onConfirm={() => void bulkArchive()}
+        onClose={() => setArchiveOpen(false)}
+      />
       <ImportDrawer open={importOpen} onClose={() => setImportOpen(false)} lists={lists.data?.items ?? []} onDone={() => void reload()} />
       <NewContactDrawer open={open} onClose={() => setOpen(false)} onCreated={(c) => router.push(`/app/agent-lab/contacts/${c.id}`)} />
     </CrmFrame>

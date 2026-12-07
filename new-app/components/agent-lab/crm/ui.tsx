@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { BarChart3, Bot, Building2, CheckSquare, Filter, KanbanSquare, ListChecks, Repeat, SlidersHorizontal, Users, type LucideIcon } from 'lucide-react'
+import { BarChart3, Bot, Building2, CheckSquare, Filter, KanbanSquare, ListChecks, Repeat, Settings, SlidersHorizontal, Users, type LucideIcon } from 'lucide-react'
 import { EmptyState, Page, PageHeader } from '@/components/app/page-primitives'
 import { buttonVariants } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet'
@@ -82,6 +82,17 @@ export function CrmFrame({
         >
           <SlidersHorizontal className="size-3.5" />
           Fields
+        </Link>
+        <Link
+          href="/app/agent-lab/contacts/settings"
+          aria-current={path.endsWith('/settings') ? 'page' : undefined}
+          className={cn(
+            '-mb-px flex shrink-0 items-center gap-2 border-b-2 px-3 py-2.5 text-sm transition-colors duration-300 ease-(--ease-out-soft) max-md:min-h-11',
+            path.endsWith('/settings') ? 'border-primary text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground',
+          )}
+        >
+          <Settings className="size-3.5" />
+          Settings
         </Link>
       </nav>
       <div className="mt-8">{children}</div>
