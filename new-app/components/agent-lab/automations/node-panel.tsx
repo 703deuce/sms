@@ -479,8 +479,10 @@ function OnErrorEditor({ step, actions }: { step: Step; actions: NodeActions }) 
   )
 }
 
-export function NodePanel({ step, autoDef, cat, vars, runs, actions, onClose, focusPath }: {
+export function NodePanel({ step, autoDef, cat, vars, runs, actions, onClose, focusPath, onLive }: {
   step: Step; autoDef: Automation; cat: Catalog | null; vars: VarOpt[]; runs: StepRun[]; actions: NodeActions; onClose: () => void; focusPath?: number | string | null
+  /** The panel's in-progress config, reported up on every change so the canvas face can show what the panel holds before the autosave lands. */
+  onLive?: (info: { id: string; config: Cfg; dirty: boolean } | null) => void
 }) {
   const clean = (c: Cfg) => Object.fromEntries(Object.entries(c).filter(([k]) => k !== 'paths' && k !== 'else'))
   const { val, update, state, flush } = useAutosave<Cfg>(clean(step.config), async (v) => {
@@ -489,6 +491,13 @@ export function NodePanel({ step, autoDef, cat, vars, runs, actions, onClose, fo
     for (const k of new Set([...Object.keys(base), ...Object.keys(v)])) if (JSON.stringify(base[k]) !== JSON.stringify(v[k])) patch[k] = v[k] === undefined ? null : v[k]
     if (Object.keys(patch).length) await actions.patchNode(step.id, { config: patch })
   })
+  // Keep the page's picture of this step current while editing: the canvas
+  // renders the saved config, which lags this panel by the autosave debounce
+  // plus a round trip — long enough for the node to keep saying
+  // "Not configured" about a step the owner just filled in.
+  const liveDirty = JSON.stringify(val) !== JSON.stringify(clean(step.config))
+  useEffect(() => { onLive?.({ id: step.id, config: val, dirty: liveDirty }) }, [onLive, step.id, val, liveDirty])
+  useEffect(() => () => { onLive?.(null) }, [onLive])
   const name = useAutosave<string>(step.name ?? '', (n) => actions.patchNode(step.id, { name: n }))
   useEffect(() => {
     if (focusPath !== null && focusPath !== undefined) document.getElementById(`path-${focusPath}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' })

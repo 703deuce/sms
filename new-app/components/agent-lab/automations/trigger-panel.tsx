@@ -139,10 +139,15 @@ function Schedule({ t, set }: { t: Trigger; set: (p: Trigger) => void }) {
   )
 }
 
-export function TriggerPanel({ autoDef, label, cat, vars, onPatch, onChange, onAsk, onClose }: {
+export function TriggerPanel({ autoDef, label, cat, vars, onPatch, onChange, onAsk, onClose, onLive }: {
   autoDef: Automation; label?: string; cat: Catalog | null; vars: VarOpt[]; onPatch: (p: Record<string, unknown>) => Promise<unknown>; onChange: () => void; onAsk: () => void; onClose: () => void
+  /** The panel's in-progress trigger, reported up on every change so the trigger node's face can show it before the autosave lands (same pattern as NodePanel). */
+  onLive?: (info: { id: string; config: Record<string, any>; dirty: boolean } | null) => void
 }) {
   const { val: t, update, state, flush } = useAutosave<Trigger>(autoDef.trigger, (v) => onPatch({ trigger: v }))
+  const liveDirty = JSON.stringify(t) !== JSON.stringify(autoDef.trigger)
+  useEffect(() => { onLive?.({ id: 'trigger', config: t as unknown as Record<string, any>, dirty: liveDirty }) }, [onLive, t, liveDirty])
+  useEffect(() => () => { onLive?.(null) }, [onLive])
   const def = cat?.triggers.find((x) => x.type === t.type)
   const TIcon = triggerIcon(t.type)
   const filterFields = ((def as unknown as { data_fields?: { key: string; label: string }[] })?.data_fields ?? []).map((f) => ({ tag: f.key, label: f.label }))

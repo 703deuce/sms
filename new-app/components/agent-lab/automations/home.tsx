@@ -319,8 +319,11 @@ function Row({ a, onToggle, drip }: { a: Automation; onToggle: () => void; drip:
   const restore = async () => {
     setRestoring(true)
     try {
-      await auto(`automations/${a.id}/restore`, { method: 'POST', body: {} })
-      toast.success('Restored. It is back in your list as a draft.')
+      const r = await auto<{ automation: Automation }>(`automations/${a.id}/restore`, { method: 'POST', body: {} })
+      // The service returns it to the status family it was archived from —
+      // a never-published draft comes back as a draft, a live one comes back
+      // paused. Say the one that actually happened.
+      toast.success(r.automation?.status === 'draft' ? 'Restored. It is back in your list as a draft.' : 'Restored. It is back in your list, paused.')
     } catch (e) {
       toast.error(plainError(e).message)
       setRestoring(false)

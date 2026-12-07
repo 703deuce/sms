@@ -85,6 +85,13 @@ function Inner({ id }: { id: string }) {
   const [drawer, setDrawer] = useState<string | null>(null)
   const [tab, setTab] = useState<'flow' | 'runs'>('flow')
   const [slotsOpen, setSlotsOpen] = useState(false)
+  // The open panel's in-progress config (reported by NodePanel/TriggerPanel
+  // as the owner types). The canvas and the issues banner otherwise render
+  // the saved definition, which only catches up when the panel's debounced
+  // autosave lands — in that window a step the owner just filled in still
+  // showed "Not configured" on its face. The overlay below closes the window.
+  const [liveEdit, setLiveEdit] = useState<{ id: string; config: Record<string, any>; dirty: boolean } | null>(null)
+  const onLive = useCallback((info: { id: string; config: Record<string, any>; dirty: boolean } | null) => setLiveEdit(info), [])
   const [dragItem, setDragItem] = useState<DragItem | null>(null)
   const [dropAfter, setDropAfter] = useState<string | null>(null)
   // Which model the AI steps run on, for the node faces: the customer's own
@@ -318,12 +325,28 @@ function Inner({ id }: { id: string }) {
   const tpl = au.template_id ? (tplQ.data?.items ?? []).find((t) => t.slug === au.template_id) : undefined
   const showReplay = view?.mode === 'replay'
   const showSlotCard = tab === 'flow' && !showReplay && !!tpl?.slots?.length && (!!au.slots_pending || slotsOpen)
-  const graph = showReplay && view?.run.graph ? view.run.graph : g.data.graph
+  const baseGraph = showReplay && view?.run.graph ? view.run.graph : g.data.graph
+  // Overlay the open panel's live config onto its node (merge, not replace:
+  // the step panel strips container paths from its own copy, so those keys
+  // keep coming from the saved config). The face — preview, chips, and the
+  // "Not configured" test — is computed from this config, so it now agrees
+  // with the panel at every moment, not just after the autosave lands.
+  const graph = useMemo(() => {
+    if (!liveEdit || showReplay || !baseGraph) return baseGraph
+    if (!baseGraph.nodes.some((n) => n.id === liveEdit.id)) return baseGraph
+    return { ...baseGraph, nodes: baseGraph.nodes.map((n) => (n.id === liveEdit.id ? { ...n, config: { ...(n.config ?? {}), ...liveEdit.config } } : n)) }
+  }, [baseGraph, liveEdit, showReplay])
   const states = view ? { trigger: 'ok', ...stepStates(view.run.steps) } : undefined
   const selStep = sel?.kind === 'step' ? findStep(sel.id) : null
   const selRuns = view && sel ? (view.run.steps ?? []).filter((s) => s.step_id === (sel.kind === 'trigger' ? 'trigger' : sel.kind === 'step' ? sel.id : '')) : []
   const vars = availableVars(cat, au.trigger, au.steps, sel?.kind === 'step' ? sel.id : undefined)
   const issues = au.issues ?? []
+  // While the panel holds unsaved edits for a step, the service's issues for
+  // that step describe the pre-edit definition (the same stale window as the
+  // node face). They are recomputed the moment the save lands — and again,
+  // for real, by the publish gate — so hold that step's issues back until
+  // then rather than contradicting what the owner just typed.
+  const shownIssues = liveEdit?.dirty ? issues.filter((i) => i.step_id !== liveEdit.id) : issues
   const toggleLive = async () => {
     if (live) await call('pause').catch(() => undefined)
     else if (await call('activate').then(() => true).catch(() => false)) toast.success(neverPublished ? 'Published and turned on.' : 'Turned on.')
@@ -355,9 +378,9 @@ function Inner({ id }: { id: string }) {
               <div className="flex-1 overflow-y-auto px-4 py-3">{view && <RunSteps run={view.run} picked={sel.kind === 'step' ? sel.id : 'trigger'} />}</div>
             </div>
           ) : sel.kind === 'trigger' ? (
-            <TriggerPanel autoDef={au} label={g.data.graph.nodes.find((n) => n.id === 'trigger')?.label} cat={cat} vars={vars} onPatch={(p) => call('', 'PATCH', p)} onChange={() => setPicker({ mode: 'trigger' })} onAsk={() => ask({ title: 'Change what starts this', context: askCtx('The trigger.'), prompt: 'Change what starts this: ' })} onClose={() => setSel(null)} />
+            <TriggerPanel autoDef={au} label={g.data.graph.nodes.find((n) => n.id === 'trigger')?.label} cat={cat} vars={vars} onPatch={(p) => call('', 'PATCH', p)} onChange={() => setPicker({ mode: 'trigger' })} onAsk={() => ask({ title: 'Change what starts this', context: askCtx('The trigger.'), prompt: 'Change what starts this: ' })} onClose={() => setSel(null)} onLive={onLive} />
           ) : selStep ? (
-            <NodePanel key={selStep.id} step={selStep as Step} autoDef={au} cat={cat} vars={vars} runs={selRuns} actions={actions} focusPath={sel.path} onClose={() => setSel(null)} />
+            <NodePanel key={selStep.id} step={selStep as Step} autoDef={au} cat={cat} vars={vars} runs={selRuns} actions={actions} focusPath={sel.path} onClose={() => setSel(null)} onLive={onLive} />
           ) : null
         ) : null}
       </SheetContent>
@@ -422,12 +445,12 @@ function Inner({ id }: { id: string }) {
         </div>
       </div>
 
-      {issues.length > 0 && tab === 'flow' && (
+      {shownIssues.length > 0 && tab === 'flow' && (
         <div className="flex flex-col gap-1 rounded-xl border border-warning/30 bg-warning/10 px-4 py-3 text-sm text-warning-foreground">
-          {issues.slice(0, 3).map((i, k) => (
+          {shownIssues.slice(0, 3).map((i, k) => (
             <button key={k} type="button" onClick={() => i.step_id && graphActions.selectNode(i.step_id)} className="text-left hover:underline">{i.message}</button>
           ))}
-          {issues.length > 3 && <span className="text-meta">and {issues.length - 3} more</span>}
+          {shownIssues.length > 3 && <span className="text-meta">and {shownIssues.length - 3} more</span>}
         </div>
       )}
 
@@ -501,7 +524,7 @@ function Inner({ id }: { id: string }) {
               runInfo={view ? runInfo : undefined}
               nextRunAt={au.stats?.next_run_at}
               aiChip={aiChip}
-              issues={showReplay ? [] : issues}
+              issues={showReplay ? [] : shownIssues}
               states={states}
               selected={dropAfter ?? (sel?.kind === 'step' ? sel.id : sel?.kind === 'trigger' ? 'trigger' : null)}
               readonly={!!showReplay}
