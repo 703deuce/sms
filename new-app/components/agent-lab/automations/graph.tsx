@@ -3,7 +3,7 @@
 import '@xyflow/react/dist/style.css'
 import dagre from '@dagrejs/dagre'
 import {
-  BaseEdge, Background, BackgroundVariant, Controls, EdgeLabelRenderer, getSmoothStepPath, Handle, Position, ReactFlow, ReactFlowProvider, useReactFlow,
+  BaseEdge, Background, BackgroundVariant, Controls, EdgeLabelRenderer, getSmoothStepPath, Handle, Position, ReactFlow, ReactFlowProvider, useReactFlow, useUpdateNodeInternals,
   type Edge, type EdgeProps, type Node, type NodeProps,
 } from '@xyflow/react'
 import { Component, createContext, memo, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
@@ -442,6 +442,37 @@ export function buildFlow(g: GraphData, opts: { stats?: Record<string, NodeStat>
   return { nodes, edges }
 }
 
+/**
+ * Deterministically re-measure the nodes a rebuild re-minted, once the new
+ * graph has painted. Round 7: the `measured` stamps buildFlow puts on user
+ * nodes only let React Flow's adoption CARRY OVER handle bounds that a real
+ * measurement already created — the carry preserves, it cannot create. The
+ * only thing that creates bounds is the store's updateNodeInternals, which
+ * the shipped canvas reached solely through the shared ResizeObserver:
+ * fine while a node changes size, but a small height-preserving edit
+ * changes no size, so if the node's initial measurement had not landed
+ * when the edit burst started (first edit after page load), every
+ * adoption in the burst faithfully carried `undefined` and the node's
+ * edges stayed out of the DOM until a full page reload re-mounted and
+ * re-measured. This component closes that hole at the root: after every
+ * rebuild, the library's own updateNodeInternals is called for exactly
+ * the re-minted nodes. The hook defers the store call into a
+ * requestAnimationFrame, so the DOM it measures is the painted one. It
+ * cannot loop: the call writes only to React Flow's internal node store,
+ * never to the props FlowCanvas rebuilds from, so it triggers no new
+ * rebuild; and it is cheap — typically the one node that changed.
+ */
+function Remeasure({ flow, ids }: { flow: { nodes: Node[] }; ids: string[] }) {
+  const updateNodeInternals = useUpdateNodeInternals()
+  const update = useRef(updateNodeInternals)
+  update.current = updateNodeInternals
+  useEffect(() => {
+    if (!ids.length) return
+    update.current(ids)
+  }, [flow, ids])
+  return null
+}
+
 /** Fit the flow to the canvas, but never shrink a tall flow below readable size: it opens at the top instead. */
 function Fit({ sig, size, tick }: { sig: string; size: string; tick: number }) {
   const rfApi = useReactFlow()
@@ -546,6 +577,9 @@ export function FlowCanvas({ graph, stats, runInfo, nextRunAt, aiChip, issues, s
   // re-adopted — and it stays visible while it re-measures thanks to the
   // initialWidth/initialHeight buildFlow stamps on it.
   const prevFlow = useRef<{ nodes: Node[]; edges: Edge[] }>({ nodes: [], edges: [] })
+  // Ids of the nodes the latest rebuild re-minted (did not reuse): the set
+  // Remeasure force-measures after the rebuild paints (see Remeasure).
+  const reminted = useRef<string[]>([])
   const flow = useMemo(() => {
     const fresh = buildFlow(graph, { stats, runInfo, nextRunAt, aiChip, issues, states, selected })
     const prevNodes = new Map(prevFlow.current.nodes.map((n) => [n.id, n]))
@@ -553,6 +587,7 @@ export function FlowCanvas({ graph, stats, runInfo, nextRunAt, aiChip, issues, s
       const p = prevNodes.get(n.id)
       return p && p.type === n.type && p.position.x === n.position.x && p.position.y === n.position.y && flowSig(p.data) === flowSig(n.data) ? p : n
     })
+    reminted.current = nodes.filter((n) => prevNodes.get(n.id) !== n).map((n) => n.id)
     const prevEdges = new Map(prevFlow.current.edges.map((e) => [e.id, e]))
     const edges = fresh.edges.map((e) => {
       const p = prevEdges.get(e.id)
@@ -596,6 +631,7 @@ export function FlowCanvas({ graph, stats, runInfo, nextRunAt, aiChip, issues, s
             <Background variant={BackgroundVariant.Dots} gap={20} size={1} color="var(--color-border)" />
             <Controls showInteractive={false} position="bottom-right" className="!m-3 overflow-hidden !rounded-lg !border !border-border !bg-card !shadow-xs [&>button]:!size-9 [&>button]:!border-border [&>button]:!bg-card [&>button]:max-md:!size-11" />
             <Fit sig={sig} size={size} tick={fitTick} />
+            <Remeasure flow={flow} ids={reminted.current} />
           </ReactFlow>
         </ReactFlowProvider>
         </FlowBoundary>
