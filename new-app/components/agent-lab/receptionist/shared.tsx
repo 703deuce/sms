@@ -1,7 +1,7 @@
 'use client'
 
 import { toast } from 'sonner'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useReducer, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { rtApi, rtEvents } from '@/lib/agent-lab/receptionist-api'
@@ -49,157 +49,219 @@ export const TOOLKIT_LABEL: Record<string, string> = {
 }
 
 /**
- * Draft-first config hook.
+ * Draft-first config hook — ONE shared store behind every surface.
  *
  * Pages edit a DRAFT (GET/PATCH config/draft). The receptionist keeps
  * answering from the LIVE config (GET config) until the draft is published
  * (POST config/publish). State displays — tiles, assignment, review — read
  * `live`; editing controls read `cfg` (the draft view, draft ?? live).
  * The SSE config.updated event still refreshes the live config.
+ *
+ * The state lives at module level, not inside any one component. The
+ * frame's draft banner, the Overview pill and each page used to hold
+ * separate hook instances with separate copies of hasDraft, so a save made
+ * through one surface's instance — e.g. a wizard edit reverted back to the
+ * live values, which drops the draft server-side — never reached the
+ * banner's copy; it stayed up until navigation remounted everything. Now
+ * every consumer reads and writes this one store, and patch() updates it
+ * from the service's reply, so all surfaces agree in place.
  */
-export function useReceptionistConfig() {
-  const [cfg, setCfg] = useState<Cfg | null>(null)
-  const [live, setLive] = useState<Cfg | null>(null)
-  const [hasDraft, setHasDraft] = useState(false)
-  const [draftMeta, setDraftMeta] = useState<{ updated_at?: string; updated_by?: string; diff?: any }>({})
-  const [err, setErr] = useState<string | null>(null)
-  const [saving, setSaving] = useState(false)
-  const hasDraftRef = useRef(false)
-  hasDraftRef.current = hasDraft
+type RtState = {
+  cfg: Cfg | null
+  live: Cfg | null
+  hasDraft: boolean
+  draftMeta: { updated_at?: string; updated_by?: string; diff?: any }
+  err: string | null
+  saving: boolean
+}
 
-  const reload = useCallback(async () => {
+let rtState: RtState = { cfg: null, live: null, hasDraft: false, draftMeta: {}, err: null, saving: false }
+const rtListeners = new Set<() => void>()
+let rtLoaded = false
+let rtLoadInFlight: Promise<void> | null = null
+let rtSseBound = false
+
+function rtSet(partial: Partial<RtState>) {
+  rtState = { ...rtState, ...partial }
+  rtListeners.forEach((l) => l())
+}
+
+async function rtReload() {
+  if (rtLoadInFlight) return rtLoadInFlight
+  rtLoadInFlight = (async () => {
     try {
       const [liveR, draftR] = await Promise.all([
         rtApi<{ config: Cfg }>('config'),
         rtApi<{ draft: Cfg | null; has_draft: boolean; updated_at?: string; updated_by?: string; diff?: any }>('config/draft').catch(() => null),
       ])
-      setLive(liveR.config)
+      const partial: Partial<RtState> = { live: liveR.config, err: null }
       if (draftR) {
-        setHasDraft(Boolean(draftR.has_draft))
-        setDraftMeta({ updated_at: draftR.updated_at, updated_by: draftR.updated_by, diff: draftR.diff })
-        setCfg(draftR.has_draft && draftR.draft ? draftR.draft : liveR.config)
+        partial.hasDraft = Boolean(draftR.has_draft)
+        partial.draftMeta = { updated_at: draftR.updated_at, updated_by: draftR.updated_by, diff: draftR.diff }
+        partial.cfg = draftR.has_draft && draftR.draft ? draftR.draft : liveR.config
       } else {
-        setCfg(liveR.config)
+        partial.cfg = liveR.config
       }
-      setErr(null)
+      rtSet(partial)
+      rtLoaded = true
     } catch (e) {
-      setErr(e instanceof Error ? e.message : 'Could not load')
+      rtSet({ err: e instanceof Error ? e.message : 'Could not load' })
+    } finally {
+      rtLoadInFlight = null
     }
-  }, [])
-  useEffect(() => { reload() }, [reload])
-  useEffect(() => rtEvents((ev) => {
+  })()
+  return rtLoadInFlight
+}
+
+function rtEnsureLoaded() {
+  if (!rtLoaded) void rtReload()
+}
+
+function rtBindSse() {
+  if (rtSseBound) return
+  rtSseBound = true
+  rtEvents((ev) => {
     if (ev.type === 'config.updated' && ev.data?.config) {
-      setLive(ev.data.config)
+      const partial: Partial<RtState> = { live: ev.data.config }
       // A live change (e.g. from chat) becomes the editing view only when
       // there is no local draft that would be clobbered by it.
-      if (!hasDraftRef.current) setCfg(ev.data.config)
+      if (!rtState.hasDraft) partial.cfg = ev.data.config
+      rtSet(partial)
     }
-  }), [])
+  })
+}
 
-  async function patch(partial: Cfg, note?: string) {
-    setSaving(true)
-    try {
-      const r = await rtApi<any>('config/draft', { method: 'PATCH', body: { ...partial, note: note || 'page save', changed_by: 'owner' } })
+async function rtPatch(partial: Cfg, note?: string) {
+  rtSet({ saving: true })
+  try {
+    const r = await rtApi<any>('config/draft', { method: 'PATCH', body: { ...partial, note: note || 'page save', changed_by: 'owner' } })
+    const next = r?.draft ?? r?.config
+    // The service reports has_draft by DIFFERENCE: an edit that leaves
+    // the draft identical to live drops the draft, and the reply says so.
+    // Trust it — never assume a save created unpublished changes.
+    const nowDraft = Boolean(r?.has_draft)
+    const upd: Partial<RtState> = {
+      hasDraft: nowDraft,
+      draftMeta: nowDraft ? { updated_at: r?.updated_at, updated_by: r?.updated_by, diff: r?.diff } : {},
+      err: null,
+    }
+    if (next) upd.cfg = next
+    else if (!nowDraft && rtState.live) upd.cfg = rtState.live
+    rtSet(upd)
+    toast.success(nowDraft ? 'Saved as draft — not live yet.' : 'Saved — same as your live setup, so there is nothing to publish.')
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : 'Could not save'
+    rtSet({ err: msg })
+    toast.error(`Not saved: ${msg}`)
+  } finally {
+    rtSet({ saving: false })
+  }
+}
+
+async function rtPublish(note?: string) {
+  rtSet({ saving: true })
+  try {
+    const r = await rtApi<any>('config/publish', { method: 'POST', body: { note: note || 'published from the receptionist pages' } })
+    const next = r?.config ?? r?.draft
+    const upd: Partial<RtState> = { hasDraft: false, draftMeta: {}, err: null }
+    if (next) { upd.live = next; upd.cfg = next }
+    rtSet(upd)
+    toast.success('Live now. Your receptionist uses this on the next call.')
+    return true
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : 'Could not publish'
+    rtSet({ err: msg })
+    toast.error(`Not published: ${msg}`)
+    return false
+  } finally {
+    rtSet({ saving: false })
+  }
+}
+
+async function rtDiscardDraft() {
+  rtSet({ saving: true })
+  try {
+    await rtApi('config/draft', { method: 'DELETE' })
+    const upd: Partial<RtState> = { hasDraft: false, draftMeta: {} }
+    if (rtState.live) upd.cfg = rtState.live
+    rtSet(upd)
+    toast.success('Draft discarded. Your receptionist keeps using the live setup.')
+  } catch (e) {
+    toast.error(`Could not discard: ${e instanceof Error ? e.message : 'failed'}`)
+  } finally {
+    rtSet({ saving: false })
+  }
+}
+
+/**
+ * Call handling is the one LIVE-direct surface: PUT call-handling writes
+ * the live config immediately (it takes effect on the next call) and is
+ * NOT part of the draft. Draft/live subtlety: if a draft exists that was
+ * seeded from an older live config, publishing it later would silently
+ * revert a call-handling change, because publish replaces live wholesale.
+ * So after a call-handling PUT we also PATCH the same call_handling block
+ * into the draft when one exists, keeping the two in step.
+ */
+async function rtPatchCallHandling(block: Cfg) {
+  rtSet({ saving: true })
+  try {
+    await rtApi('call-handling', { method: 'PUT', body: block })
+    if (rtState.live) rtSet({ live: { ...rtState.live, call_handling: { ...(rtState.live.call_handling || {}), ...block } } })
+    if (rtState.hasDraft) {
+      const merged = { ...((rtState.cfg?.call_handling as Cfg) || {}), ...block }
+      const r = await rtApi<any>('config/draft', { method: 'PATCH', body: { call_handling: merged, note: 'call handling (mirrored from live)', changed_by: 'owner' } })
       const next = r?.draft ?? r?.config
-      if (next) setCfg(next)
-      // The service reports has_draft by DIFFERENCE: an edit that leaves
-      // the draft identical to live drops the draft, and the reply says so.
-      // Trust it — never assume a save created unpublished changes.
+      // The mirror can make the draft identical to live (call handling
+      // was its only stale block); the service then drops the draft and
+      // reports has_draft false — follow it, or the pages would claim
+      // unpublished changes that no longer exist.
       const nowDraft = Boolean(r?.has_draft)
-      setHasDraft(nowDraft)
-      setDraftMeta(nowDraft ? { updated_at: r?.updated_at, updated_by: r?.updated_by, diff: r?.diff } : {})
-      if (!nowDraft && !next && live) setCfg(live)
-      setErr(null)
-      toast.success(nowDraft ? 'Saved as draft — not live yet.' : 'Saved — same as your live setup, so there is nothing to publish.')
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : 'Could not save'
-      setErr(msg)
-      toast.error(`Not saved: ${msg}`)
-    } finally {
-      setSaving(false)
+      const upd: Partial<RtState> = { hasDraft: nowDraft, err: null }
+      if (next) upd.cfg = next
+      else if (!nowDraft && rtState.cfg) upd.cfg = { ...rtState.cfg, call_handling: merged }
+      if (!nowDraft) upd.draftMeta = {}
+      rtSet(upd)
+    } else if (rtState.cfg) {
+      rtSet({ cfg: { ...rtState.cfg, call_handling: { ...(rtState.cfg.call_handling || {}), ...block } }, err: null })
+    } else {
+      rtSet({ err: null })
     }
+    toast.success('Call handling updated — it applies on the next call.')
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : 'Could not save'
+    rtSet({ err: msg })
+    toast.error(`Not saved: ${msg}`)
+  } finally {
+    rtSet({ saving: false })
   }
+}
 
-  async function publish(note?: string) {
-    setSaving(true)
-    try {
-      const r = await rtApi<any>('config/publish', { method: 'POST', body: { note: note || 'published from the receptionist pages' } })
-      const next = r?.config ?? r?.draft
-      if (next) { setLive(next); setCfg(next) }
-      setHasDraft(false)
-      setDraftMeta({})
-      setErr(null)
-      toast.success('Live now. Your receptionist uses this on the next call.')
-      return true
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : 'Could not publish'
-      setErr(msg)
-      toast.error(`Not published: ${msg}`)
-      return false
-    } finally {
-      setSaving(false)
+export function useReceptionistConfig() {
+  const [, forceRender] = useReducer((x: number) => x + 1, 0)
+  useEffect(() => {
+    rtListeners.add(forceRender)
+    rtBindSse()
+    rtEnsureLoaded()
+    return () => {
+      rtListeners.delete(forceRender)
+      // Last receptionist surface unmounted: the next visit loads fresh,
+      // exactly as a navigation remount did before the store was shared.
+      if (rtListeners.size === 0) rtLoaded = false
     }
+  }, [])
+  return {
+    cfg: rtState.cfg,
+    live: rtState.live,
+    hasDraft: rtState.hasDraft,
+    draftMeta: rtState.draftMeta,
+    err: rtState.err,
+    saving: rtState.saving,
+    patch: rtPatch,
+    publish: rtPublish,
+    discardDraft: rtDiscardDraft,
+    patchCallHandling: rtPatchCallHandling,
+    reload: rtReload,
   }
-
-  async function discardDraft() {
-    setSaving(true)
-    try {
-      await rtApi('config/draft', { method: 'DELETE' })
-      setHasDraft(false)
-      setDraftMeta({})
-      if (live) setCfg(live)
-      toast.success('Draft discarded. Your receptionist keeps using the live setup.')
-    } catch (e) {
-      toast.error(`Could not discard: ${e instanceof Error ? e.message : 'failed'}`)
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  /**
-   * Call handling is the one LIVE-direct surface: PUT call-handling writes
-   * the live config immediately (it takes effect on the next call) and is
-   * NOT part of the draft. Draft/live subtlety: if a draft exists that was
-   * seeded from an older live config, publishing it later would silently
-   * revert a call-handling change, because publish replaces live wholesale.
-   * So after a call-handling PUT we also PATCH the same call_handling block
-   * into the draft when one exists, keeping the two in step.
-   */
-  async function patchCallHandling(block: Cfg) {
-    setSaving(true)
-    try {
-      await rtApi('call-handling', { method: 'PUT', body: block })
-      setLive((prev) => (prev ? { ...prev, call_handling: { ...(prev.call_handling || {}), ...block } } : prev))
-      if (hasDraftRef.current) {
-        const merged = { ...((cfg?.call_handling as Cfg) || {}), ...block }
-        const r = await rtApi<any>('config/draft', { method: 'PATCH', body: { call_handling: merged, note: 'call handling (mirrored from live)', changed_by: 'owner' } })
-        const next = r?.draft ?? r?.config
-        if (next) setCfg(next)
-        // The mirror can make the draft identical to live (call handling
-        // was its only stale block); the service then drops the draft and
-        // reports has_draft false — follow it, or the pages would claim
-        // unpublished changes that no longer exist.
-        const nowDraft = Boolean(r?.has_draft)
-        setHasDraft(nowDraft)
-        if (!nowDraft) {
-          setDraftMeta({})
-          if (!next) setCfg((prev) => (prev ? { ...prev, call_handling: merged } : prev))
-        }
-      } else {
-        setCfg((prev) => (prev ? { ...prev, call_handling: { ...(prev.call_handling || {}), ...block } } : prev))
-      }
-      setErr(null)
-      toast.success('Call handling updated — it applies on the next call.')
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : 'Could not save'
-      setErr(msg)
-      toast.error(`Not saved: ${msg}`)
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  return { cfg, live, hasDraft, draftMeta, err, saving, patch, publish, discardDraft, patchCallHandling, reload }
 }
 
 export function Field({ value, onSave, multiline, placeholder }: { value?: string; onSave: (v: string) => void; multiline?: boolean; placeholder?: string }) {
