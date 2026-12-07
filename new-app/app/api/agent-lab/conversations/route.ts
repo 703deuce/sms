@@ -58,7 +58,9 @@ export async function GET() {
       // Titles and state come from each chat's own session log (the harness's own title events), read by the launcher.
       .map((c) => ({ id: c.id, title: redactSecrets(c.title || 'New conversation'), status: reasonStatus(c.turn), createdAt: c.createdAt ?? null, updatedAt: c.updatedAt ?? c.createdAt ?? null }))
       .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
-    const conversations = [...harness, ...starting, ...listed].slice(0, 50)
+    // No truncation here: the chat page derives each agent's thread count from this list, so a cap
+    // silently drops the oldest conversations and the counts stop matching the lists they label.
+    const conversations = [...harness, ...starting, ...listed]
     return Response.json({ conversations })
   } catch (err) {
     return agentLabErrorResponse(err)

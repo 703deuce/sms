@@ -1025,8 +1025,13 @@ export function CalendarPage() {
           <Segmented
             value={view}
             onChange={(v) => {
+              // Week and Agenda are two views of the same span: keep the period the user is
+              // looking at when switching between them, or the Week view jumps back to the
+              // current week and shows zeros for a past week the Agenda just showed full.
+              // The offset counts months in Month view, so only a switch to or from Month
+              // starts again at the current period.
+              if ((v === 'month') !== month) setOffset(0)
               setView(v)
-              setOffset(0)
             }}
             options={[{ value: 'week', label: 'Week' }, { value: 'month', label: 'Month' }, { value: 'agenda', label: 'Agenda' }]}
           />
