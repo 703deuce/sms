@@ -58,7 +58,7 @@ function normKey(raw: string): string {
 
 function hostsOf(description: string): string[] {
   const out = new Set<string>()
-  for (const m of description.matchAll(/((?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,})(?::\d{1,5})?/gi)) out.add(m[1].toLowerCase())
+  for (const m of description.matchAll(/([a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+)(?::\d{1,5})?/gi)) out.add(m[1].toLowerCase())
   return [...out]
 }
 
