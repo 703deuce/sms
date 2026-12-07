@@ -89,6 +89,8 @@ export type Deal = {
   position: number
   stage_changed_at: string
   last_activity_at: string | null
+  /** Set when the deal is archived (hidden from board, lists and reports; restorable). */
+  archived_at: string | null
   created_at: string
   updated_at: string
   custom: Record<string, unknown>

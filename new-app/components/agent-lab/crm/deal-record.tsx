@@ -3,7 +3,7 @@
 import Link from 'next/link'
 import { useState } from 'react'
 import { toast } from 'sonner'
-import { Bot, Building2, ChevronRight, CircleDollarSign, KanbanSquare, Plus } from 'lucide-react'
+import { Archive, ArchiveRestore, Bot, Building2, ChevronRight, CircleDollarSign, KanbanSquare, Plus } from 'lucide-react'
 import { ConfirmDialog } from '@/components/app/confirm-dialog'
 import { Button } from '@/components/ui/button'
 import { crm, useCrm } from '@/lib/customers/client'
@@ -38,6 +38,7 @@ export function DealRecord({ id }: { id: string }) {
   const pipes = useCrm<{ items: Pipeline[] }>('pipelines', ['deal'])
   const [taskOpen, setTaskOpen] = useState(false)
   const [lostOpen, setLostOpen] = useState(false)
+  const [archiveOpen, setArchiveOpen] = useState(false)
   const [busy, setBusy] = useState(false)
 
   if (loading && !data) {
@@ -86,6 +87,21 @@ export function DealRecord({ id }: { id: string }) {
       setBusy(false)
     }
   }
+  const doArchive = async (restore: boolean) => {
+    setBusy(true)
+    try {
+      await crm(`deals/${d.id}/archive`, { method: 'POST', body: { archived: !restore } })
+      toast.success(restore ? `“${d.name}” restored` : `“${d.name}” archived`, {
+        description: restore ? 'It is back on the board.' : 'Find it any time in the Archived view on the Deals page.',
+      })
+      setArchiveOpen(false)
+      reload()
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : restore ? 'Could not restore the deal' : 'Could not archive the deal')
+    } finally {
+      setBusy(false)
+    }
+  }
 
   return (
     <CrmPage>
@@ -117,22 +133,40 @@ export function DealRecord({ id }: { id: string }) {
                 {d.closed_at ? ` ${relTime(d.closed_at)}` : ''}
               </span>
             ) : null}
+            {d.archived_at ? <span className="font-medium text-warning">Archived</span> : null}
           </div>
         </div>
-        {d.status === 'open' ? (
-          <div className="flex flex-wrap items-center gap-2">
-            {wonStage ? (
-              <Button onClick={() => void move(wonStage.id, 'won')} disabled={busy}>
-                Mark won
+        <div className="flex flex-wrap items-center gap-2">
+          {d.archived_at ? (
+            <Button variant="outline" onClick={() => void doArchive(true)} disabled={busy}>
+              <ArchiveRestore className="size-4" />
+              Restore
+            </Button>
+          ) : (
+            <>
+              {d.status === 'open' && wonStage ? (
+                <Button onClick={() => void move(wonStage.id, 'won')} disabled={busy}>
+                  Mark won
+                </Button>
+              ) : null}
+              {d.status === 'open' && lostStage ? (
+                <Button variant="outline" onClick={() => setLostOpen(true)} disabled={busy}>
+                  Mark lost
+                </Button>
+              ) : null}
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label="Archive deal"
+                title="Archive"
+                disabled={busy}
+                onClick={() => setArchiveOpen(true)}
+              >
+                <Archive className="size-4" />
               </Button>
-            ) : null}
-            {lostStage ? (
-              <Button variant="outline" onClick={() => setLostOpen(true)} disabled={busy}>
-                Mark lost
-              </Button>
-            ) : null}
-          </div>
-        ) : null}
+            </>
+          )}
+        </div>
       </header>
 
       {pipeline ? (
@@ -263,6 +297,15 @@ export function DealRecord({ id }: { id: string }) {
         busy={busy}
         onConfirm={() => lostStage && void move(lostStage.id, 'lost')}
         onClose={() => setLostOpen(false)}
+      />
+      <ConfirmDialog
+        open={archiveOpen}
+        title={`Archive “${d.name}”?`}
+        description="It leaves the board, the lists and the reports. Nothing is deleted — restore it any time from the Archived view on the Deals page."
+        confirmLabel="Archive"
+        busy={busy}
+        onConfirm={() => void doArchive(false)}
+        onClose={() => setArchiveOpen(false)}
       />
     </CrmPage>
   )

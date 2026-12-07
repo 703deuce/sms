@@ -4,8 +4,9 @@ import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useMemo, useState } from 'react'
 import { toast } from 'sonner'
-import { ArrowUpRight, Bot, KanbanSquare, Plus, Rows3, Search, Settings2, SlidersHorizontal, Timer, X } from 'lucide-react'
+import { Archive, ArchiveRestore, ArrowUpRight, Bot, KanbanSquare, Plus, Rows3, Search, Settings2, SlidersHorizontal, Timer, X } from 'lucide-react'
 import { PipelineSettingsDrawer } from './pipeline-settings'
+import { ConfirmDialog } from '@/components/app/confirm-dialog'
 import { Button } from '@/components/ui/button'
 import { crm, useCrm } from '@/lib/customers/client'
 import { daysSince, fullTime, money, relTime } from '@/lib/customers/format'
@@ -57,10 +58,12 @@ export function DealsPage() {
   const [newIn, setNewIn] = useState<string | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [showFilters, setShowFilters] = useState(false)
+  const [showArchived, setShowArchived] = useState(false)
   const [f, setF] = useState({ stage: '', min: '', max: '', owner: '', from: '', to: '' })
   const activeFilters = Object.values(f).filter(Boolean).length
   const pipes = useCrm<{ items: Pipeline[] }>('pipelines', ['deal'])
   const deals = useCrm<{ items: Deal[] }>('deals', ['deal', 'contact'])
+  const archivedDeals = useCrm<{ items: Deal[] }>('deals?archived=only', ['deal'])
   const stats = useCrm<Stats>('stats', ['deal'])
   const pipeline = pipes.data?.items[0] ?? null
   const openId = sp?.get('deal') ?? null
@@ -83,6 +86,14 @@ export function DealsPage() {
     })
   }, [deals.data, q, f])
   const setOpen = (id: string | null) => router.replace(id ? `/app/agent-lab/deals?deal=${id}` : '/app/agent-lab/deals', { scroll: false })
+  const restoreDeal = async (deal: Deal) => {
+    try {
+      await crm(`deals/${deal.id}/archive`, { method: 'POST', body: { archived: false } })
+      toast.success(`“${deal.name}” restored`, { description: 'It is back on the board.' })
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Could not restore the deal')
+    }
+  }
 
   return (
     <CrmFrame
@@ -140,6 +151,10 @@ export function DealsPage() {
           <SlidersHorizontal className="size-3.5" />
           Filters{activeFilters ? ` · ${activeFilters}` : ''}
         </Button>
+        <Button variant={showArchived ? 'default' : 'outline'} size="sm" onClick={() => setShowArchived((v) => !v)} aria-pressed={showArchived}>
+          <Archive className="size-3.5" />
+          Archived{archivedDeals.data?.items.length ? ` · ${archivedDeals.data.items.length}` : ''}
+        </Button>
       </div>
       {showFilters ? (
         <div className="mb-5 grid grid-cols-2 gap-3 rounded-xl border border-border bg-gradient-to-br from-primary/[0.04] via-transparent to-chart-2/[0.05] p-4 sm:grid-cols-3 lg:grid-cols-6">
@@ -185,7 +200,9 @@ export function DealsPage() {
         </div>
       ) : null}
       {pipes.error || deals.error ? <ErrorLine message={pipes.error ?? deals.error ?? ''} onRetry={() => (void pipes.reload(), void deals.reload())} /> : null}
-      {!pipeline ? (
+      {showArchived ? (
+        <ArchivedDeals items={archivedDeals.data?.items ?? []} loading={!archivedDeals.data && !archivedDeals.error} onOpen={setOpen} onRestore={(d) => void restoreDeal(d)} />
+      ) : !pipeline ? (
         <div className="flex gap-4">
           {Array.from({ length: 5 }, (_, i) => (
             <div key={i} className="h-72 w-[280px] shrink-0 animate-pulse rounded-lg bg-muted" />
@@ -403,14 +420,85 @@ function DealTable({ deals, onOpen }: { deals: Deal[]; onOpen: (id: string) => v
   )
 }
 
+/** The Archived view: deals filed away from the board, lists and reports — never deleted, one click back. */
+function ArchivedDeals({ items, loading, onOpen, onRestore }: { items: Deal[]; loading: boolean; onOpen: (id: string) => void; onRestore: (d: Deal) => void }) {
+  if (loading) return <div className="h-40 animate-pulse rounded bg-muted/50" />
+  if (!items.length) {
+    return (
+      <Empty
+        icon={Archive}
+        title="Nothing archived"
+        body="Archived deals land here — off the board and out of the reports, but never deleted. Restore one and it goes straight back on the board."
+      />
+    )
+  }
+  return (
+    <div className="-mx-2 overflow-x-auto">
+      <table className="w-full min-w-[820px] border-separate border-spacing-0 text-[13.5px]">
+        <thead>
+          <tr className="text-left text-[12px] text-muted-foreground">
+            {['Deal', 'Stage', 'Contact', 'Value', 'Archived', ''].map((h, i) => (
+              <th key={i} className={cn('border-b border-border px-2 py-2.5 font-medium', i === 3 && 'text-right')}>
+                {h}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {items.map((d) => (
+            <tr key={d.id} onClick={() => onOpen(d.id)} className="cursor-pointer hover:bg-muted/50">
+              <td className="border-b border-border px-2 py-3 font-medium">{d.name}</td>
+              <td className="border-b border-border px-2 py-3">{d.stage_name}</td>
+              <td className="border-b border-border px-2 py-3 text-muted-foreground">{[d.contact_name, d.company_name].filter(Boolean).join(', ') || '—'}</td>
+              <td className="border-b border-border px-2 py-3 text-right tabular-nums">{money(d.amount_cents)}</td>
+              <td className="border-b border-border px-2 py-3 text-muted-foreground">{d.archived_at ? relTime(d.archived_at) : '—'}</td>
+              <td className="border-b border-border px-2 py-3 text-right">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    onRestore(d)
+                  }}
+                >
+                  <ArchiveRestore className="size-3.5" />
+                  Restore
+                </Button>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
 type DealDetail = { deal: Deal; activities: { id: string; title: string; actor: string; at: string }[]; notes: { id: string; body: string; author: string; created_at: string }[]; tasks: Task[] }
 
 function DealDrawer({ id, pipeline, onClose }: { id: string | null; pipeline: Pipeline | null; onClose: () => void }) {
   const { data } = useCrm<DealDetail>(id ? `deals/${id}` : null, ['deal', 'note', 'task'])
   const [taskOpen, setTaskOpen] = useState(false)
+  const [archiveOpen, setArchiveOpen] = useState(false)
+  const [archiveBusy, setArchiveBusy] = useState(false)
   const d = data?.deal && data.deal.id === id ? data.deal : null
   const save = (field: string) => async (v: string) => {
     await crm(`deals/${id}`, { method: 'PATCH', body: { [field]: v } })
+  }
+  const doArchive = async (restore: boolean) => {
+    if (!id) return
+    setArchiveBusy(true)
+    try {
+      await crm(`deals/${id}/archive`, { method: 'POST', body: { archived: !restore } })
+      toast.success(restore ? 'Deal restored' : 'Deal archived', {
+        description: restore ? 'It is back on the board.' : 'Find it any time in the Archived view on this page.',
+      })
+      setArchiveOpen(false)
+      onClose()
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : restore ? 'Could not restore the deal' : 'Could not archive the deal')
+    } finally {
+      setArchiveBusy(false)
+    }
   }
   return (
     <Drawer open={!!id} onClose={onClose} title={d?.name ?? 'Deal'} description={d ? `${money(d.amount_cents)} in ${d.stage_name}` : undefined} width={520}>
@@ -418,12 +506,37 @@ function DealDrawer({ id, pipeline, onClose }: { id: string | null; pipeline: Pi
         <div className="h-40 animate-pulse rounded bg-muted/50" />
       ) : (
         <div>
-          <div className="mb-4 flex justify-end">
+          <div className="mb-4 flex items-center justify-between gap-3">
+            {d.archived_at ? (
+              <button
+                type="button"
+                onClick={() => void doArchive(true)}
+                disabled={archiveBusy}
+                className="inline-flex items-center gap-1.5 text-[13px] font-medium text-primary hover:underline disabled:opacity-50"
+              >
+                <ArchiveRestore className="size-3.5" />
+                Restore deal
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setArchiveOpen(true)}
+                className="inline-flex items-center gap-1.5 text-[13px] font-medium text-muted-foreground transition-colors hover:text-foreground"
+              >
+                <Archive className="size-3.5" />
+                Archive deal
+              </button>
+            )}
             <Link href={`/app/agent-lab/deals/${d.id}`} className="inline-flex items-center gap-1 text-[13px] font-medium text-primary hover:underline">
               Open full record
               <ArrowUpRight className="size-3.5" />
             </Link>
           </div>
+          {d.archived_at ? (
+            <p className="mb-4 border-y border-warning/25 bg-warning/5 px-3 py-2 text-[12.5px] text-muted-foreground">
+              Archived {fullTime(d.archived_at)} — off the board and out of the reports until you restore it.
+            </p>
+          ) : null}
           <DealFocus tasks={data?.tasks ?? []} notes={data?.notes ?? []} />
           <dl className="mt-5">
             <EditableRow label="Name" value={d.name} onSave={save('name')} />
@@ -497,6 +610,15 @@ function DealDrawer({ id, pipeline, onClose }: { id: string | null; pipeline: Pi
             ))}
           </ol>
           <NewTaskDrawer open={taskOpen} onClose={() => setTaskOpen(false)} contact={d.contact_id ? { id: d.contact_id, name: d.contact_name } : null} dealId={d.id} />
+          <ConfirmDialog
+            open={archiveOpen}
+            title={`Archive “${d.name}”?`}
+            description="It leaves the board, the lists and the reports. Nothing is deleted — restore it any time from the Archived view on the Deals page."
+            confirmLabel="Archive"
+            busy={archiveBusy}
+            onConfirm={() => void doArchive(false)}
+            onClose={() => setArchiveOpen(false)}
+          />
         </div>
       )}
     </Drawer>

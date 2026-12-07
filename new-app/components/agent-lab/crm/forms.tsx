@@ -267,11 +267,11 @@ export function NewDealDrawer({
       <form id="new-deal" onSubmit={submit} noValidate className="grid grid-cols-2 gap-x-3 gap-y-4">
         <div className="col-span-2">
           <FieldLabel htmlFor="nd-name" hint="Required">Deal name</FieldLabel>
-          <input id="nd-name" className={inputCls} value={f.name} onChange={set('name')} placeholder="Tankless water heater install" />
+          <input id="nd-name" className={inputCls} value={f.name} onChange={set('name')} placeholder="e.g. Tankless water heater install" />
         </div>
         <div>
           <FieldLabel htmlFor="nd-amount">Value (USD)</FieldLabel>
-          <input id="nd-amount" className={`${inputCls} tabular-nums`} value={f.amount} onChange={set('amount')} inputMode="decimal" placeholder="4,200" />
+          <input id="nd-amount" className={`${inputCls} tabular-nums`} value={f.amount} onChange={set('amount')} inputMode="decimal" placeholder="e.g. 4,200" />
         </div>
         <div>
           <FieldLabel htmlFor="nd-close">Expected close</FieldLabel>
