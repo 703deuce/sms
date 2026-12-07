@@ -96,36 +96,49 @@ function TemplateCard({ t, need, wide }: { t: Template; need: Record<string, App
     <Link
       href={`/app/agent-lab/automations/templates/${t.slug}`}
       className={cn(
-        'group flex flex-col gap-3 rounded-xl border bg-card p-5 transition-all duration-300 ease-(--ease-out-soft) hover:border-primary/40 hover:shadow-md',
+        'group flex flex-col overflow-hidden rounded-xl border bg-card transition-all duration-300 ease-(--ease-out-soft) hover:border-primary/40 hover:shadow-md',
         ready ? 'border-primary/35 shadow-xs' : 'border-border',
         wide && 'md:col-span-2',
       )}
     >
-      <div className="flex items-start gap-3">
-        <span className={cn('grid size-10 shrink-0 place-items-center rounded-lg', ready ? 'bg-primary/10 text-primary' : 'bg-muted text-muted-foreground')}>
-          <JobIcon className="size-5" />
+      {/* The cover (the GHL recipe-card pattern, in the Harbor family):
+          ready plays get the signature gradient; starting points get the
+          quiet primary tint. The job's icon stands large on the cover. */}
+      <div className={cn('relative flex h-24 items-end overflow-hidden px-5 pb-3', ready ? 'bg-brand-gradient' : 'bg-primary/10')}>
+        {ready && (
+          <>
+            <span className="absolute -top-10 right-10 size-32 rounded-full bg-white/10" aria-hidden />
+            <span className="absolute top-8 right-40 size-14 rounded-full bg-white/10" aria-hidden />
+          </>
+        )}
+        <span className={cn('relative grid size-11 shrink-0 place-items-center rounded-xl', ready ? 'bg-white/15 text-white' : 'bg-card text-primary shadow-xs')}>
+          <JobIcon className="size-6" />
         </span>
-        <div className="min-w-0 flex-1">
-          <p className="flex flex-wrap items-center gap-2 text-sm font-semibold">
-            <span>{t.name}</span>
-            {ready ? (
-              <span className="inline-flex items-center gap-1 rounded bg-primary px-1.5 py-0.5 text-[11px] font-semibold text-primary-foreground"><Check className="size-3" />Ready to go</span>
-            ) : (
-              <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] font-semibold text-muted-foreground">Starting point</span>
-            )}
-            {t.in_use > 0 && <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] font-semibold text-muted-foreground">In use{t.in_use > 1 ? ` · ${t.in_use}` : ''}</span>}
-          </p>
-          <p className="mt-1 text-[13px] leading-snug text-foreground/80">{t.outcome}</p>
-        </div>
-        <ArrowRight className="size-4 shrink-0 text-muted-foreground transition-all duration-300 group-hover:translate-x-0.5 group-hover:text-primary" />
+        {jobMeta && <span className={cn('relative ml-auto text-[11px] font-semibold tracking-wide uppercase', ready ? 'text-white/85' : 'text-primary/80')}>{jobMeta.label}</span>}
       </div>
-      {wide ? <FlowStrip t={t} beats={5} /> : t.summary && t.summary !== t.outcome ? <p className="line-clamp-2 text-meta leading-relaxed text-muted-foreground">{t.summary}</p> : null}
-      <div className="mt-auto flex flex-wrap items-center gap-x-3 gap-y-1 text-meta text-muted-foreground">
-        <span className="tabular-nums">{t.steps} {t.steps === 1 ? 'step' : 'steps'}</span>
-        {(t.channels ?? []).length > 0 && <span>{(t.channels ?? []).join(' · ')}</span>}
-        {jobMeta && <span>{jobMeta.label}</span>}
-        {(t.requires ?? []).length > 0 && <span>Needs {(t.requires ?? []).map((r) => need[r]?.name ?? r).join(', ')}</span>}
-        {(t.slots ?? []).length > 0 && <span className="text-primary">You pick: {(t.slots ?? []).map((s) => s.label.replace(/\?$/, '').toLowerCase()).join(' · ')}</span>}
+      <div className="flex flex-1 flex-col gap-3 p-5">
+        <div className="flex items-start gap-3">
+          <div className="min-w-0 flex-1">
+            <p className="flex flex-wrap items-center gap-2 text-sm font-semibold">
+              <span>{t.name}</span>
+              {ready ? (
+                <span className="inline-flex items-center gap-1 rounded bg-primary px-1.5 py-0.5 text-[11px] font-semibold text-primary-foreground"><Check className="size-3" />Ready to go</span>
+              ) : (
+                <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] font-semibold text-muted-foreground">Starting point</span>
+              )}
+              {t.in_use > 0 && <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] font-semibold text-muted-foreground">In use{t.in_use > 1 ? ` · ${t.in_use}` : ''}</span>}
+            </p>
+            <p className="mt-1 text-[13px] leading-snug text-foreground/80">{t.outcome}</p>
+          </div>
+          <ArrowRight className="size-4 shrink-0 text-muted-foreground transition-all duration-300 group-hover:translate-x-0.5 group-hover:text-primary" />
+        </div>
+        {wide ? <FlowStrip t={t} beats={5} /> : t.summary && t.summary !== t.outcome ? <p className="line-clamp-2 text-meta leading-relaxed text-muted-foreground">{t.summary}</p> : null}
+        <div className="mt-auto flex flex-wrap items-center gap-x-3 gap-y-1 text-meta text-muted-foreground">
+          <span className="tabular-nums">{t.steps} {t.steps === 1 ? 'step' : 'steps'}</span>
+          {(t.channels ?? []).length > 0 && <span>{(t.channels ?? []).join(' · ')}</span>}
+          {(t.requires ?? []).length > 0 && <span>Needs {(t.requires ?? []).map((r) => need[r]?.name ?? r).join(', ')}</span>}
+          {(t.slots ?? []).length > 0 && <span className="text-primary">You pick: {(t.slots ?? []).map((s) => s.label.replace(/\?$/, '').toLowerCase()).join(' · ')}</span>}
+        </div>
       </div>
     </Link>
   )

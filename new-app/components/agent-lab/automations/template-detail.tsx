@@ -3,7 +3,7 @@
 import Link from 'next/link'
 import { useMemo, useState } from 'react'
 import { toast } from 'sonner'
-import { ArrowLeft, Check, Loader2, Play, Zap } from 'lucide-react'
+import { ArrowLeft, Check, Loader2, Play, Shapes, Zap } from 'lucide-react'
 import { Page } from '@/components/app/page-primitives'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -49,6 +49,7 @@ export function TemplateDetail({ slug }: { slug: string }) {
   const trigDef = cat?.triggers.find((x) => x.type === trig.type)
   const trigFace = triggerFace(trig)
   const jobMeta = TPL_JOBS.find((j) => j.value === t.job)
+  const JobIcon = jobMeta?.icon ?? Shapes
   const exits = d.exit ?? []
   const slots = t.slots ?? []
 
@@ -75,6 +76,19 @@ export function TemplateDetail({ slug }: { slug: string }) {
 
       <div className="grid items-start gap-8 lg:grid-cols-[minmax(0,1fr)_24rem]">
         <div className="flex min-w-0 flex-col gap-7">
+          {/* The same cover the gallery card wears, so the two pages read as one family. */}
+          <div className={cn('relative flex h-28 items-end overflow-hidden rounded-xl px-5 pb-3', ready ? 'bg-brand-gradient' : 'bg-primary/10')}>
+            {ready && (
+              <>
+                <span className="absolute -top-10 right-10 size-32 rounded-full bg-white/10" aria-hidden />
+                <span className="absolute top-8 right-40 size-14 rounded-full bg-white/10" aria-hidden />
+              </>
+            )}
+            <span className={cn('relative grid size-11 shrink-0 place-items-center rounded-xl', ready ? 'bg-white/15 text-white' : 'bg-card text-primary shadow-xs')}>
+              <JobIcon className="size-6" />
+            </span>
+            {jobMeta && <span className={cn('relative ml-auto text-[11px] font-semibold tracking-wide uppercase', ready ? 'text-white/85' : 'text-primary/80')}>{jobMeta.label}</span>}
+          </div>
           <div>
             <p className="flex flex-wrap items-center gap-2">
               {ready ? (
