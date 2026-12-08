@@ -655,7 +655,7 @@ export function rejectedReplySeqs(events: readonly WireEvent[]): Set<number> {
 export async function harnessFollow(
   id: string,
   signal: AbortSignal,
-  on: { event: (e: WireEvent, replay?: boolean) => void; text: (t: string) => void; snapshot?: () => void },
+  on: { event: (e: WireEvent, replay?: boolean) => void; text: (t: string, meta?: DraftFrameMeta) => void; snapshot?: () => void },
 ) {
   const c = await harness(id)
   const stream = c.remote.session.follow({ address: { kind: 'session', sessionId: c.sessionId }, assistantStream: true, activate: true }, signal)
@@ -672,7 +672,9 @@ export async function harnessFollow(
       if (fr.type === 'start' || fr.type === 'end') draft = ''
       else if (fr.type === 'chunk' && fr.chunk?.type === 'text-delta') draft += String(fr.chunk.text ?? '')
       else continue
-      on.text(toPagePaths(draft))
+      // Phase 1 delivery integrity: the frame's attempt identity travels with the text (it used to be discarded
+      // here), so the page keys its draft by (session, attemptId) and can drop a stale attempt's text on sight.
+      on.text(toPagePaths(draft), { attemptId: fr.attemptId ?? null, revision: fr.revision ?? null, phase: fr.type, ...(fr.type === 'end' ? { outcome: fr.outcome ?? null } : {}) })
     }
   }
 }
@@ -682,7 +684,9 @@ export async function harnessFollow(
  * instead of the whole Session). Durable events come from the Rust live feed; the host connection is kept just for the reply
  * the model is writing right now.
  */
-export async function harnessDrafts(id: string, signal: AbortSignal, onText: (t: string) => void) {
+export type DraftFrameMeta = { attemptId: string | null; revision: number | null; phase: string; outcome?: unknown }
+
+export async function harnessDrafts(id: string, signal: AbortSignal, onText: (t: string, meta?: DraftFrameMeta) => void) {
   const c = await harness(id)
   const stream = c.remote.session.follow({ address: { kind: 'session', sessionId: c.sessionId }, assistantStream: true, activate: true, maxMessages: 1 }, signal)
   let draft = ''
@@ -693,7 +697,7 @@ export async function harnessDrafts(id: string, signal: AbortSignal, onText: (t:
     if (fr.type === 'start' || fr.type === 'end') draft = ''
     else if (fr.type === 'chunk' && fr.chunk?.type === 'text-delta') draft += String(fr.chunk.text ?? '')
     else continue
-    onText(toPagePaths(draft))
+    onText(toPagePaths(draft), { attemptId: fr.attemptId ?? null, revision: fr.revision ?? null, phase: fr.type, ...(fr.type === 'end' ? { outcome: fr.outcome ?? null } : {}) })
   }
 }
 
