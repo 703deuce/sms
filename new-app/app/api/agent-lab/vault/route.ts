@@ -1,12 +1,14 @@
-import { AgentLabError, agentLabErrorResponse, agentLabFetch, agentLabJson } from '@/lib/server/agent-lab'
+import { AgentLabError, agentLabErrorResponse, vaultPanelFetch, vaultPanelJson } from '@/lib/server/agent-lab'
 
 export const dynamic = 'force-dynamic'
 
 /**
- * Agent Lab vault: the agent server's encrypted secrets store (OpenHands FileSecretsStore, encrypted with its
- * OH_SECRET_KEY). Values are write-only from here: this route lists names and descriptions, adds or replaces a
- * value, and deletes; it never returns, logs or echoes a value. Conversations receive vault entries as lazy
- * LookupSecret references, so MCP servers can use `${NAME}` without the value passing through the page.
+ * Agent Lab vault: the broker-held encrypted vault store on the agent server (AES-256-GCM store under
+ * /opt/agentlab-clean/secrets/vault, reached through the host-only vault-panel service on port 6097 —
+ * audit fix 2026-12-08 Item 2b; this route no longer talks to the legacy OpenHands secrets API on :8000).
+ * Values are write-only from here: this route lists names and descriptions, adds or replaces a
+ * value, and deletes; it never returns, logs or echoes a value. Card brand/last 4/limit are derived
+ * host-side by the vault-panel service, so no credential value is ever read into this process either.
  *
  * Credentials are stored by KIND, shaped the way the agent's flows expect (the panel makes the customer pick
  * the type first; nobody has to know the naming conventions):
@@ -20,35 +22,36 @@ export const dynamic = 'force-dynamic'
 const NAME = /^[A-Z][A-Z0-9_]{1,63}$/
 const MAX_VALUE = 20_000
 
-type SecretsList = { secrets?: { name: string; description?: string | null }[] }
+type CardMeta = { label: string; brand: string | null; last4: string | null; limit: string | null; fields: string[] }
+type SecretsList = { secrets?: { name: string; description?: string | null }[]; cards?: CardMeta[] }
 type SecretRow = { name: string; description: string }
 
+async function listVault(): Promise<{ rows: SecretRow[]; cards: CardMeta[] }> {
+  const data = await vaultPanelJson<SecretsList>('/vault-panel/secrets')
+  return {
+    rows: (data.secrets ?? []).map((s) => ({ name: s.name, description: s.description ?? '' })),
+    cards: data.cards ?? [],
+  }
+}
+
 async function listSecrets(): Promise<SecretRow[]> {
-  const data = await agentLabJson<SecretsList>('/api/settings/secrets')
-  return (data.secrets ?? []).map((s) => ({ name: s.name, description: s.description ?? '' }))
+  return (await listVault()).rows
 }
 
 async function putSecret(name: string, value: string, description: string): Promise<void> {
-  const res = await agentLabFetch('/api/settings/secrets', {
+  const res = await vaultPanelFetch('/vault-panel/secrets', {
     method: 'PUT',
-    body: JSON.stringify({ name, value, description: description || null }),
+    body: JSON.stringify({ name, value, description: description || '' }),
   })
   // never forward the server's error body: a validation error can echo the submitted value
   if (!res.ok) throw new AgentLabError(`Could not save the secret (agent server ${res.status})`, res.status >= 500 ? 502 : 400)
 }
 
 async function deleteSecret(name: string): Promise<boolean> {
-  const res = await agentLabFetch(`/api/settings/secrets/${encodeURIComponent(name)}`, { method: 'DELETE' })
+  const res = await vaultPanelFetch(`/vault-panel/secrets/${encodeURIComponent(name)}`, { method: 'DELETE' })
   if (res.status === 404) return false
   if (!res.ok) throw new AgentLabError(`Delete failed (agent server ${res.status})`, 502)
   return true
-}
-
-/** Read one value server-side. Used ONLY to derive display facts (card brand/last 4); the value never leaves. */
-async function readSecretValue(name: string): Promise<string | null> {
-  const res = await agentLabFetch(`/api/settings/secrets/${encodeURIComponent(name)}`)
-  if (!res.ok) return null
-  return (await res.text()).trim()
 }
 
 /** Customer-typed label/site -> the store's key shape (same rule as vaultd.norm). */
@@ -62,33 +65,22 @@ function hostsOf(description: string): string[] {
   return [...out]
 }
 
-function brandOf(num: string): { brand: string; last4: string } {
-  const d = num.replace(/\D/g, '')
-  const last4 = d.slice(-4)
-  if (d.startsWith('4')) return { brand: 'Visa', last4 }
-  if (/^(5[1-5]|2[2-7])/.test(d)) return { brand: 'Mastercard', last4 }
-  if (/^3[47]/.test(d)) return { brand: 'Amex', last4 }
-  if (/^(60|65)/.test(d)) return { brand: 'Discover', last4 }
-  return { brand: 'Card', last4 }
-}
-
 type VaultItem =
   | { kind: 'api'; name: string; description: string; hosts: string[] }
   | { kind: 'login'; id: string; site: string; fields: string[] }
   | { kind: 'card'; id: string; label: string; brand: string | null; last4: string | null; limit: string | null; fields: string[] }
   | { kind: 'other'; name: string; description: string }
 
-async function groupedItems(rows: SecretRow[]): Promise<VaultItem[]> {
+async function groupedItems(rows: SecretRow[], cardMeta: CardMeta[] = []): Promise<VaultItem[]> {
+  const metaByLabel = new Map(cardMeta.map((c) => [c.label, c]))
   const items: VaultItem[] = []
-  const cards = new Map<string, { fields: string[]; numberName: string | null; limitName: string | null }>()
+  const cards = new Map<string, { fields: string[] }>()
   const logins = new Map<string, { fields: string[]; site: string }>()
   for (const row of rows) {
     const card = row.name.match(/^CARD_([A-Z0-9_]+?)_(NUMBER|EXP|CVC|NAME|ZIP|LIMIT)$/)
     if (card) {
-      const g = cards.get(card[1]) ?? { fields: [], numberName: null, limitName: null }
+      const g = cards.get(card[1]) ?? { fields: [] }
       g.fields.push(card[2].toLowerCase())
-      if (card[2] === 'NUMBER') g.numberName = row.name
-      if (card[2] === 'LIMIT') g.limitName = row.name
       cards.set(card[1], g)
       continue
     }
@@ -108,14 +100,9 @@ async function groupedItems(rows: SecretRow[]): Promise<VaultItem[]> {
     items.push({ kind: 'api', name: row.name, description: row.description, hosts: hostsOf(row.description) })
   }
   for (const [label, g] of cards) {
-    let brand: string | null = null
-    let last4: string | null = null
-    if (g.numberName) {
-      const value = await readSecretValue(g.numberName).catch(() => null)
-      if (value) ({ brand, last4 } = brandOf(value))
-    }
-    const limit = g.limitName ? await readSecretValue(g.limitName).catch(() => null) : null
-    items.push({ kind: 'card', id: label, label, brand, last4, limit, fields: g.fields.sort() })
+    // brand/last 4/limit are derived host-side by the vault-panel service; no value is read here
+    const meta = metaByLabel.get(label)
+    items.push({ kind: 'card', id: label, label, brand: meta?.brand ?? null, last4: meta?.last4 ?? null, limit: meta?.limit ?? null, fields: g.fields.sort() })
   }
   for (const [id, g] of logins) items.push({ kind: 'login', id, site: g.site, fields: g.fields.sort() })
   return items
@@ -123,8 +110,8 @@ async function groupedItems(rows: SecretRow[]): Promise<VaultItem[]> {
 
 export async function GET() {
   try {
-    const secrets = await listSecrets()
-    const items = await groupedItems(secrets)
+    const { rows: secrets, cards } = await listVault()
+    const items = await groupedItems(secrets, cards)
     return Response.json({ secrets, items })
   } catch (err) {
     return agentLabErrorResponse(err)
@@ -235,8 +222,7 @@ export async function DELETE(request: Request) {
     }
     const name = (url.searchParams.get('name') ?? '').trim()
     if (!NAME.test(name)) return Response.json({ error: 'Invalid name' }, { status: 400 })
-    const res = await agentLabFetch(`/api/settings/secrets/${encodeURIComponent(name)}`, { method: 'DELETE' })
-    if (!res.ok) throw new AgentLabError(res.status === 404 ? 'No secret with that name' : `Delete failed (agent server ${res.status})`, res.status === 404 ? 404 : 502)
+    if (!(await deleteSecret(name))) throw new AgentLabError('No secret with that name', 404)
     return Response.json({ ok: true })
   } catch (err) {
     return agentLabErrorResponse(err)

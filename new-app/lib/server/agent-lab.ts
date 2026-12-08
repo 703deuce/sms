@@ -117,6 +117,40 @@ export async function voiceFetch(path: string, init: RequestInit & { timeoutMs?:
   }
 }
 
+// ---- Vault panel endpoint (the NEW broker-held vault store) on the agent server, port 6097 ----
+
+function vaultPanelBase(): string {
+  const explicit = process.env.AGENT_LAB_VAULT_PANEL_URL?.trim().replace(/\/+$/, '')
+  if (explicit) return explicit
+  const { url } = config()
+  const u = new URL(url)
+  u.port = '6097'
+  return u.toString().replace(/\/+$/, '')
+}
+
+/** The host-only vault-panel service (broker vaultstore); same X-Session-API-Key as the agent server, runner and voice. Values are write-only through it: it lists metadata, derives card brand/last 4/limit host-side, stores and deletes — it never returns a credential value. */
+export async function vaultPanelFetch(path: string, init: RequestInit & { timeoutMs?: number } = {}): Promise<Response> {
+  const { token } = config()
+  const headers = new Headers(init.headers)
+  headers.set('X-Session-API-Key', token)
+  if (typeof init.body === 'string' && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json')
+  const { timeoutMs = 30_000, ...rest } = init
+  try {
+    return await fetch(`${vaultPanelBase()}${path}`, { ...rest, headers, cache: 'no-store', signal: AbortSignal.timeout(timeoutMs) })
+  } catch {
+    throw new AgentLabError('Vault service unreachable')
+  }
+}
+
+export async function vaultPanelJson<T = unknown>(path: string, init: RequestInit & { timeoutMs?: number } = {}): Promise<T> {
+  const res = await vaultPanelFetch(path, init)
+  if (!res.ok) {
+    // never forward the service's error body beyond its generic message
+    throw new AgentLabError(`Vault service ${res.status}`, res.status >= 500 ? 502 : res.status)
+  }
+  return (await res.json()) as T
+}
+
 // ---- Output filter: redact anything that looks like a secret before it reaches the page ----
 
 const SECRET_PATTERNS: RegExp[] = [

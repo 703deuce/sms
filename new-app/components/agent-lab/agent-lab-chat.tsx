@@ -8,6 +8,7 @@ import { Bot, Check, CheckCircle2, ChevronRight, Copy, FileText, Flag, Folder, K
 import { AgentMarkdown } from '@/components/agent-lab/agent-lab-markdown'
 import { PreviewCards } from '@/components/agent-lab/agent-lab-preview-card'
 import { FileCards, VideoPlayer, type DeliveredFile } from '@/components/agent-lab/agent-lab-file-cards'
+import { WorkingOnCard } from '@/components/agent-lab/working-on-card'
 import { ReadAloudButton } from '@/components/agent-lab/agent-lab-voice'
 import {
   LiveScreen,
@@ -2088,6 +2089,7 @@ export function AgentLabChat() {
               </Button>
             </div>
           </div>
+          <WorkingOnCard conversationId={activeId} />
           <JobsStrip jobs={jobs} />
           {activeId ? <HandoffStrip items={handoffs} conversationId={activeId} agents={agents} /> : null}
           <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
