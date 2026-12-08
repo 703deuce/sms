@@ -31,6 +31,7 @@ import { parseHandoff, parseRelayMessage, type Handoff, type TeamAgent } from '@
 import { conversationBelongsTo, resolveChatAddress, type OwnerContext } from '@/lib/agent-lab/conversation-owner'
 import { DetailToggle, ProgressDock, TurnSummary, useAdminDetail, useNow } from '@/components/agent-lab/agent-lab-progress'
 import { fmtClock, parseEventTime, splitTurns, summarizeTurn, visibleAgentMessageIds, type StepInfo } from '@/lib/agent-lab/progress'
+import { rejectedItemIds, seqOfItemId } from '@/lib/agent-lab/delivery'
 
 /** GB-18: which named agent this chat belongs to (avatar + name on its messages), and the team (hand-off cards). */
 const ChatAgentContext = createContext<{ agent: TeamAgent | null; agents: TeamAgent[] }>({ agent: null, agents: [] })
@@ -754,6 +755,17 @@ export function AgentLabChat() {
   const adminView = useAdminDetail()
   const showDetail = adminView.isAdmin && adminView.detail
   const lastTs = useRef<string | null>(null)
+  // Phase 1 delivery integrity: the newest session seq this page holds (item ids are h-<seq>), sent back as
+  // ?afterSeq= on every live (re)connect so the route replays only what this page has not seen — verify records
+  // included. The live draft is keyed by the host's attemptId; a frame from an older attempt/revision is stale.
+  const lastSeq = useRef(0)
+  const draftAttempt = useRef<{ attemptId: string | null; revision: number } | null>(null)
+  const noteSeqs = (list: readonly Item[]) => {
+    for (const i of list) {
+      const q = seqOfItemId(i.id)
+      if (q !== null && q > lastSeq.current) lastSeq.current = q
+    }
+  }
   const keepPendingRef = useRef(false)
   // Messages go out one after another, in the order they were sent, without waiting for the agent's replies.
   const sendChain = useRef<Promise<void>>(Promise.resolve())
@@ -1174,6 +1186,7 @@ export function AgentLabChat() {
     // BT-33: they switched chats (or agents) while this loaded: its items must not appear in the chat that is open now.
     if (activeIdRef.current !== id) return data.status
     lastTs.current = data.lastTs
+    noteSeqs(data.items)
     applyStatus(id, data.status)
     mergeItems(data.items, true)
     return data.status
@@ -1295,6 +1308,10 @@ export function AgentLabChat() {
       }
       es?.close()
       es = null
+      // Phase 1: a reconnect never carries a draft across — the old attempt's text dies here, before history
+      // reloads and the new stream's own empty draft frame arrives.
+      setStreamText('')
+      draftAttempt.current = null
       reconnecting = true
       if (!failSince) failSince = Date.now()
       if (Date.now() - failSince >= 45_000) setError('Live updates are reconnecting…')
@@ -1321,7 +1338,7 @@ export function AgentLabChat() {
       if (stopped || es) return
       const after = lastTs.current
       lastFrame = Date.now()
-      es = new EventSource(`/api/agent-lab/conversations/${encodeURIComponent(activeId)}/live${after ? `?after=${encodeURIComponent(after)}` : ''}`)
+      es = new EventSource(`/api/agent-lab/conversations/${encodeURIComponent(activeId)}/live?afterSeq=${lastSeq.current}${after ? `&after=${encodeURIComponent(after)}` : ''}`)
       es.addEventListener('open', () => {
         alive()
         failSince = 0
@@ -1340,8 +1357,10 @@ export function AgentLabChat() {
       })
       es.addEventListener('items', (m) => {
         alive()
-        const d = JSON.parse((m as MessageEvent<string>).data) as { items: Item[]; lastTs: string | null }
+        const d = JSON.parse((m as MessageEvent<string>).data) as { items: Item[]; lastTs: string | null; lastSeq?: number | null }
         if (d.lastTs && (!lastTs.current || d.lastTs > lastTs.current)) lastTs.current = d.lastTs
+        if (typeof d.lastSeq === 'number' && d.lastSeq > lastSeq.current) lastSeq.current = d.lastSeq
+        noteSeqs(d.items)
         // A saved agent message or a new step ends the streamed draft (the saved copy replaces it).
         if (d.items.some((i) => i.role === 'agent' || i.type === 'action')) setStreamText('')
         mergeItems(d.items)
@@ -1351,6 +1370,28 @@ export function AgentLabChat() {
         // agent runs `handoff`, not on every event.
         if (d.items.some((i) => i.type === 'action' && /(?:^|[\s;&|/])handoff(?:\s|$)/.test(i.text))) void reloadDesk()
       })
+      es.addEventListener('builder', (m) => {
+        alive()
+        // Phase 1: the finish check's verdict is a first-class live event here (it used to have no listener, so a
+        // sent-back reply stayed rendered until a stall-triggered reload). On a verify record: remove every
+        // rendered copy of a rejected reply (h-<seq>, exactly the Builder page's rejectedIds discipline), clear
+        // the live draft, and reload history — the bounded reconciliation that replaces reliance on the watchdog.
+        try {
+          const d = JSON.parse((m as MessageEvent<string>).data) as { kind?: string; phase?: string; rejected?: number[] }
+          if (d.kind !== 'verify') return
+          const rej = rejectedItemIds(Array.isArray(d.rejected) ? d.rejected : [])
+          if (rej.size) {
+            setItems((prev) => prev.filter((i) => !rej.has(i.id)))
+            setStreamText('')
+            draftAttempt.current = null
+          }
+          if (rej.size || d.phase === 'complete' || d.phase === 'finishing') {
+            void loadHistory(activeId).then((st) => onTurnState(st)).catch(() => {})
+          }
+        } catch {
+          /* a malformed builder frame never breaks the stream */
+        }
+      })
       es.addEventListener('gone', () => {
         es?.close()
         es = null
@@ -1358,9 +1399,20 @@ export function AgentLabChat() {
       })
       es.addEventListener('draft', (m) => {
         alive()
-        setStreamText((JSON.parse((m as MessageEvent<string>).data) as { text: string }).text)
+        const d = JSON.parse((m as MessageEvent<string>).data) as { text: string; attemptId?: string | null; revision?: number | null }
+        // Drafts are keyed by (session, attemptId): a frame from a different attempt replaces the bubble; a
+        // frame with an older revision of the same attempt is a stale replay and is ignored.
+        const cur = draftAttempt.current
+        if (d.attemptId != null && cur && cur.attemptId === d.attemptId && typeof d.revision === 'number' && d.revision < cur.revision) return
+        draftAttempt.current = { attemptId: d.attemptId ?? null, revision: typeof d.revision === 'number' ? d.revision : 0 }
+        if (!d.text) draftAttempt.current = null
+        setStreamText(d.text)
       })
       es.addEventListener('error', () => {
+        // Phase 1: an errored stream's draft is not the agent's reply — clear it instead of letting it sit
+        // rendered across the reconnect (the reconnect path clears it again before reloading history).
+        setStreamText('')
+        draftAttempt.current = null
         if (!failSince) failSince = Date.now()
         if (Date.now() - failSince >= 45_000) setError('Live updates are reconnecting…')
         // readyState CLOSED = the browser gave up (an HTTP error, not a dropped stream): retry with backoff ourselves.
@@ -1382,6 +1434,8 @@ export function AgentLabChat() {
       }
     }
     lastTs.current = null
+    lastSeq.current = 0
+    draftAttempt.current = null
     setStreamText('')
     const keep = keepPendingRef.current
     keepPendingRef.current = false
