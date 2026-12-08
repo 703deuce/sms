@@ -1,4 +1,5 @@
 import { BUILDER_RECORD, HISTORY_TYPES, harnessChat, harnessDrafts, harnessFollow, harnessItems, isHarnessChat, turnEndStatus, type OurLimit } from '@/lib/server/agent-lab-harness'
+import { createLiveHold, seqOfItemId } from '@/lib/agent-lab/delivery'
 import { onQuestionsChange, pendingQuestions } from '@/lib/server/agent-lab-questions'
 import { isConversationId, redactSecrets, runnerJson, toAgentLabItems, type RawEvent } from '@/lib/server/agent-lab'
 import { feedFrames, openLiveFeed } from '@/lib/server/agent-lab-read'
@@ -288,6 +289,9 @@ function harnessLive(id: string, request: Request) {
       request.signal.addEventListener('abort', () => close('browser disconnected'))
       controller.enqueue(ENC.encode('retry: 3000\n\n'))
       send('ping', {})
+      // Phase 1: a (re)started follow begins with an explicit empty draft, so a fresh subscription can never
+      // inherit a dead attempt's text (the page also clears its draft itself on reconnect and on SSE error).
+      send('draft', { text: '', attemptId: null, revision: null })
       send('build', { id: process.env.NEXT_PUBLIC_BUILD_ID ?? '' })
       const keepalive = setInterval(() => send('ping', {}), KEEPALIVE_MS)
       // Builder question / plan-approval cards: the open set now (catch-up after a reconnect), then every change as it happens.
@@ -303,13 +307,45 @@ function harnessLive(id: string, request: Request) {
       }
       let draftTimer: ReturnType<typeof setTimeout> | undefined
       let draft = ''
+      let draftMeta: { attemptId: string | null; revision: number | null } = { attemptId: null, revision: null }
       const flushDraft = () => {
         draftTimer = undefined
-        send('draft', { text: draft ? redactSecrets(draft) : '' })
+        send('draft', { text: draft ? redactSecrets(draft) : '', attemptId: draftMeta.attemptId, revision: draftMeta.revision })
+      }
+      const clearDraft = () => {
+        draft = ''
+        if (draftTimer) clearTimeout(draftTimer)
+        flushDraft()
       }
       // Our own limits (pause, the customer's AI budget) for the plain end note; provider faults are never shown.
       let limit: OurLimit = null
       void harnessChat(id).then((c) => { limit = c?.limit as OurLimit }).catch(() => {})
+      // Phase 1 delivery integrity (HOLD posture): an agent reply is NOT emitted as a final item when its durable
+      // event lands. It is buffered in the hold until the turn's finish-check verdict is known — a `verify` record
+      // that does not reject it, the `complete` record, or turn end — exactly the filter history applies
+      // (rejectedReplySeqs), applied live. A rejected reply never leaves this route. Steps, files, user messages
+      // and progress stream as before. The rolling rejected set is also passed into harnessItems so live mapping
+      // filters like history even for events that arrive after their verdict.
+      const hold = createLiveHold<Record<string, any>>()
+      const sentIds = new Set<string>()
+      // The page's resume cursor: the newest session seq it already holds (from history or earlier frames on a
+      // previous stream). Replayed items at or below it are not re-sent; verify records are always processed,
+      // because a verdict that landed while the page was disconnected must still land here.
+      const afterSeq = Number(new URL(request.url).searchParams.get('afterSeq') ?? '') || 0
+      const sendItems = (items: Array<Record<string, any>>, tsIso: string, seq: number | null, replay?: boolean) => {
+        const fresh = items.filter((i) => {
+          if (sentIds.has(i.id)) return false
+          const iseq = seqOfItemId(String(i.id))
+          if (replay && afterSeq && iseq !== null && iseq <= afterSeq) return false
+          return true
+        })
+        if (!fresh.length) return
+        for (const i of fresh) sentIds.add(i.id)
+        send('items', { items: fresh, lastTs: tsIso, lastSeq: seq }, tsIso)
+      }
+      const emitHold = (res: { emit: Array<Record<string, any>> }, tsIso: string, seq: number | null, replay?: boolean) => {
+        if (res.emit.length) sendItems(res.emit, tsIso, seq, replay)
+      }
       const onEvent = (e: any, replay?: boolean) => {
         gotFrame = true
         // Builder events (preview created / changed / failed, redeploy outcome) as they are committed. Replayed preview history
@@ -317,18 +353,35 @@ function harnessLive(id: string, request: Request) {
         // completion records (`verify`: checking / fixing / complete, with the replies it sent back; `plan`: the approved plan
         // revision) are forwarded on replay too, because a page that reconnects mid-check must know the job is not done yet.
         if (e.type === BUILDER_RECORD) {
+          if (e.data?.kind === 'verify') {
+            // The verdict drives the hold first (drop rejected, release on complete), clears the live draft, and is
+            // then forwarded: the page removes any already-rendered copy and reloads history (bounded reconciliation).
+            const res = hold.verify(Array.isArray(e.data.rejected) ? e.data.rejected : [], e.data.phase)
+            clearDraft()
+            emitHold(res, new Date(e.time).toISOString(), typeof e.seq === 'number' ? e.seq : null, replay)
+          }
           const replayable = e.data?.kind === 'verify' || e.data?.kind === 'plan'
           if ((!replay || replayable) && e.data && typeof e.data === 'object') send('builder', e.data)
           return
         }
-        if (e.type === 'turn/start') setStatus('running')
-        if (e.type === 'turn/end') setStatus(turnEndStatus(e))
-        const items = harnessItems([e], limit).map((i) => (i.type === 'message' && i.role === 'agent' ? { ...i, text: redactSecrets(i.text) } : i))
-        if (items.length) send('items', { items, lastTs: new Date(e.time).toISOString() }, new Date(e.time).toISOString())
+        if (e.type === 'turn/start') {
+          emitHold(hold.turnStart(), new Date(e.time).toISOString(), typeof e.seq === 'number' ? e.seq : null, replay)
+          setStatus('running')
+        }
+        if (e.type === 'turn/end') {
+          // Release the turn's unrejected replies BEFORE the status flips to idle, so the page never sits
+          // finished with its answer still buffered here.
+          emitHold(hold.turnEnd(), new Date(e.time).toISOString(), typeof e.seq === 'number' ? e.seq : null, replay)
+          setStatus(turnEndStatus(e))
+        }
+        const items = harnessItems([e], limit, hold.rejectedSeqs).map((i) => (i.type === 'message' && i.role === 'agent' ? { ...i, text: redactSecrets(i.text) } : i))
+        const res = hold.ingest(items)
+        if (res.emit.length) sendItems(res.emit, new Date(e.time).toISOString(), typeof e.seq === 'number' ? e.seq : null, replay)
       }
-      const onText = (t: string) => {
+      const onText = (t: string, meta?: { attemptId: string | null; revision: number | null; phase: string }) => {
         gotFrame = true
         draft = t
+        if (meta) draftMeta = { attemptId: meta.attemptId, revision: meta.revision }
         if (!t) flushDraft()
         else if (!draftTimer) draftTimer = setTimeout(flushDraft, 100)
       }
