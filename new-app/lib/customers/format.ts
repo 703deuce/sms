@@ -6,7 +6,21 @@ export function money(cents: number, compact = false): string {
   return d.toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 })
 }
 
-export function prettyPhone(p: string | null | undefined): string {
+/**
+ * R-PICK (page fix plan, Dec 9): the shared contacts table keeps a placeholder in the phone column when a contact has
+ * no usable number of its own: "email:<id>" for an email-only contact and "shared:<id>" when another contact already
+ * holds the number (constants NOPHONE / SHAREDPHONE in the Rust services). Those are internal keys, never a phone
+ * number, so every display goes through this and gets '' for them.
+ */
+export const PLACEHOLDER_PHONE_PREFIXES = ['email:', 'shared:'] as const
+
+export function realPhone(p: string | null | undefined): string {
+  if (!p) return ''
+  return PLACEHOLDER_PHONE_PREFIXES.some((pre) => p.startsWith(pre)) ? '' : p
+}
+
+export function prettyPhone(raw: string | null | undefined): string {
+  const p = realPhone(raw)
   if (!p) return ''
   const d = p.replace(/\D/g, '')
   const n = d.length === 11 && d.startsWith('1') ? d.slice(1) : d

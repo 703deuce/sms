@@ -5,6 +5,7 @@ import { UserRound, X } from 'lucide-react'
 import { cal } from '@/lib/calendar/client'
 import type { CalContact } from '@/lib/calendar/types'
 import { cn } from '@/lib/utils'
+import { contactLabel, prettyPhone } from '@/lib/customers/format'
 import { inputCls } from './cal-frame'
 
 /** Search the CRM contact list (the same people as SMS and CRM) and pick one. */
@@ -74,14 +75,14 @@ export function ContactPicker({
                     className={cn('flex w-full flex-col items-start px-3 py-2 text-left text-sm hover:bg-muted/50')}
                     onMouseDown={(e) => e.preventDefault()}
                     onClick={() => {
-                      onChange({ id: c.id, label: c.name || c.phone, contact: c })
+                      onChange({ id: c.id, label: contactLabel(c), contact: c })
                       setOpen(false)
                       setQ('')
                     }}
                   >
-                    <span className="font-medium">{c.name || c.phone}</span>
+                    <span className="font-medium">{contactLabel(c)}</span>
                     <span className="text-meta text-muted-foreground">
-                      {[c.name ? c.phone : null, c.email].filter(Boolean).join(' · ')}
+                      {[c.name ? prettyPhone(c.phone) : null, c.email].filter(Boolean).join(' · ')}
                     </span>
                   </button>
                 </li>

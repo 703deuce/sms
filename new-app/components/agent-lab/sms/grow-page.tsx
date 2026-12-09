@@ -5,6 +5,7 @@ import { Archive, Check, Copy, Download, Hash, Loader2, QrCode, Smartphone, User
 import { HeroHeader, StatStrip } from '@/components/app/hero-header'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
+import { copyText } from '@/lib/copy'
 import { formatPhone, smsApi } from './api'
 
 type Optin = {
@@ -51,7 +52,8 @@ export function GrowPage() {
     } catch (e) { setErr(e instanceof Error ? e.message : 'Could not create the form') } finally { setBusy(false) }
   }
 
-  const copy = async (key: string, text: string) => { try { await navigator.clipboard.writeText(text); setCopied(key); setTimeout(() => setCopied(null), 1500) } catch {} }
+  // R-CLIP: shared helper reports the real outcome (Copied / Could not copy) instead of swallowing a refusal.
+  const copy = async (key: string, text: string) => { if (await copyText(text)) { setCopied(key); setTimeout(() => setCopied(null), 1500) } }
   const totals = { forms: items?.length ?? 0, signups: (items ?? []).reduce((n, o) => n + o.signups, 0), pending: (items ?? []).reduce((n, o) => n + o.pending, 0), views: (items ?? []).reduce((n, o) => n + o.views, 0) }
   const number = config?.default_from ? formatPhone(config.default_from) : 'your Transovo number'
 

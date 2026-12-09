@@ -18,6 +18,7 @@ import type { DocStyle } from "./document"
 import { ImagePlus, Trash2 } from "lucide-react"
 import { toast } from "sonner"
 import { SaveIndicator, useSaveStatus } from "@/components/app/save-state"
+import { announceWorkspaceName } from "@/components/providers/clips-workspace-provider"
 
 const TABS = [
   { value: "business", label: "Business" },
@@ -117,6 +118,8 @@ export function SettingsPage() {
     saveStatus.begin()
     try {
       await billing("settings", { method: "PATCH", body })
+      // D-01: the app header shows the business name; tell it right away when it changes.
+      if (typeof body.business_name === "string") announceWorkspaceName(body.business_name)
       dirty.current.clear()
       saveStatus.done()
       void load()

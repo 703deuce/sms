@@ -15,6 +15,7 @@ import { Panel } from '@/components/app/page-primitives'
 import { StatusBadge } from '@/components/app/status'
 import { TEAM } from '@/lib/data'
 import { billing } from '@/lib/billing/client'
+import { announceWorkspaceName } from '@/components/providers/clips-workspace-provider'
 import Link from 'next/link'
 import { featuresAllUnlocked } from '@/lib/billing/entitlements'
 import { T2vVoicesSettings } from '@/components/t2v/t2v-voices-settings'
@@ -66,6 +67,7 @@ function BusinessProfileForm() {
             e.preventDefault()
             try {
               await billing('settings', { method: 'PATCH', body: { business_name: name, business_email: email, business_phone: phone, business_address: address } })
+              announceWorkspaceName(name)
               toast.success('Business profile saved')
             } catch (err) {
               toast.error(err instanceof Error ? err.message : 'Save failed')

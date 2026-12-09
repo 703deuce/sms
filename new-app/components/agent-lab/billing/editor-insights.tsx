@@ -15,6 +15,7 @@ import { PaymentReadiness, reportDelivery, useSendChoice } from "./send-sheet"
 import { Document, payLabel } from "./document"
 import { Check, Copy, Download } from "lucide-react"
 import { toast } from "sonner"
+import { copyText } from "@/lib/copy"
 import { ConfirmDialog } from "@/components/app/confirm-dialog"
 
 type Rev = { id: string; revision: number; note?: string | null; actor: string; created_at: string; line_count: number; approx_subtotal_cents: number }
@@ -170,7 +171,8 @@ export function InvoiceJourney({ doc, onDoc, onPay }: { doc: Invoice; onDoc: (i:
     return r.invoice
   }
   const inv = async (path: string, body: unknown = {}) => (await billing<{ invoice: Invoice }>(`invoices/${doc.id}/${path}`, { method: "POST", body })).invoice
-  const copy = (v: string, msg: string) => { void navigator.clipboard.writeText(v); toast.success(msg) }
+  // R-CLIP: report the real copy result (this used to say the success message even when the browser refused).
+  const copy = (v: string, msg: string) => { void copyText(v, { success: msg }) }
 
   return (
     <div className="space-y-4">

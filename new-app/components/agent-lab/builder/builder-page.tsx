@@ -45,6 +45,7 @@ import { PlanCard, readApprovedPlan, type ApprovedPlan } from './plan-card'
 import { FormsPane, formsTotal, type FormApp } from './forms-pane'
 import { SelfCheckShots, SelfCheckToggle, useSelfCheckSetting } from './self-check'
 import { QueuedStrip, settleQueued, type QueuedMessage } from './queued-strip'
+import { copyText } from '@/lib/copy'
 
 type Project = { id: string; title: string; status: string; createdAt: string | null; updatedAt: string | null }
 const RUNNING = new Set(['running', 'queued', 'starting'])
@@ -1871,12 +1872,10 @@ function PublishSheet({ chat, app, entry, version, pubState, onClose, onAsk, onP
     setSent(true)
   }
   const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(liveUrl)
+    // R-CLIP: shared helper says "Could not copy" instead of staying silent when the browser refuses.
+    if (await copyText(liveUrl, { success: 'Link copied' })) {
       setCopied(true)
       setTimeout(() => setCopied(false), 2000)
-    } catch {
-      /* clipboard unavailable */
     }
   }
 

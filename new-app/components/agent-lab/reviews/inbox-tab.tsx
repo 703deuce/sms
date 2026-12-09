@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet'
 import { rv, useRv } from '@/lib/reviews/client'
 import { cn } from '@/lib/utils'
+import { contactLabel, prettyPhone } from '@/lib/customers/format'
 import { Field, Loading, Segmented, inputCls, textareaCls } from '../call-tracking/ct-ui'
 import { Pill, RvCard, SourceMark, Stars, ago, sourceLabel, when } from './rv-ui'
 import type { Review, Site } from './types'
@@ -304,7 +305,7 @@ function ReviewDetail({ id, onBack }: { id: string; onBack: () => void }) {
         <section>
           <h4 className="mb-2 text-xs font-medium text-muted-foreground">Customer</h4>
           {data.contact ? (
-            <div className="flex items-center gap-2.5"><UserRound className="size-4 text-muted-foreground" /><div className="min-w-0 text-sm"><a href={`/app/agent-lab/contacts?contact=${data.contact.id}`} className="font-medium hover:underline">{data.contact.name || data.contact.phone}</a><div className="truncate text-xs text-muted-foreground">{data.contact.phone}</div></div></div>
+            <div className="flex items-center gap-2.5"><UserRound className="size-4 text-muted-foreground" /><div className="min-w-0 text-sm"><a href={`/app/agent-lab/contacts?contact=${data.contact.id}`} className="font-medium hover:underline">{contactLabel(data.contact)}</a><div className="truncate text-xs text-muted-foreground">{prettyPhone(data.contact.phone) || data.contact.email}</div></div></div>
           ) : <p className="text-sm text-muted-foreground">Not matched to a contact yet.</p>}
           {data.request ? <p className="mt-2 text-xs text-muted-foreground"><Link2 className="mr-1 inline size-3.5" />From a review request sent {ago(data.request.created_at)}</p> : null}
         </section>

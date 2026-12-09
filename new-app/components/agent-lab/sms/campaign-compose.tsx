@@ -15,6 +15,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem,
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Skeleton } from '@/components/ui/skeleton'
 import { cn } from '@/lib/utils'
+import { copyText } from '@/lib/copy'
 import { MessagePhonePreview } from '@/components/app/message-phone-preview'
 import { TimezoneSelect } from '@/components/app/timezone-select'
 import { formatPhone, segments, smsApi, useSmsEvents } from './api'
@@ -859,7 +860,7 @@ function AiCompose({ onUse }: { onUse: (text: string) => void }) {
                   <p className="mt-1 text-[11px] text-muted-foreground tabular-nums">{vs.units} characters · {Math.max(vs.segments, 1)} segment{vs.segments > 1 ? 's' : ''}{vs.encoding === 'UCS-2' ? ' · Unicode' : ''}</p>
                   <div className="mt-1.5 flex items-center gap-1">
                     <Button size="xs" onClick={() => { onUse(v); setOpen(false) }}>Use message</Button>
-                    <Button size="xs" variant="ghost" onClick={async () => { try { await navigator.clipboard.writeText(v); setCopied(i); setTimeout(() => setCopied(-1), 1500) } catch { /* clipboard unavailable */ } }}>
+                    <Button size="xs" variant="ghost" onClick={async () => { if (await copyText(v)) { setCopied(i); setTimeout(() => setCopied(-1), 1500) } }}>
                       {copied === i ? <><Check className="size-3" /> Copied</> : <><Copy className="size-3" /> Copy</>}
                     </Button>
                   </div>

@@ -24,6 +24,7 @@ import { TemplateGallery } from "./template-gallery"
 import { CustomerPicker } from "./customer-picker"
 import { FileDown, FileText, Link2, Receipt } from "lucide-react"
 import { toast } from "sonner"
+import { copyText } from "@/lib/copy"
 
 type Kind = "estimate" | "invoice"
 type Doc = (Estimate | Invoice) & { lines: Line[]; deposit_kind?: string; deposit_value?: number }
@@ -340,7 +341,7 @@ export function Editor({ kind, id }: { kind: Kind; id?: string }) {
                 <Button variant="outline" size="sm" className="h-11 sm:h-9" onClick={() => window.open(`/api/agent-lab/billing/${isEst ? "estimates" : "invoices"}/${doc.id}/pdf`, "_blank")}>
                   <FileDown className="size-4" /> PDF
                 </Button>
-                <Button variant="outline" size="sm" className="h-11 sm:h-9" onClick={() => { void navigator.clipboard.writeText((invDoc.short_url || doc.public_url) ?? ""); toast.success("Link copied") }}>
+                <Button variant="outline" size="sm" className="h-11 sm:h-9" onClick={() => { void copyText((invDoc.short_url || doc.public_url) ?? "", { success: "Link copied" }) }}>
                   <Link2 className="size-4" /> Copy link
                 </Button>
                 {/* Client portal: one magic link signs this customer in to every
@@ -615,7 +616,7 @@ export function Editor({ kind, id }: { kind: Kind; id?: string }) {
               <>
                 <p className="text-sm">Sent to <span className="font-medium">{portalSentTo}</span>. The link is also below if you want to paste it somewhere yourself.</p>
                 <Input className="h-11" readOnly value={portalLink} aria-label="Portal link" onFocus={(e) => e.currentTarget.select()} />
-                <Button className="h-11" onClick={() => { void navigator.clipboard.writeText(portalLink); toast.success("Portal link copied") }}>Copy link</Button>
+                <Button className="h-11" onClick={() => { void copyText(portalLink, { success: "Portal link copied" }) }}>Copy link</Button>
               </>
             ) : (
               <Button className="h-11" disabled={portalBusy || !contact?.email} onClick={async () => {
