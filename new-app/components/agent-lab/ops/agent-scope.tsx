@@ -35,7 +35,7 @@ export function setAgentScope(id: string | null) {
   window.dispatchEvent(new Event(SCOPE_EVENT))
 }
 
-export function useAgentScope(): { agentId: string | null; agents: TeamAgent[]; current: TeamAgent | null; multi: boolean } {
+export function useAgentScope(): { agentId: string | null; agents: TeamAgent[]; current: TeamAgent | null; multi: boolean; defaultId: string | null } {
   const [agentId, setId] = useState<string | null>(null)
   const { data } = useAgents(60_000)
   useEffect(() => {
@@ -50,7 +50,19 @@ export function useAgentScope(): { agentId: string | null; agents: TeamAgent[]; 
   }, [])
   const agents = data?.items ?? []
   const current = agentId ? agents.find((a) => a.id === agentId) ?? null : null
-  return { agentId: current ? agentId : null, agents, current, multi: agents.length > 1 }
+  const defaultId = data?.default_id || agents.find((a) => a.is_default)?.id || null
+  return { agentId: current ? agentId : null, agents, current, multi: agents.length > 1, defaultId }
+}
+
+/**
+ * U37-02 (page fix plan, Dec 9): which agent owns a piece of work when the scope filter is set. Work with no recorded
+ * owner belongs to the default agent (it runs every chat and responsibility not given to another agent), not to
+ * every agent; showing it under every agent is why the Calendar's agent filter changed nothing.
+ * The owner comes from the item itself or from GET /gb14/run-flags (runAgent / routineAgent).
+ */
+export function ownedByScope(owner: string | null | undefined, agentId: string | null, defaultId: string | null): boolean {
+  if (!agentId) return true
+  return (owner || defaultId) === agentId
 }
 
 /** True when an item belongs to the scoped agent. Items without an agent_id are team-wide and always shown. */

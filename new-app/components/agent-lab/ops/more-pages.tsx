@@ -7,7 +7,7 @@ import { BookOpen, Brain, Clapperboard, Download, FileText, Folder, ImageIcon, M
 import { VideoPlayer } from '@/components/agent-lab/agent-lab-file-cards'
 import { buttonVariants } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
-import { displayName, formatWhen } from '@/lib/agent-lab/ops'
+import { chatHref, displayName, formatWhen } from '@/lib/agent-lab/ops'
 import { cn } from '@/lib/utils'
 import { MODE_BLURB, MODE_LABEL, fromUnix, gbPost, gbUrl, money, type HistoryRow, type KnowledgeItem, type Mode, type PermissionsDoc, type Skill, type SpendSummary } from './gb14'
 import { AgentTag, inAgentScope, useAgentScope } from './agent-scope'
@@ -432,7 +432,16 @@ export function ComputerPage() {
 
 // ---------------- Files ----------------
 
-type GbFile = { path: string; name: string; size: number; modified_at: number; run_id?: string | null; title?: string | null; agent_id?: string | null; agent_name?: string | null; agent_avatar?: string | null }
+type GbFile = { path: string; name: string; size: number; modified_at: number; run_id?: string | null; title?: string | null; conversation_id?: string | null; agent_id?: string | null; agent_name?: string | null; agent_avatar?: string | null }
+
+/**
+ * FL-02 (page fix plan, Dec 9): the page asks for the newest FILES_LIMIT files and used to count kinds from only those,
+ * so "All 200" and "Videos 0" looked like real totals. When the runner sends real per-kind totals (RUN-1:
+ * `totals` = { all, doc, sheet, image, video, other }) the counts use them; until then the page says it is showing
+ * the newest files only.
+ */
+const FILES_LIMIT = 200
+type FilesDoc = { items: GbFile[]; totals?: Partial<Record<FileKind | 'all', number>> }
 type FileKind = 'doc' | 'sheet' | 'image' | 'video' | 'other'
 
 const VIDEO_EXT = /\.(mp4|mov|m4v|webm|mkv|avi)$/i
@@ -511,7 +520,7 @@ function FilePreview({ f }: { f: GbFile }) {
 }
 
 export function FilesPage() {
-  const q = usePolled<{ items: GbFile[] }>(gbUrl('files?limit=200'), 60_000)
+  const q = usePolled<FilesDoc>(gbUrl(`files?limit=${FILES_LIMIT}`), 60_000)
   const [kind, setKind] = useState<'all' | FileKind>('all')
   const [view, setView] = useState<'grid' | 'list'>('grid')
   const [search, setSearch] = useState('')
@@ -520,7 +529,10 @@ export function FilesPage() {
   const all = (q.data?.items ?? []).filter((f) => inAgentScope(f, scope.agentId))
   const needle = search.trim().toLowerCase()
   const files = all.filter((f) => (kind === 'all' || fileKind(f.name) === kind) && (!needle || `${f.name} ${f.title ?? ''}`.toLowerCase().includes(needle)))
-  const n = (k: FileKind) => all.filter((f) => fileKind(f.name) === k).length
+  // Server totals cover every file (all agents); only use them for the unscoped view.
+  const totals = !scope.agentId ? q.data?.totals : undefined
+  const n = (k: FileKind) => totals?.[k] ?? all.filter((f) => fileKind(f.name) === k).length
+  const capped = !totals && (q.data?.items.length ?? 0) >= FILES_LIMIT
   return (
     <OpsPage
       agentScoped
@@ -546,7 +558,7 @@ export function FilesPage() {
               value={kind}
               onChange={setKind}
               options={[
-                { value: 'all', label: 'All', count: all.length },
+                { value: 'all', label: 'All', count: totals?.all ?? all.length },
                 { value: 'doc', label: 'Documents', count: n('doc') },
                 { value: 'sheet', label: 'Sheets', count: n('sheet') },
                 { value: 'image', label: 'Images', count: n('image') },
@@ -557,6 +569,7 @@ export function FilesPage() {
             <Segmented value={view} onChange={setView} options={[{ value: 'grid', label: 'Grid' }, { value: 'list', label: 'List' }]} />
             <SearchBox value={search} onChange={setSearch} placeholder="Search files" />
           </Toolbar>
+          {capped && <p className="text-xs text-muted-foreground">Showing your newest {FILES_LIMIT} files. Counts are for these files only.</p>}
           {files.length === 0 ? (
             <p className="rounded-card border border-dashed border-border px-4 py-10 text-center text-sm text-muted-foreground">No files match.</p>
           ) : view === 'grid' ? (
@@ -621,7 +634,17 @@ export function FilesPage() {
                             <span className="truncate font-medium">{f.name}</span>
                           </span>
                         </td>
-                        <td className="max-w-[18rem] truncate px-4 py-2.5 text-muted-foreground">{displayName(f.title) || '—'}</td>
+                        <td className="max-w-[18rem] truncate px-4 py-2.5 text-muted-foreground">
+                          {/* FL-03: files saved by the current harness carry the chat they came from but no task title; link the chat instead of a bare dash. */}
+                          {displayName(f.title) ||
+                            (f.conversation_id ? (
+                              <Link href={chatHref(f.conversation_id)} onClick={(e) => e.stopPropagation()} className="text-primary underline-offset-2 hover:underline">
+                                Open chat
+                              </Link>
+                            ) : (
+                              '—'
+                            ))}
+                        </td>
                         <td className="whitespace-nowrap px-4 py-2.5 text-muted-foreground">{formatWhen(fromUnix(f.modified_at))}</td>
                         <td className="whitespace-nowrap px-4 py-2.5 text-right tabular-nums text-muted-foreground">{size(f.size)}</td>
                         <td className="px-2 py-2.5">
@@ -652,6 +675,11 @@ export function FilesPage() {
               <a href={fileUrl(open.path)} target="_blank" rel="noreferrer" className={buttonVariants({ variant: 'outline', size: 'sm' })}>
                 Open in new tab
               </a>
+              {open.conversation_id && (
+                <Link href={chatHref(open.conversation_id)} className={buttonVariants({ variant: 'ghost', size: 'sm' })}>
+                  Open the chat it came from
+                </Link>
+              )}
             </>
           )
         }

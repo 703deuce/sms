@@ -8,7 +8,7 @@ export default function HelpPage() {
     <Page>
       <PageHeader
         title="Help"
-        description="Upload videos, edit clips, captions, layout, B-roll, music, export, and brand."
+        description="How to work with your agent and every page in the menu."
       />
       <HelpCenter />
     </Page>

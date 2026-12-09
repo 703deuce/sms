@@ -46,6 +46,8 @@ function BusinessProfileForm() {
   const [address, setAddress] = useState('')
   const [loaded, setLoaded] = useState(false)
   const [err, setErr] = useState<string | null>(null)
+  // U47-02: the save result stays next to the button (the toast alone was easy to miss).
+  const [saveState, setSaveState] = useState<{ kind: 'saving' | 'saved' | 'error'; text: string } | null>(null)
   useEffect(() => {
     billing<{ settings: Record<string, string> }>('settings')
       .then((r) => {
@@ -65,12 +67,16 @@ function BusinessProfileForm() {
           className="grid grid-cols-1 gap-4 md:grid-cols-2"
           onSubmit={async (e) => {
             e.preventDefault()
+            setSaveState({ kind: 'saving', text: 'Saving…' })
             try {
               await billing('settings', { method: 'PATCH', body: { business_name: name, business_email: email, business_phone: phone, business_address: address } })
               announceWorkspaceName(name)
               toast.success('Business profile saved')
+              setSaveState({ kind: 'saved', text: `Saved at ${new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}` })
             } catch (err) {
-              toast.error(err instanceof Error ? err.message : 'Save failed')
+              const msg = err instanceof Error ? err.message : 'Save failed'
+              toast.error(msg)
+              setSaveState({ kind: 'error', text: `Not saved: ${msg}` })
             }
           }}
         >
@@ -92,8 +98,13 @@ function BusinessProfileForm() {
               <Input id="biz-address" value={address} onChange={(e) => setAddress(e.target.value)} />
             </div>
           </div>
-          <div className="md:col-span-2">
-            <Button type="submit">Save profile</Button>
+          <div className="flex items-center gap-3 md:col-span-2">
+            <Button type="submit" disabled={saveState?.kind === 'saving'}>Save profile</Button>
+            {saveState ? (
+              <span role="status" className={saveState.kind === 'error' ? 'text-sm text-destructive' : 'text-sm text-muted-foreground'}>
+                {saveState.text}
+              </span>
+            ) : null}
           </div>
           <p className="text-sm text-muted-foreground md:col-span-2">
             The full business settings — documents, templates, taxes, catalog — live under{' '}
