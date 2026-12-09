@@ -65,6 +65,7 @@ export function Editor({ kind, id }: { kind: Kind; id?: string }) {
   const [tplOpen, setTplOpen] = useState(false)
   const [tplName, setTplName] = useState("")
   const [voidArmed, setVoidArmed] = useState(false)
+  const [acceptArmed, setAcceptArmed] = useState(false)
   const [taxRates, setTaxRates] = useState<TaxRate[]>([])
   // guards the stale-fetch clobber below: a fetch started for one id must not
   // overwrite the document of another id if navigation beat it back.
@@ -129,7 +130,7 @@ export function Editor({ kind, id }: { kind: Kind; id?: string }) {
   // between /estimates/[id] (or /invoices/[id]) pages reuses this component, so
   // without this the old estimate's header buttons, customer and totals show on
   // the new page until the fresh fetch lands. Reset to the skeleton instead.
-  useEffect(() => { if (id) { setDoc(null); setVoidArmed(false) } }, [id])
+  useEffect(() => { if (id) { setDoc(null); setVoidArmed(false); setAcceptArmed(false) } }, [id])
   const [startLoading, setStartLoading] = useState(false)
   useEffect(() => {
     if (id || !isEst) return
@@ -149,6 +150,17 @@ export function Editor({ kind, id }: { kind: Kind; id?: string }) {
   useBillingLive(() => { if (id) void load() })
 
   const patch = (p: Partial<Doc>) => setDoc((d) => (d ? ({ ...d, ...p } as Doc) : d))
+  // ES-05: copying a past estimate fills this new, unsaved form (items, sections, deposit, notes, terms); the customer
+  // stays the one chosen here and nothing is created until Save, like any new estimate.
+  const copyPastIntoForm = (p: Estimate) => {
+    patch({
+      title: p.title, notes: p.notes, terms: p.terms, discount_cents: p.discount_cents, template_id: p.template_id,
+      lines: (p.lines ?? []).map((l) => ({ ...l, id: undefined })),
+      deposit_kind: p.deposit_kind, deposit_value: p.deposit_value, sections: p.sections ?? [],
+      chosen_option_group: p.chosen_option_group, financing_on: p.financing_on,
+    } as Partial<Doc>)
+    toast.success(`Copied ${p.number} into this new estimate. Nothing is saved until you save.`)
+  }
 
   async function save(extra?: Record<string, unknown>) {
     if (!doc) return null
@@ -346,7 +358,7 @@ export function Editor({ kind, id }: { kind: Kind; id?: string }) {
                 </Button>
                 {/* Client portal: one magic link signs this customer in to every
                     estimate and invoice they have with the business. */}
-                <Button variant="outline" size="sm" className="h-11 sm:h-9" disabled={busy || !doc.contact_id} title={!doc.contact_id ? "Pick a customer first." : contact?.email ? `Send ${contact.name || "this customer"} their portal link by email.` : "This customer has no email address on file — add one in the CRM first."} onClick={() => { setPortalLink(null); setPortalSentTo(null); setPortalOpen(true) }}>
+                <Button variant="outline" size="sm" className="h-11 sm:h-9" disabled={busy || !doc.contact_id} title={!doc.contact_id ? "Pick a customer first." : contact?.email ? `Send ${contact.name || "this customer"} their portal link by email, or copy it.` : "Get this customer's portal link to share yourself (no email on file)."} onClick={() => { setPortalLink(null); setPortalSentTo(null); setPortalOpen(true) }}>
                   <Link2 className="size-4" /> Portal link
                 </Button>
                 {/* The header shows the same action set on every load: actions that do
@@ -355,6 +367,10 @@ export function Editor({ kind, id }: { kind: Kind; id?: string }) {
                     between visits to the same document. */}
                 {isEst ? <Button variant="outline" size="sm" className="h-11 sm:h-9" disabled={busy} onClick={openSaveTemplate}>Save as template</Button> : null}
                 {isEst ? <Button variant="outline" size="sm" className="h-11 sm:h-9" disabled={busy} onClick={() => void duplicateEstimate()}>Duplicate</Button> : <Button variant="outline" size="sm" className="h-11 sm:h-9" disabled={busy} onClick={() => act(`invoices/${doc.id}/duplicate`)}>Duplicate</Button>}
+                {isEst && !["accepted", "converted", "archived"].includes(doc.status) ? (
+                  acceptArmed ? <Button variant="outline" size="sm" className="h-11 sm:h-9" disabled={busy} onClick={async () => { setAcceptArmed(false); await act(`estimates/${doc.id}/mark-accepted`, {}, "Marked as accepted") }}>Customer agreed? Confirm</Button>
+                  : <Button variant="outline" size="sm" className="h-11 sm:h-9" disabled={busy} title="Record that the customer agreed by phone or in person, so you can convert it to an invoice." onClick={() => setAcceptArmed(true)}>Mark as accepted</Button>
+                ) : null}
                 {isEst ? <Button size="sm" className="h-11 sm:h-9" disabled={busy || doc.status !== "accepted"} title={doc.status === "accepted" ? undefined : doc.status === "converted" ? "Already converted — see the invoice." : "Only accepted estimates can be converted."} onClick={() => act(`estimates/${doc.id}/convert`, {}, "Converted")}>Convert to invoice</Button> : null}
                 {!isEst ? (
                   voidArmed ? (
@@ -402,12 +418,12 @@ export function Editor({ kind, id }: { kind: Kind; id?: string }) {
           ) : (
             <>
               <label className="text-sm">Start from a saved template
-                <select className={`${inputCls} mt-1 h-11`} defaultValue="" disabled={saved.length === 0} onChange={async (e) => { if (!e.target.value) return; const r = await billing<{ estimate: Estimate }>(`estimate-templates/${e.target.value}/use`, { method: "POST", body: {} }).catch((x: Error) => { toast.error(x.message); return null }); if (r?.estimate) router.replace(`${listHref}/${r.estimate.id}`) }}>
-                  <option value="">{saved.length === 0 ? "No saved templates yet — save one from an open estimate" : "Choose a template"}</option>{saved.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                <select className={`${inputCls} mt-1 h-11`} defaultValue="" disabled={saved.length === 0 || !doc.contact_id} onChange={async (e) => { if (!e.target.value || !doc.contact_id) return; const r = await billing<{ estimate: Estimate }>(`estimate-templates/${e.target.value}/use`, { method: "POST", body: { contact_id: doc.contact_id } }).catch((x: Error) => { toast.error(x.message); return null }); if (r?.estimate) router.replace(`${listHref}/${r.estimate.id}`) }}>
+                  <option value="">{saved.length === 0 ? "No saved templates yet — save one from an open estimate" : !doc.contact_id ? "Pick the customer below first" : "Choose a template"}</option>{saved.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
                 </select>
               </label>
               <label className="text-sm">Or copy a past estimate
-                <select className={`${inputCls} mt-1 h-11`} defaultValue="" disabled={pastEstimates.length === 0} onChange={async (e) => { if (!e.target.value) return; const r = await billing<{ estimate: Estimate }>(`estimates/${e.target.value}/duplicate`, { method: "POST", body: {} }).catch((x: Error) => { toast.error(x.message); return null }); if (r?.estimate) router.replace(`${listHref}/${r.estimate.id}`) }}>
+                <select className={`${inputCls} mt-1 h-11`} defaultValue="" disabled={pastEstimates.length === 0} onChange={(e) => { const p = pastEstimates.find((x) => x.id === e.target.value); if (!p) return; copyPastIntoForm(p) }}>
                   <option value="">{pastEstimates.length === 0 ? "No past estimates yet" : "Choose an estimate"}</option>{pastEstimates.map((p) => <option key={p.id} value={p.id}>{p.number}, {p.title || p.contact?.name || "Untitled"}</option>)}
                 </select>
               </label>
@@ -614,11 +630,25 @@ export function Editor({ kind, id }: { kind: Kind; id?: string }) {
             </div>
             {portalLink ? (
               <>
-                <p className="text-sm">Sent to <span className="font-medium">{portalSentTo}</span>. The link is also below if you want to paste it somewhere yourself.</p>
+                <p className="text-sm">{portalSentTo ? <>Sent to <span className="font-medium">{portalSentTo}</span>. The link is also below if you want to paste it somewhere yourself.</> : "Here is the link. Nothing was emailed; share it however you like."}</p>
                 <Input className="h-11" readOnly value={portalLink} aria-label="Portal link" onFocus={(e) => e.currentTarget.select()} />
-                <Button className="h-11" onClick={() => { void copyText(portalLink, { success: "Portal link copied" }) }}>Copy link</Button>
+                <div className="flex flex-wrap gap-2">
+                  <Button className="h-11" onClick={() => { void copyText(portalLink, { success: "Portal link copied" }) }}>Copy link</Button>
+                  <Button variant="outline" className="h-11" onClick={() => window.open(portalLink, "_blank", "noopener")}>Open</Button>
+                </div>
               </>
             ) : (
+              <div className="flex flex-wrap gap-2">
+              <Button variant="outline" className="h-11" disabled={portalBusy || !doc.contact_id} onClick={async () => {
+                setPortalBusy(true)
+                try {
+                  const r = await billing<{ url: string }>("portal/invite", { method: "POST", body: { contact_id: doc.contact_id, send: false } })
+                  setPortalLink(r.url)
+                  setPortalSentTo(null)
+                } catch (e) {
+                  toast.error(e instanceof Error ? e.message : "Could not make the portal link")
+                } finally { setPortalBusy(false) }
+              }}>Get link without emailing</Button>
               <Button className="h-11" disabled={portalBusy || !contact?.email} onClick={async () => {
                 setPortalBusy(true)
                 try {
@@ -629,9 +659,10 @@ export function Editor({ kind, id }: { kind: Kind; id?: string }) {
                 } catch (e) {
                   toast.error(e instanceof Error ? e.message : "Could not send the portal link")
                 } finally { setPortalBusy(false) }
-              }}>{portalBusy ? "Sending…" : contact?.email ? `Send link to ${contact.email}` : "No email on file for this customer"}</Button>
+              }}>{portalBusy ? "One moment…" : contact?.email ? `Send link to ${contact.email}` : "No email on file for this customer"}</Button>
+              </div>
             )}
-            {!contact?.email ? <p className="text-meta text-muted-foreground">Add an email address for this customer in the CRM first — the link goes out by email.</p> : null}
+            {!contact?.email ? <p className="text-meta text-muted-foreground">No email on file, so the link can't be emailed. Get the link and share it yourself, or add an email in the CRM.</p> : null}
           </div>
         </SheetContent>
       </Sheet>

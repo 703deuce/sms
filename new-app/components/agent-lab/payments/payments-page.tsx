@@ -55,6 +55,8 @@ function ConnectionLine({ m, onConnect, busy }: { m: Merchant | null; onConnect:
   )
 }
 
+const NEED_STRIPE = "Connect your Stripe account first (Payments settings). Requests and saved cards go through your own Stripe."
+
 export function PaymentsPage() {
   const router = useRouter()
   const pathname = usePathname()
@@ -64,6 +66,9 @@ export function PaymentsPage() {
   const [q, setQ] = useState("")
   const [stats, setStats] = useState<Stats | null>(null)
   const [merchant, setMerchant] = useState<Merchant | null>(null)
+  // PY-10/11/12: requests and saved cards need a connected Stripe account; say so on the button instead of a 409 after the form.
+  // The Payments service refuses only when it is live and Stripe is not connected (preview mode takes requests).
+  const payReady = !!merchant && (merchant.status === "active" || !merchant.pay_live)
   const [payments, setPayments] = useState<Payment[] | null>(null)
   const [requests, setRequests] = useState<PayRequest[] | null>(null)
   const [refunds, setRefunds] = useState<Refund[] | null>(null)
@@ -133,7 +138,7 @@ export function PaymentsPage() {
           <>
             <Button variant="outline" size="sm" className="max-md:h-11" render={<Link href="/app/agent-lab/payments/reports" />}>Reports</Button>
             <Button variant="outline" size="sm" className="max-md:h-11" render={<Link href="/app/agent-lab/payments/settings" />}>Settings</Button>
-            <Button size="sm" className="max-md:h-11" onClick={() => setCreating("payment")}><Plus className="size-4" /> Request payment</Button>
+            <Button size="sm" className="max-md:h-11" disabled={!payReady} title={payReady ? undefined : NEED_STRIPE} onClick={() => setCreating("payment")}><Plus className="size-4" /> Request payment</Button>
           </>
         }
       >
@@ -170,7 +175,7 @@ export function PaymentsPage() {
           </div>
           {payments === null ? <div className="skeleton-shimmer h-64 rounded-[var(--radius-panel)]" /> : payments.length === 0 ? (
             <Empty icon={CreditCard} title="No payments yet" description="Request a payment by text, link or QR code, or let customers pay an invoice online. Paid amounts show up here as they arrive."
-              action={<Button onClick={() => setCreating("payment")}>Request payment</Button>} />
+              action={<Button disabled={!payReady} title={payReady ? undefined : NEED_STRIPE} onClick={() => setCreating("payment")}>Request payment</Button>} />
           ) : (
             <TableCard>
               <table className="w-full min-w-[720px] text-sm">
@@ -203,12 +208,12 @@ export function PaymentsPage() {
       ) : null}
 
       {tab === "requests" && requests && requests.length > 0 ? (
-        <div className="mb-3 flex justify-end"><Button variant="ghost" size="sm" className="max-md:h-11" onClick={() => setCreating("save-card")}><ScrollText className="size-4" /> Ask a customer to save a card</Button></div>
+        <div className="mb-3 flex justify-end"><Button variant="ghost" size="sm" className="max-md:h-11" disabled={!payReady} title={payReady ? undefined : NEED_STRIPE} onClick={() => setCreating("save-card")}><ScrollText className="size-4" /> Ask a customer to save a card</Button></div>
       ) : null}
       {tab === "requests" ? (
         requests === null ? <div className="skeleton-shimmer h-64 rounded-[var(--radius-panel)]" /> : requests.length === 0 ? (
           <Empty icon={Link2} title="No payment requests yet" description="Create a link, text it to a customer, or print the QR code. You will see when they open it and when they pay."
-            action={<div className="flex gap-2"><Button onClick={() => setCreating("payment")}>Request payment</Button><Button variant="outline" onClick={() => setCreating("save-card")}>Save a card</Button></div>} />
+            action={<div className="flex gap-2"><Button disabled={!payReady} title={payReady ? undefined : NEED_STRIPE} onClick={() => setCreating("payment")}>Request payment</Button><Button variant="outline" disabled={!payReady} title={payReady ? undefined : NEED_STRIPE} onClick={() => setCreating("save-card")}>Save a card</Button></div>} />
         ) : (
           <TableCard>
             <table className="w-full min-w-[640px] text-sm">

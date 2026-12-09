@@ -110,7 +110,7 @@ export function EstimateInsights({ doc, onDoc, onSaveTemplate }: { doc: Estimate
             <li key={c.id} className={`rounded-[var(--radius-control)] border border-border p-3 text-sm ${c.resolved ? "opacity-60" : ""}`}>
               <div className="flex items-center justify-between gap-2 text-meta text-muted-foreground"><span className="font-medium text-foreground">{c.author_kind === "customer" ? c.author_name || "Customer" : "You"}</span><span>{relativeTime(c.created_at)}</span></div>
               <p className="mt-1 whitespace-pre-wrap">{c.body}</p>
-              {c.author_kind === "customer" ? <button type="button" className="mt-2 inline-flex h-9 items-center gap-1 text-meta text-primary underline-offset-4 hover:underline" onClick={() => run(async () => { await billing(`estimates/${doc.id}/comments/${c.id}`, { method: "PATCH", body: { resolved: !c.resolved } }); await load() })}><Check className="size-3.5" /> {c.resolved ? "Reopen" : "Mark resolved"}</button> : null}
+              {c.id ? <button type="button" className="mt-2 inline-flex h-9 items-center gap-1 text-meta text-primary underline-offset-4 hover:underline" onClick={() => run(async () => { await billing(`estimates/${doc.id}/comments/${c.id}`, { method: "PATCH", body: { resolved: !c.resolved } }); await load() })}><Check className="size-3.5" /> {c.resolved ? "Reopen" : "Mark resolved"}</button> : null}
             </li>
           ))}
           {comments.length === 0 ? <li className="text-sm text-muted-foreground">No comments yet.</li> : null}
@@ -226,6 +226,7 @@ export function InvoiceJourney({ doc, onDoc, onPay }: { doc: Invoice; onDoc: (i:
           ))}
           {(doc.payments ?? []).length === 0 ? <li className="py-2 text-sm text-muted-foreground">No payments yet.</li> : null}
         </ul>
+        {doc.status === "draft" ? <p className="mt-3 rounded-[var(--radius-control)] bg-muted/50 p-3 text-sm text-muted-foreground">Send the invoice to take payments or set a plan.</p> : null}
         {paid.length > 0 ? (
           <form className="mt-4 grid gap-2 border-t border-border pt-4 sm:grid-cols-[1fr_8rem_1fr_auto]" onSubmit={(e) => { e.preventDefault(); void run(async () => (await billing<{ invoice: Invoice }>(`invoices/${doc.id}/refund`, { method: "POST", body: { payment_id: refund.payment_id || paid[0].id, amount_cents: refund.amount ?? 0, reason: refund.reason || undefined } })).invoice, "Refund recorded") }}>
             <select className={`${inputCls} h-11`} value={refund.payment_id || paid[0].id} onChange={(e) => setRefund({ ...refund, payment_id: e.target.value })} aria-label="Payment to refund">{paid.map((p) => <option key={p.id} value={p.id}>{money(p.amount_cents, doc.currency)} on {shortDate(p.paid_at)}</option>)}</select>
