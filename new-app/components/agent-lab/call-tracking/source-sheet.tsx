@@ -219,6 +219,48 @@ function DetachFlow({ s, flow }: { s: Source; flow: Flow }) {
   )
 }
 
+/** CT-32 (John, Dec 9: wanted): a source that already has a flow only showed that flow's editor, so an existing
+ *  shared flow could not be picked without removing the current one first. This switches straight to another one. */
+function SwitchFlow({ s, current }: { s: Source; current: Flow }) {
+  const flows = useCt<{ items: Flow[] }>('flows', ['flow', 'source'])
+  const [pick, setPick] = useState('')
+  const [busy, setBusy] = useState(false)
+  const others = (flows.data?.items ?? []).filter((f) => f.id !== current.id)
+  async function attach() {
+    if (!pick) return
+    setBusy(true)
+    try {
+      await ct(`sources/${s.id}`, { method: 'PATCH', body: { flow_id: pick } })
+      toast.success('Flow switched')
+      setPick('')
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Could not switch the flow')
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="mx-5 flex flex-col gap-2 border-t border-border/70 pt-4" data-testid="switch-flow">
+      <p className="text-sm font-medium">Use a different flow you already have</p>
+      <ErrorLine error={flows.error} />
+      {!flows.data && !flows.error && <div className="skeleton-shimmer h-10 rounded-lg" />}
+      {flows.data && others.length === 0 && <p className="text-xs text-muted-foreground">You have no other flows yet.</p>}
+      {others.length > 0 && (
+        <div className="flex flex-wrap items-end gap-2">
+          <select aria-label="Existing flows" value={pick} onChange={(e) => setPick(e.target.value)} className={cn(inputCls, 'min-w-52 flex-1')}>
+            <option value="">Choose a flow…</option>
+            {others.map((f) => (
+              <option key={f.id} value={f.id}>{f.name}{typeof f.sources === 'number' ? ` · used by ${f.sources} source${f.sources === 1 ? '' : 's'}` : ''}</option>
+            ))}
+          </select>
+          <Button variant="outline" onClick={() => void attach()} disabled={!pick || busy}><Link2 className="size-4" />Attach this flow</Button>
+        </div>
+      )}
+      <p className="text-xs leading-relaxed text-muted-foreground">“{current.name}” is kept; you can switch back any time.</p>
+    </div>
+  )
+}
+
 function FlowTab({ s, receptionistNumber }: { s: Source; receptionistNumber?: string }) {
   const flows = useCt<{ items: Flow[] }>(s.flow ? null : 'flows', ['flow', 'source'])
   const [pick, setPick] = useState('')
@@ -226,6 +268,7 @@ function FlowTab({ s, receptionistNumber }: { s: Source; receptionistNumber?: st
   if (s.flow) return (
     <>
       <FlowEditor flow={s.flow} receptionistNumber={receptionistNumber} onSaved={() => undefined} />
+      <SwitchFlow s={s} current={s.flow} />
       <DetachFlow s={s} flow={s.flow} />
     </>
   )

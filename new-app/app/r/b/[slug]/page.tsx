@@ -2,6 +2,7 @@ import type { Metadata } from 'next'
 import { notFound } from 'next/navigation'
 import { MessageSquareReply, PenLine, Star } from 'lucide-react'
 import { rvPublic } from '@/lib/server/reviews'
+import { BusinessMark } from '@/components/reviews-public/landing-view'
 
 export const dynamic = 'force-dynamic'
 
@@ -57,10 +58,8 @@ export default async function Page({ params }: { params: Promise<{ slug: string 
       <section className="relative isolate overflow-hidden rounded-3xl border border-border bg-card px-6 py-8 shadow-[0_24px_60px_-34px_rgb(11_31_51/0.35)] sm:px-10 sm:py-10">
         <div aria-hidden className="absolute inset-0 -z-10 bg-brand-gradient opacity-90 [clip-path:polygon(64%_0,100%_0,100%_70%,80%_100%,72%_100%)] max-md:[clip-path:polygon(58%_0,100%_0,100%_30%)]" />
         <div className="flex flex-wrap items-center gap-4">
-          {d.business.logo_url ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={d.business.logo_url} alt="" className="size-14 rounded-2xl border border-border bg-card object-contain" />
-          ) : <span className="grid size-14 place-items-center rounded-2xl bg-brand-gradient text-xl font-semibold text-white">{d.business.name.charAt(0)}</span>}
+          {/* U40-02: same broken-logo fallback as the request page. */}
+          <BusinessMark name={d.business.name} src={d.business.logo_url} large />
           <div>
             <p className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Customer reviews</p>
             <h1 className="text-3xl font-light tracking-tight sm:text-4xl">{d.business.name}</h1>

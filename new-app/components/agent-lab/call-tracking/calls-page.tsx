@@ -171,6 +171,22 @@ export function CallsPage() {
     return p.toString()
   }, [origin, limit, days, q, status, source, qual, spam, first, tag])
   const list = useCt<CallList>(origin === 'agent' ? null : `calls?${query}`, ['call'])
+  // CT-25: status chips with counts. Each count is the service's own total for the current filters with that chip's
+  // status/lead filter in place of the user's (limit=1, only the total is read), so counts cover every page, not just
+  // the rows loaded. Agent calls (loaded in full below) are counted on the page.
+  const chipQuery = useCallback((st: string, ql: string) => {
+    const p = new URLSearchParams(query)
+    p.delete('status')
+    p.delete('qualified')
+    p.set('limit', '1')
+    if (st) p.set('status', st)
+    if (ql) p.set('qualified', ql)
+    return origin === 'agent' ? null : `calls?${p.toString()}`
+  }, [query, origin])
+  const cAll = useCt<CallList>(chipQuery('', ''), ['call'])
+  const cAnswered = useCt<CallList>(chipQuery('answered', ''), ['call'])
+  const cMissed = useCt<CallList>(chipQuery('missed', ''), ['call'])
+  const cQualified = useCt<CallList>(chipQuery('', 'yes'), ['call'])
   const sources = useCt<{ items: Source[] }>('sources', ['source'])
   const tags = useCt<{ items: Tag[] }>('tags', ['settings'])
 
@@ -194,7 +210,7 @@ export function CallsPage() {
   // Agent rows go through the same filters as every other row, on their own fields.
   // First-time here means the agent has never reached this recipient before: a refused
   // plan or a dry run never reached anyone, so it never makes the next call a repeat.
-  const outgoing = useMemo(() => {
+  const outgoingAny = useMemo(() => {
     if (origin !== 'all' && origin !== 'agent') return []
     const needle = q.trim().toLowerCase()
     const nd = digits(needle)
@@ -206,9 +222,7 @@ export function CallsPage() {
       if (r.status === 'answered' && key) reached.add(key)
     }
     return rows.filter((r) => {
-      if (status && r.status !== status) return false
       if (source && r.source_label !== source) return false
-      if (qual === 'yes' || qual === 'no') return false
       if (spam) return false
       if (first && !r.first_time_caller) return false
       if (tag) return false
@@ -219,7 +233,18 @@ export function CallsPage() {
       }
       return true
     })
-  }, [origin, agent, q, status, source, qual, spam, first, tag, days])
+  }, [origin, agent, q, source, spam, first, tag, days])
+  // Status and lead filters on top (agent calls are never scored as leads, so a lead filter leaves none).
+  const outgoing = useMemo(
+    () => outgoingAny.filter((r) => !(status && r.status !== status) && !(qual === 'yes' || qual === 'no')),
+    [outgoingAny, status, qual],
+  )
+  const chips = [
+    { key: 'all', label: 'All', st: '', ql: '', n: (cAll.data?.total ?? 0) + outgoingAny.length, ready: origin === 'agent' || !!cAll.data },
+    { key: 'answered', label: 'Answered', st: 'answered', ql: '', n: (cAnswered.data?.total ?? 0) + outgoingAny.filter((r) => r.status === 'answered').length, ready: origin === 'agent' || !!cAnswered.data },
+    { key: 'missed', label: 'Missed', st: 'missed', ql: '', n: (cMissed.data?.total ?? 0) + outgoingAny.filter((r) => r.status === 'missed').length, ready: origin === 'agent' || !!cMissed.data },
+    { key: 'qualified', label: 'Qualified', st: '', ql: 'yes', n: cQualified.data?.total ?? 0, ready: origin === 'agent' || !!cQualified.data },
+  ]
   const rows = useMemo(() => {
     const base = origin === 'agent' ? [] : list.data?.items ?? []
     return [...base, ...outgoing].sort((a, b) => b.started_at.localeCompare(a.started_at))
@@ -301,6 +326,23 @@ export function CallsPage() {
             onChange={(v) => { setOrigin(v); setLimit(PAGE) }}
             options={[{ value: 'all', label: 'All' }, { value: 'tracked', label: 'Tracked' }, { value: 'receptionist', label: 'Receptionist' }, { value: 'agent', label: 'Agent' }]}
           />
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Call status" data-testid="call-status-chips">
+          {chips.map((c) => {
+            const on = status === c.st && qual === c.ql
+            return (
+              <button
+                key={c.key}
+                type="button"
+                aria-pressed={on}
+                onClick={() => { setStatus(c.st); setQual(c.ql); setLimit(PAGE) }}
+                className={cn('inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition', on ? 'border-primary/40 bg-primary/10 text-primary' : 'border-border text-muted-foreground hover:text-foreground')}
+              >
+                {c.label}
+                <span className="tabular-nums">{c.ready ? c.n : '…'}</span>
+              </button>
+            )
+          })}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <select aria-label="Date range" value={days} onChange={(e) => setDays(e.target.value)} className={cn(inputCls, 'w-auto min-w-36')}>

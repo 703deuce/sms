@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ArrowUpRight, Check, Heart, Loader2, MessageSquareText, PenLine, Star } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { HeroBand } from '@/components/agent-lab/reviews/rv-ui'
@@ -86,6 +86,25 @@ function SiteButtons({ sites, code, preview, primary }: { sites: LandingSite[]; 
   )
 }
 
+/**
+ * U40-02: the business logo showed as a broken image. Reproduced: the saved logo_url on the QA business is a data URL
+ * whose bytes are not a real PNG, so the browser cannot draw it. Any logo that fails to load now falls back to the
+ * initial badge. The check also runs after hydration, because an image that failed during server render fires its
+ * error event before React is listening.
+ */
+export function BusinessMark({ name, src, large = false }: { name: string; src: string | null; large?: boolean }) {
+  const [failed, setFailed] = useState(false)
+  const ref = useRef<HTMLImageElement>(null)
+  useEffect(() => {
+    setFailed(false)
+    const img = ref.current
+    if (img && img.complete && img.naturalWidth === 0) setFailed(true)
+  }, [src])
+  if (!src || failed) return <span className={cn('grid place-items-center bg-brand-gradient font-semibold text-white', large ? 'size-14 rounded-2xl text-xl' : 'size-12 rounded-xl text-lg')} data-testid="business-initial">{name.charAt(0)}</span>
+  // eslint-disable-next-line @next/next/no-img-element
+  return <img ref={ref} src={src} alt="" onError={() => setFailed(true)} className={cn('border border-border bg-card object-contain', large ? 'size-14 rounded-2xl' : 'size-12 rounded-xl')} />
+}
+
 export function LandingView({ data, preview = false }: { data: LandingData; preview?: boolean }) {
   const isNps = data.survey === 'nps'
   const [rating, setRating] = useState<number>(data.prior.rating ?? 0)
@@ -135,10 +154,7 @@ export function LandingView({ data, preview = false }: { data: LandingData; prev
         <div className="relative isolate px-6 pt-8 pb-7 sm:px-8">
           <HeroBand />
           <div className="relative flex items-center gap-3">
-            {data.business.logo_url ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={data.business.logo_url} alt="" className="size-12 rounded-xl border border-border bg-card object-contain" />
-            ) : <span className="grid size-12 place-items-center rounded-xl bg-brand-gradient text-lg font-semibold text-white">{data.business.name.charAt(0)}</span>}
+            <BusinessMark name={data.business.name} src={data.business.logo_url} />
             <div className="min-w-0">
               <div className="truncate text-[15px] font-semibold">{data.business.name}</div>
               {data.summary.n > 0 && data.summary.avg ? (
