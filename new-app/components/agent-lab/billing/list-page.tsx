@@ -12,6 +12,7 @@ import type { Estimate, Expense, ExpenseSummary, Invoice, RecurringSchedule, Sta
 import { money, relativeTime, shortDate } from "@/lib/billing/format"
 import { AgentMark, BillingPage, Empty, ErrorLine, StatBand, StatusPill, inputCls } from "./ui"
 import { ConfirmDialog } from "@/components/app/confirm-dialog"
+import { contactLabel } from "@/lib/customers/format"
 
 type Kind = "estimate" | "invoice"
 type Row = Estimate | Invoice
@@ -338,7 +339,7 @@ export function ListPage({ kind }: { kind: Kind }) {
             <select className={inputCls} value={expContactFilter} onChange={(e) => setExpContactFilter(e.target.value)}>
               <option value="">All customers</option>
               {(expContacts ?? []).map((c) => (
-                <option key={c.id} value={c.id}>{c.name || c.phone}</option>
+                <option key={c.id} value={c.id}>{contactLabel(c)}</option>
               ))}
             </select>
             <select className={inputCls} value={expStatus} onChange={(e) => setExpStatus(e.target.value)}>
@@ -378,7 +379,7 @@ export function ListPage({ kind }: { kind: Kind }) {
                   <select className={inputCls} value={expForm.contact} onChange={(e) => setExpForm((f) => ({ ...f, contact: e.target.value }))}>
                     <option value="">{expContacts === null ? "Loading…" : "No customer"}</option>
                     {(expContacts ?? []).map((c) => (
-                      <option key={c.id} value={c.id}>{c.name || c.phone}</option>
+                      <option key={c.id} value={c.id}>{contactLabel(c)}</option>
                     ))}
                   </select>
                 </label>

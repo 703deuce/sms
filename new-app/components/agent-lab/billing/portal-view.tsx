@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button"
 import { money, shortDate } from "@/lib/billing/format"
 import type { PortalData } from "@/lib/billing/types"
 import { StatusPill } from "./ui"
+import { copyText } from "@/lib/copy"
 import { Check, Download, FileText, LogOut, Receipt } from "lucide-react"
 
 /**
@@ -293,7 +294,7 @@ export function PortalView({ token, initial }: { token: string; initial: PortalD
           Questions about a bill? Reply to any invoice email, or contact {business.business_name || "the business"} directly — this page never asks for a password.
         </p>
         <p className="mt-4">
-          <button type="button" className="underline underline-offset-4 hover:text-foreground" onClick={() => { void navigator.clipboard.writeText(window.location.href); setCopied(true); setTimeout(() => setCopied(false), 2000) }}>
+          <button type="button" className="underline underline-offset-4 hover:text-foreground" onClick={() => { void copyText(window.location.href, { success: "Link copied" }).then((ok) => { if (!ok) return; setCopied(true); setTimeout(() => setCopied(false), 2000) }) }}>
             {copied ? "Link copied" : "Copy my portal link"}
           </button>
         </p>

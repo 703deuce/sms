@@ -6,6 +6,7 @@ import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { rv, useRv } from '@/lib/reviews/client'
 import { cn } from '@/lib/utils'
+import { contactLabel, prettyPhone } from '@/lib/customers/format'
 import { Loading, Segmented, Toggle, inputCls, textareaCls } from '../call-tracking/ct-ui'
 import { Pill, RvCard, Stars, ago, when } from './rv-ui'
 import type { Campaign, Feedback, Req, Staff, Step, Template } from './types'
@@ -50,7 +51,7 @@ function Composer() {
         <div className="min-w-0">
           <div className="relative"><Search className="absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search customers by name, phone or email" className={cn(inputCls, 'pl-9')} aria-label="Search customers" /></div>
           {picked.length ? (
-            <div className="mt-3 flex flex-wrap gap-1.5">{picked.map((c) => <button key={c.id} type="button" onClick={() => toggle(c)} className="inline-flex items-center gap-1 rounded-full bg-accent px-2.5 py-1 text-xs font-medium text-accent-foreground">{c.name || c.phone}<X className="size-3" /></button>)}</div>
+            <div className="mt-3 flex flex-wrap gap-1.5">{picked.map((c) => <button key={c.id} type="button" onClick={() => toggle(c)} className="inline-flex items-center gap-1 rounded-full bg-accent px-2.5 py-1 text-xs font-medium text-accent-foreground">{contactLabel(c)}<X className="size-3" /></button>)}</div>
           ) : null}
           <ul className="mt-3 max-h-72 divide-y divide-border overflow-y-auto rounded-lg border border-border">
             {(data?.items ?? []).map((c) => {
@@ -60,7 +61,7 @@ function Composer() {
                 <li key={c.id}>
                   <button type="button" disabled={blocked} onClick={() => toggle(c)} className={cn('flex w-full items-center gap-3 px-3 py-2.5 text-left text-sm hover:bg-muted/50 disabled:opacity-50 max-md:min-h-11', on && 'bg-accent/50')}>
                     <span className={cn('grid size-5 place-items-center rounded border', on ? 'border-primary bg-primary text-primary-foreground' : 'border-border')}>{on ? <Check className="size-3.5" /> : null}</span>
-                    <span className="min-w-0 flex-1"><span className="font-medium">{c.name || 'No name'}</span><span className="ml-2 text-xs text-muted-foreground">{c.phone.startsWith('email:') ? c.email : c.phone}</span></span>
+                    <span className="min-w-0 flex-1"><span className="font-medium">{c.name || 'No name'}</span><span className="ml-2 text-xs text-muted-foreground">{prettyPhone(c.phone) || c.email}</span></span>
                     {c.recently_asked ? <Pill tone="warning">Asked {ago(c.last_asked)}</Pill> : c.opted_out ? <Pill>Opted out</Pill> : null}
                   </button>
                 </li>

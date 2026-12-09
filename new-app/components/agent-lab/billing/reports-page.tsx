@@ -10,6 +10,7 @@ import { money, shortDate } from "@/lib/billing/format"
 import type { Contact } from "@/lib/billing/types"
 import { BillingPage, ErrorLine, StatBand, inputCls } from "./ui"
 import { toast } from "sonner"
+import { contactLabel } from "@/lib/customers/format"
 
 type EstReport = {
   counts: { draft: number; open: number; won: number; lost: number; sent: number; viewed: number }
@@ -163,7 +164,7 @@ export function InvoiceReports() {
           <Panel title="Customer statement" description="Every open invoice for one customer on a single branded page, as a PDF or sent by email.">
             <div className="flex flex-wrap items-center gap-2">
               <select className={`${inputCls} h-11 max-w-sm`} value={contactId} onChange={(e) => setContactId(e.target.value)} aria-label="Customer">
-                <option value="">Choose a customer</option>{contacts.map((c) => <option key={c.id} value={c.id}>{c.name || c.phone}</option>)}
+                <option value="">Choose a customer</option>{contacts.map((c) => <option key={c.id} value={c.id}>{contactLabel(c)}</option>)}
               </select>
               <Button variant="outline" className="h-11" disabled={!contactId} onClick={() => window.open(`/api/agent-lab/billing/statements/${contactId}/pdf`, "_blank")}>Open PDF</Button>
               <Button className="h-11" disabled={!contactId} onClick={async () => { try { const r = await billing<{ status: string }>(`statements/${contactId}/send`, { method: "POST", body: {} }); if (r.status === "sent") toast.success("Statement emailed to the customer"); else if (r.status === "dry_run") toast.success("Statement recorded as a preview (not sent)"); else toast.error(`Statement ${r.status.replace(/_/g, " ")}`) } catch (e) { toast.error(e instanceof Error ? e.message : "Could not send") } }}>Email it</Button>

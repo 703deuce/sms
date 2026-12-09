@@ -2,7 +2,7 @@
 
 import { useState } from 'react'
 import { Check, Copy, Globe, MapPin, Megaphone, Newspaper, PhoneCall, Radio, Search, Share2, Store, Link2, MousePointerClick, HelpCircle, type LucideIcon } from 'lucide-react'
-import { toast } from 'sonner'
+import { copyText } from '@/lib/copy'
 import { Switch } from '@/components/ui/switch'
 import { cn } from '@/lib/utils'
 import { channelLabel } from '@/lib/calltrack/format'
@@ -115,9 +115,11 @@ export function CopyButton({ text, label = 'Copy' }: { text: string; label?: str
     <button
       type="button"
       onClick={() => {
-        void navigator.clipboard.writeText(text).then(() => {
+        // R-CLIP: shared helper shows "Copied" only when the copy really happened, and "Could not copy" otherwise
+        // (a refused clipboard used to leave this button silent).
+        void copyText(text).then((ok) => {
+          if (!ok) return
           setDone(true)
-          toast.success('Copied')
           setTimeout(() => setDone(false), 1500)
         })
       }}

@@ -7,6 +7,7 @@ import { FONTS, fontCss, isHex, onAccent, templateById } from "@/lib/billing/tem
 import { StatusPill } from "./ui"
 import { Switch } from "@/components/ui/switch"
 import { cn } from "@/lib/utils"
+import { contactLabel, prettyPhone } from "@/lib/customers/format"
 import { Check, FileText } from "lucide-react"
 
 export type DocKind = "estimate" | "invoice"
@@ -198,7 +199,7 @@ export function Document({ kind, doc, branding, receipt, style, interactive, cho
                 {primary ? <div className="mt-4">{primary}</div> : null}
               </div>
               <Label>Billed to</Label>
-              <div><div className="font-medium">{doc.contact?.name || doc.contact?.phone}</div><div className="text-meta text-muted-foreground">{[doc.contact?.email, doc.contact?.phone].filter(Boolean).join("  ")}</div></div>
+              <div><div className="font-medium">{doc.contact ? contactLabel(doc.contact) : null}</div><div className="text-meta text-muted-foreground">{[doc.contact?.email, prettyPhone(doc.contact?.phone)].filter(Boolean).join("  ")}</div></div>
               <Label>Issued</Label><div className="text-sm">{issued}</div>
               {due ? <><Label>{dueLabel}</Label><div className="flex items-center gap-2 text-sm">{shortDate(due)} <Pill /></div></> : null}
               {doc.title ? <><Label>Project</Label><div className="text-sm">{doc.title}</div></> : null}
@@ -217,7 +218,7 @@ export function Document({ kind, doc, branding, receipt, style, interactive, cho
               <div className="mt-3 flex items-end justify-between gap-4 text-meta text-background/70"><div className="whitespace-pre-line">{fromLines.join("\n")}</div><span className="text-base font-semibold text-background" style={{ fontFamily: hf }}># {doc.number}</span></div>
             </div>
             <div className="mx-6 mt-5 grid border border-foreground sm:mx-12 sm:grid-cols-4">
-              <div className="border-b border-foreground p-3 sm:border-b-0 sm:border-r"><Label>Customer</Label><div className="mt-1 font-semibold">{doc.contact?.name || doc.contact?.phone}</div><div className="text-meta text-muted-foreground">{doc.contact?.phone}</div></div>
+              <div className="border-b border-foreground p-3 sm:border-b-0 sm:border-r"><Label>Customer</Label><div className="mt-1 font-semibold">{doc.contact ? contactLabel(doc.contact) : null}</div><div className="text-meta text-muted-foreground">{prettyPhone(doc.contact?.phone) || doc.contact?.email}</div></div>
               <div className="border-b border-foreground p-3 sm:border-b-0 sm:border-r"><Label>Job</Label><div className="mt-1 font-semibold">{doc.title || label}</div></div>
               <div className="border-b border-foreground p-3 sm:border-b-0 sm:border-r"><Label>Issued</Label><div className="mt-1 font-semibold">{issued}</div></div>
               <div className="p-3" style={{ background: "color-mix(in srgb, var(--doc-accent) 10%, transparent)" }}><Label>{dueLabel}</Label><div className="mt-1 font-semibold">{due ? shortDate(due) : "On receipt"}</div></div>
@@ -236,7 +237,7 @@ export function Document({ kind, doc, branding, receipt, style, interactive, cho
             <div className="pointer-events-none absolute right-36 top-36 size-4 rounded-full" style={{ background: "color-mix(in srgb, var(--doc-accent) 50%, transparent)" }} />
             <div className="relative"><Brand /></div>
             <h1 className="relative mt-9 text-[56px] leading-none" style={{ fontFamily: hf }}>{label}</h1>
-            <div className="relative mt-2 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">for <span className="font-semibold text-foreground">{doc.contact?.name || doc.contact?.phone}</span> <span>{doc.number}</span> <Pill /></div>
+            <div className="relative mt-2 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">for <span className="font-semibold text-foreground">{doc.contact ? contactLabel(doc.contact) : null}</span> <span>{doc.number}</span> <Pill /></div>
             {coverSrc && !cover ? /* eslint-disable-next-line @next/next/no-img-element */ <img src={coverSrc} alt="" className="relative mt-6 h-36 w-full rounded-2xl object-cover" /> : null}
             <div className="relative mt-6 grid gap-6 sm:grid-cols-[1fr_230px]">
               <div>{doc.title ? <><Label>Project</Label><div className="mt-1 text-xl" style={{ fontFamily: hf }}>{doc.title}</div></> : null}<div className="mt-4"><Label>From</Label><From /></div></div>
