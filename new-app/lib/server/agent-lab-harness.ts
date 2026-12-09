@@ -18,7 +18,7 @@ import { stepFromHarnessTool } from '@/lib/agent-lab/progress'
 import { fileLink, friendlyFileTitle } from '@/lib/server/agent-lab-files'
 import { HostFileError, listChatFiles, readChatFileBytes, streamChatFile } from '@/lib/server/agent-lab-host-files'
 import { watchSocketLiveness } from '@/lib/server/agent-lab-socket-liveness'
-import { holdQuestion } from '@/lib/server/agent-lab-questions'
+import { holdApproval, holdQuestion } from '@/lib/server/agent-lab-questions'
 import { agentRead, sessionLog } from '@/lib/server/agent-lab-read'
 
 const CA = `-----BEGIN CERTIFICATE-----
@@ -227,12 +227,13 @@ type Client = { ctx: Context; remote: any; sessionId: string; token: string }
 const clients = new Map<string, Promise<Client>>()
 
 /**
- * Connect a stock client to the chat's host. `answerer` (Builder chats only) connects with `interactions=answer` and answers
- * the harness's forwarded question / plan-review requests for THIS chat's Session (lib/server/agent-lab-questions.ts); every
- * other chat connects with `interactions=none` exactly as before.
+ * Connect a stock client to the chat's host with `interactions=answer`; it answers forwarded requests for THIS chat's Session
+ * only (lib/server/agent-lab-questions.ts). Every chat answers `approval/request` (the action guard's Approve / Reject card,
+ * Dec 8 2026); `builder` chats also answer question / plan-review requests. A request nobody here claims falls through to the
+ * host's next answerer exactly as before (general chats' questions keep their stock time-out-to-pending path).
  */
-async function connect(e: Ensure, answerer = false): Promise<Client> {
-  const interactions = answerer ? 'answer' : 'none'
+async function connect(e: Ensure, builder = false): Promise<Client> {
+  const interactions = 'answer'
   const r = await tlsFetch(new URL(`connect?token=${encodeURIComponent(e.token)}&interactions=${interactions}`, e.url), {
     redirect: 'manual',
     dispatcher,
@@ -265,7 +266,7 @@ async function connect(e: Ensure, answerer = false): Promise<Client> {
   await (ctx as any).remote.$mount(SessionRemote)
   // The host's own file API (list / stat / readBytes): every file read of a chat runs inside its host, as the customer's user.
   await (ctx as any).remote.$mount(FilesRemote)
-  if (answerer) {
+  {
     const chatId = e.sessionId.slice('session-'.length)
     // The forwarded-event dispatcher resolves the request's Session through the client `agent` context (the stock web
     // client's session controller registers the same key). Only this chat's Session resolves; any other falls through.
@@ -273,7 +274,8 @@ async function connect(e: Ensure, answerer = false): Promise<Client> {
       identity: (candidate: unknown) => (candidate === ctx ? e.sessionId : undefined),
       resolve: (sessionId: string) => (sessionId === e.sessionId ? ctx : undefined),
     })
-    ;(ctx as any).remote.$on('user-questions/request', (request: any) => holdQuestion(chatId, request))
+    ;(ctx as any).remote.$on('approval/request', (request: any) => holdApproval(chatId, request))
+    if (builder) (ctx as any).remote.$on('user-questions/request', (request: any) => holdQuestion(chatId, request))
   }
   return { ctx, remote: (ctx as any).remote, sessionId: e.sessionId, token: e.token }
 }

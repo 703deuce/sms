@@ -122,3 +122,38 @@ export function answerQuestion(chatId: string, key: string, answer: QuestionAnsw
   held.resolve(clean)
   return 'ok'
 }
+
+/**
+ * Approval cards (Dec 8 2026) on the same stock mechanism: the harness's action guard returns the stock pre-execute
+ * decision `ask` for an irreversible action (a send, a charge or refund, making an automation live); the stock
+ * ApprovalService asks its `approval/request` waterfall, which the gateway forwards to this chat's connection. The request
+ * is held here as one card with a fixed Approve / Reject choice and pushed on the chat's live stream like every other card.
+ * Only the customer's Approve click resolves `allowed-once` (the call then runs once); Reject or a typed reply resolves
+ * `rejected`. A cancelled turn or dropped connection withdraws the card (the Host treats it as no answer: fail closed).
+ */
+export const APPROVE_LABEL = 'Approve'
+export const REJECT_LABEL = 'Reject'
+export async function holdApproval(
+  chatId: string,
+  request: { reason?: unknown; displayReason?: unknown; signal?: AbortSignal },
+): Promise<'allowed-once' | 'rejected'> {
+  const shown = request.displayReason && typeof request.displayReason === 'object' ? (request.displayReason as { en?: unknown }).en : undefined
+  const question = clip(shown, 4000) || clip(request.reason, 4000) || 'Your agent wants to run an action that cannot be undone.'
+  const answer = await holdQuestion(chatId, {
+    signal: request.signal,
+    questions: [
+      {
+        id: 'approval',
+        header: 'Approval needed',
+        question,
+        options: [
+          { label: APPROVE_LABEL, description: 'Run it once, exactly as shown.' },
+          { label: REJECT_LABEL, description: 'Do not run it.' },
+        ],
+        intent: { kind: 'approval', approve: APPROVE_LABEL, reject: REJECT_LABEL },
+      },
+    ],
+  })
+  const a = answer.answers[0]
+  return a && !a.custom && a.selected.length === 1 && a.selected[0] === APPROVE_LABEL ? 'allowed-once' : 'rejected'
+}

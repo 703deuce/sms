@@ -612,6 +612,51 @@ export function CustomerThread({ items, live = false, onMakeReusable }: { items:
  * says what it needs — in the agent's own sentence, the one it handed off with — and what is still moving meanwhile, with
  * the way to answer right on the card. The ProgressDock mirrors the waiting line under the composer.
  */
+type ApprovalPending = { chat?: string; key: string; createdAt: string; questions: Array<{ id: string; question: string; header?: string; intent?: { kind: string; approve?: string; reject?: string } }> }
+
+/**
+ * The agent's irreversible action (a send, a charge or refund, making an automation live) waits on the customer's click
+ * (Dec 8 2026). The card is pushed on the chat's live stream (`questions` frames); Approve runs the action once, Reject
+ * stops it. The answer goes to the harness through this chat's own connection (lib/server/agent-lab-questions.ts).
+ */
+function ApprovalCard({ chatId, pending }: { chatId: string; pending: ApprovalPending }) {
+  const [busy, setBusy] = useState<string | null>(null)
+  const [err, setErr] = useState<string | null>(null)
+  const q = pending.questions.find((x) => x.intent?.kind === 'approval')
+  if (!q?.intent?.approve || !q.intent.reject) return null
+  const answer = async (label: string) => {
+    setBusy(label)
+    setErr(null)
+    const r = await fetch('/api/agent-lab/builder/questions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ chat: chatId, key: pending.key, answer: { answers: [{ id: q.id, selected: [label] }] } }),
+    }).catch(() => null)
+    if (!r?.ok) {
+      setErr(((await r?.json().catch(() => null)) as { error?: string } | null)?.error || 'That did not go through. Please try again.')
+      setBusy(null)
+    }
+  }
+  return (
+    <div className="ml-9 max-w-[92%] rounded-2xl rounded-bl-md border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm" data-testid="approval-card">
+      <span className="flex items-center gap-2 font-medium">
+        <KeyRound className="size-4 shrink-0 text-amber-600" />
+        {q.header || 'Approval needed'}
+      </span>
+      <p className="mt-2 whitespace-pre-wrap break-words text-[13px]">{q.question}</p>
+      <div className="mt-3 flex gap-2">
+        <Button size="sm" disabled={!!busy} onClick={() => answer(q.intent!.approve!)} data-testid="approval-approve">
+          {busy === q.intent.approve ? <Loader2 className="size-3 animate-spin" /> : <Check className="size-3" />} {q.intent.approve}
+        </Button>
+        <Button size="sm" variant="outline" disabled={!!busy} onClick={() => answer(q.intent!.reject!)} data-testid="approval-reject">
+          <X className="size-3" /> {q.intent.reject}
+        </Button>
+      </div>
+      {err ? <p className="mt-2 text-xs text-destructive">{err}</p> : null}
+    </div>
+  )
+}
+
 function NeedsYouCard({
   agentName,
   need,
@@ -732,6 +777,7 @@ export function AgentLabChat() {
     acceptTimers.current.clear()
   }, [])
   const [error, setError] = useState<string | null>(null)
+  const [approvals, setApprovals] = useState<ApprovalPending[]>([])
   const [attachments, setAttachments] = useState<File[]>([])
   const fileInput = useRef<HTMLInputElement>(null)
     const [mobileList, setMobileList] = useState(false)
@@ -1347,6 +1393,11 @@ export function AgentLabChat() {
         setError(null)
       })
       es.addEventListener('ping', alive)
+      es.addEventListener('questions', (m) => {
+        alive()
+        const d = JSON.parse((m as MessageEvent<string>).data) as { questions?: ApprovalPending[] }
+        setApprovals((d.questions ?? []).filter((q) => q.questions.some((x) => x.intent?.kind === 'approval')).map((q) => ({ ...q, chat: activeId })))
+      })
       es.addEventListener('status', (m) => {
         alive()
         const d = JSON.parse((m as MessageEvent<string>).data) as { status: string; startFailed?: boolean }
@@ -2136,6 +2187,7 @@ export function AgentLabChat() {
                   <AgentMarkdown text={streamText} />
                 </div>
               ) : null}
+              {activeId ? approvals.filter((a) => a.chat === activeId).map((a) => <ApprovalCard key={a.key} chatId={activeId} pending={a} />) : null}
               {handoffWaiting ? (
                 <NeedsYouCard
                   agentName={agentName}
