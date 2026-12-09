@@ -49,9 +49,9 @@ import {
 } from '@/lib/agent-lab/ops'
 import { cn } from '@/lib/utils'
 import { fromUnix, gbPost, gbUrl, type Approval, type PendingChange, type Version } from './gb14'
-import { AgentScopeSwitcher, AgentTag, inAgentScope, ownedByScope, useAgentScope } from './agent-scope'
+import { AgentScopeSwitcher, AgentTag, ownedByScope, useAgentScope } from './agent-scope'
 import { Dot, Drawer, Kpi, KpiGrid, Panel, PropList, SearchBox, Segmented, StackedColumns, TONE_BAR, Toolbar, dayHeading, plainError, plainSummary } from './ops-kit'
-import { useRunFlags, useWeekStats, type CalItem } from './use-week'
+import { calItemOwned, useRunFlags, useWeekStats, type CalItem } from './use-week'
 import { OpsCard, OpsEmpty, OpsError, OpsLoading, OpsPage, Pill, SectionHeading } from './ops-ui'
 import { useOverview, usePolled } from './use-ops-data'
 
@@ -240,14 +240,17 @@ export function NeedsYouPage() {
   const appr = usePolled<{ items: Approval[] }>(gbUrl('permissions/approvals?status=pending'), 15_000)
   const changes = usePolled<{ items: PendingChange[] }>(gbUrl('permissions/pending-changes'), 30_000)
   const needs = usePolled<{ items: GbNeed[] }>(gbUrl('needs-you'), 30_000)
-  const week = useWeekStats()
   const flags = useRunFlags()
   const scope = useAgentScope()
+  // "Handled without you" counts only this agent's work (same rule as below).
+  const week = useWeekStats((i) => calItemOwned(i, flags, scope.agentId, scope.defaultId))
   const ofRun = (runId?: string | null) => (runId ? flags.runAgent.get(runId) : undefined)
   // U37-02 rule shared with Calendar/Responsibilities/Assignments: unowned work is the default agent's, not everyone's.
   const mine = (runId?: string | null) => ownedByScope(ofRun(runId), scope.agentId, scope.defaultId)
+  // Items that name only a chat (permission changes) are owned by that chat's agent.
+  const ofChat = (conversationId?: string | null) => (conversationId ? flags.convAgent.get(conversationId) : undefined)
   const approvals = (appr.data?.items ?? []).filter((a) => (a.status === 'pending' || !a.status) && mine((a as { run_id?: string | null }).run_id))
-  const pendingChanges = (changes.data?.items ?? []).filter((c) => c.status === 'pending' || !c.status)
+  const pendingChanges = (changes.data?.items ?? []).filter((c) => (c.status === 'pending' || !c.status) && ownedByScope(ofChat(c.conversation_id), scope.agentId, scope.defaultId))
   const questions = (data?.questions ?? []).filter((q) => mine(q.runId))
   const local = recentFailures(data?.runs ?? []).filter((r) => !flags.hiddenRuns.has(r.id) && mine(r.id))
   // Problems: recent failed runs plus the server's own Needs-you failures and connection problems (deduplicated by run).
@@ -261,7 +264,8 @@ export function NeedsYouPage() {
     }))
     for (const n of needs.data?.items ?? []) {
       if (n.kind !== 'failure' && n.kind !== 'connection') continue
-      if (scope.agentId && n.agent_id && n.agent_id !== scope.agentId) continue
+      // Same rule as everything else: the item's agent, else its run's or chat's agent, else the default agent.
+      if (!ownedByScope(n.agent_id || ofRun(n.run_id) || ofChat(n.conversation_id), scope.agentId, scope.defaultId)) continue
       if (out.some((x) => x.id === n.run_id || x.id === n.id)) continue
       out.push({
         id: n.run_id || n.id,
@@ -602,11 +606,12 @@ function ResponsibilityCard({ r, status, lastRun, onChanged }: { r: OpsRoutine; 
 
 export function ResponsibilitiesPage({ embedded }: { embedded?: boolean } = {}) {
   const { data, error, loading, reload } = useOverview()
-  const week = useWeekStats()
   const [filter, setFilter] = useState<StatusFilter>('all')
   const [q, setQ] = useState('')
   const flags = useRunFlags()
   const scope = useAgentScope()
+  // Week counts for this agent's responsibilities only (Dec 9 follow-up).
+  const week = useWeekStats((i) => calItemOwned(i, flags, scope.agentId, scope.defaultId))
   const runs = data?.runs ?? []
   const questions = data?.questions ?? []
   const rows = useMemo(
@@ -804,13 +809,15 @@ function ActivityDrawer({ item, onClose }: { item: GbActivity | null; onClose: (
 
 export function ActivityPage() {
   const feed = usePolled<{ items: GbActivity[] }>(gbUrl('activity?limit=100&group=1'), 20_000)
-  const week = useWeekStats()
   const [filter, setFilter] = useState<ActFilter>('all')
   const [source, setSource] = useState<string>('all')
   const [q, setQ] = useState('')
   const [open, setOpen] = useState<GbActivity | null>(null)
   const scope = useAgentScope()
-  const items = (feed.data?.items ?? []).filter((i) => inAgentScope(i, scope.agentId))
+  const flags = useRunFlags()
+  const week = useWeekStats((i) => calItemOwned(i, flags, scope.agentId, scope.defaultId))
+  // One ownership rule (U37-02): the item's agent, else its run's agent, else the default agent's.
+  const items = (feed.data?.items ?? []).filter((i) => ownedByScope(i.agent_id || flags.runAgent.get(i.run_id), scope.agentId, scope.defaultId))
   const needle = q.trim().toLowerCase()
   const shown = items.filter(
     (i) =>
@@ -980,14 +987,7 @@ export function CalendarPage() {
   // U37-02: owner from run-flags; work with no recorded owner is the default agent's (see ownedByScope), and hidden
   // (video/test) runs and responsibilities stay off the calendar like on the other agent pages.
   const routineOk = (id: string) => !flags.hiddenRoutines.has(id) && ownedByScope(flags.routineAgent.get(id), scope.agentId, scope.defaultId)
-  const itemOk = (i: CalItem) =>
-    !(i.run_id && flags.hiddenRuns.has(i.run_id)) &&
-    !(i.responsibility_id && flags.hiddenRoutines.has(i.responsibility_id)) &&
-    ownedByScope(
-      i.agent_id || (i.run_id ? flags.runAgent.get(i.run_id) : undefined) || (i.responsibility_id ? flags.routineAgent.get(i.responsibility_id) : undefined),
-      scope.agentId,
-      scope.defaultId,
-    )
+  const itemOk = (i: CalItem) => calItemOwned(i, flags, scope.agentId, scope.defaultId)
   const month = view === 'month'
   const span = month ? 42 : 7
   const monthStart = new Date(new Date().getFullYear(), new Date().getMonth() + (month ? offset : 0), 1)

@@ -547,8 +547,17 @@ export function FilesPage() {
   const n = (k: FileKind) => totals?.[k] ?? 0
   const allTotal = q.data?.totals?.all ?? q.data?.all_total ?? all.length
   const matchTotal = q.data?.total ?? all.length
-  const pageStart = matchTotal === 0 ? 0 : offset + 1
-  const pageEnd = offset + all.length
+  // Dec 9 follow-up: when the count shrinks (files removed, or a smaller kind/agent) the page we were on can be past the
+  // end, which showed "Files 101–100 of 90". Move to the last real page instead.
+  const serverTotal = q.data?.total
+  useEffect(() => {
+    if (!q.data || typeof serverTotal !== 'number') return
+    if (serverTotal === 0 && offset > 0) setOffset(0)
+    else if (serverTotal > 0 && offset >= serverTotal) setOffset(Math.floor((serverTotal - 1) / FILES_PAGE) * FILES_PAGE)
+  }, [q.data, serverTotal, offset])
+  const pastEnd = matchTotal > 0 && offset >= matchTotal
+  const pageStart = matchTotal === 0 || pastEnd ? 0 : offset + 1
+  const pageEnd = pastEnd ? 0 : Math.min(matchTotal, offset + all.length)
   return (
     <OpsPage
       agentScoped
@@ -585,9 +594,15 @@ export function FilesPage() {
             <Segmented value={view} onChange={setView} options={[{ value: 'grid', label: 'Grid' }, { value: 'list', label: 'List' }]} />
             <SearchBox value={search} onChange={setSearch} placeholder="Search this page" />
           </Toolbar>
-          <FilesPager start={pageStart} end={pageEnd} total={matchTotal} busy={q.loading} onPrev={offset > 0 ? () => setOffset(Math.max(0, offset - FILES_PAGE)) : undefined} onNext={pageEnd < matchTotal ? () => setOffset(offset + FILES_PAGE) : undefined} />
+          <FilesPager start={pageStart} end={pageEnd} total={pastEnd ? 0 : matchTotal} busy={q.loading} onPrev={offset > 0 ? () => setOffset(Math.max(0, offset - FILES_PAGE)) : undefined} onNext={pageEnd < matchTotal ? () => setOffset(offset + FILES_PAGE) : undefined} />
           {files.length === 0 ? (
-            <p className="rounded-card border border-dashed border-border px-4 py-10 text-center text-sm text-muted-foreground">No files match.</p>
+            <p className="rounded-card border border-dashed border-border px-4 py-10 text-center text-sm text-muted-foreground" data-testid="files-no-match">
+              {pastEnd
+                ? 'Loading the last page…'
+                : needle
+                  ? `No files on this page match “${search.trim()}”. Search only looks at the files on this page${matchTotal > pageEnd - pageStart + 1 ? ` (${pageStart}–${pageEnd} of ${matchTotal}); use Previous or Next to search the others` : ''}.`
+                  : 'No files on this page.'}
+            </p>
           ) : view === 'grid' ? (
             <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
               {files.map((f) => {
