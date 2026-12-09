@@ -104,6 +104,10 @@ function Inner({ id }: { id: string }) {
   const [picker, setPicker] = useState<{ mode: 'step'; spec: InsertSpec; exitOf?: { node: string; idx: number } } | { mode: 'trigger' } | null>(null)
   const [publishOpen, setPublishOpen] = useState(false)
   const [archiveOpen, setArchiveOpen] = useState(false)
+  // AU-11: drafts get a Discard. A published automation with edits goes back to its published version (server
+  // discard); a draft that was never published has nothing to go back to, so discarding it archives it (restorable).
+  const [discardOpen, setDiscardOpen] = useState(false)
+  const [archiveAsDiscard, setArchiveAsDiscard] = useState(false)
   const [archiving, setArchiving] = useState(false)
   const [confirm, setConfirm] = useState<string | null>(null)
   const [testing, setTesting] = useState(false)
@@ -502,9 +506,12 @@ function Inner({ id }: { id: string }) {
             </DropdownMenu>
             {au.dirty && !neverPublished && (
               <>
-                <Button variant="ghost" onClick={() => void call('discard').then(() => toast.success('Draft changes discarded.'))} className="max-md:h-11"><Undo2 className="size-4" />Discard</Button>
+                <Button variant="ghost" onClick={() => setDiscardOpen(true)} className="max-md:h-11" data-testid="discard-draft"><Undo2 className="size-4" />Discard</Button>
                 <Button onClick={() => setPublishOpen(true)} className="max-md:h-11"><Rocket className="size-4" />Review and publish</Button>
               </>
+            )}
+            {neverPublished && au.status !== 'archived' && (
+              <Button variant="ghost" onClick={() => { setArchiveAsDiscard(true); setArchiveOpen(true) }} className="max-md:h-11" data-testid="discard-draft"><Undo2 className="size-4" />Discard draft</Button>
             )}
             {(!au.dirty || neverPublished) && (
               <Button onClick={() => void toggleLive()} variant={live ? 'outline' : 'default'} className="max-md:h-11">
@@ -646,12 +653,14 @@ function Inner({ id }: { id: string }) {
       {sidePanel}
       <ConfirmDialog
         open={archiveOpen}
-        title={`Archive “${au.name}”?`}
-        description="It stops running and leaves your list. You can bring it back any time from the Archived view on the Automations page — archiving never deletes it."
-        confirmLabel="Archive"
+        title={archiveAsDiscard ? `Discard the draft “${au.name}”?` : `Archive “${au.name}”?`}
+        description={archiveAsDiscard
+          ? 'This draft was never published, so there is no earlier version to go back to. Discarding moves it to the Archived view on the Automations page, where you can restore it. Nothing is deleted.'
+          : 'It stops running and leaves your list. You can bring it back any time from the Archived view on the Automations page — archiving never deletes it.'}
+        confirmLabel={archiveAsDiscard ? 'Discard draft' : 'Archive'}
         destructive
         busy={archiving}
-        onClose={() => setArchiveOpen(false)}
+        onClose={() => { setArchiveOpen(false); setArchiveAsDiscard(false) }}
         onConfirm={() => {
           setArchiving(true)
           void call('archive').then(() => { window.location.href = '/app/agent-lab/automations' }).catch(() => setArchiving(false))
@@ -667,6 +676,18 @@ function Inner({ id }: { id: string }) {
       />
       <PublishDialog open={publishOpen} onOpenChange={setPublishOpen} id={id} version={au.published_version || au.version || 0} onPublish={async (note) => { await call('publish', 'POST', { note }); toast.success('Published.') }} />
       <RunDrawer runId={drawer} onClose={() => setDrawer(null)} onShowOnGraph={(r) => { setDrawer(null); setTab('flow'); setView({ run: r, mode: 'replay' }); auto<{ run: Run }>(`runs/${r.id}`).then((d) => setView({ run: d.run, mode: 'replay' })).catch(() => undefined) }} />
+      <AlertDialog open={discardOpen} onOpenChange={setDiscardOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Discard your unpublished changes?</AlertDialogTitle>
+            <AlertDialogDescription>The draft goes back to the published version {au.version}. The published version keeps running as it is.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep my changes</AlertDialogCancel>
+            <AlertDialogAction onClick={() => { setDiscardOpen(false); setSel(null); void call('discard').then(() => toast.success('Draft changes discarded.')).catch(() => {}) }}>Discard changes</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       <AlertDialog open={!!confirm} onOpenChange={(o) => !o && setConfirm(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
