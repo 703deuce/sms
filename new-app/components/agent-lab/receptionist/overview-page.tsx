@@ -65,7 +65,7 @@ export function OverviewPage() {
             wizard (or the finished checklist) sits below them — it never
             replaces them. */}
         {live && <CapabilityTiles live={live} />}
-        <AssignmentCard live={live} draftNumber={cfg?.phone_number} onNumber={(phone_number) => patch({ phone_number }, 'callback number')} />
+        <AssignmentCard live={live} draftNumber={cfg?.phone_number} onNumber={(phone_number) => patch({ phone_number }, 'receptionist number')} />
         {inWizard && cfg ? (
           <>
             <SetupWizard
@@ -268,14 +268,17 @@ function AssignmentCard({ live, draftNumber, onNumber }: { live: Cfg | null; dra
   }, [])
   useEffect(() => { load() }, [load])
   const callback = draftNumber || live?.phone_number || ''
+  // SM-59 (John, Dec 9): the service reports each account number with the phone service's own "uses" list; a number
+  // whose uses include "AI receptionist" is on the receptionist line (answered here). Only those can be its number.
+  const onLine = (i: any) => Array.isArray(i?.raw?.uses) ? i.raw.uses.includes('AI receptionist') : i?.answered_by === 'AI receptionist'
   return (
-    <Card title="Your numbers" hint="Every number on your phone line is answered by this receptionist — all numbers use the same receptionist setup. There is no separate setup per number.">
+    <Card title="Your numbers" hint="Numbers on your receptionist line are answered by this receptionist, all with the same setup. Pick which one is its own number below.">
       <ul className="divide-y divide-border">
         {(items || []).map((i) => (
           <li key={i.phone_number} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-3">
             <span className="text-[15px] font-medium tabular-nums">{fmtPhone(i.phone_number)}</span>
-            <span className="text-sm text-muted-foreground">Answered by this receptionist — all numbers on your phone line use the same receptionist setup.</span>
-            {live?.phone_number === i.phone_number && <span className="rounded-full border border-border px-2 py-0.5 text-[12px]">Callback number</span>}
+            <span className="text-sm text-muted-foreground">{onLine(i) ? 'Answered by this receptionist.' : 'Not on the receptionist line.'}</span>
+            {live?.phone_number === i.phone_number && <span className="rounded-full border border-border px-2 py-0.5 text-[12px]">Receptionist number</span>}
           </li>
         ))}
         {items === null && !loadFailed && <li className="py-3 text-[15px] text-muted-foreground">Loading your numbers…</li>}
@@ -287,13 +290,13 @@ function AssignmentCard({ live, draftNumber, onNumber }: { live: Cfg | null; dra
         {items !== null && items.length === 0 && <li className="py-3 text-[15px] text-muted-foreground">No numbers found on your phone line yet.</li>}
       </ul>
       <div className="space-y-2">
-        <p className="text-[15px] font-medium">Callback number</p>
+        <label className="text-[15px] font-medium" htmlFor="receptionist-number">Receptionist number</label>
         <p className="text-sm text-muted-foreground">
-          The number your receptionist quotes to callers (for example in booking texts) and recognises as you when you call in. Changing it does <strong>not</strong> change which numbers are answered — every number above is answered either way.
+          The number your receptionist uses as its own: it quotes it to callers (for example in booking texts), shows it as the caller ID when it transfers a call, and recognises you when you call from it. Changing it does not change which numbers are answered.
         </p>
-        <select className="w-full rounded-md border border-border bg-background px-3 py-2.5 text-[15px]" value={callback} onChange={(e) => onNumber(e.target.value)}>
+        <select id="receptionist-number" data-testid="receptionist-number" className="w-full rounded-md border border-border bg-background px-3 py-2.5 text-[15px]" value={callback} onChange={(e) => onNumber(e.target.value)}>
           {callback && !(items || []).some((i) => i.phone_number === callback) && <option value={callback}>{fmtPhone(callback)}</option>}
-          {(items || []).map((i) => <option key={i.phone_number} value={i.phone_number}>{fmtPhone(i.phone_number)}</option>)}
+          {(items || []).map((i) => <option key={i.phone_number} value={i.phone_number} disabled={!onLine(i) && i.phone_number !== callback}>{fmtPhone(i.phone_number)}{onLine(i) ? '' : ' — not on the receptionist line'}</option>)}
         </select>
         <p className="text-sm">
           <Link className="text-primary hover:underline" href="/app/agent-lab/phone-numbers">Phone numbers</Link>

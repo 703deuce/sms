@@ -2,12 +2,14 @@
 
 import Link from 'next/link'
 import { useEffect, useRef, useState } from 'react'
+import { useRouter } from 'next/navigation'
 import { AlertTriangle, ArrowUpRight, Bot, ChevronDown, Hash, Headphones, Radar, CheckCircle2, Loader2, MessageSquare, Phone, RefreshCw, Search, Server, Star, XCircle } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { HeroHeader, StatStrip } from '@/components/app/hero-header'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { cn } from '@/lib/utils'
 import { formatPhone, smsApi } from './api'
+import { rtApi } from '@/lib/agent-lab/receptionist-api'
 
 type Row = {
   phone_number: string; type: string; status: string
@@ -38,7 +40,9 @@ const USE_ICON: Record<string, React.ComponentType<{ className?: string }>> = {
  */
 const FEATURES: { id: string; label: string; icon: React.ComponentType<{ className?: string }>; href?: string; planned?: boolean }[] = [
   { id: 'sms', label: 'SMS default sender', icon: MessageSquare },
-  { id: 'receptionist', label: 'AI receptionist', icon: Bot, href: '/app/agent-lab/receptionist' },
+  // SM-59 (John, Dec 9): numbers are already provisioned for the receptionist line; Assign makes this number the one the
+  // receptionist uses (its phone_number setting). No Telnyx change is made from here.
+  { id: 'receptionist', label: 'AI receptionist number', icon: Bot },
   { id: 'call_tracking', label: 'Call tracking pool', icon: Radar, planned: true },
   { id: 'business_line', label: 'Business phone line', icon: Headphones, planned: true },
 ]
@@ -46,6 +50,7 @@ const FEATURES: { id: string; label: string; icon: React.ComponentType<{ classNa
 function sleep(ms: number) { return new Promise((r) => setTimeout(r, ms)) }
 
 export function NumbersPage() {
+  const router = useRouter()
   const [rows, setRows] = useState<Row[] | null>(null)
   const [def, setDef] = useState<string | null>(null)
   const [err, setErr] = useState<string | null>(null)
@@ -71,6 +76,30 @@ export function NumbersPage() {
       .then((r) => { setRows(r.items); setDef(r.default_from); setErr(null) })
       .catch((e) => { setErr(e.message); setRows([]) })
   useEffect(() => { load() }, [])
+
+  // SM-59: the receptionist's own number, so Assign can show which number it uses and switch it.
+  const [recNum, setRecNum] = useState<string | null>(null)
+  const [recMsg, setRecMsg] = useState<string | null>(null)
+  useEffect(() => {
+    rtApi<{ config?: { phone_number?: string } }>('config').then((r) => setRecNum(r?.config?.phone_number ?? null)).catch(() => {})
+  }, [])
+  async function assignReceptionist(n: string) {
+    setBusy(n)
+    setRecMsg(null)
+    try {
+      const r = await rtApi<{ config?: { phone_number?: string } }>('config', { method: 'PATCH', body: { phone_number: n, note: 'receptionist number (Phone numbers page)', changed_by: 'owner' } })
+      // A pending receptionist draft was copied from the old live setup; keep its number in step so publishing it later
+      // does not switch the number back (same mirror the receptionist page uses for call handling).
+      const d = await rtApi<{ has_draft?: boolean }>('config/draft').catch(() => null)
+      if (d?.has_draft) await rtApi('config/draft', { method: 'PATCH', body: { phone_number: n, note: 'receptionist number (mirrored from live)', changed_by: 'owner' } })
+      setRecNum(r?.config?.phone_number ?? n)
+      setRecMsg(`The AI receptionist now uses ${formatPhone(n)}.`)
+    } catch (e) {
+      setErr(e instanceof Error ? `Could not assign the receptionist number: ${e.message}` : 'Could not assign the receptionist number')
+    } finally {
+      setBusy(null)
+    }
+  }
 
   async function makeDefault(n: string) {
     setBusy(n)
@@ -198,6 +227,7 @@ export function NumbersPage() {
       </HeroHeader>
 
       {err && <p className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-[13px] text-destructive">{err}</p>}
+      {recMsg && <p className="rounded-md border border-success/30 bg-success/5 px-3 py-2 text-[13px] text-success" role="status">{recMsg}</p>}
 
       <section className="overflow-hidden rounded-card border border-border bg-card" aria-label="Your numbers">
         <div className="grid grid-cols-[1.2fr_1.1fr_2fr_auto] gap-4 border-b border-border bg-muted/60 px-4 py-2 text-[11.5px] font-medium text-muted-foreground max-lg:hidden">
@@ -239,7 +269,7 @@ export function NumbersPage() {
                   </p>
                   <p className="flex items-center gap-1.5 text-[12px] text-muted-foreground">
                     {receptionistReady ? <CheckCircle2 className="size-3.5 text-success" /> : <XCircle className="size-3.5" />}
-                    AI receptionist {receptionistReady ? 'attached' : 'not attached'}
+                    AI receptionist {receptionistReady ? (recNum === r.phone_number ? 'attached · its number' : 'attached') : 'not attached'}
                   </p>
                 </div>
               </div>
@@ -261,9 +291,20 @@ export function NumbersPage() {
                           <span className="text-[11px] text-muted-foreground">{def === r.phone_number ? 'current' : r.can_text ? '' : 'not eligible'}</span>
                         </DropdownMenuItem>
                       )
+                    if (f.id === 'receptionist') {
+                      const isRec = recNum === r.phone_number
+                      const onLine = r.uses.includes('AI receptionist')
+                      return (
+                        <DropdownMenuItem key={f.id} disabled={isRec || !onLine || busy === r.phone_number} onClick={() => assignReceptionist(r.phone_number)} data-testid="assign-receptionist">
+                          <f.icon className="size-3.5" /><span className="flex-1">{f.label}</span>
+                          <span className="text-[11px] text-muted-foreground">{isRec ? 'current' : onLine ? '' : 'not on receptionist line'}</span>
+                        </DropdownMenuItem>
+                      )
+                    }
                     if (f.href)
                       return (
-                        <DropdownMenuItem key={f.id} render={<Link href={f.href} />}>
+                        // SM-59: a menu item rendered as a Link did not navigate on click; navigate explicitly.
+                        <DropdownMenuItem key={f.id} onClick={() => router.push(f.href!)}>
                           <f.icon className="size-3.5" /><span className="flex-1">{f.label}</span><ArrowUpRight className="size-3 text-muted-foreground" />
                         </DropdownMenuItem>
                       )
@@ -277,7 +318,7 @@ export function NumbersPage() {
                   {!r.can_text && (
                     <>
                       <DropdownMenuSeparator />
-                      <DropdownMenuItem render={<Link href="/app/agent-lab/compliance" />}><ArrowUpRight className="size-3.5" />Why it cannot text</DropdownMenuItem>
+                      <DropdownMenuItem onClick={() => router.push('/app/agent-lab/compliance')}><ArrowUpRight className="size-3.5" />Why it cannot text</DropdownMenuItem>
                     </>
                   )}
                 </DropdownMenuContent>

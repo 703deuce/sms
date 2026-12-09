@@ -19,13 +19,15 @@ import { announceWorkspaceName } from '@/components/providers/clips-workspace-pr
 import Link from 'next/link'
 import { featuresAllUnlocked } from '@/lib/billing/entitlements'
 import { T2vVoicesSettings } from '@/components/t2v/t2v-voices-settings'
+import { AgentVoicesSettings } from '@/components/settings/agent-voices'
 import { isT2vFeatureEnabled } from '@/lib/features/t2v'
 
 const TABS = [
   { value: 'business', label: 'Business' },
   { value: 'team', label: 'Team' },
   { value: 'billing', label: 'Billing & usage' },
-  ...(isT2vFeatureEnabled() ? [{ value: 'voices' as const, label: 'Voices' }] : []),
+  // The Voices tab always shows the GPT Live call voices; video narration voices join it when that feature is on.
+  { value: 'voices', label: 'Voices' },
   { value: 'preferences', label: 'Preferences' },
   { value: 'notifications', label: 'Notifications' },
   { value: 'security', label: 'Security' },
@@ -198,11 +200,10 @@ export function SettingsTabs() {
         </Panel>
       </TabsContent>
 
-      {isT2vFeatureEnabled() ? (
-        <TabsContent value="voices">
-          <T2vVoicesSettings />
-        </TabsContent>
-      ) : null}
+      <TabsContent value="voices" className="flex flex-col gap-6">
+        <AgentVoicesSettings />
+        {isT2vFeatureEnabled() ? <T2vVoicesSettings /> : null}
+      </TabsContent>
 
       <TabsContent value="billing" className="flex flex-col gap-6">
         <Panel

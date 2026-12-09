@@ -69,11 +69,25 @@ type AudiencePreview = { recipients: number; excluded_opted_out: number; exclude
 
 /** Plain-words explanation when fewer people will get the text than were picked
  *  ("Of 27 picked — 11 have no phone number"). Empty when everyone picked will get it. */
-function skipSummary(p: AudiencePreview): string {
+function skipParts(p: AudiencePreview): string[] {
   const parts: string[] = []
   if (p.excluded_no_phone > 0) parts.push(`${p.excluded_no_phone.toLocaleString()} ${p.excluded_no_phone === 1 ? 'has' : 'have'} no phone number`)
   if (p.excluded_opted_out > 0) parts.push(`${p.excluded_opted_out.toLocaleString()} opted out`)
+  return parts
+}
+
+function skipSummary(p: AudiencePreview): string {
+  const parts = skipParts(p)
   return parts.length ? `Of ${p.selected.toLocaleString()} picked — ${parts.join(', ')}` : ''
+}
+
+/** SM-22: why an audience that was picked has nobody to text, from the server's audience preview counts. */
+function noRecipientsReason(p: AudiencePreview): string {
+  if (p.selected === 0) return 'This audience has no contacts in it yet.'
+  if (p.excluded_no_phone >= p.selected) return `No one in this audience has a phone number to text (${p.selected === 1 ? 'the contact is' : `all ${p.selected.toLocaleString()} are`} email-only).`
+  if (p.excluded_opted_out >= p.selected) return 'Everyone in this audience has opted out of texts.'
+  const parts = skipParts(p)
+  return parts.length ? `No one in this audience can be texted: ${parts.join(', ')}.` : 'No one in this audience can be texted.'
 }
 
 /** "New campaign": choose number, choose who, write it, choose when; live phone preview and counts on the right. */
@@ -273,6 +287,22 @@ export function CampaignCompose() {
 
   const sampleName = preview?.sample?.name ?? null
   const steps = { from: !!from, to: hasAudience && recipients > 0, msg: body.trim().length > 0 || isMms, when: mode === 'now' || (!!scheduledIso && !inPast) }
+  // SM-22: say why "Review and send" is off instead of leaving a silent disabled button.
+  const blockedReason = ready
+    ? null
+    : !steps.from
+      ? eligible.length ? 'Pick a number to send from.' : 'None of your numbers can text yet. Compliance shows what is still needed.'
+      : !hasAudience
+        ? 'Choose who gets this text.'
+        : !preview
+          ? 'Counting who will get this…'
+          : recipients === 0
+            ? noRecipientsReason(preview)
+            : !steps.msg
+              ? 'Write your message.'
+              : inPast
+                ? 'Pick a time in the future.'
+                : 'Pick a date and time.'
   const fromRow = (numbers ?? []).find((n) => n.phone_number === from)
   const perMessage = isMms ? '3 · picture message' : `${Math.max(seg.segments, 1)} segment${seg.segments > 1 ? 's' : ''}`
   const unitWord = { daily: 'day', weekly: 'week', monthly: 'month' }[freq]
@@ -602,9 +632,14 @@ export function CampaignCompose() {
           {err && <p className="mb-3 text-sm text-destructive" role="alert">{err}</p>}
           <div className="flex flex-wrap items-center gap-2 border-t border-border pt-6">
             <TestSend body={body} from={from} media={media.map((m) => m.url)} footer={footerOn ? footer : ''} disabled={!body.trim() && !isMms} />
-            <Button size="lg" disabled={!ready || saving} onClick={() => setReview(true)} className="ml-auto shadow-sm max-md:h-11" data-testid="review-send">
+            <Button size="lg" disabled={!ready || saving} onClick={() => setReview(true)} className="ml-auto shadow-sm max-md:h-11" data-testid="review-send" aria-describedby={blockedReason ? 'review-send-reason' : undefined}>
               {mode === 'now' ? 'Review and send' : 'Review and schedule'}
             </Button>
+            {blockedReason && (
+              <p id="review-send-reason" className="w-full text-right text-xs text-muted-foreground" data-testid="review-send-reason">
+                {blockedReason}
+              </p>
+            )}
           </div>
         </div>
 

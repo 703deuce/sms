@@ -1,4 +1,6 @@
-export async function rtApi<T = any>(path: string, init: RequestInit & { body?: any } = {}): Promise<T> {
+// The body may be a JSON object (serialised below) or a ready string; RequestInit's own body type is left out so
+// object bodies type-check (it was intersected before, which rejected every object body at type level).
+export async function rtApi<T = any>(path: string, init: Omit<RequestInit, 'body'> & { body?: unknown } = {}): Promise<T> {
   const headers = new Headers(init.headers)
   if (init.body && typeof init.body !== 'string') {
     headers.set('Content-Type', 'application/json')
@@ -6,7 +8,7 @@ export async function rtApi<T = any>(path: string, init: RequestInit & { body?: 
   const r = await fetch(`/api/agent-lab/receptionist/${path.replace(/^\//, '')}`, {
     ...init,
     headers,
-    body: init.body && typeof init.body !== 'string' ? JSON.stringify(init.body) : init.body,
+    body: init.body == null ? undefined : typeof init.body === 'string' ? init.body : JSON.stringify(init.body),
     cache: 'no-store',
   })
   const text = await r.text()
