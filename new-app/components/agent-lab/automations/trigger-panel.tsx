@@ -64,6 +64,7 @@ function AppEvent({ t, set, vars }: { t: Trigger; set: (p: Trigger) => void; var
           {notSup.length > 0 && (
             <p className="text-meta text-muted-foreground">Not supported yet: {notSup.map((x) => x.name).join(', ')} — these need setup on the provider’s side.</p>
           )}
+          <ContactMatch t={t} set={set} contact={contact} />
         </>
       ) : (
         <>
@@ -85,13 +86,30 @@ function AppEvent({ t, set, vars }: { t: Trigger; set: (p: Trigger) => void; var
             <div className="grid grid-cols-2 gap-3">
               <Field label="List is at"><input value={String(t.items_path ?? '')} onChange={(e) => set({ ...t, items_path: e.target.value })} placeholder="data.leads" className={inputCls} /></Field>
               <Field label="Unique id is"><input value={String(t.id_path ?? 'id')} onChange={(e) => set({ ...t, id_path: e.target.value })} placeholder="id" className={inputCls} /></Field>
-              <Field label="Phone is"><input value={contact.phone ?? ''} onChange={(e) => set({ ...t, contact: { ...contact, phone: e.target.value } })} placeholder="phone_number" className={inputCls} /></Field>
-              <Field label="Name is"><input value={contact.name ?? ''} onChange={(e) => set({ ...t, contact: { ...contact, name: e.target.value } })} placeholder="full_name" className={inputCls} /></Field>
             </div>
           </Block>
+          <ContactMatch t={t} set={set} contact={contact} />
         </>
       )}
     </>
+  )
+}
+
+/**
+ * F-AUTO-APPCONTACT: the engine turns each app item into a contact from trigger.contact.{phone,email,name} (paths in
+ * the item), finding or creating the contact, in both live-event and checking modes. Only Phone and Name were shown,
+ * and only in checking mode, so live-event automations could never match a contact.
+ */
+function ContactMatch({ t, set, contact }: { t: Trigger; set: (p: Trigger) => void; contact: Record<string, string> }) {
+  const put = (k: 'phone' | 'email' | 'name', v: string) => set({ ...t, contact: { ...contact, [k]: v } })
+  return (
+    <Block title="Who it is about" hint="Where each item keeps the person’s phone, email or name. Your agent finds that contact, or adds them, so text, email and contact steps know who to act on. Leave all blank if this automation has no contact steps.">
+      <div className="grid grid-cols-2 gap-3" data-testid="contact-match">
+        <Field label="Phone is"><input value={contact.phone ?? ''} onChange={(e) => put('phone', e.target.value)} placeholder="phone_number" className={inputCls} /></Field>
+        <Field label="Email is"><input value={contact.email ?? ''} onChange={(e) => put('email', e.target.value)} placeholder="email" className={inputCls} /></Field>
+        <Field label="Name is"><input value={contact.name ?? ''} onChange={(e) => put('name', e.target.value)} placeholder="full_name" className={inputCls} /></Field>
+      </div>
+    </Block>
   )
 }
 

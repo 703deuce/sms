@@ -12,7 +12,7 @@ import { Block, SaveState, StepIO, useAutosave } from './panel-bits'
 import { SchemaForm, TagInput, type JsonSchema } from './schema-form'
 import { onErrorMode, onErrorRetry, type Automation, type Catalog, type Step, type StepRun, type WaitExit } from './types'
 import { areaCls, Field, humanTool, inputCls, KIND_CHIP, stepIcon, stepKind, stepLabel } from './ui'
-import { flatten, type VarOpt } from './vars'
+import { appEventWithoutContact, CONTACT_STEPS, flatten, type VarOpt } from './vars'
 
 export type NodeActions = {
   patchNode: (id: string, patch: Record<string, unknown>) => Promise<unknown>
@@ -541,6 +541,13 @@ export function NodePanel({ step, autoDef, cat, vars, runs, actions, onClose, fo
         <button type="button" onClick={onClose} aria-label="Close" className="grid size-8 place-items-center rounded-md text-muted-foreground hover:bg-muted max-md:size-11"><X className="size-4" /></button>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto">
+        {CONTACT_STEPS.includes(step.type) && appEventWithoutContact(autoDef.trigger) && (
+          <Block title="No contact to act on">
+            <div className="rounded-lg border border-warning/30 bg-warning/10 p-3" data-testid="no-contact-warning">
+              <p className="text-sm text-warning-foreground">This automation starts from an app event, but the trigger does not say where the person’s phone, email or name is in each item. Without that, this step has nobody to act on and will be skipped or fail. Open the trigger and fill in “Who it is about”.</p>
+            </div>
+          </Block>
+        )}
         {body}
         {!container && step.type !== 'end' && <OnErrorEditor step={step} actions={actions} />}
         {container && <Block title="After everything above"><Button type="button" variant="outline" size="sm" onClick={() => actions.addAfter(step.id)} className="self-start max-md:h-11"><Plus className="size-3.5" />Add a step after this</Button></Block>}

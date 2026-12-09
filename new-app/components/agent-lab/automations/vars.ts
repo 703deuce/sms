@@ -53,6 +53,22 @@ export function locate(steps: Step[], id: string): { list: Step[]; index: number
   return walk(steps, { kind: 'root' })
 }
 
+/**
+ * Steps that act on the run's contact. Same list the jobs engine checks before running with no contact
+ * (scheduling svc engine.rs validate: sms, email, tag, update_contact, task, deal_stage, book).
+ */
+export const CONTACT_STEPS = ['sms', 'email', 'tag', 'update_contact', 'task', 'deal_stage', 'book']
+
+/**
+ * F-AUTO-APPCONTACT: an app event only becomes a contact when the trigger says where the item's phone, email or name
+ * is (trigger.contact). With none set, the engine has nobody for contact steps to act on.
+ */
+export function appEventWithoutContact(trigger: Trigger | undefined): boolean {
+  if (trigger?.type !== 'app_event') return false
+  const c = (trigger.contact ?? {}) as Record<string, unknown>
+  return !['phone', 'email', 'name'].some((k) => typeof c[k] === 'string' && (c[k] as string).trim() !== '')
+}
+
 /** Everything a field on `nodeId` may reference: the contact, the trigger's data, earlier steps and saved values. */
 export function availableVars(cat: Catalog | null, trigger: Trigger | undefined, steps: Step[], nodeId?: string): VarOpt[] {
   const out: VarOpt[] = []
