@@ -3,17 +3,19 @@
 import Link from 'next/link'
 import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
-import { ListChecks, MessageSquareText, Plus, Search, X } from 'lucide-react'
+import { Archive, ArchiveRestore, ListChecks, MessageSquareText, Plus, Search, X } from 'lucide-react'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { crm, useCrm } from '@/lib/customers/client'
 import { prettyPhone, relTime, contactLabel } from '@/lib/customers/format'
 import type { Contact, ContactList } from '@/lib/customers/types'
 import { cn } from '@/lib/utils'
-import { Avatar, CrmFrame, Drawer, Empty, ErrorLine, FieldLabel, inputCls, LifecyclePill, RowsSkeleton } from './ui'
+import { Avatar, CrmFrame, Drawer, Empty, ErrorLine, FieldLabel, inputCls, LifecyclePill, RowsSkeleton, Segmented } from './ui'
 
 /** Lists: static groups you add people to by hand (or the agent does). Live counts; a list is a texting audience. */
 export function ListsPage() {
-  const { data, error, loading, reload } = useCrm<{ items: ContactList[] }>('lists', ['list', 'contact'])
+  // CR-40 (F-05): lists can be archived and restored; the service already lists archived ones with ?archived=1.
+  const [view, setView] = useState<'active' | 'archived'>('active')
+  const { data, error, loading, reload } = useCrm<{ items: ContactList[] }>(view === 'archived' ? 'lists?archived=1' : 'lists', ['list', 'contact'])
   const [creating, setCreating] = useState(false)
   const [openId, setOpenId] = useState<string | null>(null)
   return (
@@ -21,15 +23,20 @@ export function ListsPage() {
       title="Lists"
       subtitle="Groups you pick by hand. Text a whole list from SMS."
       actions={
-        <Button onClick={() => setCreating(true)}>
-          <Plus className="size-4" />
-          New list
-        </Button>
+        <>
+          <Segmented label="Show" value={view} onChange={(v) => setView(v as 'active' | 'archived')} options={[{ value: 'active', label: 'Active' }, { value: 'archived', label: 'Archived' }]} />
+          <Button onClick={() => setCreating(true)}>
+            <Plus className="size-4" />
+            New list
+          </Button>
+        </>
       }
     >
       {error ? <ErrorLine message={error} onRetry={reload} /> : null}
       {loading && !data ? (
         <RowsSkeleton rows={4} />
+      ) : !data?.items.length && view === 'archived' ? (
+        <p className="py-10 text-center text-sm text-muted-foreground">No archived lists. Lists you archive show up here, and you can restore them.</p>
       ) : !data?.items.length ? (
         <Empty
           icon={ListChecks}
@@ -49,7 +56,7 @@ export function ListsPage() {
         />
       )}
       <NewListDrawer open={creating} onClose={() => setCreating(false)} onCreated={(id) => setOpenId(id)} />
-      <ListDrawer id={openId} onClose={() => setOpenId(null)} />
+      <ListDrawer id={openId} onClose={() => setOpenId(null)} onArchived={() => { setOpenId(null); void reload() }} />
     </CrmFrame>
   )
 }
@@ -156,7 +163,10 @@ function NewListDrawer({ open, onClose, onCreated }: { open: boolean; onClose: (
   )
 }
 
-function ListDrawer({ id, onClose }: { id: string | null; onClose: () => void }) {
+function ListDrawer({ id, onClose, onArchived }: { id: string | null; onClose: () => void; onArchived: () => void }) {
+  const [confirmArchive, setConfirmArchive] = useState(false)
+  const [archiving, setArchiving] = useState(false)
+  useEffect(() => setConfirmArchive(false), [id])
   const { data, reload } = useCrm<{ list: ContactList; members: Contact[] }>(id ? `lists/${id}` : null, ['list', 'contact'])
   const [q, setQ] = useState('')
   const [found, setFound] = useState<Contact[]>([])
@@ -177,8 +187,40 @@ function ListDrawer({ id, onClose }: { id: string | null; onClose: () => void })
       toast.error(e instanceof Error ? e.message : 'Could not update the list')
     }
   }
+  async function setArchived(archived: boolean) {
+    setArchiving(true)
+    try {
+      await crm(`lists/${id}`, { method: 'PATCH', body: { archived } })
+      toast.success(archived ? `Archived “${l?.name ?? 'list'}”` : `Restored “${l?.name ?? 'list'}”`)
+      onArchived()
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Could not update the list')
+    } finally {
+      setArchiving(false)
+      setConfirmArchive(false)
+    }
+  }
+  const footer = l ? (
+    l.archived_at ? (
+      <Button variant="outline" disabled={archiving} onClick={() => void setArchived(false)} data-testid="list-restore">
+        <ArchiveRestore className="size-4" />
+        Restore list
+      </Button>
+    ) : confirmArchive ? (
+      <>
+        <span className="mr-auto self-center text-sm text-muted-foreground">Archive this list? People stay in Contacts; you can restore it from Archived.</span>
+        <Button variant="ghost" onClick={() => setConfirmArchive(false)}>Keep it</Button>
+        <Button variant="destructive" disabled={archiving} onClick={() => void setArchived(true)} data-testid="list-archive-confirm">Archive</Button>
+      </>
+    ) : (
+      <Button variant="outline" onClick={() => setConfirmArchive(true)} data-testid="list-archive">
+        <Archive className="size-4" />
+        Archive list
+      </Button>
+    )
+  ) : undefined
   return (
-    <Drawer open={!!id} onClose={onClose} title={l?.name ?? 'List'} description={l ? `${l.count} people, ${l.reachable} can be texted` : undefined} width={520}>
+    <Drawer open={!!id} onClose={onClose} title={l?.name ?? 'List'} description={l ? `${l.count} people, ${l.reachable} can be texted${l.archived_at ? ' · Archived' : ''}` : undefined} width={520} footer={footer}>
       <div className="relative">
         <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Add people by name or number" aria-label="Find contacts to add" className={`${inputCls} pl-9`} />

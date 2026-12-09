@@ -3,7 +3,7 @@
 import Link from 'next/link'
 import { useEffect, useMemo, useState } from 'react'
 import { toast } from 'sonner'
-import { Filter, Loader2, Plus, Trash2 } from 'lucide-react'
+import { Archive, Filter, Loader2, Plus, Trash2 } from 'lucide-react'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { crm, useCrm } from '@/lib/customers/client'
 import { LIFECYCLE_LABEL, prettyPhone, contactLabel } from '@/lib/customers/format'
@@ -129,6 +129,24 @@ function SegmentBuilder({ segment, onClose }: { segment: Segment | 'new' | null;
 
   const setRule = (i: number, patch: Partial<SegmentRule>) => setFilter((f) => ({ ...f, rules: f.rules.map((r, j) => (j === i ? { ...r, ...patch } : r)) }))
 
+  // CR-46 (F-05): the service archives a segment with PATCH {archived: true}. Its list route has no archived view yet
+  // (RS-CRM), so the page cannot show archived segments to restore; the confirm says it is kept, not deleted.
+  const [confirmArchive, setConfirmArchive] = useState(false)
+  useEffect(() => setConfirmArchive(false), [segment])
+  async function archive() {
+    if (segment === 'new' || !segment) return
+    setBusy(true)
+    try {
+      await crm(`segments/${segment.id}`, { method: 'PATCH', body: { archived: true } })
+      toast.success(`Archived “${segment.name}”`)
+      onClose()
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Could not archive')
+    } finally {
+      setBusy(false)
+      setConfirmArchive(false)
+    }
+  }
   async function save() {
     setBusy(true)
     try {
@@ -153,9 +171,19 @@ function SegmentBuilder({ segment, onClose }: { segment: Segment | 'new' | null;
       footer={
         <>
           {!isNew && segment ? (
-            <Link href={`/app/agent-lab/sms?audience=${encodeURIComponent(segment.audience)}`} className={cn(buttonVariants({ variant: 'outline' }), 'mr-auto')}>
+            <Link href={`/app/agent-lab/sms?audience=${encodeURIComponent(segment.audience)}`} className={cn(buttonVariants({ variant: 'outline' }), confirmArchive ? '' : 'mr-auto')}>
               Text this segment
             </Link>
+          ) : null}
+          {!isNew && segment ? (
+            confirmArchive ? (
+              <>
+                <span className="mr-auto self-center text-sm text-muted-foreground">Archive it? It leaves this page and texting audiences; it is kept, not deleted.</span>
+                <Button variant="destructive" disabled={busy} onClick={() => void archive()} data-testid="segment-archive-confirm">Archive</Button>
+              </>
+            ) : (
+              <Button variant="ghost" onClick={() => setConfirmArchive(true)} data-testid="segment-archive"><Archive className="size-4" />Archive</Button>
+            )
           ) : null}
           <Button variant="ghost" onClick={onClose}>
             Cancel

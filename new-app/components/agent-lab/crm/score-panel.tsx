@@ -13,11 +13,13 @@ import { ScoreBadge, bandLabel } from './score'
 /** Lead score on the contact record: number, band, plain-language reasons, next step, refresh. */
 export function ScorePanel({ contact, onScored }: { contact: Contact; onScored: () => void }) {
   const [busy, setBusy] = useState(false)
+  // CR-71: an unscored contact used to show only "Refresh"; the button now says what it does.
+  const unscored = contact.score === null || contact.score === undefined
   const refresh = async () => {
     setBusy(true)
     try {
       await crm(`contacts/${contact.id}/score`, { method: 'POST', body: {} })
-      toast.success('Lead score refreshed')
+      toast.success(unscored ? 'Lead scored' : 'Lead score refreshed')
       onScored()
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Could not score this lead')
@@ -33,9 +35,9 @@ export function ScorePanel({ contact, onScored }: { contact: Contact; onScored: 
           <Flame className="size-4 text-primary" />
           Lead score
         </p>
-        <Button variant="ghost" size="sm" onClick={() => void refresh()} disabled={busy} title="Ask the AI to score this lead again from its latest activity">
-          <RefreshCw className={cn('size-3.5', busy && 'animate-spin')} />
-          {busy ? 'Scoring…' : 'Refresh'}
+        <Button variant={unscored ? 'outline' : 'ghost'} size="sm" onClick={() => void refresh()} disabled={busy} title={unscored ? 'Ask the AI to score this lead from its activity' : 'Ask the AI to score this lead again from its latest activity'} data-testid="score-lead">
+          {unscored ? <Flame className={cn('size-3.5', busy && 'animate-pulse')} /> : <RefreshCw className={cn('size-3.5', busy && 'animate-spin')} />}
+          {busy ? 'Scoring…' : unscored ? 'Score this lead' : 'Refresh'}
         </Button>
       </div>
       {contact.score === null || contact.score === undefined ? (

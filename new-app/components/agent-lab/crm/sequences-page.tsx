@@ -376,9 +376,15 @@ function EnrollmentDetail({ enrollment, onClose, onAction }: { enrollment: Seque
   const e = data?.enrollment ?? enrollment
   return (
     <Drawer open onClose={onClose} title={`${e.contact_name ?? 'Contact'} — ${e.sequence_name ?? ''}`} description={`Enrolled ${relTime(e.started_at)}`} width={560}>
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         {statusPill(e.status)}
         {e.last_error ? <span className="text-[12.5px] text-destructive">{e.last_error}</span> : null}
+        {/* SQ-10: the contact was plain text here; link to their record. */}
+        {e.contact_id ? (
+          <Link href={`/app/agent-lab/contacts/${e.contact_id}`} className="ml-auto text-[13px] text-primary hover:underline" data-testid="enrollment-contact">
+            Open {e.contact_name ?? 'contact'}
+          </Link>
+        ) : null}
       </div>
       <ol className="mt-4 space-y-2.5">
         {e.steps.map((s, i) => {

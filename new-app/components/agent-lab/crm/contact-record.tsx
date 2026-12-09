@@ -120,27 +120,17 @@ export function ContactRecord({ id }: { id: string }) {
             <Mail className="size-4" />
             Email
           </Button>
-          <DropdownMenu>
-            <DropdownMenuTrigger render={<Button variant="outline" />}>
+          {/* CR-20: "Log a call" was hidden inside the Call menu; both are now visible buttons. */}
+          {c.phone ? (
+            <Button variant="outline" render={<a href={`tel:${c.phone}`} />} title={`Call ${prettyPhone(c.phone)}`}>
               <Phone className="size-4" />
               Call
-              <ChevronDown className="size-3" />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-52">
-              <DropdownMenuGroup>
-                {c.phone ? (
-                  <DropdownMenuItem render={<a href={`tel:${c.phone}`} />}>
-                    <Phone className="size-3.5" />
-                    Call {prettyPhone(c.phone)}
-                  </DropdownMenuItem>
-                ) : null}
-                <DropdownMenuItem onClick={() => setAct('call')}>
-                  <PhoneOutgoing className="size-3.5" />
-                  Log a call
-                </DropdownMenuItem>
-              </DropdownMenuGroup>
-            </DropdownMenuContent>
-          </DropdownMenu>
+            </Button>
+          ) : null}
+          <Button variant="outline" onClick={() => setAct('call')} data-testid="log-call">
+            <PhoneOutgoing className="size-4" />
+            Log a call
+          </Button>
           <Button variant="outline" onClick={() => setDealOpen(true)}>
             <CircleDollarSign className="size-4" />
             Add deal

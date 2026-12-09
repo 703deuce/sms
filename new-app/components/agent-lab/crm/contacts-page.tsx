@@ -54,6 +54,15 @@ export function ContactsPage() {
   const [tagText, setTagText] = useState('')
   const [newList, setNewList] = useState<string | null>(null)
   const search = useRef<HTMLInputElement>(null)
+  // CR-57: CRM settings links here with ?import=1 to open the Import drawer straight away.
+  useEffect(() => {
+    const u = new URL(window.location.href)
+    if (u.searchParams.get('import') === '1') {
+      setImportOpen(true)
+      u.searchParams.delete('import')
+      router.replace(u.pathname + (u.search ? u.search : ''))
+    }
+  }, [router])
   useEffect(() => {
     try {
       const v = JSON.parse(localStorage.getItem(COLS_KEY) ?? 'null')
