@@ -11,7 +11,17 @@ export const dynamic = 'force-dynamic'
  * the service itself reads from /opt/agent/.env).
  */
 function jobsBase(): string {
-  return (process.env.JOBS_SVC_URL?.trim() || 'http://127.0.0.1:8108').replace(/\/+$/, '')
+  const set = process.env.JOBS_SVC_URL?.trim()
+  if (set) return set.replace(/\/+$/, '')
+  // Dec 8 2026: the front end runs on its own host, so its loopback never has transovo-jobs. Without JOBS_SVC_URL the jobs
+  // service is on the AgentLab server, the same host as AGENT_LAB_URL (BILLING_SVC_URL etc. point there too), port 8108.
+  try {
+    const host = new URL(process.env.AGENT_LAB_URL?.trim() || '').hostname
+    if (host) return `http://${host}:8108`
+  } catch {
+    /* fall through */
+  }
+  return 'http://127.0.0.1:8108'
 }
 
 async function jobsFetch(path: string, init?: RequestInit): Promise<unknown> {
