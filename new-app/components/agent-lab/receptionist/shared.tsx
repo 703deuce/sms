@@ -264,6 +264,35 @@ export function useReceptionistConfig() {
   }
 }
 
+/**
+ * RC-34: choosing "Send link" saved options.appointments='link' on its own, and the service refuses that without a
+ * booking link, so the link field (which only appeared once 'link' was saved) could never be reached. The choice now
+ * waits on the page while a link is needed, shows the link field at once, and saves the mode and the link together.
+ * Switching to another mode, or a link already being set, saves straight away as before.
+ */
+export function useApptChoice(cfg: Cfg, patch: (p: Cfg, note?: string) => void) {
+  const booking = cfg.booking || {}
+  const saved: string = typeof cfg.options?.appointments === 'string' ? cfg.options.appointments : cfg.options?.appointments ? 'live' : 'off'
+  const [waitingForLink, setWaitingForLink] = useState(false)
+  useEffect(() => { if (saved === 'link') setWaitingForLink(false) }, [saved])
+  const mode = waitingForLink ? 'link' : saved
+  return {
+    mode,
+    waitingForLink,
+    choose(next: string) {
+      if (next === 'link' && saved !== 'link' && !String(booking.booking_link ?? '').trim()) { setWaitingForLink(true); return }
+      setWaitingForLink(false)
+      patch({ options: { ...cfg.options, appointments: next } })
+    },
+    saveLink(link: string) {
+      if (waitingForLink) {
+        if (!link.trim()) return
+        patch({ options: { ...cfg.options, appointments: 'link' }, booking: { ...booking, booking_link: link.trim() } })
+      } else patch({ booking: { ...booking, booking_link: link } })
+    },
+  }
+}
+
 export function Field({ value, onSave, multiline, placeholder }: { value?: string; onSave: (v: string) => void; multiline?: boolean; placeholder?: string }) {
   const [v, setV] = useState(value ?? '')
   useEffect(() => { setV(value ?? '') }, [value])

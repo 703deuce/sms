@@ -101,12 +101,12 @@ export function CallsPage() {
             </thead>
             <tbody className="divide-y divide-border">
               {(items || []).map((c) => (
-                <tr key={c.id} className="cursor-pointer hover:bg-muted/40" onClick={() => { setOpen(c); setNote(c.note || '') }}>
+                <tr key={c.id} className="cursor-pointer hover:bg-muted/40" onClick={() => { setOpen(c); setNote(c.handled_note ?? c.note ?? '') }}>
                   <td className="py-3 pr-4 font-medium">{c.caller_name || fmtPhone(c.caller)}</td>
                   <td className="py-3 pr-4 text-muted-foreground whitespace-nowrap">{c.started_at || c.created_at || ''}</td>
                   <td className="max-w-xl truncate py-3 pr-4 text-muted-foreground">{c.summary || c.message || '—'}</td>
                   <td className="py-3 pr-4"><ScoreCell c={c} /></td>
-                  <td className="py-3">{c.handled_at ? 'Handled' : c.status || 'Open'}</td>
+                  <td className="py-3">{c.handled_at ? 'Handled' : c.status || 'Open'}{c.handled_note ? <span className="block max-w-48 truncate text-xs text-muted-foreground" title={c.handled_note}>{c.handled_note}</span> : null}</td>
                 </tr>
               ))}
               {items?.length === 0 && <tr><td colSpan={5} className="py-8 text-muted-foreground">No calls yet.</td></tr>}
@@ -139,16 +139,27 @@ export function CallsPage() {
               )}
             </div>
             {open.transcript && <pre className="mt-4 whitespace-pre-wrap rounded-lg border border-border bg-muted/40 p-4 text-sm">{typeof open.transcript === 'string' ? open.transcript : JSON.stringify(open.transcript, null, 2)}</pre>}
+            {/* RC-52: the note saved with Mark handled is part of the call row (handled_note); show it, prefilled, after reload. */}
+            {open.handled_at && (
+              <p className="mt-6 rounded-lg border border-border bg-muted/40 px-4 py-3 text-[15px]" data-testid="handled-note">
+                <span className="font-medium">Handled {new Date(open.handled_at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}.</span>{' '}
+                {open.handled_note ? <>Note: {open.handled_note}</> : <span className="text-muted-foreground">No note was added.</span>}
+              </p>
+            )}
             <label className="mt-6 block">
               <span className="text-[15px] font-medium">Note</span>
               <textarea className="mt-2 min-h-24 w-full rounded-md border border-border bg-background px-3 py-2.5 text-[15px]" value={note} onChange={(e) => setNote(e.target.value)} />
             </label>
             <div className="mt-4 flex flex-wrap gap-2">
               <Button type="button" onClick={async () => {
-                await rtApi(`calls/${open.id}/handled`, { method: 'POST', body: { note } })
-                setOpen(null)
-                load()
-              }}>Mark handled</Button>
+                try {
+                  await rtApi(`calls/${open.id}/handled`, { method: 'POST', body: { note } })
+                  toast.success(open.handled_at ? 'Note updated' : 'Marked handled')
+                  const fresh = await load()
+                  const updated = fresh?.find((c) => c.id === open.id)
+                  if (updated) setOpen(updated)
+                } catch (e) { toast.error(e instanceof Error ? e.message : 'Could not save') }
+              }}>{open.handled_at ? 'Update note' : 'Mark handled'}</Button>
               <Button type="button" variant="outline" onClick={() => setOpen(null)}>Close</Button>
             </div>
           </aside>

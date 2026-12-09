@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { toast } from 'sonner'
 import { ReceptionistFrame, Card, FieldRow, Cards } from './frame'
-import { Button, Field, Seg, Status, TOOLKIT_LABEL, relTime, useReceptionistConfig, type BookingHealth, type Cfg } from './shared'
+import { Button, Field, Seg, Status, TOOLKIT_LABEL, relTime, useApptChoice, useReceptionistConfig, type BookingHealth, type Cfg } from './shared'
 import { SettingsGroup, SettingsRow } from '@/components/app/settings-row'
 import { rtApi } from '@/lib/agent-lab/receptionist-api'
 
@@ -23,7 +23,8 @@ export function KnowledgePage() {
   const intake = cfg.intake || {}
   const booking = cfg.booking || {}
   const appt = cfg.options?.appointments || 'off'
-  const apptMode = typeof appt === 'string' ? appt : appt ? 'live' : 'off'
+  const choice = useApptChoice(cfg, patch)
+  const apptMode = choice.mode
   return (
     <ReceptionistFrame title="Knowledge & booking" subtitle="What it knows, what it asks, and how it books. Changes save as a draft until you make them live from the Overview.">
       <Status err={err} saving={saving} />
@@ -59,9 +60,9 @@ export function KnowledgePage() {
         <Card title="Appointments" hint="Live book puts the appointment on the calendar during the call. Request only collects a time. Link texts a booking URL. We do not use a Transovo Microsoft account.">
           <FieldRow label="Booking">
             <Seg
-              value={typeof appt === 'string' ? appt : appt ? 'live' : 'off'}
+              value={apptMode}
               options={[{ id: 'off', label: 'Off' }, { id: 'request', label: 'Request' }, { id: 'live', label: 'Live book' }, { id: 'link', label: 'Send link' }]}
-              onChange={(appointments) => patch({ options: { ...cfg.options, appointments } })}
+              onChange={choice.choose}
             />
           </FieldRow>
           {apptMode === 'live' && (
@@ -69,9 +70,9 @@ export function KnowledgePage() {
               <BookIntoPicker booking={booking} onChange={(calendar_toolkit) => patch({ booking: { ...booking, calendar_toolkit } })} />
             </FieldRow>
           )}
-          {appt === 'link' && (
-            <FieldRow label="Booking link">
-              <Field value={booking.booking_link} onSave={(booking_link) => patch({ booking: { ...booking, booking_link } })} placeholder="https://" />
+          {apptMode === 'link' && (
+            <FieldRow label="Booking link" hint={choice.waitingForLink ? 'Add the link to turn on Send link. Nothing is saved until you do.' : 'This exact link is texted to callers who ask to book.'}>
+              <Field value={booking.booking_link} onSave={choice.saveLink} placeholder="https://" />
             </FieldRow>
           )}
           <FieldRow label="Booking rules" hint="The calendar service enforces real availability. These are the receptionist’s limits.">

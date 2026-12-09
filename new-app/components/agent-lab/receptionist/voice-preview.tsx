@@ -31,13 +31,28 @@ export function previewUrl(id: string) {
   return `/api/agent-lab/receptionist/voices/${encodeURIComponent(id)}/preview`
 }
 
+// Voices list load time: every visit (Settings, Greeting, the setup wizard) fetched /voices again (~0.5 s through the
+// proxy) and showed "Loading voices…" each time, and the three pages each kept their own copy. One shared list is
+// kept for the session and shown at once; it is refreshed in the background so a newly added sample shows up
+// (has_preview) without a spinner. Concurrent callers share one request.
+let cachedVoices: GptVoice[] | null = null
+let inflight: Promise<GptVoice[]> | null = null
+function fetchVoices(): Promise<GptVoice[]> {
+  if (!inflight) {
+    inflight = rtApi<{ items: GptVoice[] }>('voices')
+      .then((r) => { cachedVoices = r.items ?? []; return cachedVoices })
+      .finally(() => { inflight = null })
+  }
+  return inflight
+}
+
 export function useGptVoices() {
-  const [voices, setVoices] = useState<GptVoice[] | null>(null)
+  const [voices, setVoices] = useState<GptVoice[] | null>(cachedVoices)
   const [failed, setFailed] = useState(false)
   useEffect(() => {
     let live = true
-    rtApi<{ items: GptVoice[] }>('voices')
-      .then((r) => { if (live) setVoices(r.items ?? []) })
+    fetchVoices()
+      .then((v) => { if (live) { setVoices(v); setFailed(false) } })
       .catch(() => { if (live) setFailed(true) })
     return () => { live = false }
   }, [])
