@@ -58,7 +58,7 @@ export type Approval = {
   choices?: { id: 'once' | 'always' | 'deny'; label: string }[]
 }
 
-export type PendingChange = { id: string; status: string; summary: string; loosens?: boolean; proposed_at?: number }
+export type PendingChange = { id: string; status: string; summary: string; loosens?: boolean; proposed_at?: number; conversation_id?: string | null }
 
 export type HistoryRow = { id: string; at: number; actor: string; via: string; action: string; summary: string }
 

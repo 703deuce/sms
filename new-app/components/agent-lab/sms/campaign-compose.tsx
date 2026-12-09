@@ -122,6 +122,9 @@ export function CampaignCompose() {
   const [balance, setBalance] = useState<{ balance: string; currency: string } | null>(null)
   const [config, setConfig] = useState<any>(null)
   const [preview, setPreview] = useState<AudiencePreview | null>(null)
+  // SM-22 follow-up: a failed count used to be swallowed, leaving "Counting who will get this…" forever.
+  const [previewFailed, setPreviewFailed] = useState(false)
+  const [previewTry, setPreviewTry] = useState(0)
   const [saving, setSaving] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   const [note, setNote] = useState<string | null>(null)
@@ -207,11 +210,15 @@ export function CampaignCompose() {
   const audKey = JSON.stringify(audience)
   const hasAudience = !!(audience.all || audience.lists?.length || audience.segments?.length || audience.keywords?.length || audience.tags?.length || audience.contacts?.length)
   useEffect(() => {
+    setPreviewFailed(false)
     if (!hasAudience) return setPreview(null)
-    const t = setTimeout(() => smsApi('audience/preview', { body: { audience } }).then(setPreview).catch(() => {}), 200)
-    return () => clearTimeout(t)
+    let live = true
+    const t = setTimeout(() => smsApi('audience/preview', { body: { audience } })
+      .then((p) => { if (live) setPreview(p) })
+      .catch(() => { if (live) { setPreview(null); setPreviewFailed(true) } }), 200)
+    return () => { live = false; clearTimeout(t) }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [audKey])
+  }, [audKey, previewTry])
 
   const fullText = body.trim() + (footerOn && footer.trim() ? `\n${footer.trim()}` : '')
   const shown = track ? fullText.replace(/https?:\/\/\S+/g, 'transovo.ai/l/a1b2c3-d4e5f6') : fullText
@@ -295,7 +302,7 @@ export function CampaignCompose() {
       : !hasAudience
         ? 'Choose who gets this text.'
         : !preview
-          ? 'Counting who will get this…'
+          ? previewFailed ? 'We couldn’t count who will get this. Try again.' : 'Counting who will get this…'
           : recipients === 0
             ? noRecipientsReason(preview)
             : !steps.msg
@@ -494,6 +501,13 @@ export function CampaignCompose() {
                   <span><b className="text-base font-semibold tabular-nums">{preview.recipients.toLocaleString()}</b> {preview.recipients === 1 ? 'person' : 'people'} will get this</span>
                   {skipSummary(preview) && <span className="text-muted-foreground">{skipSummary(preview)}</span>}
                 </>
+              ) : hasAudience && previewFailed ? (
+                <span className="text-destructive" data-testid="audience-count-failed">
+                  Couldn’t count who will get this just now.{' '}
+                  <button type="button" className="text-primary underline-offset-2 hover:underline" onClick={() => setPreviewTry((n) => n + 1)}>Try again</button>
+                </span>
+              ) : hasAudience ? (
+                <span className="text-muted-foreground">Counting who will get this…</span>
               ) : (
                 <span className="text-muted-foreground">Choose who gets this text.</span>
               )}

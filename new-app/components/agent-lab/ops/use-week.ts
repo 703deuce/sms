@@ -25,8 +25,12 @@ export type WeekStats = {
   totals: { done: number; warning: number; failed: number; all: number }
 }
 
-/** Last 7 days of work from GET /gb14/calendar (one-time tasks included), counted per local day. */
-export function useWeekStats(): { stats: WeekStats | null; items: CalItem[] | null; loading: boolean } {
+/**
+ * Last 7 days of work from GET /gb14/calendar (one-time tasks included), counted per local day.
+ * `keep` scopes the counts (Dec 9 follow-up: "Handled without you" and the Responsibilities week counts counted every
+ * agent's work under every agent). Pass the page's ownership test, e.g. calItemOwned with the agent scope.
+ */
+export function useWeekStats(keep?: (i: CalItem) => boolean): { stats: WeekStats | null; items: CalItem[] | null; loading: boolean } {
   const from = useMemo(() => {
     const d = new Date()
     d.setHours(0, 0, 0, 0)
@@ -34,14 +38,15 @@ export function useWeekStats(): { stats: WeekStats | null; items: CalItem[] | nu
     return Math.floor(d.getTime() / 1000)
   }, [])
   const q = usePolled<{ items: CalItem[] }>(gbUrl(`calendar?from=${from}&to=${from + 8 * 86400}&tasks=1`), 60_000)
-  const stats = useMemo<WeekStats | null>(() => {
-    if (!q.data?.items) return null
+  const scoped = q.data?.items ? (keep ? q.data.items.filter(keep) : q.data.items) : null
+  const stats = (() => {
+    if (!scoped) return null
     const days = lastDays(7)
     const idx = new Map(days.map((d, i) => [d.key, i]))
     const done = days.map(() => 0)
     const warning = days.map(() => 0)
     const failed = days.map(() => 0)
-    for (const it of q.data.items) {
+    for (const it of scoped) {
       if (it.channel === 'phone') continue // call follow-ups are counted on the Calls page, not as tasks
       const i = idx.get(dayKey(new Date(it.at * 1000)))
       if (i === undefined) continue
@@ -52,9 +57,9 @@ export function useWeekStats(): { stats: WeekStats | null; items: CalItem[] | nu
     const sum = (a: number[]) => a.reduce((s, x) => s + x, 0)
     const t = { done: sum(done), warning: sum(warning), failed: sum(failed), all: 0 }
     t.all = t.done + t.warning + t.failed
-    return { days, done, warning, failed, totals: t }
-  }, [q.data])
-  return { stats, items: q.data?.items ? q.data.items.filter((i) => i.channel !== 'phone') : null, loading: q.loading }
+    return { days, done, warning, failed, totals: t } as WeekStats
+  })()
+  return { stats, items: scoped ? scoped.filter((i) => i.channel !== 'phone') : null, loading: q.loading }
 }
 
 export type GbOverview = {
@@ -76,6 +81,8 @@ export type RunFlags = {
   hiddenRoutines: Set<string>
   runAgent: Map<string, string>
   routineAgent: Map<string, string>
+  /** Chat (conversation) -> agent, from the runs that carry both. Used for items that only name a chat. */
+  convAgent: Map<string, string>
   ready: boolean
 }
 
@@ -93,7 +100,9 @@ export function useRunFlags(): RunFlags {
     const hiddenRoutines = new Set<string>()
     const runAgent = new Map<string, string>()
     const routineAgent = new Map<string, string>()
+    const convAgent = new Map<string, string>()
     for (const r of q.data?.runs ?? []) {
+      if (r.agent_id && r.conversation_id) convAgent.set(r.conversation_id, r.agent_id)
       if (r.hidden) {
         hiddenRuns.add(r.id)
         if (r.conversation_id) hiddenConversations.add(r.conversation_id)
@@ -104,6 +113,18 @@ export function useRunFlags(): RunFlags {
       if (r.hidden) hiddenRoutines.add(r.id)
       if (r.agent_id) routineAgent.set(r.id, r.agent_id)
     }
-    return { hiddenRuns, hiddenConversations, hiddenRoutines, runAgent, routineAgent, ready: !!q.data }
+    return { hiddenRuns, hiddenConversations, hiddenRoutines, runAgent, routineAgent, convAgent, ready: !!q.data }
   }, [q.data])
+}
+
+/**
+ * The one ownership rule for a calendar/work item (U37-02): hidden video/test work is left out, and the owner is the
+ * item's own agent_id, else its run's or responsibility's agent; work with no recorded owner is the default agent's.
+ */
+export function calItemOwned(i: CalItem, flags: RunFlags, agentId: string | null, defaultId: string | null): boolean {
+  if (i.run_id && flags.hiddenRuns.has(i.run_id)) return false
+  if (i.responsibility_id && flags.hiddenRoutines.has(i.responsibility_id)) return false
+  if (!agentId) return true
+  const owner = i.agent_id || (i.run_id ? flags.runAgent.get(i.run_id) : undefined) || (i.responsibility_id ? flags.routineAgent.get(i.responsibility_id) : undefined)
+  return (owner || defaultId) === agentId
 }
