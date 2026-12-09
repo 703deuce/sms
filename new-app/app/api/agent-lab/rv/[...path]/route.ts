@@ -6,7 +6,7 @@ export const dynamic = 'force-dynamic'
 const SEGMENT = /^[A-Za-z0-9_.:@+-]{1,200}$/
 const ROOTS = new Set([
   'setup', 'stats', 'leaderboard', 'settings', 'sites', 'google', 'connections', 'reviews', 'shares', 'requests',
-  'campaigns', 'templates', 'feedback', 'staff', 'widgets', 'contacts', 'competitors', 'nps',
+  'campaigns', 'templates', 'feedback', 'staff', 'widgets', 'contacts', 'competitors', 'nps', 'alert-outcomes',
 ])
 
 async function proxy(req: Request, ctx: { params: Promise<{ path: string[] }> }) {
