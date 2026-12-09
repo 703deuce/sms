@@ -353,6 +353,29 @@ export function BookingTypeEditor() {
       setState('error')
     }
   }
+  // CA-42 (F-CA42): picking Round robin / Let the booker choose used to save the mode at once, before any member was
+  // picked, and the service rejects team mode with no members (400). The mode is now held on the page until at least
+  // one member is ticked, then mode and members are saved together.
+  const [pendingMode, setPendingMode] = useState<string | null>(null)
+  const shownMode = pendingMode ?? t?.team_mode ?? 'single'
+  function chooseMode(mode: string) {
+    const ids = t?.team_host_ids ?? []
+    if (mode !== 'single' && ids.length === 0) { setPendingMode(mode); return }
+    setPendingMode(null)
+    void saveTeam(mode, ids)
+  }
+  function toggleMember(hostId: string, on: boolean) {
+    const ids = t?.team_host_ids ?? []
+    const next = on ? [...ids, hostId] : ids.filter((x) => x !== hostId)
+    if (next.length === 0) {
+      // Removing the last member would leave team mode with nobody; keep it on the page and ask for one.
+      setT((cur) => (cur ? { ...cur, team_host_ids: next } : cur))
+      setPendingMode(shownMode)
+      return
+    }
+    setPendingMode(null)
+    void saveTeam(shownMode, next)
+  }
   async function saveTeam(mode: string, hostIds: string[]) {
     setT((cur) => (cur ? { ...cur, team_mode: mode, team_host_ids: hostIds } : cur))
     try {
@@ -535,8 +558,8 @@ export function BookingTypeEditor() {
               <Field label="Assignment">
                 <select
                   className={inputCls}
-                  value={t.team_mode ?? 'single'}
-                  onChange={(e) => void saveTeam(e.target.value, t.team_host_ids ?? [])}
+                  value={shownMode}
+                  onChange={(e) => chooseMode(e.target.value)}
                 >
                   <option value="single">Just the host</option>
                   <option value="round_robin">Round robin across the team</option>
@@ -544,8 +567,9 @@ export function BookingTypeEditor() {
                 </select>
               </Field>
             </div>
-            {(t.team_mode === 'round_robin' || t.team_mode === 'pick') && (
+            {(shownMode === 'round_robin' || shownMode === 'pick') && (
               <div className="mt-3 flex flex-col gap-2">
+                {pendingMode && <p className="text-sm text-warning-foreground" data-testid="team-pick-members">Tick at least one team member to turn this on. Nothing is saved until you do.</p>}
                 {(hostsList.data?.items ?? []).filter((h) => h.active).map((h) => {
                   const on = (t.team_host_ids ?? []).includes(h.id)
                   return (
@@ -553,10 +577,7 @@ export function BookingTypeEditor() {
                       <input
                         type="checkbox"
                         checked={on}
-                        onChange={(e) => {
-                          const next = e.target.checked ? [...(t.team_host_ids ?? []), h.id] : (t.team_host_ids ?? []).filter((x) => x !== h.id)
-                          void saveTeam(t.team_mode ?? 'single', next)
-                        }}
+                        onChange={(e) => toggleMember(h.id, e.target.checked)}
                       />
                       {h.name}
                       {typeof h.assignments_count === 'number' && <span className="text-meta text-muted-foreground">· {h.assignments_count} assigned</span>}

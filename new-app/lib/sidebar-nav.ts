@@ -130,6 +130,9 @@ export const AGENT_PAGES: SidebarNavItem[] = [
   { id: 'agent-responsibilities', label: 'Responsibilities', href: '/app/agent-lab/automations?tab=responsibilities', icon: 'agentResponsibilities', group: 'agentSub', section: 'Work' },
   { id: 'agent-assignments', label: 'Assignments', href: '/app/agent-lab/assignments', icon: 'agentAssignments', group: 'agentSub', section: 'Work' },
   { id: 'agent-goals', label: 'Goals', href: '/app/agent-lab/goals', icon: 'agentGoals', group: 'agentSub', section: 'Work' },
+  // Click proof Dec 9: the agent's own calendar (work done and coming up, agent filter, Call follow-ups) was only linked
+  // from the chat side panel and Team, so people landed on the bookings Calendar instead. It gets its own Work entry.
+  { id: 'agent-work-calendar', label: 'Agent calendar', href: '/app/agent-lab/agent-calendar', icon: 'agentCalendar', group: 'agentSub', section: 'Work' },
   { id: 'agent-your-agent', label: 'Your agent', href: '/app/agent-lab/your-agent', icon: 'agentMemory', group: 'agentSub', section: 'Team & knowledge' },
   { id: 'agent-team', label: 'Team', href: '/app/agent-lab/team', icon: 'agentTeam', group: 'agentSub', section: 'Team & knowledge' },
   { id: 'agent-brain', label: 'Business brain', href: '/app/agent-lab/brain', icon: 'agentBrain', group: 'agentSub', section: 'Team & knowledge' },
