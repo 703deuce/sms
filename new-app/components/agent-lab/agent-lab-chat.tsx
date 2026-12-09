@@ -94,6 +94,8 @@ function browserTimeZone(): string {
   }
 }
 
+const LIVE_RECONNECTING = 'Live updates are reconnecting…'
+
 async function postForm<T>(url: string, form: FormData): Promise<T> {
   const res = await fetch(url, { method: 'POST', body: form })
   const data = await res.json().catch(() => ({}))
@@ -612,7 +614,7 @@ export function CustomerThread({ items, live = false, onMakeReusable }: { items:
  * says what it needs — in the agent's own sentence, the one it handed off with — and what is still moving meanwhile, with
  * the way to answer right on the card. The ProgressDock mirrors the waiting line under the composer.
  */
-type ApprovalPending = { chat?: string; key: string; createdAt: string; questions: Array<{ id: string; question: string; header?: string; intent?: { kind: string; approve?: string; reject?: string } }> }
+type ApprovalPending = { chat?: string; key: string; createdAt: string; questions: Array<{ id: string; question: string; header?: string; detail?: string; intent?: { kind: string; approve?: string; reject?: string } }> }
 
 /**
  * The agent's irreversible action (a send, a charge or refund, making an automation live) waits on the customer's click
@@ -644,6 +646,12 @@ function ApprovalCard({ chatId, pending }: { chatId: string; pending: ApprovalPe
         {q.header || 'Approval needed'}
       </span>
       <p className="mt-2 whitespace-pre-wrap break-words text-[13px]">{q.question}</p>
+      {q.detail ? (
+        <details className="mt-2 text-xs text-muted-foreground">
+          <summary className="cursor-pointer select-none">Show the exact command</summary>
+          <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-md bg-background/60 p-2 font-mono text-[11px]">{q.detail}</pre>
+        </details>
+      ) : null}
       <div className="mt-3 flex gap-2">
         <Button size="sm" disabled={!!busy} onClick={() => answer(q.intent!.approve!)} data-testid="approval-approve">
           {busy === q.intent.approve ? <Loader2 className="size-3 animate-spin" /> : <Check className="size-3" />} {q.intent.approve}
@@ -1361,7 +1369,7 @@ export function AgentLabChat() {
       draftAttempt.current = null
       reconnecting = true
       if (!failSince) failSince = Date.now()
-      if (Date.now() - failSince >= 45_000) setError('Live updates are reconnecting…')
+      if (Date.now() - failSince >= 45_000) setError(LIVE_RECONNECTING)
       const wait = immediate ? 0 : backoff
       if (!immediate) backoff = Math.min(backoff * 2, LIVE_RETRY_MAX_MS)
       console.info('[agent-lab live] reconnecting', { conversation: activeId, why, waitMs: wait })
@@ -1390,7 +1398,8 @@ export function AgentLabChat() {
         alive()
         failSince = 0
         backoff = LIVE_RETRY_MIN_MS
-        setError(null)
+        // Clear only the stream's own reconnecting notice: a send error (e.g. the chat limit) must stay on screen.
+        setError((e) => (e === LIVE_RECONNECTING ? null : e))
       })
       es.addEventListener('ping', alive)
       es.addEventListener('questions', (m) => {
@@ -1466,7 +1475,7 @@ export function AgentLabChat() {
         setStreamText('')
         draftAttempt.current = null
         if (!failSince) failSince = Date.now()
-        if (Date.now() - failSince >= 45_000) setError('Live updates are reconnecting…')
+        if (Date.now() - failSince >= 45_000) setError(LIVE_RECONNECTING)
         // readyState CLOSED = the browser gave up (an HTTP error, not a dropped stream): retry with backoff ourselves.
         if (es?.readyState === EventSource.CLOSED) reconnect('closed by the server')
       })

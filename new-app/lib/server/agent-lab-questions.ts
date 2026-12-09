@@ -139,6 +139,10 @@ export async function holdApproval(
 ): Promise<'allowed-once' | 'rejected'> {
   const shown = request.displayReason && typeof request.displayReason === 'object' ? (request.displayReason as { en?: unknown }).en : undefined
   const question = clip(shown, 4000) || clip(request.reason, 4000) || 'Your agent wants to run an action that cannot be undone.'
+  // The guard's plain summary is the question; the exact command it parsed rides as displayReason.command (Dec 8 pass 3)
+  // and is shown collapsed under it.
+  const command = request.displayReason && typeof request.displayReason === 'object' ? (request.displayReason as { command?: unknown }).command : undefined
+  const detail = clip(command, 4000) || undefined
   const answer = await holdQuestion(chatId, {
     signal: request.signal,
     questions: [
@@ -146,6 +150,7 @@ export async function holdApproval(
         id: 'approval',
         header: 'Approval needed',
         question,
+        ...(detail ? { detail } : {}),
         options: [
           { label: APPROVE_LABEL, description: 'Run it once, exactly as shown.' },
           { label: REJECT_LABEL, description: 'Do not run it.' },
