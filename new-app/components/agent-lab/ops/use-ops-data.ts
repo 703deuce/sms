@@ -25,26 +25,34 @@ export function usePolled<T>(url: string | null, _intervalMs?: number): Loadable
   const [loading, setLoading] = useState(Boolean(url))
   const alive = useRef(true)
   const lastAt = useRef(0)
+  // When the URL changes (for example the Files page turning to the next page), a reply for the old URL that lands
+  // late must not overwrite the new one, so only replies for the current URL are applied.
+  const currentUrl = useRef(url)
 
   const load = useCallback(async () => {
     if (!url) return
     lastAt.current = Date.now()
+    const current = () => alive.current && currentUrl.current === url
     try {
       const res = await fetch(url, { cache: 'no-store' })
       const body = (await res.json().catch(() => ({}))) as T & { error?: string }
-      if (!alive.current) return
+      if (!current()) return
       if (!res.ok) throw new Error(body?.error || `Request failed (${res.status})`)
       setData(body)
       setError(null)
     } catch (e) {
-      if (alive.current) setError(e instanceof Error ? e.message : 'Request failed')
+      if (current()) setError(e instanceof Error ? e.message : 'Request failed')
     } finally {
-      if (alive.current) setLoading(false)
+      if (current()) setLoading(false)
     }
   }, [url])
 
   useEffect(() => {
     alive.current = true
+    if (currentUrl.current !== url) {
+      currentUrl.current = url
+      setLoading(Boolean(url))
+    }
     void load()
     if (!url) return () => {
       alive.current = false

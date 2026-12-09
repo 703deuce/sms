@@ -432,19 +432,24 @@ export function ComputerPage() {
 
 // ---------------- Files ----------------
 
-type GbFile = { path: string; name: string; size: number; modified_at: number; run_id?: string | null; title?: string | null; conversation_id?: string | null; agent_id?: string | null; agent_name?: string | null; agent_avatar?: string | null }
+type GbFile = { path: string; name: string; size: number; modified_at: number; run_id?: string | null; title?: string | null; conversation_id?: string | null; agent_id?: string | null; agent_name?: string | null; agent_avatar?: string | null; kind?: FileKind | null }
 
 /**
- * FL-02 (page fix plan, Dec 9): the page asks for the newest FILES_LIMIT files and used to count kinds from only those,
- * so "All 200" and "Videos 0" looked like real totals. When the runner sends real per-kind totals (RUN-1:
- * `totals` = { all, doc, sheet, image, video, other }) the counts use them; until then the page says it is showing
- * the newest files only.
+ * FL-02 (page fix plan, Dec 9): the page used to fetch the newest 200 files and count kinds from only those, so
+ * "All 200" and "Videos 0" looked like real totals. The runner (RUN-1) now filters and pages on the server:
+ * /gb14/files?kind=&agent=&offset=&limit= returns one page plus `total` (files matching kind + agent), `all_total`
+ * (all kinds for that agent) and per-kind `totals`, so the counts are real and Previous/Next walk every file.
  */
-const FILES_LIMIT = 200
-type FilesDoc = { items: GbFile[]; totals?: Partial<Record<FileKind | 'all', number>> }
+const FILES_PAGE = 100
+type FilesDoc = { items: GbFile[]; total?: number; offset?: number; all_total?: number; totals?: Partial<Record<FileKind | 'all', number>> }
 type FileKind = 'doc' | 'sheet' | 'image' | 'video' | 'other'
 
 const VIDEO_EXT = /\.(mp4|mov|m4v|webm|mkv|avi)$/i
+
+// The runner sends each file's kind (the same split the counts use); the name-based guess is only a fallback.
+function kindOf(f: GbFile): FileKind {
+  return f.kind && f.kind in KIND_META ? f.kind : fileKind(f.name)
+}
 
 function fileKind(name: string): FileKind {
   const ext = name.split('.').pop()?.toLowerCase() ?? ''
@@ -520,19 +525,30 @@ function FilePreview({ f }: { f: GbFile }) {
 }
 
 export function FilesPage() {
-  const q = usePolled<FilesDoc>(gbUrl(`files?limit=${FILES_LIMIT}`), 60_000)
-  const [kind, setKind] = useState<'all' | FileKind>('all')
+  const [kind, setKindRaw] = useState<'all' | FileKind>('all')
+  const [offset, setOffset] = useState(0)
   const [view, setView] = useState<'grid' | 'list'>('grid')
   const [search, setSearch] = useState('')
   const [open, setOpen] = useState<GbFile | null>(null)
   const scope = useAgentScope()
-  const all = (q.data?.items ?? []).filter((f) => inAgentScope(f, scope.agentId))
+  // A new kind or agent starts again from the first page.
+  const setKind = (k: 'all' | FileKind) => { setKindRaw(k); setOffset(0) }
+  const [scopeSeen, setScopeSeen] = useState(scope.agentId)
+  if (scopeSeen !== scope.agentId) { setScopeSeen(scope.agentId); setOffset(0) }
+  const params = new URLSearchParams({ limit: String(FILES_PAGE), offset: String(offset) })
+  if (kind !== 'all') params.set('kind', kind)
+  if (scope.agentId) params.set('agent', scope.agentId)
+  const q = usePolled<FilesDoc>(gbUrl(`files?${params.toString()}`), 60_000)
+  const all = q.data?.items ?? []
   const needle = search.trim().toLowerCase()
-  const files = all.filter((f) => (kind === 'all' || fileKind(f.name) === kind) && (!needle || `${f.name} ${f.title ?? ''}`.toLowerCase().includes(needle)))
-  // Server totals cover every file (all agents); only use them for the unscoped view.
-  const totals = !scope.agentId ? q.data?.totals : undefined
-  const n = (k: FileKind) => totals?.[k] ?? all.filter((f) => fileKind(f.name) === k).length
-  const capped = !totals && (q.data?.items.length ?? 0) >= FILES_LIMIT
+  // Search narrows the page that is loaded (the runner has no text search yet).
+  const files = all.filter((f) => !needle || `${f.name} ${f.title ?? ''}`.toLowerCase().includes(needle))
+  const totals = q.data?.totals
+  const n = (k: FileKind) => totals?.[k] ?? 0
+  const allTotal = q.data?.totals?.all ?? q.data?.all_total ?? all.length
+  const matchTotal = q.data?.total ?? all.length
+  const pageStart = matchTotal === 0 ? 0 : offset + 1
+  const pageEnd = offset + all.length
   return (
     <OpsPage
       agentScoped
@@ -549,7 +565,7 @@ export function FilesPage() {
       {q.error && !q.data && <OpsError message={q.error} onRetry={q.reload} />}
       {q.loading && !q.data ? (
         <OpsLoading />
-      ) : all.length === 0 ? (
+      ) : allTotal === 0 ? (
         <OpsEmpty icon={FileText} title="No files yet" description="Reports, spreadsheets, images, videos and drafts your agent saves for you will collect here." />
       ) : (
         <>
@@ -558,7 +574,7 @@ export function FilesPage() {
               value={kind}
               onChange={setKind}
               options={[
-                { value: 'all', label: 'All', count: totals?.all ?? all.length },
+                { value: 'all', label: 'All', count: allTotal },
                 { value: 'doc', label: 'Documents', count: n('doc') },
                 { value: 'sheet', label: 'Sheets', count: n('sheet') },
                 { value: 'image', label: 'Images', count: n('image') },
@@ -567,23 +583,23 @@ export function FilesPage() {
               ]}
             />
             <Segmented value={view} onChange={setView} options={[{ value: 'grid', label: 'Grid' }, { value: 'list', label: 'List' }]} />
-            <SearchBox value={search} onChange={setSearch} placeholder="Search files" />
+            <SearchBox value={search} onChange={setSearch} placeholder="Search this page" />
           </Toolbar>
-          {capped && <p className="text-xs text-muted-foreground">Showing your newest {FILES_LIMIT} files. Counts are for these files only.</p>}
+          <FilesPager start={pageStart} end={pageEnd} total={matchTotal} busy={q.loading} onPrev={offset > 0 ? () => setOffset(Math.max(0, offset - FILES_PAGE)) : undefined} onNext={pageEnd < matchTotal ? () => setOffset(offset + FILES_PAGE) : undefined} />
           {files.length === 0 ? (
             <p className="rounded-card border border-dashed border-border px-4 py-10 text-center text-sm text-muted-foreground">No files match.</p>
           ) : view === 'grid' ? (
             <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
               {files.map((f) => {
-                const k = KIND_META[fileKind(f.name)]
+                const k = KIND_META[kindOf(f)]
                 const Icon = k.icon
                 return (
                   <button key={f.path} type="button" onClick={() => setOpen(f)} className="group flex min-w-0 flex-col overflow-hidden rounded-card border border-border bg-card text-left shadow-xs transition hover:-translate-y-px hover:border-foreground/15">
                     <div className="relative grid h-28 place-items-center overflow-hidden border-b border-border bg-muted/30">
-                      {fileKind(f.name) === 'image' ? (
+                      {kindOf(f) === 'image' ? (
                         // eslint-disable-next-line @next/next/no-img-element
                         <img src={fileUrl(f.path)} alt="" loading="lazy" className="absolute inset-0 h-full w-full object-cover" />
-                      ) : fileKind(f.name) === 'video' ? (
+                      ) : kindOf(f) === 'video' ? (
                         <>
                           <video src={fileUrl(f.path)} preload="metadata" muted playsInline className="absolute inset-0 h-full w-full object-cover" />
                           <span className="relative grid size-10 place-items-center rounded-full bg-black/55 text-white">
@@ -622,7 +638,7 @@ export function FilesPage() {
                 </thead>
                 <tbody>
                   {files.map((f) => {
-                    const k = KIND_META[fileKind(f.name)]
+                    const k = KIND_META[kindOf(f)]
                     const Icon = k.icon
                     return (
                       <tr key={f.path} className="cursor-pointer border-b border-border/60 last:border-0 hover:bg-muted/40" onClick={() => setOpen(f)}>
@@ -690,6 +706,20 @@ export function FilesPage() {
   )
 }
 
+function FilesPager({ start, end, total, busy, onPrev, onNext }: { start: number; end: number; total: number; busy: boolean; onPrev?: () => void; onNext?: () => void }) {
+  if (total === 0) return null
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground" data-testid="files-pager">
+      <span>{start === end ? `File ${start} of ${total}` : `Files ${start}–${end} of ${total}`}</span>
+      {(onPrev || onNext) && (
+        <span className="flex gap-2">
+          <button type="button" disabled={!onPrev || busy} onClick={onPrev} className={buttonVariants({ variant: 'outline', size: 'sm' })}>Previous</button>
+          <button type="button" disabled={!onNext || busy} onClick={onNext} className={buttonVariants({ variant: 'outline', size: 'sm' })}>Next</button>
+        </span>
+      )}
+    </div>
+  )
+}
 
 // ---------------- Memory & skills ----------------
 
