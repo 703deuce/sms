@@ -998,6 +998,22 @@ export function AgentLabChat() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [agentParam, cParam, agentsQ.data, convMap, convMapLoaded, agentWaitExpired])
 
+  // ?new=1 (the page headers' "Chat with your agent" button): once the address's agent is open, start a fresh thread with it
+  // instead of showing its existing chat. Acts once per agent+address; the first message then creates the chat.
+  const newParam = searchParams?.get('new') ?? null
+  const newHandled = useRef<string | null>(null)
+  useEffect(() => {
+    if (newParam !== '1' || !agentParam || !agentId || agentId !== agentParam || !agentsQ.data) return
+    if (openedFor.current !== 'a:' + agentId) return
+    if (newHandled.current === agentId) return
+    newHandled.current = agentId
+    startNewThread()
+    const url = new URL(window.location.href)
+    url.searchParams.delete('new')
+    window.history.replaceState(null, '', url.toString())
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [newParam, agentParam, agentId, agentsQ.data])
+
   // BT-33, the general rule: the open conversation must belong to the selected agent. If it does not (a stale ?c=, a fast switch between
   // agents, a late list), the screen returns to a new, empty chat for the selected agent. The server's map is read fresh before deciding.
   const ownerCtx: OwnerContext = { local: localOwners.current, convMap, agents, defaultAgentId }

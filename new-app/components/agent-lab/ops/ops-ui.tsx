@@ -68,7 +68,7 @@ export function NotificationsBell() {
 }
 
 /**
- * Opens the chat of the agent this page is about: the agent picked in the header's scope switcher, else the customer's own
+ * Starts a NEW chat with the agent this page is about (?new=1 opens an empty thread, not the agent's existing chat): the agent picked in the header's scope switcher, else the customer's own
  * agent (the default one, never the operator's Admin agent; the same pick the Your-agent page makes on the server). A bare
  * /app/agent-lab opened whatever the chat page defaults to, which on an operator account was the Admin agent (retest Dec 8).
  */
@@ -77,7 +77,7 @@ export function ChatButton({ label = 'Chat with your agent' }: { label?: string 
   const own = agents.filter((a) => a.id !== 'admin')
   const target = current ?? own.find((a) => a.is_default) ?? own[0] ?? null
   return (
-    <Link href={target ? agentHref(target.id) : '/app/agent-lab'} className={cn(buttonVariants({ variant: 'default' }), 'gap-2')}>
+    <Link href={target ? agentHref(target.id) + '&new=1' : '/app/agent-lab'} className={cn(buttonVariants({ variant: 'default' }), 'gap-2')}>
       <MessageSquare className="size-4" />
       {label}
     </Link>
