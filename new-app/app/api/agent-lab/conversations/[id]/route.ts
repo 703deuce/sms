@@ -39,7 +39,7 @@ export async function GET(request: Request, ctx: { params: Promise<{ id: string 
     if (await isHarnessChat(id).catch(() => false)) {
       const h = await harnessHistory(id)
       // Files the agent made arrive as `files` items from its own `present` calls (see harnessItems); reply text is not rewritten.
-      return Response.json({ id, title: redactSecrets(h.title || 'New conversation'), status: h.status, model: 'muse-ember-1.0', lastTs: h.lastTs, items: h.items, queued: h.queued })
+      return Response.json({ id, title: redactSecrets(h.title || 'New conversation'), status: h.status, model: 'muse-ember-1.1', lastTs: h.lastTs, items: h.items, queued: h.queued })
     }
     let info: { title?: string | null; execution_status?: string; stats?: any; current_model_id?: string | null; agent?: { llm?: { model?: string | null } | null } | null }
     let events: Awaited<ReturnType<typeof listConversationEvents>>
