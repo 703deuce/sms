@@ -3,17 +3,15 @@
 import { useEffect, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { toast } from 'sonner'
-import { UserPlus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Progress } from '@/components/ui/progress'
 import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Panel } from '@/components/app/page-primitives'
-import { StatusBadge } from '@/components/app/status'
-import { TEAM } from '@/lib/data'
+import { TeamInvites } from '@/components/settings/team-invites'
+import { NotificationSettings } from '@/components/settings/notification-settings'
 import { billing } from '@/lib/billing/client'
 import { announceWorkspaceName } from '@/components/providers/clips-workspace-provider'
 import Link from 'next/link'
@@ -163,41 +161,7 @@ export function SettingsTabs() {
       </TabsContent>
 
       <TabsContent value="team">
-        <Panel
-          title="Team & permissions"
-          bodyClassName="p-0"
-          actions={
-            <Button size="sm" onClick={() => toast.success('Invite sent')}>
-              <UserPlus />
-              Invite
-            </Button>
-          }
-        >
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead className="pl-5">Name</TableHead>
-                <TableHead className="hidden md:table-cell">Email</TableHead>
-                <TableHead>Role</TableHead>
-                <TableHead className="pr-5">Status</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {TEAM.map((m) => (
-                <TableRow key={m.id}>
-                  <TableCell className="pl-5 font-medium">{m.name}</TableCell>
-                  <TableCell className="hidden text-muted-foreground md:table-cell">{m.email}</TableCell>
-                  <TableCell>{m.role}</TableCell>
-                  <TableCell className="pr-5">
-                    <StatusBadge tone={m.status === 'active' ? 'success' : 'warning'}>
-                      {m.status === 'active' ? 'Active' : 'Invited'}
-                    </StatusBadge>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </Panel>
+        <TeamInvites />
       </TabsContent>
 
       <TabsContent value="voices" className="flex flex-col gap-6">
@@ -231,18 +195,17 @@ export function SettingsTabs() {
       </TabsContent>
 
       <TabsContent value="preferences">
-        <Panel title="Clips defaults" bodyClassName="divide-y py-0">
-          <ToggleRow id="pref-captions" label="Captions on by default" hint="New projects start with animated captions enabled." defaultChecked />
-          <ToggleRow id="pref-follow" label="Speaker-follow layout" hint="Default 9:16 crop follows the active speaker." defaultChecked />
+        <Panel title="Preferences">
+          <p className="text-sm text-muted-foreground">
+            There are no account-wide preferences yet. Each area keeps its own options: see{' '}
+            <Link className="text-primary underline-offset-4 hover:underline" href="/app/agent-lab/invoices/settings">Invoices settings</Link>,{' '}
+            <Link className="text-primary underline-offset-4 hover:underline" href="/app/agent-lab/payments/settings">Payment settings</Link> and the Receptionist page.
+          </p>
         </Panel>
       </TabsContent>
 
       <TabsContent value="notifications">
-        <Panel title="Email notifications" bodyClassName="divide-y py-0">
-          <ToggleRow id="n-ready" label="Clips are ready" hint="When processing finishes for a project." defaultChecked />
-          <ToggleRow id="n-fail" label="Processing failed" hint="When a project fails and credits are refunded." defaultChecked />
-          <ToggleRow id="n-digest" label="Weekly digest" hint="Summary of clips created and exported." />
-        </Panel>
+        <NotificationSettings />
       </TabsContent>
 
       <TabsContent value="security">

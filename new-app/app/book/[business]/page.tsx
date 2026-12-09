@@ -5,33 +5,27 @@ import { calFetch } from '@/lib/server/calendar'
 export const dynamic = 'force-dynamic'
 export const metadata = { title: 'Book a time' }
 
-type Settings = { business_slug?: string | null; business_name?: string | null; logo_url?: string | null; accent?: string | null }
-type TypeRow = { slug: string; title: string; description?: string | null; duration_min: number; active?: boolean; archived_at?: string | null; position?: number }
+type Branding = { business_slug?: string | null; business_name?: string | null; accent?: string | null }
+type TypeRow = { slug: string; title: string; description?: string | null; duration_min: number }
 
 /**
- * CA-68 / U38-02: the app advertised https://transovo.ai/book/<business> (Settings "Open your booking page" and Copy
- * address) but only /book/<business>/<slug> existed, so the address was a 404. This page lists the business's active
- * booking types and links each to its existing booking page.
- *
- * Data comes from the calendar service on the server side only (same bridge /api/book uses; the token never reaches
- * the browser). The service has no public "list types" route yet, so the page reads the owner list and shows only
- * what each public booking page already shows: active, not archived types, with title, length and description.
- * The business must match the calendar's own business slug, the same check the public booking routes make.
+ * CA-68 / U38-02: https://transovo.ai/book/<business> lists the business's open booking types and links each to its own
+ * booking page. Data comes from the calendar service's public route GET /v1/public/<business> (RS-CAL, Dec 9 2026): live
+ * booking types only (active, not archived) with public fields only, plus branding. An unknown business is a 404 there,
+ * so this page no longer reads the owner's settings or the owner list. Server side only; the token never reaches the browser.
  */
 export default async function Page({ params }: { params: Promise<{ business: string }> }) {
   const { business } = await params
-  const [sRes, tRes] = await Promise.all([calFetch('/v1/settings', { timeoutMs: 10_000 }), calFetch('/v1/booking-types', { timeoutMs: 10_000 })])
-  if (!sRes.ok || !tRes.ok) {
+  const res = await calFetch(`/v1/public/${encodeURIComponent(business.trim().toLowerCase())}`, { timeoutMs: 10_000 })
+  if (res.status === 404) notFound()
+  if (!res.ok) {
     return (
       <div className="mx-auto max-w-lg px-6 py-16 text-center text-sm text-muted-foreground">This booking page could not load just now. Please try again in a moment.</div>
     )
   }
-  const sBody = (await sRes.json().catch(() => ({}))) as { settings?: Settings } & Settings
-  const s: Settings = sBody.settings ?? sBody
-  const own = (s.business_slug ?? '').trim().toLowerCase()
-  if (!own || own !== business.trim().toLowerCase()) notFound()
-  const tBody = (await tRes.json().catch(() => ({}))) as { items?: TypeRow[] }
-  const types = (tBody.items ?? []).filter((t) => t.active && !t.archived_at).sort((a, b) => (a.position ?? 0) - (b.position ?? 0))
+  const body = (await res.json().catch(() => ({}))) as { items?: TypeRow[]; branding?: Branding }
+  const s: Branding = body.branding ?? {}
+  const types = body.items ?? []
   const name = s.business_name || 'Book a time'
   return (
     <div className="min-h-svh bg-background text-foreground">
