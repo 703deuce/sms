@@ -569,7 +569,10 @@ function DealDrawer({ id, pipeline, onClose }: { id: string | null; pipeline: Pi
                   )
                 }
               />
-            ) : null}
+            ) : (
+              // CR-71: with no contact there was no score row at all, so nothing said how to get a score.
+              <EditableRow label="Lead score" value="" readOnly display={<span className="text-muted-foreground">Link a contact to this deal to score the lead.</span>} />
+            )}
           </dl>
           {d.contact_id ? (
             <div className="mt-4">

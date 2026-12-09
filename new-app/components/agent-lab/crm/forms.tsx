@@ -143,9 +143,10 @@ export function NewContactDrawer({ open, onClose, onCreated }: { open: boolean; 
 
 export function NewCompanyDrawer({ open, onClose, onCreated }: { open: boolean; onClose: () => void; onCreated?: (c: Company) => void }) {
   const s = useSubmit()
-  const [f, setF] = useState({ name: '', domain: '', phone: '', industry: '', city: '', state: '' })
+  // CR-60: Size and Address are stored by the CRM service (and editable on the record) but the form left them out.
+  const [f, setF] = useState({ name: '', domain: '', phone: '', industry: '', size: '', address: '', city: '', state: '' })
   useEffect(() => {
-    if (open) setF({ name: '', domain: '', phone: '', industry: '', city: '', state: '' })
+    if (open) setF({ name: '', domain: '', phone: '', industry: '', size: '', address: '', city: '', state: '' })
   }, [open])
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: e.target.value })
   async function submit(e: React.FormEvent) {
@@ -173,9 +174,17 @@ export function NewCompanyDrawer({ open, onClose, onCreated }: { open: boolean; 
           <FieldLabel htmlFor="co-phone">Phone</FieldLabel>
           <input id="co-phone" className={inputCls} value={f.phone} onChange={set('phone')} inputMode="tel" />
         </div>
-        <div className="col-span-2">
+        <div>
           <FieldLabel htmlFor="co-industry">Industry</FieldLabel>
           <input id="co-industry" className={inputCls} value={f.industry} onChange={set('industry')} placeholder="Property management" />
+        </div>
+        <div>
+          <FieldLabel htmlFor="co-size">Size</FieldLabel>
+          <input id="co-size" className={inputCls} value={f.size} onChange={set('size')} placeholder="11–50 people" />
+        </div>
+        <div className="col-span-2">
+          <FieldLabel htmlFor="co-address">Address</FieldLabel>
+          <input id="co-address" className={inputCls} value={f.address} onChange={set('address')} placeholder="Street address" autoComplete="street-address" />
         </div>
         <div>
           <FieldLabel htmlFor="co-city">City</FieldLabel>

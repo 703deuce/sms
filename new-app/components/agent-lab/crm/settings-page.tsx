@@ -13,7 +13,7 @@
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { toast } from 'sonner'
-import { ArrowRight } from 'lucide-react'
+import { ArrowRight, Download, Upload } from 'lucide-react'
 import { SettingsGroup, SettingsRow } from '@/components/app/settings-row'
 import { buttonVariants } from '@/components/ui/button'
 import { crm, useCrm } from '@/lib/customers/client'
@@ -174,11 +174,18 @@ export function CrmSettingsPage() {
         </SettingsGroup>
 
         <SettingsGroup title="Data tools" description="Bring contacts in, or take them out.">
-          <SettingsRow label="Import contacts" description="The Import button on the Contacts page brings in a spreadsheet and matches it to your fields.">
-            <OpenLink href="/app/agent-lab/contacts" label="Open Contacts" />
+          {/* CR-57/CR-58: these used to only open Contacts. Import now opens the Import drawer there; Export downloads the CSV. */}
+          <SettingsRow label="Import contacts" description="Bring in a spreadsheet and match its columns to your fields.">
+            <Link href="/app/agent-lab/contacts?import=1" className={cn(buttonVariants({ variant: 'outline', size: 'sm' }), 'gap-1.5')} data-testid="crm-import">
+              <Upload className="size-3.5" />
+              Import contacts
+            </Link>
           </SettingsRow>
-          <SettingsRow label="Export contacts" description="The Export button on the Contacts page downloads the contacts you're looking at, with the columns you've chosen.">
-            <OpenLink href="/app/agent-lab/contacts" label="Open Contacts" />
+          <SettingsRow label="Export contacts" description="Download every contact as a CSV file. To export only some, filter on the Contacts page and use Export there.">
+            <a href="/api/agent-lab/crm/contacts/export?view=all" download className={cn(buttonVariants({ variant: 'outline', size: 'sm' }), 'gap-1.5')} data-testid="crm-export">
+              <Download className="size-3.5" />
+              Export CSV
+            </a>
           </SettingsRow>
         </SettingsGroup>
       </div>
