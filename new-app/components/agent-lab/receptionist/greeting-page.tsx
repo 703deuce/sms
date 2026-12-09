@@ -2,16 +2,16 @@
 
 import { useEffect, useState } from 'react'
 import { Check } from 'lucide-react'
-import { PreviewButton } from './voice-preview'
+import { PreviewButton, useGptVoices } from './voice-preview'
 import { ReceptionistFrame, Card, FieldRow, Cards } from './frame'
 import { Button, Field, Seg, Status, DAYS, DAY_LABEL, LANGUAGES, fmtPhone, useReceptionistConfig, type Cfg } from './shared'
 import { rtApi } from '@/lib/agent-lab/receptionist-api'
 
 export function GreetingPage() {
   const { cfg, err, saving, patch, patchCallHandling } = useReceptionistConfig()
-  const [voices, setVoices] = useState<any[]>([])
+  const { voices: gptVoices } = useGptVoices()
+  const voices: any[] = gptVoices ?? []
   const [recordingOn, setRecordingOn] = useState(false)
-  useEffect(() => { rtApi<{ items: any[] }>('voices').then((r) => setVoices(r.items)).catch(() => {}) }, [])
   if (!cfg) {
     return <ReceptionistFrame title="Greeting & hours"><Status err={err} saving /></ReceptionistFrame>
   }
@@ -109,7 +109,7 @@ export function GreetingPage() {
           <FieldRow label="Whisper">
             <Field value={cfg.transfer?.whisper} onSave={(whisper) => patch({ transfer: { ...cfg.transfer, whisper } })} placeholder="Spoken to the person taking the transfer" />
           </FieldRow>
-          <Targets list={cfg.transfer?.targets || []} onChange={(targets) => patch({ transfer: { ...cfg.transfer, targets, number: targets[0]?.number || cfg.transfer?.number } })} />
+          <Targets list={cfg.transfer?.targets || []} onChange={(targets) => patch({ transfer: { ...cfg.transfer, targets, number: targets[0]?.number ?? null } })} />
         </Card>
         <LanguageCard cfg={cfg} patch={patch} />
         <CallHandlingCard onSave={patchCallHandling} onRecordingChange={setRecordingOn} />

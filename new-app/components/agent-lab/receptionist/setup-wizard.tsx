@@ -5,8 +5,9 @@ import { useEffect, useState } from 'react'
 import { Check } from 'lucide-react'
 import { toast } from 'sonner'
 import { Card, FieldRow } from './frame'
-import { Button, Field, Seg, DAYS, DAY_LABEL, TOOLKIT_LABEL, fmtPhone, type Cfg } from './shared'
+import { Button, Field, Seg, DAYS, DAY_LABEL, TOOLKIT_LABEL, fmtPhone, useApptChoice, type Cfg } from './shared'
 import { PreviewButton } from './greeting-page'
+import { useGptVoices } from './voice-preview'
 import { BookIntoPicker, BookingHealthLine, useBookingHealth } from './knowledge-page'
 import { StepRail } from '@/components/app/step-rail'
 import { TimezoneSelect } from '@/components/app/timezone-select'
@@ -116,6 +117,8 @@ function TeachStep({ cfg, patch }: { cfg: Cfg; patch: Patch }) {
   const [services, setServices] = useState('')
   const [useFaq, setUseFaq] = useState<Record<number, boolean>>({})
   const [gbp, setGbp] = useState<any | null>(null)
+  // RC-10: a read that finds nothing used to look like success (green toast, empty form). It now says so, and stays.
+  const [nothingFound, setNothingFound] = useState<string | null>(null)
 
   useEffect(() => {
     rtApi<{ items: any[] }>('integrations')
@@ -126,8 +129,15 @@ function TeachStep({ cfg, patch }: { cfg: Cfg; patch: Patch }) {
   async function pull() {
     if (!url.trim()) return
     setBusy(true)
+    setNothingFound(null)
     try {
       const r = await rtApi<TeachResult & { url: string }>('teach', { method: 'POST', body: { url: url.trim() } })
+      const gotAnything = Boolean(r.description?.trim() || r.title?.trim() || (r.services || []).length || (r.paragraphs || []).length || (r.faqCandidates || []).length)
+      if (!gotAnything) {
+        setFound(null)
+        setNothingFound('We opened that page but could not find anything to read on it. Some sites only show their content after scripts run, which we cannot read. Nothing was filled in. Type the basics into "Phone-only facts" below, or try a different page of your site.')
+        return
+      }
       setFound(r)
       setDescription(r.description || r.paragraphs?.[0] || '')
       setServices((r.services || []).join('\n'))
@@ -135,7 +145,9 @@ function TeachStep({ cfg, patch }: { cfg: Cfg; patch: Patch }) {
       patch({ website: r.url }, 'website from setup wizard')
       toast.success('Pulled in the basics — review them below before continuing.')
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'Could not read that website')
+      const msg = e instanceof Error ? e.message : 'Could not read that website'
+      setNothingFound(`We could not read that website: ${msg}. Nothing was filled in.`)
+      toast.error(msg)
     } finally {
       setBusy(false)
     }
@@ -147,7 +159,8 @@ function TeachStep({ cfg, patch }: { cfg: Cfg; patch: Patch }) {
     const existing: any[] = cfg.faq || []
     const merged = [...existing]
     for (const c of picked) if (!merged.some((f) => f.q === c.q)) merged.push(c)
-    patch({ website: url.trim() || cfg.website || '', business_info: parts.join('\n\n'), faq: merged }, 'teach step from setup wizard')
+    // Clearing the Website field clears the saved website too (it used to fall back to the old one).
+    patch({ website: url.trim(), business_info: parts.join('\n\n'), faq: merged }, 'teach step from setup wizard')
     toast.success('Saved to your draft — review it any time on Knowledge & booking.')
   }
 
@@ -155,10 +168,13 @@ function TeachStep({ cfg, patch }: { cfg: Cfg; patch: Patch }) {
     <div className="space-y-5">
       <FieldRow label="Your website" hint="We read the public pages and draft the basics from them. Nothing is used until you save it below.">
         <div className="flex flex-wrap gap-2">
-          <input className="min-w-[16rem] flex-1 rounded-md border border-border bg-background px-3 py-2.5 text-[15px]" placeholder="https://yourbusiness.com" value={url} onChange={(e) => setUrl(e.target.value)} onBlur={() => { if (url.trim() && url.trim() !== (cfg.website || '')) patch({ website: url.trim() }, 'website from setup wizard') }} />
+          <input className="min-w-[16rem] flex-1 rounded-md border border-border bg-background px-3 py-2.5 text-[15px]" placeholder="https://yourbusiness.com" value={url} onChange={(e) => setUrl(e.target.value)} onBlur={() => { if (url.trim() !== (cfg.website || '').trim()) patch({ website: url.trim() }, 'website from setup wizard') }} />
           <Button disabled={busy || !url.trim()} onClick={pull}>{busy ? 'Reading…' : 'Pull in the basics'}</Button>
         </div>
       </FieldRow>
+      {nothingFound && (
+        <p role="status" data-testid="teach-nothing-found" className="rounded-lg border border-amber-300/60 bg-amber-50 px-4 py-3 text-[15px] text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">{nothingFound}</p>
+      )}
       {gbp && (
         <p className="rounded-lg border border-border px-4 py-3 text-[15px]">
           {gbp.status === 'connected' ? (
@@ -208,8 +224,8 @@ function TeachStep({ cfg, patch }: { cfg: Cfg; patch: Patch }) {
 /* ---------------- Step 2: Voice & name ---------------- */
 
 function VoiceStep({ cfg, patch }: { cfg: Cfg; patch: Patch }) {
-  const [voices, setVoices] = useState<any[]>([])
-  useEffect(() => { rtApi<{ items: any[] }>('voices').then((r) => setVoices(r.items)).catch(() => {}) }, [])
+  const { voices: gptVoices } = useGptVoices()
+  const voices: any[] = gptVoices ?? []
   return (
     <div className="space-y-5">
       <FieldRow label="Assistant name" hint="The name callers hear: “This is …”.">
@@ -325,14 +341,15 @@ function IntakeStep({ cfg, patch }: { cfg: Cfg; patch: Patch }) {
 function BookingStep({ cfg, patch }: { cfg: Cfg; patch: Patch }) {
   const booking = cfg.booking || {}
   const appt = cfg.options?.appointments || 'off'
-  const apptMode = typeof appt === 'string' ? appt : appt ? 'live' : 'off'
+  const choice = useApptChoice(cfg, patch)
+  const apptMode = choice.mode
   return (
     <div className="space-y-5">
       <FieldRow label="Booking">
         <Seg
           value={apptMode}
           options={[{ id: 'off', label: 'Off' }, { id: 'request', label: 'Request' }, { id: 'live', label: 'Live book' }, { id: 'link', label: 'Send link' }]}
-          onChange={(appointments) => patch({ options: { ...cfg.options, appointments } })}
+          onChange={choice.choose}
         />
       </FieldRow>
       {apptMode === 'live' && (
@@ -341,8 +358,8 @@ function BookingStep({ cfg, patch }: { cfg: Cfg; patch: Patch }) {
         </FieldRow>
       )}
       {apptMode === 'link' && (
-        <FieldRow label="Booking link" hint="This exact link is texted to callers who ask to book.">
-          <Field value={booking.booking_link} onSave={(booking_link) => patch({ booking: { ...booking, booking_link } })} placeholder="https://" />
+        <FieldRow label="Booking link" hint={choice.waitingForLink ? 'Add the link to turn on Send link. Nothing is saved until you do.' : 'This exact link is texted to callers who ask to book.'}>
+          <Field value={booking.booking_link} onSave={choice.saveLink} placeholder="https://" />
         </FieldRow>
       )}
       {apptMode === 'request' && <p className="text-[15px] text-muted-foreground">The receptionist collects the caller’s preferred time and passes it to you — nothing is put on a calendar during the call.</p>}
@@ -357,7 +374,7 @@ function TransfersStep({ cfg, patch }: { cfg: Cfg; patch: Patch }) {
   const [name, setName] = useState('')
   const [number, setNumber] = useState('')
   const targets: any[] = cfg.transfer?.targets || []
-  const setTargets = (next: any[]) => patch({ transfer: { ...cfg.transfer, targets: next, number: next[0]?.number || cfg.transfer?.number } })
+  const setTargets = (next: any[]) => patch({ transfer: { ...cfg.transfer, targets: next, number: next[0]?.number ?? null } })
   return (
     <div className="space-y-5">
       <FieldRow label="Transfers" hint="Warm transfers brief the person who picks up before connecting; cold connects straight away.">

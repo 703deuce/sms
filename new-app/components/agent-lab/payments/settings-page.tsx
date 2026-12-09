@@ -175,9 +175,13 @@ export function PaymentsSettingsPage() {
       </Group>
 
       {info?.left_to_prove_in_test_mode?.length ? (
-        <Group icon={ShieldCheck} title="Before going live" description="Checked in Stripe's test mode first, never with real money.">
-          <ol className="list-decimal space-y-2 pl-5 text-sm text-muted-foreground">
-            {info.left_to_prove_in_test_mode.map((line, i) => <li key={i}>{line.replace(/^\d+\.\s*/, "")}</li>)}
+        <Group icon={ShieldCheck} title="Before going live" description="Try everything with test money first. No real money moves until you turn on live payments.">
+          {/* PY-28: this used to print the payment service's internal engineering notes. It is now a plain checklist (display text only). */}
+          <ol className="list-decimal space-y-2 pl-5 text-sm text-muted-foreground" data-testid="go-live-checklist">
+            <li>Connect your Stripe account.</li>
+            <li>Send yourself a test payment and check that it shows up here.</li>
+            <li>Try a test refund and a test receipt.</li>
+            <li>When you are happy with how it works, turn on live payments.</li>
           </ol>
         </Group>
       ) : null}
