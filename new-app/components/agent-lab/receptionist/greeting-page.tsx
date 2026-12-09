@@ -1,7 +1,8 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
-import { Check, Pause, Play } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { Check } from 'lucide-react'
+import { PreviewButton } from './voice-preview'
 import { ReceptionistFrame, Card, FieldRow, Cards } from './frame'
 import { Button, Field, Seg, Status, DAYS, DAY_LABEL, LANGUAGES, fmtPhone, useReceptionistConfig, type Cfg } from './shared'
 import { rtApi } from '@/lib/agent-lab/receptionist-api'
@@ -41,7 +42,7 @@ export function GreetingPage() {
             <Field multiline value={cfg.extra_instructions} onSave={(v) => patch({ extra_instructions: v })} />
           </FieldRow>
         </Card>
-        <Card title="Voice" hint="GPT Live voices. Play a preview when one has been cached.">
+        <Card title="Voice" hint="GPT Live voices. Play a short sample, then pick the voice callers will hear.">
           <ul className="divide-y divide-border overflow-hidden rounded-lg border border-border">
             {voices.map((v) => {
               const selected = cfg.voice === v.id
@@ -51,7 +52,7 @@ export function GreetingPage() {
                     <span className="text-[15px] font-medium">{v.label}</span>
                     <span className="ml-2 text-sm text-muted-foreground">{v.gender} · {v.accent}</span>
                   </button>
-                  <PreviewButton id={v.id} enabled={Boolean(v.has_preview)} />
+                  <PreviewButton id={v.id} enabled={Boolean(v.has_preview)} label={v.label} />
                   {selected && <Check className="size-4 text-primary" aria-label="Selected" />}
                 </li>
               )
@@ -196,20 +197,8 @@ function RingSeconds({ value, onSave }: { value: number; onSave: (n: number) => 
   return <input type="number" min={5} max={60} className="w-24 rounded-md border border-border bg-background px-3 py-2.5 text-[15px]" value={v} onChange={(e) => setV(e.target.value)} onBlur={() => { const n = Number(v); if (n !== value) onSave(n) }} />
 }
 
-export function PreviewButton({ id, enabled }: { id: string; enabled: boolean }) {
-  const ref = useRef<HTMLAudioElement | null>(null)
-  const [on, setOn] = useState(false)
-  if (!enabled) return <span className="text-sm text-muted-foreground">No preview yet</span>
-  return (
-    <button type="button" className="rounded-md border border-border p-1.5 text-muted-foreground hover:text-foreground" aria-label={on ? 'Pause preview' : 'Play preview'} onClick={async () => {
-      if (!ref.current) ref.current = new Audio(`/api/agent-lab/receptionist/voices/${id}/preview`)
-      if (on) { ref.current.pause(); setOn(false) }
-      else { await ref.current.play(); setOn(true); ref.current.onended = () => setOn(false) }
-    }}>
-      {on ? <Pause className="size-3.5" /> : <Play className="size-3.5" />}
-    </button>
-  )
-}
+// One shared GPT Live preview player (one voice at a time, failures say so); see ./voice-preview.
+export { PreviewButton }
 
 function Closures({ list, onChange }: { list: any[]; onChange: (v: any[]) => void }) {
   const [date, setDate] = useState('')
