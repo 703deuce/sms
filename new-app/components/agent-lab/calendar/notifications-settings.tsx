@@ -63,6 +63,8 @@ function NoticeRow({ row, tokens, onSaved }: { row: Notice; tokens: string[]; on
   const [hours, setHours] = useState(hoursOf(row.offsets ?? []))
   const [to, setTo] = useState('')
   const [busy, setBusy] = useState<'save' | 'test' | null>(null)
+  // CA-74: the test result only showed as a short toast; it now stays on the row.
+  const [testResult, setTestResult] = useState<{ ok: boolean; text: string } | null>(null)
   useEffect(() => {
     setActive(row.active)
     setMessage(row.message ?? '')
@@ -107,11 +109,19 @@ function NoticeRow({ row, tokens, onSaved }: { row: Notice; tokens: string[]; on
   async function test() {
     if (!to.trim()) return toast.error(isEmail ? 'Enter an email address to test' : 'Enter a phone number to test')
     setBusy('test')
+    setTestResult(null)
+    const dest = to.trim()
+    const at = () => new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
     try {
-      const r = await cal<{ sent?: boolean; dry_run?: boolean }>(`reminders/${row.id}/test`, { method: 'POST', body: { to: to.trim() } })
+      const r = await cal<{ sent?: boolean; dry_run?: boolean }>(`reminders/${row.id}/test`, { method: 'POST', body: { to: dest } })
       toast.success(r.dry_run ? 'Test prepared (sending is off)' : 'Test sent')
+      setTestResult(r.dry_run
+        ? { ok: true, text: `Test prepared for ${dest} at ${at()}, but not sent: sending is off.` }
+        : { ok: true, text: `Test sent to ${dest} at ${at()}.` })
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'Could not send the test')
+      const msg = e instanceof Error ? e.message : 'Could not send the test'
+      toast.error(msg)
+      setTestResult({ ok: false, text: `Test not sent: ${msg}` })
     } finally {
       setBusy(null)
     }
@@ -166,6 +176,9 @@ function NoticeRow({ row, tokens, onSaved }: { row: Notice; tokens: string[]; on
             {busy === 'test' ? 'Sending…' : 'Send test'}
           </Button>
         </div>
+        {testResult && (
+          <p role="status" data-testid="notice-test-result" className={cn('mt-2 text-[12.5px]', testResult.ok ? 'text-muted-foreground' : 'text-destructive')}>{testResult.text}</p>
+        )}
       </div>
     </li>
   )

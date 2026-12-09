@@ -296,7 +296,7 @@ function AssignmentCard({ live, draftNumber, onNumber }: { live: Cfg | null; dra
         </p>
         <select id="receptionist-number" data-testid="receptionist-number" className="w-full rounded-md border border-border bg-background px-3 py-2.5 text-[15px]" value={callback} onChange={(e) => onNumber(e.target.value)}>
           {callback && !(items || []).some((i) => i.phone_number === callback) && <option value={callback}>{fmtPhone(callback)}</option>}
-          {(items || []).map((i) => <option key={i.phone_number} value={i.phone_number} disabled={!onLine(i) && i.phone_number !== callback}>{fmtPhone(i.phone_number)}{onLine(i) ? '' : ' — not on the receptionist line'}</option>)}
+          {(items || []).map((i) => <option key={i.phone_number} value={i.phone_number} disabled={!onLine(i) && i.phone_number !== callback}>{fmtPhone(i.phone_number)}{onLine(i) ? ' — answered by this receptionist' : ' — not answered (not on the receptionist line)'}</option>)}
         </select>
         <p className="text-sm">
           <Link className="text-primary hover:underline" href="/app/agent-lab/phone-numbers">Phone numbers</Link>

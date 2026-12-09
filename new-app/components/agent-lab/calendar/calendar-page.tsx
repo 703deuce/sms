@@ -408,6 +408,7 @@ export function CalendarPage() {
           draft={draft}
           tz={tz}
           calendars={cals}
+          hosts={(hosts.data?.items ?? []).filter((h) => h.active !== false)}
           onClose={() => setDraft(null)}
           onCreate={createEvent}
         />
@@ -978,12 +979,14 @@ function QuickCreate({
   draft,
   tz,
   calendars,
+  hosts,
   onClose,
   onCreate,
 }: {
   draft: { start: Date; end: Date; x: number; y: number; allDay?: boolean }
   tz: string
   calendars: Calendar[]
+  hosts: Host[]
   onClose: () => void
   onCreate: (body: Record<string, unknown>) => void
 }) {
@@ -999,6 +1002,9 @@ function QuickCreate({
   const [duration, setDuration] = useState(() => Math.max(5, Math.round((draft.end.getTime() - draft.start.getTime()) / 60000)))
   const [contact, setContact] = useState<{ id: string; label: string } | null>(null)
   const [notify, setNotify] = useState(true)
+  // CA-11: the staff member who takes the event (the calendar service stores host_id on create; the page's
+  // staff filter already reads it). Empty means "no one in particular".
+  const [hostId, setHostId] = useState('')
   const [err, setErr] = useState<string | null>(null)
   // Start, end and duration stay in step: editing any one updates the others.
   const shiftT = (t: string, mins: number) => {
@@ -1080,15 +1086,25 @@ function QuickCreate({
           <option value="FREQ=YEARLY">Yearly</option>
           <option value="FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR">Every weekday</option>
         </select>
+        {hosts.length > 0 && (
+          <select aria-label="Staff" data-testid="new-event-staff" value={hostId} onChange={(e) => setHostId(e.target.value)} className={cn(inputCls, 'mt-2')}>
+            <option value="">No staff member</option>
+            {hosts.map((h) => (
+              <option key={h.id} value={h.id}>
+                {h.name}
+              </option>
+            ))}
+          </select>
+        )}
         <input value={guests} onChange={(e) => setGuests(e.target.value)} placeholder="Guests (emails)" className={cn(inputCls, 'mt-2')} />
         <div className="mt-2">
           <ContactPicker value={contact} onChange={(c) => setContact(c ? { id: c.id, label: c.label } : null)} placeholder="Link a CRM contact" />
-          {contact && (
-            <label className="mt-2 flex items-center gap-2 text-meta text-muted-foreground">
-              <input type="checkbox" checked={notify} onChange={(e) => setNotify(e.target.checked)} />
-              Send them a confirmation and reminders
-            </label>
-          )}
+          {/* CA-13: the option is always visible so it can be found; it switches on once a contact is linked,
+              because confirmations and reminders go to the linked contact. */}
+          <label className={cn('mt-2 flex items-center gap-2 text-meta', contact ? 'text-muted-foreground' : 'text-muted-foreground/60')}>
+            <input type="checkbox" data-testid="new-event-notify" checked={Boolean(contact) && notify} disabled={!contact} onChange={(e) => setNotify(e.target.checked)} />
+            {contact ? 'Send them a confirmation and reminders' : 'Send a confirmation and reminders (link a contact first)'}
+          </label>
         </div>
         <div className="mt-4 flex justify-end gap-2">
           <Button variant="ghost" onClick={onClose}>
@@ -1113,6 +1129,7 @@ function QuickCreate({
                 calendar_id: calId,
                 tz,
                 ...(contact ? { contact_id: contact.id, notify } : {}),
+                ...(hostId ? { host_id: hostId } : {}),
                 guests: guests
                   .split(/[,;\s]+/)
                   .filter(Boolean)

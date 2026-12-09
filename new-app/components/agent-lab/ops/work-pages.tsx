@@ -1026,7 +1026,7 @@ export function CalendarPage() {
   const totals = (k: string) => rows.filter((r) => r.kind === k).length
   const time = (t: number) => new Date(t * 1000).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
   return (
-    <OpsPage agentScoped icon={CalendarDays} title="Calendar" description="What your agent did and what's coming up. Completed runs are solid; upcoming runs are outlined.">
+    <OpsPage agentScoped icon={CalendarDays} title="Agent calendar" description="What your agent did and what's coming up. Completed runs are solid; upcoming runs are outlined.">
       <Toolbar>
         <div className="flex items-center gap-1.5">
           <button type="button" aria-label={month ? 'Previous month' : 'Previous week'} onClick={() => setOffset(offset - 1)} className={buttonVariants({ variant: 'outline', size: 'icon-sm' })}>

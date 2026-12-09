@@ -51,6 +51,11 @@ function ymd(d: Date) {
   return d.toISOString().slice(0, 10)
 }
 
+/** Today's date (YYYY-MM-DD) on the business clock, so "past" means past where the business is. */
+function todayIn(tz: string) {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
+}
+
 function monthOf(d: Date, tz: string) {
   const map: Record<string, string> = {}
   for (const p of new Intl.DateTimeFormat('en-US', { timeZone: tz, year: 'numeric', month: 'numeric' }).formatToParts(d)) {
@@ -310,13 +315,16 @@ export function PublicBookPage({ business, slug }: { business: string; slug: str
                   {cells.map((n, i) => {
                     const date = n ? ymd(new Date(Date.UTC(cursor.y, cursor.m, n))) : ''
                     const on = day === date
+                    // U38-03: days before today (business clock) cannot be booked, so they are not clickable.
+                    const past = !!n && date < todayIn(tz)
                     return (
                       <button
                         key={i}
                         type="button"
-                        disabled={!n}
-                        onClick={() => n && (setDay(date), setSlot(null))}
-                        className={cn('grid size-10 place-items-center rounded-full text-sm', n && 'hover:bg-muted', on && 'bg-primary text-primary-foreground')}
+                        disabled={!n || past}
+                        aria-disabled={past || undefined}
+                        onClick={() => n && !past && (setDay(date), setSlot(null))}
+                        className={cn('grid size-10 place-items-center rounded-full text-sm', n && !past && 'hover:bg-muted', past && 'cursor-not-allowed text-muted-foreground/40', on && 'bg-primary text-primary-foreground')}
                         style={on && accent ? { background: accent, color: '#fff' } : undefined}
                       >
                         {n ?? ''}
@@ -402,6 +410,8 @@ export function ManageBookingPage({ token }: { token: string }) {
   if (!info) return <div className="mx-auto max-w-lg p-8"><div className="skeleton-shimmer h-40 rounded-[var(--radius-card)]" /></div>
   const tz = info.tz || 'America/New_York'
   const canceled = info.status === 'canceled'
+  // U39-02: a booking whose time has passed cannot be moved or canceled any more.
+  const past = new Date(info.start_at).getTime() < Date.now()
   return (
     <div className="min-h-svh bg-background text-foreground">
       <div className="h-1.5 bg-brand-gradient" />
@@ -422,7 +432,7 @@ export function ManageBookingPage({ token }: { token: string }) {
         )}
         {info.meet_url && !canceled && <a className="mt-3 inline-block text-sm text-primary" href={info.meet_url}>Join video call</a>}
         {error && <p className="mt-3 text-sm text-destructive">{error}</p>}
-        {!canceled && confirm && (
+        {!canceled && !past && confirm && (
           <div role="alertdialog" aria-label="Confirm" className="mt-8 rounded-[var(--radius-panel)] border border-border p-4">
             <p className="text-sm font-medium">
               {confirm.kind === 'cancel' ? 'Cancel this booking?' : `Move this booking to ${pretty(confirm.at, tz)} at ${hm(confirm.at, tz)}?`}
@@ -442,16 +452,17 @@ export function ManageBookingPage({ token }: { token: string }) {
             </div>
           </div>
         )}
-        {!canceled && !confirm && mode === 'view' && (
+        {!canceled && past && <p className="mt-8 text-sm text-muted-foreground" data-testid="booking-passed">This appointment has passed, so it can no longer be rescheduled or canceled here. To book again, contact {info.branding?.business_name || 'the business'}.</p>}
+        {!canceled && !past && !confirm && mode === 'view' && (
           <div className="mt-8 flex gap-2">
             <Button variant="outline" disabled={busy} onClick={() => (setNotice(null), setMode('reschedule'))}>Reschedule</Button>
             <Button variant="outline" disabled={busy} onClick={() => (setNotice(null), setConfirm({ kind: 'cancel' }))}>Cancel</Button>
           </div>
         )}
-        {!canceled && !confirm && mode === 'reschedule' && (
+        {!canceled && !past && !confirm && mode === 'reschedule' && (
           <div className="mt-8 flex flex-col gap-3">
             <button type="button" className="self-start text-sm text-primary" onClick={() => setMode('view')}>← Back</button>
-            <input type="date" className={inputCls} onChange={(e) => setDay(e.target.value)} />
+            <input type="date" className={inputCls} min={todayIn(tz)} onChange={(e) => setDay(e.target.value)} />
             {slots.map((s) => (
               <button key={s.start} type="button" disabled={busy} onClick={() => setConfirm({ kind: 'reschedule', at: s.start })} className="rounded-[var(--radius-control)] border border-border px-3 py-2.5 text-left text-sm hover:border-primary">
                 {hm(s.start, tz)}
