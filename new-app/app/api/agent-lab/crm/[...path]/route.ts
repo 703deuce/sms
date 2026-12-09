@@ -4,7 +4,7 @@ export const dynamic = 'force-dynamic'
 
 /** /api/agent-lab/crm/<path> -> transovo-crm /v1/<path>. Same access model as the other /api/agent-lab proxies. */
 const SEGMENT = /^[A-Za-z0-9_.+-]{1,120}$/
-const ROOTS = new Set(['stats', 'contacts', 'companies', 'pipelines', 'deals', 'tasks', 'notes', 'fields', 'search', 'bus', 'lists', 'segments', 'audiences', 'stages', 'settings', 'activities', 'reports', 'scores', 'integrations', 'sequences'])
+const ROOTS = new Set(['stats', 'contacts', 'companies', 'pipelines', 'deals', 'tasks', 'notes', 'fields', 'search', 'bus', 'lists', 'segments', 'audiences', 'stages', 'settings', 'activities', 'reports', 'scores', 'integrations', 'sequences', 'team'])
 
 async function proxy(req: Request, ctx: { params: Promise<{ path: string[] }> }) {
   const { path } = await ctx.params
@@ -23,3 +23,4 @@ async function proxy(req: Request, ctx: { params: Promise<{ path: string[] }> })
 export const GET = proxy
 export const POST = proxy
 export const PATCH = proxy
+export const DELETE = proxy

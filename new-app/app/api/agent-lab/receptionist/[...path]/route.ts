@@ -19,11 +19,14 @@ async function proxy(req: Request, ctx: { params: Promise<{ path: string[] }> })
   const r = await receptionistFetch(`/v1/${path.map(encodeURIComponent).join('/')}${search}`, {
     method: req.method,
     body: body || undefined,
+    // Voice samples revalidate with their ETag (the service answers 304 when unchanged).
+    headers: req.headers.get('If-None-Match') ? { 'If-None-Match': req.headers.get('If-None-Match')! } : undefined,
     timeoutMs: path[0] === 'test-session' ? 20_000 : 30_000,
   })
   const headers = new Headers()
   headers.set('Content-Type', r.headers.get('Content-Type') ?? 'application/json')
   if (r.headers.get('Cache-Control')) headers.set('Cache-Control', r.headers.get('Cache-Control')!)
+  if (r.headers.get('ETag')) headers.set('ETag', r.headers.get('ETag')!)
   return new Response(r.body, { status: r.status, headers })
 }
 

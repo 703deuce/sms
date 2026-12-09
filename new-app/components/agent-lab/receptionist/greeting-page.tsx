@@ -52,7 +52,7 @@ export function GreetingPage() {
                     <span className="text-[15px] font-medium">{v.label}</span>
                     <span className="ml-2 text-sm text-muted-foreground">{v.gender} · {v.accent}</span>
                   </button>
-                  <PreviewButton id={v.id} enabled={Boolean(v.has_preview)} label={v.label} />
+                  <PreviewButton id={v.id} enabled={Boolean(v.has_preview)} label={v.label} version={v.preview_version} />
                   {selected && <Check className="size-4 text-primary" aria-label="Selected" />}
                 </li>
               )

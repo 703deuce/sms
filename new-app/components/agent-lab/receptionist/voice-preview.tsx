@@ -13,7 +13,7 @@ import { rtApi } from '@/lib/agent-lab/receptionist-api'
  *
  * One shared player for the whole page, so starting one voice stops the one that was playing.
  */
-export type GptVoice = { id: string; label: string; gender?: string | null; accent?: string | null; has_preview?: boolean }
+export type GptVoice = { id: string; label: string; gender?: string | null; accent?: string | null; has_preview?: boolean; preview_version?: string | null }
 
 let player: HTMLAudioElement | null = null
 let playingId: string | null = null
@@ -27,8 +27,11 @@ function stopPreview() {
   notify()
 }
 
-export function previewUrl(id: string) {
-  return `/api/agent-lab/receptionist/voices/${encodeURIComponent(id)}/preview`
+// The service tags each sample with its file version (preview_version); sending it as ?v= means a re-recorded sample
+// is fetched fresh instead of replaying a copy the browser kept.
+export function previewUrl(id: string, version?: string | null) {
+  const v = version ? `?v=${encodeURIComponent(version)}` : ""
+  return `/api/agent-lab/receptionist/voices/${encodeURIComponent(id)}/preview${v}`
 }
 
 // Voices list load time: every visit (Settings, Greeting, the setup wizard) fetched /voices again (~0.5 s through the
@@ -59,7 +62,7 @@ export function useGptVoices() {
   return { voices, failed }
 }
 
-export function PreviewButton({ id, enabled, label }: { id: string; enabled: boolean; label?: string }) {
+export function PreviewButton({ id, enabled, label, version }: { id: string; enabled: boolean; label?: string; version?: string | null }) {
   const [, setTick] = useState(0)
   const [starting, setStarting] = useState(false)
   useEffect(() => {
@@ -82,7 +85,7 @@ export function PreviewButton({ id, enabled, label }: { id: string; enabled: boo
       onClick={async () => {
         if (on) { stopPreview(); return }
         stopPreview()
-        const a = new Audio(previewUrl(id))
+        const a = new Audio(previewUrl(id, version))
         player = a
         playingId = id
         a.onended = () => { if (player === a) stopPreview() }

@@ -411,6 +411,8 @@ function Thread({
   const fileRef = useRef<HTMLInputElement>(null)
   const seenSuggestion = useRef<number>(0)
   const suggestingRef = useRef(false)
+  const appliedSuggestion = useRef('')
+  const [suggestNote, setSuggestNote] = useState<string | null>(null)
   useEffect(() => { suggestingRef.current = suggesting }, [suggesting])
   useEffect(() => setTpls(templates), [templates])
   const [body, setBody] = useState('')
@@ -435,24 +437,24 @@ function Thread({
     scroller.current?.scrollTo({ top: scroller.current.scrollHeight })
   }, [items.length])
 
-  // A suggested reply from the agent lands in the composer as an editable draft (never sent). Typed text is never overwritten.
+  // A suggested reply lands in the composer as an editable draft (never sent). Typed text is never overwritten.
+  const applySuggestion = (text: string) => {
+    if (text === appliedSuggestion.current) return
+    appliedSuggestion.current = text
+    setMode('reply')
+    setSuggestNote(null)
+    if (!body.trim()) {
+      setBody(text)
+      flash('Suggested reply added. Edit it, then send.')
+    } else setPending(text)
+  }
+  // The same suggestion also arrives on the live stream (an agent asked for one, or the event of our own click).
   useEffect(() => {
     if (!suggestion || suggestion.at === seenSuggestion.current || !suggestion.ids.some((i) => convIds.includes(i))) return
     seenSuggestion.current = suggestion.at
-    setSuggesting(false)
-    setMode('reply')
-    if (!body.trim()) {
-      setBody(suggestion.body)
-      flash('Suggested reply added. Edit it, then send.')
-    } else setPending(suggestion.body)
+    applySuggestion(suggestion.body)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [suggestion])
-  useEffect(() => {
-    if (!suggesting) return
-    const t = setTimeout(() => { setSuggesting(false); flash('The agent did not answer in time. Try again.') }, 120_000)
-    return () => clearTimeout(t)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [suggesting])
   useEffect(() => {
     if (!tplOpen) return
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setTplOpen(false) }
@@ -460,39 +462,25 @@ function Thread({
     return () => document.removeEventListener('keydown', onKey)
   }, [tplOpen])
 
+  // IN-16: one click asks the Rust route, which drafts the reply with one direct model call and returns it. The reply
+  // comes back in this response, so nothing is polled. Its event still reaches the live stream; the same text is never
+  // applied twice (appliedSuggestion). A plain-language refusal ("Nothing to reply to yet...") stays visible under the composer.
   async function suggestReply() {
     if (suggesting) return
     setSuggesting(true)
     suggestingRef.current = true
+    setSuggestNote(null)
+    appliedSuggestion.current = ''
     try {
-      // Remember where the agent's event log is now, queue the run, then wait for ITS suggestion on this thread. One click fills the
-      // box: polling does not depend on the live stream, which may be reconnecting (a missed event used to mean a second click).
-      let after = 0
-      try { after = (await smsApi<{ items: { seq: number }[] }>('agent/events?limit=1')).items?.[0]?.seq ?? 0 } catch {}
-      await smsApi(`conversations/${c.id}/suggest_reply`, { method: 'POST', body: {} })
-      flash('The agent is drafting a reply…')
-      const until = Date.now() + 120_000
-      while (suggestingRef.current && Date.now() < until) {
-        await new Promise((r) => setTimeout(r, 2000))
-        if (!suggestingRef.current) return // the live stream delivered it first
-        let items: { seq: number; kind: string; data?: { conversation_id?: string; body?: string } }[] = []
-        try { items = (await smsApi<{ items: typeof items }>(`agent/events?after=${after}&limit=50`)).items ?? [] } catch { continue }
-        const hit = items.filter((e) => e.kind === 'reply_suggestion' && e.data?.conversation_id && convIds.includes(e.data.conversation_id) && e.data.body).sort((x, y) => y.seq - x.seq)[0]
-        if (hit?.data?.body) {
-          suggestingRef.current = false
-          seenSuggestion.current = Date.now()
-          setSuggesting(false)
-          setMode('reply')
-          if (!body.trim()) {
-            setBody(hit.data.body)
-            flash('Suggested reply added. Edit it, then send.')
-          } else setPending(hit.data.body)
-          return
-        }
-      }
+      const r = await smsApi<{ suggestion?: string; conversation_id?: string }>(`conversations/${c.id}/suggest_reply`, { method: 'POST', body: {} })
+      const text = (r.suggestion ?? '').trim()
+      if (!text) { setSuggestNote("Couldn't write a suggestion right now. Try again in a moment."); return }
+      applySuggestion(text)
     } catch (e) {
+      setSuggestNote(e instanceof Error ? e.message : "Couldn't write a suggestion right now. Try again in a moment.")
+    } finally {
+      suggestingRef.current = false
       setSuggesting(false)
-      flash(e instanceof Error ? e.message : 'Could not ask the agent')
     }
   }
 
@@ -687,6 +675,12 @@ function Thread({
             className="block w-full resize-none bg-transparent px-3 py-2 text-[13.5px] outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed"
             data-testid="composer"
           />
+          {suggestNote && (
+            <p role="alert" data-testid="suggest-note" className="mx-3 mb-2 flex items-start justify-between gap-2 rounded-md bg-muted px-2.5 py-1.5 text-[12.5px]">
+              <span>{suggestNote}</span>
+              <button className="shrink-0 text-muted-foreground hover:text-foreground" aria-label="Dismiss" onClick={() => setSuggestNote(null)}><X className="size-3.5" /></button>
+            </p>
+          )}
           {pending && mode === 'reply' && (
             <div className="mx-3 mb-2 flex items-start gap-2 rounded-md bg-accent px-2.5 py-1.5 text-[12.5px]">
               <Sparkles className="mt-0.5 size-3.5 shrink-0 text-primary" />

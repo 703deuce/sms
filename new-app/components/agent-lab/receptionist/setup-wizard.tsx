@@ -107,6 +107,8 @@ type TeachResult = {
   services: string[]
   paragraphs: string[]
   faqCandidates: { q: string; a: string }[]
+  hours?: string
+  missing?: string
 }
 
 function TeachStep({ cfg, patch }: { cfg: Cfg; patch: Patch }) {
@@ -132,21 +134,22 @@ function TeachStep({ cfg, patch }: { cfg: Cfg; patch: Patch }) {
     setNothingFound(null)
     try {
       const r = await rtApi<TeachResult & { url: string }>('teach', { method: 'POST', body: { url: url.trim() } })
-      const gotAnything = Boolean(r.description?.trim() || r.title?.trim() || (r.services || []).length || (r.paragraphs || []).length || (r.faqCandidates || []).length)
+      // A page title alone is not something the receptionist can use, so it never counts as found.
+      const gotAnything = Boolean(r.description?.trim() || r.hours?.trim() || (r.services || []).length || (r.faqCandidates || []).length)
       if (!gotAnything) {
         setFound(null)
         setNothingFound('We opened that page but could not find anything to read on it. Some sites only show their content after scripts run, which we cannot read. Nothing was filled in. Type the basics into "Phone-only facts" below, or try a different page of your site.')
         return
       }
       setFound(r)
-      setDescription(r.description || r.paragraphs?.[0] || '')
+      setDescription([r.description?.trim(), r.hours?.trim() ? `Hours: ${r.hours.trim()}` : ''].filter(Boolean).join('\n\n'))
       setServices((r.services || []).join('\n'))
       setUseFaq(Object.fromEntries((r.faqCandidates || []).map((_, i) => [i, true])))
       patch({ website: r.url }, 'website from setup wizard')
       toast.success('Pulled in the basics — review them below before continuing.')
     } catch (e) {
       const msg = e instanceof Error ? e.message : 'Could not read that website'
-      setNothingFound(`We could not read that website: ${msg}. Nothing was filled in.`)
+      setNothingFound(`${msg} Nothing was filled in.`)
       toast.error(msg)
     } finally {
       setBusy(false)
@@ -244,7 +247,7 @@ function VoiceStep({ cfg, patch }: { cfg: Cfg; patch: Patch }) {
                   <span className="text-[15px] font-medium">{v.label}</span>
                   <span className="ml-2 text-sm text-muted-foreground">{v.gender} · {v.accent}</span>
                 </button>
-                <PreviewButton id={v.id} enabled={Boolean(v.has_preview)} label={v.label} />
+                <PreviewButton id={v.id} enabled={Boolean(v.has_preview)} label={v.label} version={v.preview_version} />
                 {selected && <Check className="size-4 text-primary" aria-label="Selected" />}
               </li>
             )

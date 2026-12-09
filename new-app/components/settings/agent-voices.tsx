@@ -31,7 +31,7 @@ export function AgentVoicesSettings() {
                 <span className="ml-2 text-sm text-muted-foreground">{[v.gender, v.accent].filter(Boolean).join(' · ')}</span>
               </div>
               {current === v.id && <span className="inline-flex items-center gap-1 text-sm text-primary"><Check className="size-4" />In use</span>}
-              <PreviewButton id={v.id} enabled={Boolean(v.has_preview)} label={v.label} />
+              <PreviewButton id={v.id} enabled={Boolean(v.has_preview)} label={v.label} version={v.preview_version} />
             </li>
           ))}
         </ul>
