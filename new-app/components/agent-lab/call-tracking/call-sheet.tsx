@@ -100,28 +100,37 @@ function ScreenPopSection({ id }: { id: string }) {
 }
 
 /** Ask the AI anything about this call; answers are stored on the call and filterable in the call list. */
-function AskAiSection({ id, initial }: { id: string; initial: CallAnswer[] }) {
+// CT-13: Ask AI answers from the transcript. With no transcript the service refuses (400) and the reason only flashed
+// in a toast, so the tester saw nothing. Without a transcript the box and suggestions are disabled with the reason shown.
+function AskAiSection({ id, initial, hasTranscript }: { id: string; initial: CallAnswer[]; hasTranscript: boolean }) {
   const [answers, setAnswers] = useState<CallAnswer[]>(initial)
   const [question, setQuestion] = useState('')
   const [busy, setBusy] = useState(false)
+  const [askErr, setAskErr] = useState<string | null>(null)
   const standing = useCt<{ items: AskQuestion[] }>('questions', ['question'])
   useEffect(() => setAnswers(initial), [initial])
   async function ask(qtext: string) {
     const text = qtext.trim()
-    if (!text || busy) return
+    if (!text || busy || !hasTranscript) return
     setBusy(true)
+    setAskErr(null)
     try {
       const r = await ct<CallAnswer>(`calls/${id}/ask`, { method: 'POST', body: { question: text } })
       setAnswers((cur) => [...cur.filter((a) => a.question !== r.question), r])
       setQuestion('')
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'Could not answer that')
+      const msg = e instanceof Error ? e.message : 'Could not answer that'
+      toast.error(msg)
+      setAskErr(msg)
     } finally {
       setBusy(false)
     }
   }
   return (
     <Section title="Ask AI about this call">
+      {!hasTranscript && (
+        <p className="mb-2 text-sm text-muted-foreground" data-testid="ask-ai-no-transcript">This call has no transcript, so there is nothing for the AI to answer from. Ask AI works once a call has a transcript.</p>
+      )}
       {answers.length > 0 ? (
         <dl className="flex flex-col gap-3">
           {answers.map((a) => (
@@ -137,14 +146,15 @@ function AskAiSection({ id, initial }: { id: string; initial: CallAnswer[] }) {
       {(standing.data?.items ?? []).filter((q) => q.active && !answers.some((a) => a.question === q.question)).length > 0 && (
         <div className="mt-3 flex flex-wrap gap-1.5">
           {(standing.data?.items ?? []).filter((q) => q.active && !answers.some((a) => a.question === q.question)).map((q) => (
-            <button key={q.id} type="button" disabled={busy} onClick={() => void ask(q.question)} className="h-7 rounded-md border border-border px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted disabled:opacity-50 max-md:min-h-9">{q.question}</button>
+            <button key={q.id} type="button" disabled={busy || !hasTranscript} onClick={() => void ask(q.question)} className="h-7 rounded-md border border-border px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted disabled:opacity-50 max-md:min-h-9">{q.question}</button>
           ))}
         </div>
       )}
       <div className="mt-3 flex gap-2">
-        <input value={question} onChange={(e) => setQuestion(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && void ask(question)} placeholder="Ask about this call…" aria-label="Ask AI about this call" className={inputCls} />
-        <Button type="button" disabled={busy || !question.trim()} onClick={() => void ask(question)}>{busy ? 'Asking…' : 'Ask'}</Button>
+        <input value={question} onChange={(e) => setQuestion(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && void ask(question)} placeholder="Ask about this call…" aria-label="Ask AI about this call" className={inputCls} disabled={!hasTranscript} />
+        <Button type="button" disabled={busy || !question.trim() || !hasTranscript} onClick={() => void ask(question)}>{busy ? 'Asking…' : 'Ask'}</Button>
       </div>
+      {askErr && <p role="alert" className="mt-2 text-sm text-destructive">{askErr}</p>}
     </Section>
   )
 }
@@ -387,7 +397,7 @@ function TrackedBody({ id, tags, onChanged }: { id: string; tags: Tag[]; onChang
 
       <ScreenPopSection id={id} />
 
-      <AskAiSection id={id} initial={c.answers ?? []} />
+      <AskAiSection id={id} initial={c.answers ?? []} hasTranscript={Boolean(c.transcript || (c.segments ?? []).length)} />
 
       {(c.status === 'missed' || c.voicemail) && (
         <Section title="Missed-call text back">

@@ -36,6 +36,7 @@ function Composer() {
   const [channel, setChannel] = useState<'sms' | 'email'>('sms')
   const [staff, setStaff] = useState('')
   const [busy, setBusy] = useState(false)
+  const [sendNote, setSendNote] = useState<{ tone: 'warn'; text: string } | null>(null)
   const { data } = useRv<{ items: Contact[] }>(`contacts?q=${encodeURIComponent(q)}`, [])
   const { data: team } = useRv<{ items: Staff[] }>('staff', ['staff'])
   const [preview, setPreview] = useState<{ subject: string | null; body: string } | null>(null)
@@ -89,14 +90,26 @@ function Composer() {
           <div className="mt-auto pt-4">
             <Button className="w-full max-md:h-11" disabled={!picked.length || busy} onClick={async () => {
               setBusy(true)
+              setSendNote(null)
               try {
                 const r = await rv<{ created: unknown[]; skipped: { name: string | null; skipped: string }[] }>('requests', { method: 'POST', body: { contact_ids: picked.map((p) => p.id), channel, staff_id: staff || undefined, campaign_id: survey === 'nps' ? 'cp_nps' : undefined } })
-                toast.success(`${r.created.length} ${survey === 'nps' ? 'survey' : 'request'}${r.created.length === 1 ? '' : 's'} on the way${r.skipped.length ? `, ${r.skipped.length} skipped (${r.skipped[0].skipped})` : ''}`)
+                const noun = survey === 'nps' ? 'survey' : 'request'
+                // RV-23: when nothing was created (every pick skipped, e.g. asked in the last 45 days) a green toast read as
+                // success. Now a lasting amber note names who was skipped and why; a green toast only when something went out.
+                if (r.created.length === 0) {
+                  setSendNote({ tone: 'warn', text: `Nothing was sent. ${r.skipped.map((x) => `${x.name || 'This customer'}: ${x.skipped}`).join('; ') || 'No one could be asked right now.'}` })
+                } else {
+                  toast.success(`${r.created.length} ${noun}${r.created.length === 1 ? '' : 's'} on the way`)
+                  setSendNote(r.skipped.length ? { tone: 'warn', text: `${r.created.length} ${noun}${r.created.length === 1 ? '' : 's'} on the way. Skipped ${r.skipped.length}: ${r.skipped.map((x) => `${x.name || 'a customer'} (${x.skipped})`).join('; ')}` } : null)
+                }
                 setPicked([])
               } catch (e) { toast.error(e instanceof Error ? e.message : 'Could not send') } finally { setBusy(false) }
             }}>
               <Send className="size-4" />{survey === 'nps' ? (picked.length > 1 ? `Send to ${picked.length} customers` : 'Send NPS survey') : (picked.length > 1 ? `Ask ${picked.length} customers` : 'Ask for a review')}
             </Button>
+            {sendNote && (
+              <p role="status" data-testid="review-request-note" className="mt-2 rounded-lg border border-amber-300/60 bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">{sendNote.text}</p>
+            )}
           </div>
         </div>
       </div>

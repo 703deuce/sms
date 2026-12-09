@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { BadgeCheck, Code2, GalleryHorizontal, LayoutGrid, List, MessageCircle, Plus, Archive } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { toast } from 'sonner'
@@ -31,14 +31,33 @@ export function WidgetsTab() {
   const [version, setVersion] = useState(0)
   const [origin, setOrigin] = useState('')
   useEffect(() => setOrigin(window.location.origin), [])
+  // RV-41: quick changes each saved { ...cfg, ...patch } from the config of the last render, so later saves overwrote
+  // earlier ones (lost update). Changes now merge into the newest config (kept here until the server has it) and are
+  // saved one after another, in order.
+  const pending = useRef<{ id: string; config: Widget['config'] } | null>(null)
+  const chain = useRef<Promise<void>>(Promise.resolve())
+  const [localCfg, setLocalCfg] = useState<{ id: string; config: Widget['config'] } | null>(null)
   if (!data) return <Loading rows={8} />
   const w = data.items.find((x) => x.id === sel) ?? data.items[0]
   const save = async (body: Partial<Widget>) => {
     if (!w) return
     try { await rv(`widgets/${w.id}`, { method: 'PATCH', body }); await reload(); setVersion((v) => v + 1) } catch (e) { toast.error(e instanceof Error ? e.message : 'Could not save') }
   }
-  const cfg = w?.config ?? {}
-  const setCfg = (patch: Partial<Widget['config']>) => save({ config: { ...cfg, ...patch } })
+  const cfg = (w && localCfg?.id === w.id ? localCfg.config : w?.config) ?? {}
+  const setCfg = (patch: Partial<Widget['config']>) => {
+    if (!w) return
+    const base = pending.current?.id === w.id ? pending.current.config : (w.config ?? {})
+    const next = { ...base, ...patch } as Widget['config']
+    const mine = { id: w.id, config: next }
+    pending.current = mine
+    setLocalCfg(mine)
+    chain.current = chain.current.then(async () => {
+      // Each queued save sends the newest merged config, so an older queued one never undoes a newer change.
+      const latest = pending.current?.id === mine.id ? pending.current.config : next
+      await save({ config: latest })
+      if (pending.current === mine) { pending.current = null; setLocalCfg(null) }
+    })
+  }
   const scriptBase = data.script_url.replace(/\/rw\.js$/, '')
   const embed = w ? `<script src="${data.script_url}" data-widget="${w.public_key}" async></script>` : ''
   return (
