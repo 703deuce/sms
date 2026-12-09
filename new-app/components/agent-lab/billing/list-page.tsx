@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { PageHeader } from "@/components/app/page-primitives"
@@ -82,13 +82,21 @@ export function ListPage({ kind }: { kind: Kind }) {
   const tabs = isEst ? EST_TABS : INV_TABS
   const href = isEst ? "/app/agent-lab/estimates" : "/app/agent-lab/invoices"
 
+  // IV-02: a broad search ("I") answers slower than a narrow one ("INV-0013"), so an older response could land last and
+  // overwrite the result. Only the newest request may write the list; the search box is debounced so typing sends one.
+  const loadSeq = useRef(0)
+  const [qLive, setQLive] = useState(q)
+  useEffect(() => { const t = setTimeout(() => setQLive(q), 250); return () => clearTimeout(t) }, [q])
   const load = async () => {
+    const seq = ++loadSeq.current
+    const stale = () => seq !== loadSeq.current
     try {
       if (isExpenses) {
         const [list, sum] = await Promise.all([
           billing<{ items: Expense[] }>(`expenses?status=${encodeURIComponent(expStatus)}&contact_id=${encodeURIComponent(expContactFilter)}&q=${encodeURIComponent(q)}`),
           billing<ExpenseSummary>(`expenses/summary?contact_id=${encodeURIComponent(expContactFilter)}`),
         ])
+        if (stale()) return
         setExpenses(list.items)
         setExpSummary(sum)
         setItems([])
@@ -105,6 +113,7 @@ export function ListPage({ kind }: { kind: Kind }) {
           billing<{ items: RecurringSchedule[] }>("recurring"),
           billing<Stats>("stats"),
         ])
+        if (stale()) return
         setSchedules(list.items)
         setItems([])
         setStats(s)
@@ -115,10 +124,12 @@ export function ListPage({ kind }: { kind: Kind }) {
         billing<{ items: Row[] }>(`${isEst ? "estimates" : "invoices"}?view=${encodeURIComponent(view)}&q=${encodeURIComponent(q)}`),
         billing<Stats>("stats"),
       ])
+      if (stale()) return
       setItems(list.items)
       setStats(s)
       setErr(null)
     } catch (e) {
+      if (stale()) return
       setErr(e instanceof Error ? e.message : "Could not load")
     }
   }
@@ -243,7 +254,7 @@ export function ListPage({ kind }: { kind: Kind }) {
     return (schedules ?? []).filter((s) => `${s.template_number ?? ""} ${s.contact_name ?? ""}`.toLowerCase().includes(needle))
   }, [schedules, q])
 
-  useEffect(() => { void load() }, [view, q, kind, expContactFilter, expStatus])
+  useEffect(() => { void load() }, [view, qLive, kind, expContactFilter, expStatus])
   useBillingLive(() => { void load() })
 
   useEffect(() => {

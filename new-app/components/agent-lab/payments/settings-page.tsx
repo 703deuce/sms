@@ -129,7 +129,7 @@ export function PaymentsSettingsPage() {
                 <div className="text-meta text-muted-foreground">{connected ? `${m.account_name || "Your Stripe account"}${m.livemode === false ? ", test mode" : m.livemode ? ", live" : ""}` : "Sign in to Stripe once and approve access."}</div>
               </div>
               <div className="flex shrink-0 gap-2">
-                {connected ? <Button variant="outline" size="sm" className="max-md:h-11" disabled={busy === "refresh"} onClick={() => act("refresh", "merchant/refresh")}><RefreshCw className="size-4" /> Check</Button> : null}
+                {connected || m.status === "connecting" || m.status === "expired" ? <Button variant="outline" size="sm" className="max-md:h-11" disabled={busy === "refresh"} title={connected ? "Read the account from Stripe again." : "Finished approving in Stripe? Check the connection now."} onClick={() => act("refresh", "merchant/refresh")}><RefreshCw className="size-4" /> Check</Button> : null}
                 <Button size="sm" variant={connected ? "outline" : "default"} className="max-md:h-11" disabled={busy === "connect"} onClick={() => act("connect", "merchant/connect", { provider: "stripe" })}>{connected ? "Reconnect" : m.status === "connecting" ? "Open Stripe again" : "Connect Stripe"} <ExternalLink className="size-3.5" /></Button>
               </div>
             </div>

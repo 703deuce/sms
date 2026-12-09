@@ -370,7 +370,7 @@ export function PublicView({ kind, token, initial }: { kind: Kind; token: string
               {payMode === "custom" && !amountOk && payAmount ? <p className="text-sm text-destructive">Enter an amount up to {money(due, doc.currency)}.</p> : null}
               {err ? <p className="text-sm text-destructive">{err}</p> : null}
               {payMsg ? <p className="rounded-[var(--radius-control)] border border-border bg-muted/40 p-3 text-sm">{payMsg}</p> : null}
-              <Button className="h-11 w-full" disabled={!amountOk || busy} onClick={startPay}>{busy ? "One moment" : `Pay ${money(amountCents + tipCents, doc.currency)}`}</Button>
+              <Button className="h-11 w-full" disabled={!amountOk || busy} onClick={startPay}>{busy ? "One moment" : amountOk ? `Pay ${money(amountCents + tipCents, doc.currency)}` : payMode === "custom" ? "Enter an amount to pay" : "Nothing is due"}</Button>
               <Button variant="outline" className="h-11 w-full" render={<a href={`/i/${token}/pdf`} />}>Download invoice PDF</Button>
               <p className="text-meta text-muted-foreground">Payments go straight to {doc.branding?.business_name || "the business"} through its own payment account.</p>
             </div>
