@@ -49,7 +49,7 @@ import {
 } from '@/lib/agent-lab/ops'
 import { cn } from '@/lib/utils'
 import { fromUnix, gbPost, gbUrl, type Approval, type PendingChange, type Version } from './gb14'
-import { AgentScopeSwitcher, AgentTag, inAgentScope, useAgentScope } from './agent-scope'
+import { AgentScopeSwitcher, AgentTag, inAgentScope, ownedByScope, useAgentScope } from './agent-scope'
 import { Dot, Drawer, Kpi, KpiGrid, Panel, PropList, SearchBox, Segmented, StackedColumns, TONE_BAR, Toolbar, dayHeading, plainError, plainSummary } from './ops-kit'
 import { useRunFlags, useWeekStats, type CalItem } from './use-week'
 import { OpsCard, OpsEmpty, OpsError, OpsLoading, OpsPage, Pill, SectionHeading } from './ops-ui'
@@ -244,7 +244,8 @@ export function NeedsYouPage() {
   const flags = useRunFlags()
   const scope = useAgentScope()
   const ofRun = (runId?: string | null) => (runId ? flags.runAgent.get(runId) : undefined)
-  const mine = (runId?: string | null) => !scope.agentId || !ofRun(runId) || ofRun(runId) === scope.agentId
+  // U37-02 rule shared with Calendar/Responsibilities/Assignments: unowned work is the default agent's, not everyone's.
+  const mine = (runId?: string | null) => ownedByScope(ofRun(runId), scope.agentId, scope.defaultId)
   const approvals = (appr.data?.items ?? []).filter((a) => (a.status === 'pending' || !a.status) && mine((a as { run_id?: string | null }).run_id))
   const pendingChanges = (changes.data?.items ?? []).filter((c) => c.status === 'pending' || !c.status)
   const questions = (data?.questions ?? []).filter((q) => mine(q.runId))
@@ -271,7 +272,7 @@ export function NeedsYouPage() {
       })
     }
     return out
-  }, [local, needs.data, scope.agentId])
+  }, [local, needs.data, scope.agentId, scope.defaultId, flags])
   const total = questions.length + problems.length + approvals.length + pendingChanges.length
   const handled = week.stats ? week.stats.totals.done + week.stats.totals.warning : null
   return (
@@ -393,6 +394,7 @@ function ResponsibilityCard({ r, status, lastRun, onChanged }: { r: OpsRoutine; 
   const [preview, setPreview] = useState<Preview | null>(null)
   const [note, setNote] = useState<string | null>(null)
   const [versions, setVersions] = useState<Version[] | null>(null)
+  const [versionsErr, setVersionsErr] = useState(false)
   const st = RESPONSIBILITY_STATUS[status]
   const id = encodeURIComponent(r.id)
 
@@ -409,8 +411,15 @@ function ResponsibilityCard({ r, status, lastRun, onChanged }: { r: OpsRoutine; 
     }
   }
   async function loadVersions() {
-    const res = await fetch(gbUrl(`responsibilities/${id}/versions`), { cache: 'no-store' })
-    if (res.ok) setVersions(((await res.json()) as { items?: Version[] }).items ?? [])
+    // RS-04: a failed load used to leave the section hidden with no word; say it could not load instead.
+    try {
+      const res = await fetch(gbUrl(`responsibilities/${id}/versions`), { cache: 'no-store' })
+      if (!res.ok) throw new Error(String(res.status))
+      setVersions(((await res.json()) as { items?: Version[] }).items ?? [])
+      setVersionsErr(false)
+    } catch {
+      setVersionsErr(true)
+    }
   }
 
   return (
@@ -537,6 +546,16 @@ function ResponsibilityCard({ r, status, lastRun, onChanged }: { r: OpsRoutine; 
             </div>
           )}
           {note && <p className="text-xs text-muted-foreground">{note}</p>}
+          {/* RS-04: the server only keeps a version once a change is applied, so a responsibility that was never
+              changed has none; the section used to be hidden then, which read as "no version history". */}
+          {(versionsErr || (versions && versions.length === 0)) && (
+            <div className="flex flex-col gap-1">
+              <p className="text-xs font-medium text-muted-foreground">Version history</p>
+              <p className="text-xs text-muted-foreground">
+                {versionsErr ? 'Version history could not be loaded right now.' : 'No changes yet. Each change you apply is saved here as a version.'}
+              </p>
+            </div>
+          )}
           {versions && versions.length > 0 && (
             <div className="flex flex-col gap-1.5">
               <div className="flex items-center justify-between">
@@ -591,8 +610,8 @@ export function ResponsibilitiesPage({ embedded }: { embedded?: boolean } = {}) 
   const runs = data?.runs ?? []
   const questions = data?.questions ?? []
   const rows = useMemo(
-    () => (data?.routines ?? []).filter((r) => !flags.hiddenRoutines.has(r.id) && (!scope.agentId || !flags.routineAgent.get(r.id) || flags.routineAgent.get(r.id) === scope.agentId)).map((r) => ({ r, status: responsibilityStatus(r, runs, questions), lastRun: runs.find((x) => x.routineId === r.id && !x.helper) })),
-    [data, runs, questions, flags, scope.agentId],
+    () => (data?.routines ?? []).filter((r) => !flags.hiddenRoutines.has(r.id) && ownedByScope(flags.routineAgent.get(r.id), scope.agentId, scope.defaultId)).map((r) => ({ r, status: responsibilityStatus(r, runs, questions), lastRun: runs.find((x) => x.routineId === r.id && !x.helper) })),
+    [data, runs, questions, flags, scope.agentId, scope.defaultId],
   )
   const count = (s: ResponsibilityStatus) => rows.filter((x) => x.status === s).length
   const needle = q.trim().toLowerCase()
@@ -947,7 +966,7 @@ function startOfWeek(d: Date): Date {
   return s
 }
 
-type CalRow = { at: number; title: string; kind: string; key: string; channel?: string | null; conversationId?: string | null }
+type CalRow = { at: number; title: string; kind: string; key: string; channel?: string | null; conversationId?: string | null; runId?: string | null }
 
 export function CalendarPage() {
   const { data } = useOverview()
@@ -955,9 +974,20 @@ export function CalendarPage() {
   const [view, setView] = useState<'week' | 'month' | 'agenda'>('week')
   const [expanded, setExpanded] = useState<string | null>(null)
   const [showCalls, setShowCalls] = useState(false)
+  const [openRow, setOpenRow] = useState<CalRow | null>(null)
   const scope = useAgentScope()
   const flags = useRunFlags()
-  const routineOk = (id: string) => !flags.hiddenRoutines.has(id) && (!scope.agentId || !flags.routineAgent.get(id) || flags.routineAgent.get(id) === scope.agentId)
+  // U37-02: owner from run-flags; work with no recorded owner is the default agent's (see ownedByScope), and hidden
+  // (video/test) runs and responsibilities stay off the calendar like on the other agent pages.
+  const routineOk = (id: string) => !flags.hiddenRoutines.has(id) && ownedByScope(flags.routineAgent.get(id), scope.agentId, scope.defaultId)
+  const itemOk = (i: CalItem) =>
+    !(i.run_id && flags.hiddenRuns.has(i.run_id)) &&
+    !(i.responsibility_id && flags.hiddenRoutines.has(i.responsibility_id)) &&
+    ownedByScope(
+      i.agent_id || (i.run_id ? flags.runAgent.get(i.run_id) : undefined) || (i.responsibility_id ? flags.routineAgent.get(i.responsibility_id) : undefined),
+      scope.agentId,
+      scope.defaultId,
+    )
   const month = view === 'month'
   const span = month ? 42 : 7
   const monthStart = new Date(new Date().getFullYear(), new Date().getMonth() + (month ? offset : 0), 1)
@@ -972,8 +1002,8 @@ export function CalendarPage() {
   })
   const rows = useMemo<CalRow[]>(() => {
     const out: CalRow[] = (cal.data?.items ?? [])
-      .filter((i) => inAgentScope(i, scope.agentId) && (showCalls || i.channel !== 'phone'))
-      .map((i, n) => ({ at: i.at, title: displayName(i.title) || 'Task', kind: i.kind, channel: i.channel, key: `${i.run_id ?? n}-${i.at}` }))
+      .filter((i) => itemOk(i) && (showCalls || i.channel !== 'phone'))
+      .map((i, n) => ({ at: i.at, title: displayName(i.title) || 'Task', kind: i.kind, channel: i.channel, runId: i.run_id ?? null, key: `${i.run_id ?? n}-${i.at}` }))
     // Upcoming runs of active responsibilities (the server list may not include them for future weeks).
     for (const r of data?.routines ?? []) {
       if (r.paused || r.done || !r.nextRunAt || !routineOk(r.id)) continue
@@ -983,7 +1013,9 @@ export function CalendarPage() {
       out.push({ at: t, title: displayName(r.name) || 'Responsibility', kind: 'upcoming', key: `up-${r.id}` })
     }
     return out.sort((a, b) => a.at - b.at)
-  }, [cal.data, data, fromTs, span, scope.agentId, showCalls, flags])
+  }, [cal.data, data, fromTs, span, scope.agentId, scope.defaultId, showCalls, flags])
+  // U37-03: the Call follow-ups pill toggled silently when the period had no calls; count them so the result is visible.
+  const callCount = (cal.data?.items ?? []).filter((i) => i.channel === 'phone' && itemOk(i)).length
   const byDay = days.map((d) => rows.filter((r) => new Date(r.at * 1000).toDateString() === d.toDateString()))
   const max = Math.max(1, ...byDay.map((x) => x.length))
   const today = new Date().toDateString()
@@ -1021,6 +1053,7 @@ export function CalendarPage() {
           >
             <Phone className="size-3.5" />
             Call follow-ups
+            {showCalls && cal.data ? <span className="tabular-nums">· {callCount}</span> : null}
           </button>
           <Segmented
             value={view}
@@ -1038,6 +1071,9 @@ export function CalendarPage() {
         </div>
       </Toolbar>
       {cal.error && !cal.data && <OpsError message={cal.error} onRetry={cal.reload} />}
+      {showCalls && cal.data && callCount === 0 && (
+        <p className="rounded-lg border border-dashed border-border px-3 py-2 text-xs text-muted-foreground">No call follow-ups in this period. When your receptionist takes a call, its follow-up shows here.</p>
+      )}
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-[1fr_18rem]">
         <div className="min-w-0">
           {cal.loading && !cal.data ? (
@@ -1125,9 +1161,12 @@ export function CalendarPage() {
                         {mine.slice(0, limit).map((e) => {
                           const st = CAL_STYLE[e.kind] ?? CAL_STYLE.completed
                           return (
-                            <li key={e.key} title={`${st.label} · ${e.title}`} className={cn('rounded-md border-l-2 px-1.5 py-1 text-[11px] leading-tight', st.cls)}>
-                              <span className="block text-[10px] text-muted-foreground tabular-nums">{time(e.at)}</span>
-                              <span className="line-clamp-2 font-medium">{e.title}</span>
+                            <li key={e.key}>
+                              {/* U37-03: an event opens its details (the run, when it has one) instead of doing nothing. */}
+                              <button type="button" title={`${st.label} · ${e.title}`} onClick={() => setOpenRow(e)} className={cn('w-full rounded-md border-l-2 px-1.5 py-1 text-left text-[11px] leading-tight transition hover:brightness-95', st.cls)}>
+                                <span className="block text-[10px] text-muted-foreground tabular-nums">{time(e.at)}</span>
+                                <span className="line-clamp-2 font-medium">{e.title}</span>
+                              </button>
                             </li>
                           )
                         })}
@@ -1154,11 +1193,13 @@ export function CalendarPage() {
                       {byDay[di].map((e) => {
                         const st = CAL_STYLE[e.kind] ?? CAL_STYLE.completed
                         return (
-                          <li key={e.key} className="flex items-center gap-3 px-4 py-2.5 text-sm">
-                            <span className="w-16 shrink-0 text-xs text-muted-foreground tabular-nums">{time(e.at)}</span>
-                            <Dot tone={st.tone} />
-                            <span className="min-w-0 flex-1 truncate">{e.title}</span>
-                            <Pill tone={st.tone}>{st.label}</Pill>
+                          <li key={e.key}>
+                            <button type="button" onClick={() => setOpenRow(e)} className="flex w-full items-center gap-3 px-4 py-2.5 text-left text-sm transition hover:bg-muted/40">
+                              <span className="w-16 shrink-0 text-xs text-muted-foreground tabular-nums">{time(e.at)}</span>
+                              <Dot tone={st.tone} />
+                              <span className="min-w-0 flex-1 truncate">{e.title}</span>
+                              <Pill tone={st.tone}>{st.label}</Pill>
+                            </button>
                           </li>
                         )
                       })}
@@ -1198,7 +1239,68 @@ export function CalendarPage() {
           </Panel>
         </div>
       </div>
+      <CalendarItemDrawer row={openRow} run={openRow?.runId ? (data?.runs ?? []).find((x) => x.id === openRow.runId) ?? null : null} onClose={() => setOpenRow(null)} />
     </OpsPage>
+  )
+}
+
+/** U37-03: details for a calendar event. A run that the overview knows opens the same details as Assignments; anything else shows what the calendar knows. */
+function CalendarItemDrawer({ row, run, onClose }: { row: CalRow | null; run: OpsRun | null; onClose: () => void }) {
+  if (run) return <RunDrawer run={run} onClose={onClose} />
+  const st = row ? CAL_STYLE[row.kind] ?? CAL_STYLE.completed : null
+  return (
+    <Drawer
+      open={!!row}
+      onOpenChange={(o) => !o && onClose()}
+      title={row ? row.title : ''}
+      description={row ? formatWhen(new Date(row.at * 1000).toISOString()) : undefined}
+    >
+      {row && st && (
+        <PropList
+          items={[
+            { label: 'Status', value: <Pill tone={st.tone}>{st.label}</Pill> },
+            { label: 'When', value: formatWhen(new Date(row.at * 1000).toISOString()) },
+          ]}
+        />
+      )}
+    </Drawer>
+  )
+}
+
+function RunDrawer({ run, onClose }: { run: OpsRun | null; onClose: () => void }) {
+  const st = run ? RUN_STATE_LABEL[runState(run.status)] : null
+  return (
+    <Drawer
+      open={!!run}
+      onOpenChange={(o) => !o && onClose()}
+      title={run ? displayName(run.title) || 'Task' : ''}
+      description={run ? formatWhen(run.startedAt ?? run.createdAt) : undefined}
+      footer={
+        run && (
+          <Link href={chatHref(run.conversationId)} className={buttonVariants({ variant: 'default', size: 'sm' })}>
+            Open chat
+          </Link>
+        )
+      }
+    >
+      {run && st && (
+        <div className="flex flex-col gap-5">
+          <PropList
+            items={[
+              { label: 'Status', value: <Pill tone={st.tone}>{st.label}</Pill> },
+              { label: 'Started', value: formatWhen(run.startedAt ?? run.createdAt) },
+              ...(run.finishedAt ? [{ label: 'Finished', value: formatWhen(run.finishedAt) }] : []),
+              ...(run.attempts > 1 ? [{ label: 'Attempts', value: String(run.attempts) }] : []),
+            ]}
+          />
+          {run.error ? (
+            <p className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm">{plainError(run.error)}</p>
+          ) : run.progress ? (
+            <p className="whitespace-pre-wrap text-sm leading-relaxed">{plainSummary(run.progress)}</p>
+          ) : null}
+        </div>
+      )}
+    </Drawer>
   )
 }
 
@@ -1224,14 +1326,13 @@ export function AssignmentsPage() {
   const [open, setOpen] = useState<OpsRun | null>(null)
   const flags = useRunFlags()
   const scope = useAgentScope()
-  const list = assignments(data?.runs ?? []).filter((r) => !flags.hiddenRuns.has(r.id) && (!scope.agentId || !flags.runAgent.get(r.id) || flags.runAgent.get(r.id) === scope.agentId))
+  const list = assignments(data?.runs ?? []).filter((r) => !flags.hiddenRuns.has(r.id) && ownedByScope(flags.runAgent.get(r.id), scope.agentId, scope.defaultId))
   const cols: { key: string; title: string; tone: Tone; rows: OpsRun[]; empty: string }[] = [
     { key: 'working', title: 'Working', tone: 'info', rows: list.filter((r) => runState(r.status) === 'working'), empty: 'Nothing running right now' },
     { key: 'waiting', title: 'Needs you', tone: 'warning', rows: list.filter((r) => runState(r.status) === 'waiting' || runState(r.status) === 'failed'), empty: 'Nothing waiting on you' },
     { key: 'done', title: 'Done', tone: 'success', rows: list.filter((r) => runState(r.status) === 'done'), empty: 'Finished work lands here' },
     { key: 'stopped', title: 'Stopped', tone: 'muted', rows: list.filter((r) => runState(r.status) === 'stopped'), empty: 'Nothing stopped' },
   ]
-  const st = open ? RUN_STATE_LABEL[runState(open.status)] : null
   return (
     <OpsPage agentScoped icon={BriefcaseBusiness} title="Assignments" description="One-off jobs you've given your agent in chat, separate from its ongoing responsibilities.">
       {error && !data && <OpsError message={error} onRetry={reload} />}
@@ -1272,37 +1373,7 @@ export function AssignmentsPage() {
           ))}
         </div>
       )}
-      <Drawer
-        open={!!open}
-        onOpenChange={(o) => !o && setOpen(null)}
-        title={open ? displayName(open.title) || 'Task' : ''}
-        description={open ? formatWhen(open.startedAt ?? open.createdAt) : undefined}
-        footer={
-          open && (
-            <Link href={chatHref(open.conversationId)} className={buttonVariants({ variant: 'default', size: 'sm' })}>
-              Open chat
-            </Link>
-          )
-        }
-      >
-        {open && st && (
-          <div className="flex flex-col gap-5">
-            <PropList
-              items={[
-                { label: 'Status', value: <Pill tone={st.tone}>{st.label}</Pill> },
-                { label: 'Started', value: formatWhen(open.startedAt ?? open.createdAt) },
-                ...(open.finishedAt ? [{ label: 'Finished', value: formatWhen(open.finishedAt) }] : []),
-                ...(open.attempts > 1 ? [{ label: 'Attempts', value: String(open.attempts) }] : []),
-              ]}
-            />
-            {open.error ? (
-              <p className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm">{plainError(open.error)}</p>
-            ) : open.progress ? (
-              <p className="whitespace-pre-wrap text-sm leading-relaxed">{plainSummary(open.progress)}</p>
-            ) : null}
-          </div>
-        )}
-      </Drawer>
+      <RunDrawer run={open} onClose={() => setOpen(null)} />
     </OpsPage>
   )
 }

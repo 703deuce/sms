@@ -2,75 +2,123 @@
 
 import { useMemo, useState } from 'react'
 import Link from 'next/link'
-import { ArrowRight, Clapperboard, ExternalLink, Film, LifeBuoy, Music, Palette, Scissors, Type, Upload } from 'lucide-react'
+import {
+  ArrowRight,
+  Bot,
+  Briefcase,
+  CalendarDays,
+  ClipboardList,
+  Contact,
+  LifeBuoy,
+  MessageSquare,
+  Phone,
+  Receipt,
+  Star,
+  Workflow,
+} from 'lucide-react'
 import { buttonVariants } from '@/components/ui/button'
 import { Panel } from '@/components/app/page-primitives'
 import { SearchInput } from '@/components/app/filters'
 
+/*
+ * U46-02 (page fix plan, Dec 9): Learn carried the Clipper video editor's help (uploads, captions, B-roll) and a
+ * System status link to a site that does not exist. It now covers AgentLab: the agent and the pages in the main menu.
+ * Every link below is a main-menu page.
+ */
+
 const START = [
   {
-    title: 'Upload a video',
-    icon: Upload,
-    href: '/app/clips',
-    body: 'Start a project, upload your source file, and wait for transcription and clip suggestions.',
+    title: 'Talk to your agent',
+    icon: Bot,
+    href: '/app/agent-lab',
+    cta: 'Open Chat',
+    body: 'Ask for anything in plain words: research, a report, a text to a customer, a new automation. The agent shows what it did as it works.',
   },
   {
-    title: 'Review clips',
-    icon: Film,
-    href: '/app/clips',
-    body: 'Open a project, preview suggested clips, and pick the ones you want to edit or export.',
+    title: 'Give it ongoing work',
+    icon: ClipboardList,
+    href: '/app/agent-lab/automations?tab=responsibilities',
+    cta: 'Open Responsibilities',
+    body: 'Responsibilities are jobs your agent repeats on a schedule or when something happens. Ask for one in chat, then change it in words from its card.',
   },
   {
-    title: 'Open the editor',
-    icon: Scissors,
-    href: '/app/clips',
-    body: 'Trim on the transcript, adjust layout and aspect ratio, and preview changes before export.',
+    title: 'Set up your business',
+    icon: Briefcase,
+    href: '/app/settings',
+    cta: 'Open Settings',
+    body: 'Your business name, email, phone and address are used on estimates, invoices and the header. Add your business details once in Settings.',
   },
 ]
 
 const TOPICS = [
   {
-    title: 'Captions',
-    icon: Type,
-    body: 'Choose a preset, position, animation, and words per line. Captions in the preview match export styling.',
+    title: 'Inbox and SMS',
+    icon: MessageSquare,
+    href: '/app/agent-lab/inbox',
+    body: 'Inbox holds every text conversation. SMS covers campaigns, signup forms and texting settings. A number can text once its verification is approved on Compliance.',
   },
   {
-    title: 'Layout & aspect',
-    icon: Clapperboard,
-    body: 'Switch between speaker follow, fill, and center crop. Set 9:16, 1:1, 4:5, or 16:9 for preview and export.',
+    title: 'AI Receptionist and phone numbers',
+    icon: Phone,
+    href: '/app/agent-lab/receptionist',
+    body: 'Set the greeting, hours, what the receptionist knows, how it books and how it follows up. Phone numbers shows which number does what.',
   },
   {
-    title: 'B-roll & music',
-    icon: Music,
-    body: 'Drop stock or AI B-roll on the timeline, duck music under speech, and add SFX from the Audio panel.',
+    title: 'Contacts, deals and tasks',
+    icon: Contact,
+    href: '/app/agent-lab/contacts',
+    body: 'Contacts, lists and segments, the deal pipeline, tasks, reports and sequences all share the same contact records.',
   },
   {
-    title: 'Export & brand',
-    icon: Palette,
-    body: 'Export MP4 from the editor toolbar. Apply saved brand logos and templates from the Brand panel.',
+    title: 'Calendar and booking',
+    icon: CalendarDays,
+    href: '/app/agent-lab/calendar',
+    body: 'Appointments, booking types, availability and meetings. Customers book through your booking links.',
+  },
+  {
+    title: 'Reviews and call tracking',
+    icon: Star,
+    href: '/app/agent-lab/reviews',
+    body: 'Ask customers for reviews, reply to them and add a reviews widget to your site. Call tracking shows which source each call came from.',
+  },
+  {
+    title: 'Estimates, invoices and payments',
+    icon: Receipt,
+    href: '/app/agent-lab/estimates',
+    body: 'Build estimates, turn them into invoices and see what has been paid. Templates, taxes and your catalog live in Invoices settings.',
+  },
+  {
+    title: 'Automations',
+    icon: Workflow,
+    href: '/app/agent-lab/automations',
+    body: 'Triggers and steps that run on their own: texts, waits, branches, tags, tasks, deal stages and more. Start from a template or build your own.',
   },
 ]
 
 const FAQ = [
   {
-    q: 'Why is my preview empty or still loading?',
-    a: 'Wait for the proxy video to finish processing. If preview fails, reload the page; other panels still work while we fix the clip. Check your network if the video URL cannot load.',
+    q: 'How do I stop my agent?',
+    a: 'Type "stop" in the chat. Your agent stops the work it is doing in that chat.',
   },
   {
-    q: 'Do caption changes apply to already-exported files?',
-    a: 'No. Edits apply to the next export only. Re-export after changing captions, layout, or trim.',
+    q: 'How do I change something my agent does every week?',
+    a: 'Open Responsibilities, expand the card, and describe the change under "Change it in words". Preview shows what will change before you apply it, and each applied change is kept in the card\'s version history.',
   },
   {
-    q: 'Why did my stock B-roll not show in preview?',
-    a: 'Stock clips need a resolved media file. If the asset is missing or still caching, the slot stays empty until media is available.',
+    q: 'What shows up under Needs you?',
+    a: 'Only what your agent could not decide on its own or could not finish. Work you have already authorized does not wait there.',
   },
   {
-    q: 'What does silence trim do?',
-    a: 'It shortens long pauses in the transcript timeline. Export may compute cut ranges even when the preview still plays the full trim until cuts are applied at render time.',
+    q: 'Why can\'t my number send texts yet?',
+    a: 'Texting stays blocked until the number\'s verification is approved. Compliance shows where the verification stands and what is still needed.',
   },
   {
-    q: 'How do I get 1080p?',
-    a: 'Use Export in the editor and pick your resolution. Longer sources may take more time to render.',
+    q: 'Where do the files my agent makes go?',
+    a: 'Files your agent saves for you appear in the chat where it made them, and on the Files page you open from the chat header.',
+  },
+  {
+    q: 'Where is my business name used?',
+    a: 'On estimates, invoices, booking pages and the app header. Change it in Settings, under Business.',
   },
 ]
 
@@ -92,30 +140,30 @@ export function HelpCenter() {
               <p className="text-sm leading-relaxed text-muted-foreground">{s.body}</p>
             </div>
             <span className="mt-auto flex items-center gap-1 text-sm font-medium text-primary">
-              Go to Clips
+              {s.cta}
               <ArrowRight className="size-4 transition-transform group-hover:translate-x-0.5" />
             </span>
           </Link>
         ))}
       </section>
 
-      <section aria-label="Editor topics" className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+      <section aria-label="Pages" className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         {TOPICS.map((t) => (
-          <div key={t.title} className="flex gap-3 rounded-xl surface p-5">
+          <Link key={t.title} href={t.href} className="flex gap-3 rounded-xl surface p-5 hover:border-primary/50">
             <t.icon className="size-5 shrink-0 text-primary" />
             <div className="flex flex-col gap-1">
               <h2 className="font-semibold">{t.title}</h2>
               <p className="text-sm leading-relaxed text-muted-foreground">{t.body}</p>
             </div>
-          </div>
+          </Link>
         ))}
       </section>
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         <Panel
-          title="Clipper FAQs"
+          title="Common questions"
           className="lg:col-span-2"
-          actions={<SearchInput value={query} onChange={setQuery} placeholder="Search FAQs…" />}
+          actions={<SearchInput value={query} onChange={setQuery} placeholder="Search questions…" />}
         >
           {faqs.length ? (
             <div className="flex flex-col divide-y">
@@ -127,25 +175,17 @@ export function HelpCenter() {
               ))}
             </div>
           ) : (
-            <p className="text-sm text-muted-foreground">No FAQs match &ldquo;{query}&rdquo;.</p>
+            <p className="text-sm text-muted-foreground">No questions match &ldquo;{query}&rdquo;.</p>
           )}
         </Panel>
 
         <Panel title="Still stuck?">
           <div className="flex flex-col gap-2">
-            <a href="mailto:support@transovo.com" className={buttonVariants({ className: 'w-full' })}>
+            <p className="text-sm text-muted-foreground">Ask your agent in chat how something works or where to find it.</p>
+            <Link href="/app/agent-lab" className={buttonVariants({ className: 'w-full' })}>
               <LifeBuoy />
-              Contact support
-            </a>
-            <a
-              href="https://status.transovo.com"
-              target="_blank"
-              rel="noreferrer"
-              className={buttonVariants({ variant: 'outline', className: 'w-full' })}
-            >
-              System status
-              <ExternalLink />
-            </a>
+              Ask your agent
+            </Link>
           </div>
         </Panel>
       </div>

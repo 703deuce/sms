@@ -55,7 +55,9 @@ function GoalBar({ g }: { g: Goal }) {
         <span>
           {fmtNum(g.current)} of {fmtNum(g.target)} {g.unit || ''}
         </span>
-        <span>{pct == null ? 'No target' : `${pct}%`}</span>
+        {/* U27-01: an achieved goal keeps the progress that was recorded when it was marked achieved; say so instead of
+            showing a bare percentage that reads like the goal is still in progress. */}
+        <span>{pct == null ? 'No target' : g.status === 'achieved' ? (pct >= 100 ? 'Reached' : `Marked achieved at ${pct}%`) : `${pct}%`}</span>
       </div>
     </div>
   )
@@ -673,8 +675,9 @@ export function GoalsPage() {
                         </Button>
                       </>
                     ) : (
+                      // U27-01: only a paused goal "resumes"; an achieved or missed goal is reopened (same call, honest label).
                       <Button size="sm" variant="ghost" disabled={busy} onClick={() => void act(() => gbPost(`goals/${g.id}`, { status: 'active' }))}>
-                        Resume
+                        {g.status === 'paused' ? 'Resume' : 'Reopen'}
                       </Button>
                     )}
                     {g.status !== 'archived' ? (

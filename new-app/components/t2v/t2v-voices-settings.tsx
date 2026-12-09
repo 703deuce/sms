@@ -1,8 +1,8 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import { Loader2, Mic, Play, Star, Trash2 } from 'lucide-react'
+import { Loader2, Mic, Play, Square, Star, Trash2 } from 'lucide-react'
 import { T2vVoiceCloneModal } from '@/components/t2v/t2v-voice-clone-modal'
 import { uploadClipFile } from '@/lib/clips/upload'
 import { Button } from '@/components/ui/button'
@@ -28,6 +28,8 @@ export function T2vVoicesSettings() {
   const [saved, setSaved] = useState<SavedVoice[]>([])
   const [defaultVoiceId, setDefaultVoiceId] = useState<string | null>(null)
   const [playing, setPlaying] = useState<string | null>(null)
+  const [starting, setStarting] = useState<string | null>(null)
+  const audioRef = useRef<HTMLAudioElement | null>(null)
   const [cloneOpen, setCloneOpen] = useState(false)
   const [cloneUploadId, setCloneUploadId] = useState<string | null>(null)
 
@@ -80,13 +82,48 @@ export function T2vVoicesSettings() {
     }
   }
 
+  // U47-07: the preview button used to show a spinner for the whole clip and went quiet when a sample failed. It now
+  // shows loading only until sound starts, a Stop button while it plays, stops the previous voice when another is
+  // played, and says so when a preview cannot play.
+  const stopPreview = () => {
+    const a = audioRef.current
+    audioRef.current = null
+    if (a) {
+      a.onended = null
+      a.onerror = null
+      a.pause()
+    }
+    setPlaying(null)
+    setStarting(null)
+  }
+  useEffect(() => () => audioRef.current?.pause(), [])
   const playPreview = (id: string, url: string | null) => {
     if (!url) return
-    setPlaying(id)
+    if (playing === id || starting === id) {
+      stopPreview()
+      return
+    }
+    stopPreview()
+    setStarting(id)
     const audio = new Audio(url)
-    audio.onended = () => setPlaying(null)
-    audio.onerror = () => setPlaying(null)
-    void audio.play().catch(() => setPlaying(null))
+    audioRef.current = audio
+    const failed = () => {
+      if (audioRef.current !== audio) return
+      stopPreview()
+      toast.error('Could not play this preview')
+    }
+    audio.onended = () => {
+      if (audioRef.current === audio) stopPreview()
+    }
+    audio.onerror = failed
+    audio
+      .play()
+      .then(() => {
+        if (audioRef.current !== audio) return
+        setStarting(null)
+        setPlaying(id)
+      })
+      .catch(failed)
   }
 
   const rows = [
@@ -162,10 +199,12 @@ export function T2vVoicesSettings() {
                   size="icon-sm"
                   variant="ghost"
                   disabled={!row.previewUrl}
-                  aria-label={`Preview ${row.name}`}
+                  title={row.previewUrl ? undefined : 'No preview yet'}
+                  aria-label={!row.previewUrl ? `No preview yet for ${row.name}` : playing === row.voiceId ? `Stop ${row.name}` : `Preview ${row.name}`}
+                  aria-pressed={playing === row.voiceId}
                   onClick={() => playPreview(row.voiceId, row.previewUrl)}
                 >
-                  {playing === row.voiceId ? <Loader2 className="size-4 animate-spin" /> : <Play className="size-4" />}
+                  {starting === row.voiceId ? <Loader2 className="size-4 animate-spin" /> : playing === row.voiceId ? <Square className="size-4 fill-current" /> : <Play className="size-4" />}
                 </Button>
                 <Button
                   type="button"
