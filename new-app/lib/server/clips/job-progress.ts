@@ -17,6 +17,9 @@ export const EXPORT_RENDER_JOB_TYPES = new Set([
   'RENDER_EXPORT',
 ])
 
+/** Cosmetic side jobs (card posters): their failure must never mark the clip project failed. */
+export const COSMETIC_SIDE_JOB_TYPES = new Set(['CARD_THUMBNAIL'])
+
 export const AGENT_SIDE_JOB_TYPES = new Set(['AI_PRODUCER_AGENT_ANALYZE','AI_PRODUCER_AGENT_RUN','STREAM_AGENT_BATCH'])
 
 export function skipClipProjectPatchForWorkerProgress(input: {
@@ -26,6 +29,10 @@ export function skipClipProjectPatchForWorkerProgress(input: {
   if (input.jobType && AGENT_SIDE_JOB_TYPES.has(input.jobType)) return true
   if (input.jobType === 'MUSIC' && input.projectSourceKind === 't2v') return true
   if (input.jobType && EXPORT_RENDER_JOB_TYPES.has(input.jobType)) return true
+  if (input.jobType && COSMETIC_SIDE_JOB_TYPES.has(input.jobType)) {
+    console.info('[clipper:progress] project_patch_skipped', { jobType: input.jobType, reason: 'cosmetic_side_job' })
+    return true
+  }
   return false
 }
 
