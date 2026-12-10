@@ -23,6 +23,7 @@ export function PortalView({ token, initial }: { token: string; initial: PortalD
   const [signOutErr, setSignOutErr] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
   const { contact, business, summary, estimates, invoices, payments } = initial
+  const canPay = initial.payments_available !== false
   const name = contact.name || contact.email || contact.phone || "Customer"
   const open = useMemo(() => invoices.filter((i) => i.status === "open" || i.status === "partially_paid"), [invoices])
   const openEstimates = useMemo(() => estimates.filter((e) => e.status === "sent" || e.status === "viewed"), [estimates])
@@ -103,6 +104,7 @@ export function PortalView({ token, initial }: { token: string; initial: PortalD
       {open.length > 0 ? (
         <section className="mt-8">
           <h2 className="text-lg font-medium">Needs your attention</h2>
+          {!canPay ? <p className="mt-2 text-sm text-muted-foreground">Online payment is not switched on for {business.business_name || "this business"} yet. Open an invoice to see how to pay.</p> : null}
           <div className="mt-3 overflow-x-auto rounded-[var(--radius-panel)] border border-border bg-background">
             <table className="w-full min-w-[560px] text-sm">
               <thead className="text-left text-meta text-muted-foreground">
@@ -123,7 +125,7 @@ export function PortalView({ token, initial }: { token: string; initial: PortalD
                     <td className="text-muted-foreground">{shortDate(i.due_date) || "—"}</td>
                     <td className="text-right tabular-nums">{money(i.amount_due_cents, i.currency)}</td>
                     <td className="pr-4 text-right">
-                      <Button size="sm" render={<Link href={i.url} />}>Pay {money(i.amount_due_cents, i.currency)}</Button>
+                      <Button size="sm" variant={canPay ? "default" : "outline"} render={<Link href={i.url} />}>{canPay ? `Pay ${money(i.amount_due_cents, i.currency)}` : "How to pay"}</Button>
                     </td>
                   </tr>
                 ))}
@@ -201,7 +203,7 @@ export function PortalView({ token, initial }: { token: string; initial: PortalD
                     <td className="text-right tabular-nums">{money(i.amount_due_cents, i.currency)}</td>
                     <td className="pr-4 text-right">
                       {i.amount_due_cents > 0 && i.status !== "void" ? (
-                        <Button size="sm" variant="outline" render={<Link href={i.url} />}>Pay</Button>
+                        <Button size="sm" variant="outline" render={<Link href={i.url} />}>{canPay ? "Pay" : "How to pay"}</Button>
                       ) : (
                         <Button size="sm" variant="ghost" render={<Link href={i.url} />}>View</Button>
                       )}

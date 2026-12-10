@@ -142,6 +142,8 @@ export type Invoice = {
   timeline?: TimelineEv[]
   branding?: Branding
   pay_live?: boolean
+  /** True only when the business can take online payment right now (its own Stripe is active). Undefined on older servers: treat as available. */
+  payments_available?: boolean
   test_pay?: boolean
   template_id?: string | null
   short_code?: string | null
@@ -276,6 +278,7 @@ export type PortalData = {
   estimates: PortalEstimate[]
   invoices: PortalInvoice[]
   payments: PortalPayment[]
+  payments_available?: boolean
   expires_at: string
 }
 
