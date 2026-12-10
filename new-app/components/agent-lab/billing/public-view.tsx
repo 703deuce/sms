@@ -102,6 +102,7 @@ export function PublicView({ kind, token, initial }: { kind: Kind; token: string
   const [paidNow, setPaidNow] = useState(false)
 
   const isEst = kind === "estimate"
+  const canPay = (doc as Invoice).payments_available !== false
   const inv = doc as Invoice
   const est = doc as Estimate
   const closed = isEst ? EST_CLOSED.includes(doc.status) : ["paid", "void"].includes(doc.status)
@@ -207,7 +208,7 @@ export function PublicView({ kind, token, initial }: { kind: Kind; token: string
   const primary = isEst && !closed ? (
     <Button size="lg" className="h-11 max-md:hidden" onClick={() => setOpen("accept")}>Accept and sign</Button>
   ) : !isEst && due > 0 && doc.status !== "void" ? (
-    <Button size="lg" className="h-11 max-md:hidden" onClick={() => setOpen("pay")}>Pay {money(due, doc.currency)}</Button>
+    <Button size="lg" className="h-11 max-md:hidden" variant={canPay ? "default" : "outline"} onClick={() => setOpen("pay")}>{canPay ? `Pay ${money(due, doc.currency)}` : "How to pay"}</Button>
   ) : null
 
   const receiptUrl = `/api/public-billing/invoice/${token}/receipt.pdf`
@@ -278,7 +279,7 @@ export function PublicView({ kind, token, initial }: { kind: Kind; token: string
       {!isEst && due > 0 && doc.status !== "void" ? (
         <PayOrAcceptBar>
           <div><div className="text-meta text-muted-foreground">Amount due</div><div className="font-medium tabular-nums">{money(due, doc.currency)}</div></div>
-          <Button className="h-11" onClick={() => setOpen("pay")}>Pay</Button>
+          <Button className="h-11" variant={canPay ? "default" : "outline"} onClick={() => setOpen("pay")}>{canPay ? "Pay" : "How to pay"}</Button>
         </PayOrAcceptBar>
       ) : null}
 
@@ -330,11 +331,17 @@ export function PublicView({ kind, token, initial }: { kind: Kind; token: string
 
       <Sheet open={open === "pay"} onOpenChange={(v) => { setOpen(v ? "pay" : null); if (!v) { setPayMsg(null); setErr(null) } }}>
         <SheetContent className="overflow-y-auto">
-          <SheetHeader><SheetTitle>{paidNow ? "Payment received" : "Pay this invoice"}</SheetTitle></SheetHeader>
+          <SheetHeader><SheetTitle>{paidNow ? "Payment received" : canPay ? "Pay this invoice" : "How to pay"}</SheetTitle></SheetHeader>
           {paidNow ? (
             <div className="space-y-3 p-4">
               <p className="flex items-center gap-2 text-sm text-success"><Check className="size-4" /> Thank you. A receipt is on its way.</p>
               <Button variant="outline" className="h-11" render={<a href={receiptUrl} />}>Download receipt</Button>
+            </div>
+          ) : !canPay ? (
+            <div className="space-y-4 p-4">
+              <div className="flex items-end justify-between"><span className="text-meta text-muted-foreground">Balance</span><span className="text-section-title tabular-nums">{money(due, doc.currency)}</span></div>
+              <p className="rounded-[var(--radius-control)] border border-border bg-muted/40 p-3 text-sm">Online payment is not switched on for {doc.branding?.business_name || "this business"} yet. Please pay with the instructions from the business{doc.branding?.business_email || doc.branding?.business_phone ? `, or contact them at ${[doc.branding?.business_email, doc.branding?.business_phone].filter(Boolean).join(" or ")}` : ""}.</p>
+              <Button variant="outline" className="h-11 w-full" render={<a href={`/i/${token}/pdf`} />}>Download invoice PDF</Button>
             </div>
           ) : (
             <div className="space-y-4 p-4">
