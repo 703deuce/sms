@@ -84,7 +84,7 @@ export default async function ClipProjectPage({
       if (p.status === 'FAILED') {
         const started = Date.now()
         const n = await prisma.clip.count({ where: { projectId: p.id, deletedAt: null } })
-        console.info('[page:timing]', { path: '/app/clips/[projectId]', query: 'failed_clip_count', elapsedMs: Date.now() - started, rows: n })
+        console.info('[page:timing]', { path: '/app/clips/[projectId]', query: 'terminal_clip_count', projectId: p.id, status: p.status, elapsedMs: Date.now() - started, rows: n })
         if (n > 0) {
           const listStarted = Date.now()
           try {
