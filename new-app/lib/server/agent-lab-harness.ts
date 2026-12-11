@@ -13,7 +13,7 @@ import SessionRemote from '@deepseek-ai/dsh-api-session-controller/remote'
 import FilesRemote from '@deepseek-ai/dsh-api-workspace-files/remote'
 import { Agent, fetch as tlsFetch } from 'undici'
 import WebSocket from 'ws'
-import { AgentLabError, plainLabelOr, runnerJson } from '@/lib/server/agent-lab'
+import { AgentLabError, plainLabelOr, redactSecrets, runnerJson } from '@/lib/server/agent-lab'
 import { stepFromHarnessTool } from '@/lib/agent-lab/progress'
 import { fileLink, friendlyFileTitle } from '@/lib/server/agent-lab-files'
 import { HostFileError, listChatFiles, readChatFileBytes, streamChatFile } from '@/lib/server/agent-lab-host-files'
@@ -442,6 +442,13 @@ export function isCustomerMessage(source: any): boolean {
   return !(typeof source.rpcId === 'string' && LEGACY_RESUME_ID.test(source.rpcId))
 }
 
+/** First meaningful line of a failed tool result (redacted), or a plain fallback when the tool returned no text. */
+function toolErrorLine(message: any): string {
+  const raw = textOf(message?.content ?? []) || (typeof message?.content === 'string' ? message.content : '')
+  const line = String(raw).split('\n').map((l) => l.trim()).find(Boolean) ?? ''
+  return line ? `Error: ${redactSecrets(line).slice(0, 240)}` : 'Error: the tool failed without a message'
+}
+
 /** Durable Session events -> the page's chat items (customer messages, agent replies, tool steps, failed turns). */
 export function harnessItems(events: WireEvent[], limit?: OurLimit, rejectedSeqs?: ReadonlySet<number>): Array<Record<string, any>> {
   const out: Array<Record<string, any>> = []
@@ -472,7 +479,12 @@ export function harnessItems(events: WireEvent[], limit?: OurLimit, rejectedSeqs
       // A call's end state, carried on a row-less item: the call's own item (above) holds the label and the page
       // merges the two by callId (coalesceSteps in lib/agent-lab/progress). The result body never leaves the server.
       const callId = String(e.data?.message?.toolCallId ?? '')
-      if (callId) out.push({ id, ts, type: 'observation', text: '', step: { callId, state: e.data?.message?.isError ? 'failed' : 'done' } })
+      // GB-199: a FAILED call used to come through as an empty row, so a tool error (REQUEST_TIMEOUT, a refused login) was
+      // invisible in the transcript. A failure now carries its first error line (secrets redacted, 240 chars) as the
+      // Admin-only detail; successful results still never leave the server, and customers never render these rows.
+      const failed = !!e.data?.message?.isError
+      const why = failed ? toolErrorLine(e.data?.message) : ''
+      if (callId) out.push({ id, ts, type: 'observation', text: why, step: { callId, state: failed ? 'failed' : 'done', ...(why ? { detail: why } : {}) } })
     } else if (e.type === 'deliverables/presented') {
       // The agent's own `present` call: the files it declared as final, shown as cards (with a picture or player) in the thread.
       const files = (Array.isArray(e.data?.files) ? e.data.files : []).flatMap((f: any) => {

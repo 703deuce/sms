@@ -20,6 +20,7 @@ import { FILES_ONLY_TEXT, duplicateAgentReplyReason, messageKey, withAttachmentL
 import { Badge } from '@/components/ui/badge'
 import { GradientIcon } from '@/components/agent-lab/ops/agent-hero'
 import { Button } from '@/components/ui/button'
+import { TakeoverViewer, useTakeover } from '@/components/agent-lab/takeover-viewer'
 import { Textarea } from '@/components/ui/textarea'
 import { cn } from '@/lib/utils'
 import { AgentAvatar } from '@/components/agent-lab/team/agent-avatar'
@@ -807,6 +808,10 @@ export function AgentLabChat() {
   const desk = useDesktopStatus()
   const reloadDesk = desk.reload
   const handoffWaiting = desk.status?.status === 'waiting'
+  // GB-199: the agent's own (sandboxed) browser handed to the customer: live view + input + Done, per chat.
+  const takeover = useTakeover(activeId)
+  const takeoverToken = takeover.info?.waiting && takeover.info.token ? takeover.info.token : null
+  const [showTakeover, setShowTakeover] = useState(false)
   const adminView = useAdminDetail()
   const showDetail = adminView.isAdmin && adminView.detail
   const lastTs = useRef<string | null>(null)
@@ -1622,6 +1627,23 @@ export function AgentLabChat() {
     }
   }
 
+  /** GB-199: the customer finished in the live browser. End the takeover (the agent keeps that signed-in browser), then
+   *  tell the agent to carry on in the same session. */
+  async function finishTakeover() {
+    const token = takeoverToken
+    if (!token) return
+    try {
+      const r = await fetch('/api/agent-lab/takeover', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'done', token }) })
+      const d = (await r.json().catch(() => ({}))) as { ok?: boolean; error?: string; state?: string }
+      if (!r.ok || !d.ok) throw new Error(d.error ?? d.state ?? `Request failed (${r.status})`)
+      setShowTakeover(false)
+      await takeover.reload()
+      steer('I finished in the live browser (takeover done). Continue in that same signed-in browser session.')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    }
+  }
+
   /** Quick steering while the agent works: sent as a normal message, read before its next step. */
   function steer(text: string) {
     if (!activeId || sendBusy.current) return
@@ -2225,10 +2247,22 @@ export function AgentLabChat() {
                   }}
                 />
               ) : null}
+              {takeoverToken ? (
+                <NeedsYouCard
+                  agentName={agentName}
+                  need={takeover.info?.reason || 'Please finish the step (sign-in, code or security check) in the live browser.'}
+                  meanwhile={meanwhileLine}
+                  onOpenScreen={() => setShowTakeover(true)}
+                  onDone={finishTakeover}
+                />
+              ) : null}
               <div ref={endRef} />
             </div>
           </div>
-          <ProgressDock items={items} live={running} backgroundActive={backgroundActive} needsYou={handoffWaiting} need={handoffWaiting ? (desk.status?.message ?? null) : null} stats={showDetail} />
+          {showTakeover && takeoverToken ? (
+            <TakeoverViewer token={takeoverToken} reason={takeover.info?.reason} agentName={agentName} onClose={() => setShowTakeover(false)} onDone={finishTakeover} />
+          ) : null}
+          <ProgressDock items={items} live={running} backgroundActive={backgroundActive} needsYou={handoffWaiting || !!takeoverToken} need={handoffWaiting ? (desk.status?.message ?? null) : takeoverToken ? (takeover.info?.reason || 'Finish the step in the live browser') : null} stats={showDetail} />
           {attachments.length ? (
             <div className="flex shrink-0 flex-wrap gap-1.5 border-t border-border px-3 pt-2">
               {attachments.map((f, i) => (

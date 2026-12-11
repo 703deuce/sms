@@ -117,6 +117,35 @@ export async function voiceFetch(path: string, init: RequestInit & { timeoutMs?:
   }
 }
 
+// ---- Live browser takeover (GB-199): operator-svc's front listener on the agent server, port 6191 ----
+// Transovo host only (ufw) + the same X-Session-API-Key; every frame/input/done call also needs the takeover's one-time token.
+
+function operatorFrontBase(): string {
+  const explicit = process.env.AGENT_LAB_OPERATOR_URL?.trim().replace(/\/+$/, '')
+  if (explicit) return explicit
+  const { url } = config()
+  const u = new URL(url)
+  u.port = '6191'
+  return u.toString().replace(/\/+$/, '')
+}
+
+export async function operatorFrontJson<T = unknown>(path: string, init: RequestInit & { timeoutMs?: number } = {}): Promise<T> {
+  const { token } = config()
+  const headers = new Headers(init.headers)
+  headers.set('X-Session-API-Key', token)
+  if (init.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json')
+  const { timeoutMs = 15_000, ...rest } = init
+  let res: Response
+  try {
+    res = await fetch(`${operatorFrontBase()}${path}`, { ...rest, headers, cache: 'no-store', signal: AbortSignal.timeout(timeoutMs) })
+  } catch {
+    throw new AgentLabError('Live browser service unreachable')
+  }
+  const data = (await res.json().catch(() => ({}))) as T & { error?: string }
+  if (!res.ok) throw new AgentLabError(String(data?.error ?? `Live browser service ${res.status}`), res.status >= 500 ? 502 : res.status)
+  return data
+}
+
 // ---- Vault panel endpoint (the NEW broker-held vault store) on the agent server, port 6097 ----
 
 function vaultPanelBase(): string {
