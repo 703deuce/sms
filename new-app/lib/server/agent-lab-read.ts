@@ -43,7 +43,7 @@ export async function agentRead<T>(path: string, timeoutMs = 8_000): Promise<T |
 
 /**
  * Like agentRead, but tells a definite "not found" (the service answered 404) apart from "no answer" (service off, down,
- * slow or erroring). Returns { value } on 200, { missing: true } on 404 and null otherwise, so a caller can trust a 404
+ * slow or erroring). Returns { value } on 200, { missing: true } on a 404 carrying {missing:true} and null otherwise, so a caller can trust a 404
  * instead of falling back to a full list scan.
  */
 export async function agentReadOne<T>(path: string, timeoutMs = 8_000): Promise<{ value: T } | { missing: true } | null> {
@@ -53,7 +53,9 @@ export async function agentReadOne<T>(path: string, timeoutMs = 8_000): Promise<
   try {
     const res = await fetch(`${base}${path}`, { headers: { 'X-Session-API-Key': token }, cache: 'no-store', signal: AbortSignal.timeout(timeoutMs) })
     if (res.ok) return { value: (await res.json()) as T }
-    if (res.status === 404) return { missing: true }
+    // Only the service's explicit verdict counts as "no such chat"; a bare 404 (e.g. an older build without the route) is no answer.
+    if (res.status === 404 && ((await res.json().catch(() => null)) as { missing?: unknown } | null)?.missing === true) return { missing: true }
+    if (res.status === 404) return null
     if (Date.now() - lastWarn > 60_000) {
       lastWarn = Date.now()
       console.warn(`[agent-lab read] ${path.split('?')[0]} -> ${res.status}; using the chat host instead`)
