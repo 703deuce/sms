@@ -36,8 +36,13 @@ function startingChats(known: Set<string>, runs: { items: QueuedRun[] } | null) 
 export async function GET() {
   try {
     // Dec 6 2026: the three sources are read in parallel (they were one after another: ~210 + 85 + 220 ms).
+    // Dec 11 2026 (Contabo cutover): chats run on the stock harness (launcher :6190). The legacy agent server (:8000) and
+    // its run daemon (:8010) are retired and absent on the new server, so their lists are optional: when they are not
+    // there the history is the harness list alone, never an error for the whole page.
     const [page, runs, harnessList] = await Promise.all([
-      agentLabJson<{ items: ConvInfo[] }>('/api/conversations/search?limit=100&sort_order=CREATED_AT_DESC'),
+      agentLabJson<{ items: ConvInfo[] }>('/api/conversations/search?limit=100&sort_order=CREATED_AT_DESC', { timeoutMs: 4_000 }).catch(
+        (): { items: ConvInfo[] } => ({ items: [] }),
+      ),
       runnerJson<{ items: QueuedRun[] }>('/runs', { timeoutMs: 4_000 }).catch(() => null),
       harnessChats().catch(() => []),
     ])
