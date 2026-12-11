@@ -1,4 +1,5 @@
 import { AgentLabError, agentLabErrorResponse, vaultPanelFetch, vaultPanelJson } from '@/lib/server/agent-lab'
+import { normKey, siteKey } from '@/lib/agent-lab/vault-key'
 
 export const dynamic = 'force-dynamic'
 
@@ -54,10 +55,6 @@ async function deleteSecret(name: string): Promise<boolean> {
   return true
 }
 
-/** Customer-typed label/site -> the store's key shape (same rule as vaultd.norm). */
-function normKey(raw: string): string {
-  return raw.trim().toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_+|_+$/g, '')
-}
 
 function hostsOf(description: string): string[] {
   const out = new Set<string>()
@@ -137,7 +134,7 @@ export async function POST(request: Request) {
       const username = str(body, 'username')
       const password = typeof body.password === 'string' ? body.password : ''
       const totp = str(body, 'totp')
-      const key = normKey(site)
+      const key = siteKey(site)
       if (!key) return bad('Website is required (for example github.com)')
       if (!username) return bad('Username or email is required')
       if (!password) return bad('Password is required')
