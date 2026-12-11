@@ -1,4 +1,4 @@
-import { harnessBuilderSecrets, harnessChats } from '@/lib/server/agent-lab-harness'
+import { harnessBuilderSecrets, harnessChatById } from '@/lib/server/agent-lab-harness'
 import { agentLabErrorResponse } from '@/lib/server/agent-lab'
 
 export const dynamic = 'force-dynamic'
@@ -15,7 +15,7 @@ export async function POST(req: Request) {
   try {
     const b = (await req.json().catch(() => null)) as { chat?: string; app?: string; action?: string; name?: string; value?: string } | null
     if (!b || typeof b.chat !== 'string' || !CHAT_ID.test(b.chat)) return Response.json({ error: 'Unknown project' }, { status: 400 })
-    const found = (await harnessChats()).find((c) => c.id === b.chat)
+    const found = await harnessChatById(b.chat)
     if (!found || found.profile !== 'builder') return Response.json({ error: 'Unknown project' }, { status: 404 })
     if (typeof b.app !== 'string' || !APP.test(b.app)) return Response.json({ error: 'Unknown app' }, { status: 400 })
     const action = b.action === 'set' || b.action === 'delete' ? b.action : 'list'

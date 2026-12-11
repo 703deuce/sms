@@ -41,6 +41,32 @@ export async function agentRead<T>(path: string, timeoutMs = 8_000): Promise<T |
   return null
 }
 
+/**
+ * Like agentRead, but tells a definite "not found" (the service answered 404) apart from "no answer" (service off, down,
+ * slow or erroring). Returns { value } on 200, { missing: true } on 404 and null otherwise, so a caller can trust a 404
+ * instead of falling back to a full list scan.
+ */
+export async function agentReadOne<T>(path: string, timeoutMs = 8_000): Promise<{ value: T } | { missing: true } | null> {
+  const base = readBase()
+  const token = process.env.AGENT_LAB_TOKEN?.trim()
+  if (!base || !token) return null
+  try {
+    const res = await fetch(`${base}${path}`, { headers: { 'X-Session-API-Key': token }, cache: 'no-store', signal: AbortSignal.timeout(timeoutMs) })
+    if (res.ok) return { value: (await res.json()) as T }
+    if (res.status === 404) return { missing: true }
+    if (Date.now() - lastWarn > 60_000) {
+      lastWarn = Date.now()
+      console.warn(`[agent-lab read] ${path.split('?')[0]} -> ${res.status}; using the chat host instead`)
+    }
+  } catch (err) {
+    if (Date.now() - lastWarn > 60_000) {
+      lastWarn = Date.now()
+      console.warn(`[agent-lab read] unreachable (${err instanceof Error ? err.name : 'error'}); using the chat host instead`)
+    }
+  }
+  return null
+}
+
 type LogEvent = { type: string; seq: number; time: number; data: any }
 export type SessionLogRead = { events: LogEvent[]; last: { seq: number; time: number; type: string } | null; open: boolean; count: number }
 

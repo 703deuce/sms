@@ -1,4 +1,4 @@
-import { harnessChats, harnessFiles } from '@/lib/server/agent-lab-harness'
+import { harnessChatById, harnessFiles } from '@/lib/server/agent-lab-harness'
 import { agentLabErrorResponse } from '@/lib/server/agent-lab'
 import { fileToken } from '@/lib/server/agent-lab-files'
 
@@ -15,7 +15,7 @@ export async function GET(req: Request) {
   try {
     const chat = new URL(req.url).searchParams.get('chat') ?? ''
     if (!CHAT_ID.test(chat)) return Response.json({ error: 'Unknown project' }, { status: 400 })
-    const found = (await harnessChats()).find((c) => c.id === chat)
+    const found = await harnessChatById(chat)
     if (!found || found.profile !== 'builder') return Response.json({ error: 'Unknown project' }, { status: 404 })
     const prefix = `/workspace/jobs/${chat}/`
     const files = (await harnessFiles(chat)).flatMap((f) => {

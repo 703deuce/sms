@@ -19,7 +19,7 @@ import { fileLink, friendlyFileTitle } from '@/lib/server/agent-lab-files'
 import { HostFileError, listChatFiles, readChatFileBytes, streamChatFile } from '@/lib/server/agent-lab-host-files'
 import { watchSocketLiveness } from '@/lib/server/agent-lab-socket-liveness'
 import { holdApproval, holdQuestion } from '@/lib/server/agent-lab-questions'
-import { agentRead, sessionLog } from '@/lib/server/agent-lab-read'
+import { agentRead, agentReadOne, sessionLog } from '@/lib/server/agent-lab-read'
 
 const CA = `-----BEGIN CERTIFICATE-----
 MIIBpzCCAU6gAwIBAgIUFo9VW2RzYrA8m3aKr8q7QbvMbywwCgYIKoZIzj0EAwIw
@@ -219,8 +219,8 @@ export async function harnessVersions(id: string): Promise<AppVersion[]> {
 /** True for chats that run on the harness (everything started since the switch); older chats stay read-only history. */
 export async function isHarnessChat(id: string): Promise<boolean> {
   if (chatsCache?.ids.has(id)) return true
-  chatsCache = null
-  return (await harnessChats()).some((c) => c.id === id)
+  // Dec 11 2026 (GB-195): one chat's own record (read service GET /v1/chats/<id>), not the whole list of every customer's chats.
+  return (await harnessChatById(id)) !== undefined
 }
 
 type Client = { ctx: Context; remote: any; sessionId: string; token: string }
@@ -280,18 +280,43 @@ async function connect(e: Ensure, builder = false): Promise<Client> {
   return { ctx, remote: (ctx as any).remote, sessionId: e.sessionId, token: e.token }
 }
 
+/**
+ * Dec 11 2026 (GB-195): one launcher /ensure per chat at a time. Opening a chat fires several server calls at once (live feed,
+ * history, tasks, files, deliverables, ...) and each one went through harness() -> its own POST /chats/<id>/ensure, so the
+ * launcher got ~12 identical ensures in the same second. Concurrent callers for the same chat and options now share the one
+ * request in flight. `fresh` (the chat was just created) goes to the first caller only, exactly as the first of several
+ * separate ensures used to get it, so a brand-new chat's session is still created once.
+ */
+const ensuring = new Map<string, { p: Promise<Ensure>; claimed: boolean }>()
+async function ensureOnce(id: string, body: Record<string, unknown>): Promise<Ensure> {
+  const key = `${id}|${JSON.stringify(body)}`
+  let entry = ensuring.get(key)
+  if (!entry) {
+    const p = launcher<Ensure>(`/chats/${id}/ensure`, body)
+    const made = { p, claimed: false }
+    ensuring.set(key, made)
+    const done = () => { if (ensuring.get(key) === made) ensuring.delete(key) }
+    p.then(done, done)
+    entry = made
+  }
+  const e = await entry.p
+  const fresh = e.fresh && !entry.claimed
+  entry.claimed = true
+  return { ...e, fresh }
+}
+
 /** Start the chat's host if needed (launcher) and return a connected stock client; `fresh` = the chat is brand new. */
 export async function harness(id: string, opts: { agentId?: string; main?: boolean; profile?: string; customer?: string } = {}): Promise<Client & { fresh: boolean }> {
   // Builder-home pilot (Dec 7 2026): a FRESH Builder chat binds to the paired builder customer 'tony-builder'
   // (broker.json pairedCustomer: tony-builder -> tony), so the Builder runs in its own home with its own profile
   // and memory, sharing the business Brain. The launcher ignores `customer` for a chat already in its registry,
   // so existing builder chats stay bound to the tony home forever; only fresh builder chats land in the new home.
-  const e = await launcher<Ensure>(`/chats/${id}/ensure`, opts.profile === 'builder' && !opts.customer ? { ...opts, customer: 'tony-builder' } : opts)
+  const e = await ensureOnce(id, opts.profile === 'builder' && !opts.customer ? { ...opts, customer: 'tony-builder' } : opts)
   chatsCache?.ids.add(id)
   let c = clients.get(id) ? await clients.get(id)!.catch(() => null) : null
   if (!c || c.token !== e.token) {
     if (c) void c.ctx.fiber.dispose()
-    const profile = opts.profile ?? (await harnessChats().catch(() => [] as Chat[])).find((x) => x.id === id)?.profile
+    const profile = opts.profile ?? (await harnessChat(id))?.profile
     const p = connect(e, profile === 'builder')
     clients.set(id, p)
     p.catch(() => clients.delete(id))
@@ -331,7 +356,7 @@ export async function promptImages(files: File[]): Promise<PromptImage[]> {
 export async function harnessPrompt(id: string, text: string, opts: { agentId?: string; main?: boolean; profile?: string; timezone?: string; requestId?: string; images?: PromptImage[]; plan?: boolean; later?: boolean } = {}) {
   const c = await harness(id, { agentId: opts.agentId, main: opts.main, profile: opts.profile })
   if (c.fresh) ok(await c.remote.session.create({ cwd: HOST_JOBS + id, sessionId: c.sessionId }), 'Starting the chat')
-  const working = c.fresh ? false : (await harnessChats(true).catch(() => [] as Chat[])).find((x) => x.id === id)?.turn === 'working'
+  const working = c.fresh ? false : (await harnessChat(id))?.turn === 'working'
   if (opts.plan && !working) {
     // Builder "plan first": the stock plan mode (dsh-plan-mode `/plan <message>`), run as the stock commands RPC exactly as
     // the web composer runs it. The agent plans, then exit_plan_mode asks for approval through the Builder's plan card.
@@ -399,9 +424,26 @@ export function turnEndStatus(e: WireEvent): string {
 /** A limit AgentLab itself imposes on this customer, from the launcher: our operator pause, or the customer's own AI budget. */
 export type OurLimit = 'paused' | 'budget' | null | undefined
 
-/** The launcher's view of one chat (cached list), including any limit we impose on its customer. */
+/**
+ * One chat's record (id, customer, profile, title, turn, limit, ...) by id. Dec 11 2026 (GB-195): the read service's
+ * GET /v1/chats/<id> reads the registry entry and that chat's own log only, instead of listing all chats of every customer
+ * and searching the list. A 404 from the service is final (undefined); only when the service gives no answer does this
+ * fall back to the launcher's list. Always current (no list cache), so callers that needed `fresh` get it for free.
+ * Throws when neither source answers (route handlers turn that into an error response).
+ */
+export async function harnessChatById(id: string): Promise<Chat | undefined> {
+  const r = await agentReadOne<{ chat: Chat }>(`/v1/chats/${encodeURIComponent(id)}`)
+  if (r && 'value' in r) {
+    chatsCache?.ids.add(id)
+    return r.value.chat
+  }
+  if (r && 'missing' in r) return undefined
+  return (await launcher<{ chats: Chat[] }>('/chats', undefined, 8_000)).chats.find((c) => c.id === id)
+}
+
+/** The launcher's view of one chat, including any limit we impose on its customer; undefined when unknown or unreadable. */
 export async function harnessChat(id: string): Promise<Chat | undefined> {
-  return (await harnessChats().catch(() => [] as Chat[])).find((c) => c.id === id)
+  return harnessChatById(id).catch(() => undefined)
 }
 
 /**

@@ -1,4 +1,4 @@
-import { BUILDER_CODE_OPS, harnessBuilderChanges, harnessBuilderCode, harnessChats, type BuilderCodeOp } from '@/lib/server/agent-lab-harness'
+import { BUILDER_CODE_OPS, type BuilderCodeOp, harnessBuilderChanges, harnessBuilderCode, harnessChatById } from '@/lib/server/agent-lab-harness'
 import { agentLabErrorResponse } from '@/lib/server/agent-lab'
 
 export const dynamic = 'force-dynamic'
@@ -7,7 +7,7 @@ const CHAT_ID = /^[0-9a-f-]{36}$/
 
 async function builderChat(chat: string): Promise<boolean> {
   if (!CHAT_ID.test(chat)) return false
-  const found = (await harnessChats()).find((c) => c.id === chat)
+  const found = await harnessChatById(chat)
   return !!found && found.profile === 'builder'
 }
 

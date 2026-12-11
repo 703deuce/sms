@@ -1,4 +1,4 @@
-import { harnessChats } from '@/lib/server/agent-lab-harness'
+import { harnessChatById } from '@/lib/server/agent-lab-harness'
 import { agentLabErrorResponse } from '@/lib/server/agent-lab'
 import { answerQuestion, pendingQuestions, type PendingQuestion, type QuestionAnswer } from '@/lib/server/agent-lab-questions'
 
@@ -8,14 +8,14 @@ const CHAT_ID = /^[0-9a-f-]{36}$/
 
 async function builderChat(chat: string | null): Promise<string | null> {
   if (!chat || !CHAT_ID.test(chat)) return null
-  const found = (await harnessChats()).find((c) => c.id === chat)
+  const found = await harnessChatById(chat)
   return found?.profile === 'builder' ? chat : null
 }
 
 /** Any AgentLab chat: approval cards (Dec 8 2026) are held for every chat, not only Builder projects. */
 async function anyChat(chat: string | null): Promise<string | null> {
   if (!chat || !CHAT_ID.test(chat)) return null
-  return (await harnessChats()).some((c) => c.id === chat) ? chat : null
+  return (await harnessChatById(chat)) !== undefined ? chat : null
 }
 
 const isApproval = (q: PendingQuestion) => q.questions.some((x) => x.intent?.kind === 'approval')
