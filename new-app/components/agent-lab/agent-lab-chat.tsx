@@ -1591,8 +1591,8 @@ export function AgentLabChat() {
       pendingBase: already,
     }
     setItems((prev) => [...prev, item])
-    // The post can sit in the send chain (or a steer can take a moment). Don't leave the bubble on “Sending…”.
-    acceptTimers.current.set(item.id, setTimeout(() => markAccepted(item.id), 300))
+    // GB-210: no timer. The bubble reads “Sending…” until the server's POST answer confirms it (markAccepted after the
+    // await); a failed send drops it and puts the words back with the error.
     return item.id
   }
 
@@ -1659,11 +1659,11 @@ export function AgentLabChat() {
     queueMicrotask(() => { sendBusy.current = false })
     enqueueSend(async () => {
       try {
-        markAccepted(pendingId)
         const form = new FormData()
         form.append('message', text)
         form.append('timezone', browserTimeZone())
         await postForm(`/api/agent-lab/conversations/${id}/messages`, form)
+        markAccepted(pendingId)
       } catch (e) {
         if (await recoverAfterSend(id, text)) {
           markAccepted(pendingId)
@@ -1726,8 +1726,8 @@ export function AgentLabChat() {
           void loadConvMap()
           teamChanged()
         } else if (target) {
-          markAccepted(pendingId)
           await postForm(`/api/agent-lab/conversations/${target}/messages`, form)
+          markAccepted(pendingId)
           if (activeIdRef.current === target) setStatus('running')
         } else {
           throw new Error('The new chat could not be started. Please send your message again.')

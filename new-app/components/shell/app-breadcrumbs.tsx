@@ -85,7 +85,7 @@ export function AppBreadcrumbs() {
           size="icon"
           variant="ghost"
           className="size-8 shrink-0 md:hidden"
-          render={<Link href={parent.href} aria-label="Back" />}
+          render={<Link href={parent.href} prefetch={false} aria-label="Back" />}
         >
           <ChevronLeft className="size-4" />
         </Button>
@@ -101,7 +101,7 @@ export function AppBreadcrumbs() {
               ) : null}
               <BreadcrumbItem>
                 {c.href && i < crumbs.length - 1 ? (
-                  <BreadcrumbLink render={<Link href={c.href} className="max-w-[22ch] truncate" />}>
+                  <BreadcrumbLink render={<Link href={c.href} prefetch={false} className="max-w-[22ch] truncate" />}>
                     {c.label}
                   </BreadcrumbLink>
                 ) : pending && i === crumbs.length - 1 ? (

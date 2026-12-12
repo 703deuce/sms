@@ -190,6 +190,7 @@ function NavItemRow({ item, active }: { item: SidebarNavItem; active: boolean })
         className={navButtonClass}
         render={
           <Link
+            prefetch={false}
             href={item.href}
             title={item.label}
             prefetch={HEAVY_NAV_HREF_NO_PREFETCH.has(item.href) ? false : undefined}
@@ -269,7 +270,7 @@ function AgentDropdown({ activeId, hrefFor }: { activeId: string | null; hrefFor
                     isActive={activeId === i.id}
                     aria-current={activeId === i.id ? 'page' : undefined}
                     data-nav-id={i.id}
-                    render={<Link href={hrefFor(i.href)} title={i.label} onClick={closeOnPhone} />}
+                    render={<Link href={hrefFor(i.href)} prefetch={false} title={i.label} onClick={closeOnPhone} />}
                   >
                     <SubIcon className="size-3.5" />
                     <span>{i.label}</span>
@@ -304,7 +305,7 @@ function PhoneAgentsNav() {
               isActive={current === a.id}
               data-nav-id={`agent-${a.id}`}
               className={navButtonClass}
-              render={<Link href={agentHref(a.id)} title={a.role || a.name} onClick={() => setOpenMobile(false)} />}
+              render={<Link href={agentHref(a.id)} prefetch={false} title={a.role || a.name} onClick={() => setOpenMobile(false)} />}
             >
               <AgentAvatar avatar={a.avatar} name={a.name} color={a.color} size="sm" running={a.running} className="-ml-0.5" />
               <span>{a.name}</span>
@@ -381,7 +382,7 @@ export function AppSidebar({
               aria-current={activeId === footerLearn.id ? 'page' : undefined}
               data-nav-id={footerLearn.id}
               className="h-7 max-md:h-9 gap-2 rounded-md px-2.5 text-xs text-sidebar-foreground/60 hover:bg-sidebar-accent hover:text-sidebar-foreground"
-              render={<Link href={footerLearn.href} title={footerLearn.label} onClick={() => isMobile && setOpenMobile(false)} />}
+              render={<Link href={footerLearn.href} prefetch={false} title={footerLearn.label} onClick={() => isMobile && setOpenMobile(false)} />}
             >
               <HelpCircle className="size-4" />
               <span>{footerLearn.label}</span>

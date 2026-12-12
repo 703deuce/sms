@@ -225,6 +225,24 @@ export async function isHarnessChat(id: string): Promise<boolean> {
 
 type Client = { ctx: Context; remote: any; sessionId: string; token: string }
 const clients = new Map<string, Promise<Client>>()
+/** GB-210: the host connections are bounded: at most CLIENTS_MAX, and one unused for CLIENT_IDLE_MS is closed (its
+ *  context disposed, which closes its socket). Map order = least recently used first. A later harness() reconnects. */
+const CLIENTS_MAX = 48
+const CLIENT_IDLE_MS = 20 * 60_000
+const clientUsed = new Map<string, number>()
+function touchClient(id: string) {
+  clientUsed.delete(id)
+  clientUsed.set(id, Date.now())
+  const now = Date.now()
+  for (const [k, at] of clientUsed) {
+    if (k === id) continue
+    if (clientUsed.size <= CLIENTS_MAX && now - at < CLIENT_IDLE_MS) break
+    clientUsed.delete(k)
+    const p = clients.get(k)
+    clients.delete(k)
+    if (p) void p.then((c) => c.ctx.fiber.dispose()).catch(() => {})
+  }
+}
 
 /**
  * Connect a stock client to the chat's host with `interactions=answer`; it answers forwarded requests for THIS chat's Session
@@ -256,6 +274,7 @@ async function connect(e: Ensure, builder = false): Promise<Client> {
         ws.on('close', (code: number) => {
           console.info(`[agent-lab harness] chat host socket for ${chatId} closed (${code})`)
           clients.delete(chatId)
+          clientUsed.delete(chatId)
         })
         return ws as any
       },
@@ -297,6 +316,7 @@ export async function harness(id: string, opts: { agentId?: string; main?: boole
     p.catch(() => clients.delete(id))
     c = await p
   }
+  touchClient(id)
   return { ...c, fresh: e.fresh }
 }
 
@@ -503,31 +523,6 @@ export function harnessItems(events: WireEvent[], limit?: OurLimit, rejectedSeqs
   return out
 }
 
-/** Whole history plus status, for the conversation route. */
-async function loadEvents(c: Client): Promise<WireEvent[]> {
-  const events: WireEvent[] = []
-  let beforeSeq: number | undefined
-  for (let i = 0; i < 20; i++) {
-    const page = ok<any>(await c.remote.session.page({ address: { kind: 'session', sessionId: c.sessionId }, ...(beforeSeq ? { beforeSeq } : {}), maxMessages: 200 }), 'Reading the chat')
-    const evs = (page.records ?? []).map((r: any) => r.event)
-    events.unshift(...evs)
-    if (!page.hasMore || !evs.length) break
-    beforeSeq = evs[0].seq
-  }
-  return events
-}
-
-/** The Session's events, read at most once every 3 s per chat (the Files list and the checklist poll alongside the thread). */
-const eventsCache = new Map<string, { at: number; events: Promise<WireEvent[]> }>()
-async function recentEvents(id: string, c: Client): Promise<WireEvent[]> {
-  const hit = eventsCache.get(id)
-  if (hit && Date.now() - hit.at < 3_000) return hit.events
-  const events = loadEvents(c)
-  eventsCache.set(id, { at: Date.now(), events })
-  events.catch(() => eventsCache.delete(id))
-  return events
-}
-
 /** One customer attachment into the chat's inputs/ folder, written by the launcher as the customer's own user (the chat folder is private to it). */
 export async function harnessUploadFile(id: string, storedName: string, file: File): Promise<void> {
   const token = process.env.AGENT_LAB_TOKEN?.trim()
@@ -547,7 +542,8 @@ export async function harnessUploadFile(id: string, storedName: string, file: Fi
 export async function harnessTodos(id: string) {
   // Read from the session log (Rust read service) without starting the chat's host; the host answers when it is unavailable.
   const fromLog = (await sessionLog(id, ['todo/write']))?.events
-  const last = [...(fromLog ?? (await recentEvents(id, await harness(id))))].reverse().find((e) => e.type === 'todo/write')
+  if (!fromLog) throw new AgentLabError('The checklist is briefly unavailable. Retrying…', 503)
+  const last = [...fromLog].reverse().find((e) => e.type === 'todo/write')
   const todos: Array<{ content?: string; status?: string }> = Array.isArray(last?.data?.todos) ? last!.data.todos : []
   return {
     goal: '', phase: '', criteria: [],
@@ -569,9 +565,10 @@ function hostPathOf(id: string, pagePath: string): { abs: string; within: string
 export async function harnessFiles(id: string): Promise<Array<{ path: string; name: string; size: number; modifiedAt: string; description?: string }>> {
   // The presented-files events come from the session log (Rust read service) while the host lists the folder, in parallel.
   const [c, fromLog] = await Promise.all([harness(id), sessionLog(id, ['deliverables/presented'])])
-  const [listed, logged] = await Promise.all([listChatFiles(c.remote, c.sessionId), fromLog ? null : recentEvents(id, c)])
-  const events: WireEvent[] = logged ?? fromLog!.events
-  const lastTime = logged ? logged.at(-1)?.time : fromLog!.last?.time
+  if (!fromLog) throw new AgentLabError('Files are briefly unavailable. Retrying…', 503)
+  const listed = await listChatFiles(c.remote, c.sessionId)
+  const events: WireEvent[] = fromLog.events
+  const lastTime = fromLog.last?.time
   const dir = HOST_JOBS + id + '/'
   const bySize = new Map(listed.map((f) => [dir + f.path, f.size]))
   const out = new Map<string, { path: string; name: string; size: number; modifiedAt: string; description?: string }>()
@@ -631,14 +628,10 @@ export async function harnessHistory(id: string) {
     const title = [...events].reverse().find((e) => e.type === 'session/title')?.data?.title
     return { status, title: title as string | undefined, items: harnessItems(events, chat?.limit as OurLimit), lastTs: log.last ? new Date(log.last.time).toISOString() : null, queued: queuedOf(state) }
   }
-  const c = await harness(id)
-  const events = await loadEvents(c)
-  const state = await c.remote.session.state({ sessionId: c.sessionId })
-  const lastEnd = [...events].reverse().find((e) => e.type === 'turn/end')
-  const status = state.ok && state.value.running ? 'running' : lastEnd ? turnEndStatus(lastEnd) : 'idle'
-  const title = [...events].reverse().find((e) => e.type === 'session/title')?.data?.title
-  const limit = chat?.limit as OurLimit
-  return { status, title: title as string | undefined, items: harnessItems(events, limit), lastTs: events.length ? new Date(events.at(-1)!.time).toISOString() : null, queued: queuedOf(state) }
+  // GB-210: no whole-Session fallback. Pulling every event over the host socket into this process (multi-MB JSON, several
+  // streams at once) is what ran the web server out of heap whenever the read service restarted. A short 503 instead;
+  // the page retries.
+  throw new AgentLabError('Chat history is briefly unavailable. Retrying…', 503)
 }
 
 /** The Session event types the history needs: what harnessItems shows, the title, the finish check's records (LC11), and tool/result — the step end states the live progress line closes on. */
@@ -663,34 +656,6 @@ export function rejectedReplySeqs(events: readonly WireEvent[]): Set<number> {
     for (const s of e.data.rejected) if (Number.isInteger(s)) out.add(s)
   }
   return out
-}
-
-/** Live follow: durable events and the host's live assistant text (`assistant-stream` text deltas). */
-export async function harnessFollow(
-  id: string,
-  signal: AbortSignal,
-  on: { event: (e: WireEvent, replay?: boolean) => void; text: (t: string, meta?: DraftFrameMeta) => void; snapshot?: () => void },
-) {
-  const c = await harness(id)
-  const stream = c.remote.session.follow({ address: { kind: 'session', sessionId: c.sessionId }, assistantStream: true, activate: true }, signal)
-  let draft = ''
-  for await (const f of stream) {
-    if (signal.aborted) break
-    if (f.type === 'snapshot') {
-      on.snapshot?.()
-      for (const r of f.records ?? []) on.event(r.event, true)
-    } else if (f.type === 'event') {
-      on.event(f.event)
-    } else if (f.type === 'assistant-stream') {
-      const fr = f.frame
-      if (fr.type === 'start' || fr.type === 'end') draft = ''
-      else if (fr.type === 'chunk' && fr.chunk?.type === 'text-delta') draft += String(fr.chunk.text ?? '')
-      else continue
-      // Phase 1 delivery integrity: the frame's attempt identity travels with the text (it used to be discarded
-      // here), so the page keys its draft by (session, attemptId) and can drop a stale attempt's text on sight.
-      on.text(toPagePaths(draft), { attemptId: fr.attemptId ?? null, revision: fr.revision ?? null, phase: fr.type, ...(fr.type === 'end' ? { outcome: fr.outcome ?? null } : {}) })
-    }
-  }
 }
 
 /**

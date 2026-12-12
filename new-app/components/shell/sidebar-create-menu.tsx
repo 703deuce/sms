@@ -86,7 +86,7 @@ export function SidebarCreateMenu({ items }: { items: CreateMenuItem[] }) {
             <DropdownMenuItem
               key={item.id}
               data-testid={`create-item-${item.id}`}
-              render={<Link href={item.href} />}
+              render={<Link href={item.href} prefetch={false} />}
             >
               <Icon className="size-4" />
               {item.label}

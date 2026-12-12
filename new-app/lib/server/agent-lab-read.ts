@@ -3,8 +3,8 @@ import 'server-only'
 /**
  * Agent chat + Builder page loads from the Rust read service on the agent server (transovo-agentread, :8107, Dec 6 2026).
  * It reads the stock harness's durable session logs directly, so opening a chat or the Builder no longer starts or connects
- * to a chat host or pulls the whole Session (several MB) over the host socket. Read-only. Any failure (service down, a chat
- * the registry does not list yet) returns null and the caller uses the host path exactly as before.
+ * to a chat host or pulls the whole Session over the host socket. Read-only. Any failure (service down, a chat the registry
+ * does not list yet) returns null; GB-210: callers answer 503 (retry), never a whole-Session read through the host.
  * AGENT_READ_URL overrides the address (default: the AGENT_LAB_URL host, port 8107); the token stays on this server.
  */
 function readBase(): string | null {
@@ -21,21 +21,34 @@ function readBase(): string | null {
 }
 
 let lastWarn = 0
+/** GB-210: hard ceiling on one read answer (the slim history of the largest chat is ~0.9 MB). */
+const MAX_READ_BYTES = 16 * 2 ** 20
+/** GB-210: one SSE frame never grows past this (the service caps its init frame at 2 MB). */
+const MAX_FRAME_CHARS = 8 * 2 ** 20
 export async function agentRead<T>(path: string, timeoutMs = 8_000): Promise<T | null> {
   const base = readBase()
   const token = process.env.AGENT_LAB_TOKEN?.trim()
   if (!base || !token) return null
   try {
     const res = await fetch(`${base}${path}`, { headers: { 'X-Session-API-Key': token }, cache: 'no-store', signal: AbortSignal.timeout(timeoutMs) })
-    if (res.ok) return (await res.json()) as T
+    if (res.ok) {
+      // GB-210: the service's answers are bounded (slim events, capped windows); anything past this is refused, not parsed.
+      const len = Number(res.headers.get('content-length') ?? '0')
+      if (len > MAX_READ_BYTES) {
+        await res.body?.cancel().catch(() => {})
+        console.warn(`[agent-lab read] ${path.split('?')[0]} answer too large (${len} bytes); refused`)
+        return null
+      }
+      return (await res.json()) as T
+    }
     if (res.status !== 404 && Date.now() - lastWarn > 60_000) {
       lastWarn = Date.now()
-      console.warn(`[agent-lab read] ${path.split('?')[0]} -> ${res.status}; using the chat host instead`)
+      console.warn(`[agent-lab read] ${path.split('?')[0]} -> ${res.status}`)
     }
   } catch (err) {
     if (Date.now() - lastWarn > 60_000) {
       lastWarn = Date.now()
-      console.warn(`[agent-lab read] unreachable (${err instanceof Error ? err.name : 'error'}); using the chat host instead`)
+      console.warn(`[agent-lab read] unreachable (${err instanceof Error ? err.name : 'error'})`)
     }
   }
   return null
@@ -61,12 +74,13 @@ export function sessionLog(id: string, types: readonly string[], opts: { custome
  * Returns the open stream's reader, or null when the feed is off, the service is down or does not know the chat: the caller
  * then uses the chat host's live connection as before. `afterMs` = the newest event time the page already holds.
  */
-export async function openLiveFeed(id: string, afterMs: number, types: readonly string[], signal: AbortSignal): Promise<ReadableStreamDefaultReader<Uint8Array> | null> {
+export async function openLiveFeed(id: string, afterMs: number, types: readonly string[], signal: AbortSignal, afterSeq = 0): Promise<ReadableStreamDefaultReader<Uint8Array> | null> {
   if (process.env.AGENT_READ_LIVE_DISABLED === '1') return null
   const base = readBase()
   const token = process.env.AGENT_LAB_TOKEN?.trim()
   if (!base || !token) return null
   const qs = new URLSearchParams({ after: String(Math.max(0, Math.floor(afterMs))), types: types.join(','), users: 'customer', strip: 'stream', replay_type: 'plugin:agentlab/builder', replay_kinds: 'verify,plan' })
+  if (afterSeq > 0) qs.set('afterSeq', String(Math.floor(afterSeq)))
   const connect = new AbortController()
   const onAbort = () => connect.abort()
   signal.addEventListener('abort', onAbort)
@@ -97,6 +111,11 @@ export async function* feedFrames(reader: ReadableStreamDefaultReader<Uint8Array
     const { done, value } = await reader.read()
     if (done) return
     buf += dec.decode(value, { stream: true })
+    // GB-210: a frame that never ends is an upstream fault: stop instead of growing this string without bound.
+    if (buf.length > MAX_FRAME_CHARS && buf.indexOf('\n\n') < 0) {
+      await reader.cancel().catch(() => {})
+      throw new Error('live feed frame too large')
+    }
     let at: number
     while ((at = buf.indexOf('\n\n')) >= 0) {
       const raw = buf.slice(0, at)

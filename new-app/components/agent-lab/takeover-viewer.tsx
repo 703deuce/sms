@@ -79,14 +79,30 @@ export function TakeoverViewer({ token, reason, agentName, onClose, onDone }: { 
     return () => { stop = true }
   }, [token])
 
-  const flush = useCallback(async () => {
-    if (typed.current) { queue.current.push({ t: 'type', text: typed.current }); typed.current = '' }
-    if (!queue.current.length) return
-    const events = queue.current.splice(0, 50)
-    try { await post({ action: 'input', token, events }) } catch (e) { setErr(e instanceof Error ? e.message : String(e)) }
+  // GB-210: input batches are serialized. The old 120 ms interval fired a new POST while the previous one was still in
+  // flight, so under load batches landed out of order ("standard_user" arrived as "stanrdad_user"). Now one chain sends
+  // batches strictly one after another; keys typed meanwhile wait in the buffer and go in the next batch as soon as the
+  // previous POST has answered. flush() resolves once everything queued before it has been sent.
+  const chain = useRef<Promise<void>>(Promise.resolve())
+  const sending = useRef(false)
+  const flush = useCallback((): Promise<void> => {
+    const run = async () => {
+      for (;;) {
+        if (typed.current) { queue.current.push({ t: 'type', text: typed.current }); typed.current = '' }
+        if (!queue.current.length) return
+        const events = queue.current.splice(0, 50)
+        try { await post({ action: 'input', token, events }) } catch (e) { setErr(e instanceof Error ? e.message : String(e)) }
+      }
+    }
+    chain.current = chain.current.then(run, run)
+    return chain.current
   }, [token])
   useEffect(() => {
-    const t = setInterval(() => void flush(), 120)
+    const t = setInterval(() => {
+      if (sending.current || (!typed.current && !queue.current.length)) return
+      sending.current = true
+      void flush().finally(() => { sending.current = false })
+    }, 120)
     return () => clearInterval(t)
   }, [flush])
   useEffect(() => { boxRef.current?.focus() }, [])

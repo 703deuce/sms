@@ -113,6 +113,7 @@ export function AppTopBar() {
           </DropdownMenuContent>
         </DropdownMenu>
         <Link
+          prefetch={false}
           href="/app/clips/new"
           className={cn(buttonVariants({ size: 'icon' }), 'size-9 md:hidden')}
           aria-label="New project"

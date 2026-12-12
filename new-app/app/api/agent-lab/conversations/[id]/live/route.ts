@@ -1,4 +1,4 @@
-import { BUILDER_RECORD, HISTORY_TYPES, harnessChat, harnessDrafts, harnessFollow, harnessItems, isHarnessChat, turnEndStatus, type OurLimit } from '@/lib/server/agent-lab-harness'
+import { BUILDER_RECORD, HISTORY_TYPES, harnessChat, harnessDrafts, harnessItems, isHarnessChat, turnEndStatus, type OurLimit } from '@/lib/server/agent-lab-harness'
 import { createLiveHold, seqOfItemId } from '@/lib/agent-lab/delivery'
 import { onQuestionsChange, pendingQuestions } from '@/lib/server/agent-lab-questions'
 import { isConversationId, redactSecrets, runnerJson, toAgentLabItems, type RawEvent } from '@/lib/server/agent-lab'
@@ -385,22 +385,16 @@ function harnessLive(id: string, request: Request) {
         if (!t) flushDraft()
         else if (!draftTimer) draftTimer = setTimeout(flushDraft, 100)
       }
-      const viaHost = () =>
-        void harnessFollow(id, abort.signal, { event: onEvent, text: onText, snapshot: () => { gotFrame = true } }).then(
-          // The follow ended normally (host closed it): end the stream so the browser reconnects and follows again.
-          () => close('follow ended'),
-          (err) => {
-            if (!closed) console.warn(`[agent-lab live] harness follow ended for ${id}: ${String(err?.message ?? err)}`)
-            close('follow failed')
-          },
-        )
+      // GB-210: no whole-Session host follow as a fallback (its opening snapshot is the entire Session, parsed in this
+      // process). The read feed being briefly down ends the stream; the browser reconnects after `retry`.
+      const viaHost = () => close('read feed unavailable; the browser reconnects')
       // Dec 6 2026: durable events come from the Rust live feed (new log records pushed from the position the page already holds, no
       // snapshot replay); the host connection stays only for the reply being typed. Feed or service down: the old host follow.
       const lastId = request.headers.get('last-event-id')
       const afterParam = new URL(request.url).searchParams.get('after')
       const afterMs = Math.max(Date.parse(lastId ?? '') || 0, Date.parse(afterParam ?? '') || 0)
       void (async () => {
-        const reader = await openLiveFeed(id, afterMs, HISTORY_TYPES, abort.signal)
+        const reader = await openLiveFeed(id, afterMs, HISTORY_TYPES, abort.signal, afterSeq)
         if (!reader) return viaHost()
         // typing: the host's token deltas only; retried while the stream is open (typing is lost meanwhile, nothing else)
         void (async () => {
