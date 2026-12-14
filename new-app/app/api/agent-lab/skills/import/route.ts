@@ -2,6 +2,7 @@ import { ZipArchive } from 'archiver'
 import { PassThrough } from 'node:stream'
 import { agentLabErrorResponse, redactSecrets, runnerFetch } from '@/lib/server/agent-lab'
 import { clientIp, rateLimit, rateLimitedResponse } from '@/lib/server/agent-lab-rate-limit'
+import { requireSiteAccess } from '@/lib/site-access'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
@@ -36,6 +37,8 @@ async function zipFolder(files: File[], paths: string[]): Promise<Buffer> {
  * checks names, and keeps the skill private to this workspace.
  */
 export async function POST(request: Request) {
+  const denied = await requireSiteAccess(request)
+  if (denied) return denied
   try {
     if (!rateLimit(`${clientIp(request)}:skill-import`, 6)) return rateLimitedResponse()
     const form = await request.formData().catch(() => null)

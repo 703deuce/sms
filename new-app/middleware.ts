@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import type { NextRequest } from 'next/server'
 import { isScreenwritingEnabled } from '@/lib/features/screenwriting'
 import { emitTrace, newRequestId, TRACE_HEADER, traceOff, validRequestId } from '@/lib/trace/core'
+import { hasSiteAccess, isProtectedPath } from '@/lib/site-access'
 
 const NO_STORE = 'private, no-store, must-revalidate'
 
@@ -39,11 +40,24 @@ function bookingRewrite(request: NextRequest, _forwarded: Headers | null): NextR
   return NextResponse.redirect(target, 307)
 }
 
-export function middleware(request: NextRequest) {
+export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl
 
   if (screenwritingBlocked(pathname)) {
     return new NextResponse('Not Found', { status: 404 })
+  }
+
+  // Owner access gate (Dec 14 2026 security pass, closes SEC1): private pages and APIs need the owner access cookie.
+  // Public and self-authenticated endpoints are listed in lib/site-access.ts.
+  if (isProtectedPath(pathname) && !(await hasSiteAccess(request))) {
+    if (pathname.startsWith('/api/')) {
+      return NextResponse.json({ error: 'Sign in required' }, { status: 401, headers: { 'Cache-Control': NO_STORE } })
+    }
+    const url = request.nextUrl.clone()
+    url.pathname = '/access'
+    url.search = ''
+    url.searchParams.set('next', pathname + request.nextUrl.search)
+    return NextResponse.redirect(url)
   }
 
   if (pathname === '/app/clips/exports') {
@@ -114,8 +128,10 @@ export function middleware(request: NextRequest) {
 }
 
 export const config = {
-  // ecom-audit3: /api/agent-lab is excluded. With proxy/middleware on a route, Next buffers the request body and cuts it at
+  // Dec 14 2026: /api/agent-lab is now covered (owner access gate) EXCEPT the routes that take large uploads
+  // (conversations/*, skills/import, voice/transcribe), which check requireSiteAccess() in the handler instead.
+  // ecom-audit3 (why those stay excluded): /api/agent-lab was excluded. With proxy/middleware on a route, Next buffers the request body and cuts it at
   // experimental.proxyClientMaxBodySize (12 MB here) with only a console warning, so chat attachments over 12 MB
   // arrived truncated although the chat allows 200 MB. This middleware does nothing for /api/agent-lab anyway.
-  matcher: ['/((?!_next/image|favicon.ico|api/agent-lab/).*)'],
+  matcher: ['/((?!_next/image|favicon.ico|api/agent-lab/conversations|api/agent-lab/skills/import|api/agent-lab/voice/transcribe).*)'],
 }

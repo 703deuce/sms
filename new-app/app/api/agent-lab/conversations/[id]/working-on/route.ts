@@ -1,4 +1,5 @@
 import { agentLabErrorResponse, isConversationId } from '@/lib/server/agent-lab'
+import { requireSiteAccess } from '@/lib/site-access'
 
 export const dynamic = 'force-dynamic'
 
@@ -82,6 +83,8 @@ function stateLabel(state: string): string {
 }
 
 export async function GET(_request: Request, ctx: { params: Promise<{ id: string }> }) {
+  const denied = await requireSiteAccess(_request)
+  if (denied) return denied
   try {
     const { id } = await ctx.params
     if (!isConversationId(id)) return Response.json({ error: 'Invalid conversation id' }, { status: 400 })
@@ -118,6 +121,8 @@ export async function GET(_request: Request, ctx: { params: Promise<{ id: string
 
 /** Card actions: stop a job, or move a queued job to the front. */
 export async function POST(request: Request, ctx: { params: Promise<{ id: string }> }) {
+  const denied = await requireSiteAccess(request)
+  if (denied) return denied
   try {
     const { id } = await ctx.params
     if (!isConversationId(id)) return Response.json({ error: 'Invalid conversation id' }, { status: 400 })

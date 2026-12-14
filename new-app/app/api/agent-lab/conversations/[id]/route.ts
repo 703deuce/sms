@@ -3,6 +3,7 @@ import { AgentLabError, agentLabErrorResponse, agentLabJson, listConversationEve
 import { conversationModel } from '@/lib/server/agent-lab-models'
 import { linkifyAgentFiles } from '@/lib/server/agent-lab-files'
 import { earlier, reminderItems } from '@/lib/server/agent-lab-reminders'
+import { requireSiteAccess } from '@/lib/site-access'
 
 export const dynamic = 'force-dynamic'
 
@@ -33,6 +34,8 @@ async function notStartedYet(id: string, since: string | null) {
 
 /** Conversation status plus chat items; `?since=<ISO timestamp>` returns events newer than it (minus a safety window). */
 export async function GET(request: Request, ctx: { params: Promise<{ id: string }> }) {
+  const denied = await requireSiteAccess(request)
+  if (denied) return denied
   try {
     const { id } = await ctx.params
     const since = new URL(request.url).searchParams.get('since')

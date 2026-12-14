@@ -1,4 +1,5 @@
 import { agentLabErrorResponse, isConversationId, plainProgressLabel, redactSecrets, runnerJson } from '@/lib/server/agent-lab'
+import { requireSiteAccess } from '@/lib/site-access'
 
 export const dynamic = 'force-dynamic'
 
@@ -43,6 +44,8 @@ function normalizeJobs(data: RunnerJobsPayload) {
 
 /** Background jobs for a conversation (runner queue on :8010). */
 export async function GET(_request: Request, ctx: { params: Promise<{ id: string }> }) {
+  const denied = await requireSiteAccess(_request)
+  if (denied) return denied
   try {
     const { id } = await ctx.params
     if (!isConversationId(id)) return Response.json({ error: 'Invalid conversation id' }, { status: 400 })

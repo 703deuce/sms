@@ -1,11 +1,14 @@
 import { after } from 'next/server'
 import { harnessBuilderContext, harnessPrompt, harnessUploadFile, isHarnessChat, promptImages } from '@/lib/server/agent-lab-harness'
 import { agentLabErrorResponse, agentLabJson, attachmentNote, isConversationId, readMessageRequest, recordCustomerMessage, runnerJson, saveAttachments, userMessage } from '@/lib/server/agent-lab'
+import { requireSiteAccess } from '@/lib/site-access'
 
 export const dynamic = 'force-dynamic'
 
 /** Send Rick's message (JSON `{message}` or multipart with `message` + `files`) to a conversation. */
 export async function POST(request: Request, ctx: { params: Promise<{ id: string }> }) {
+  const denied = await requireSiteAccess(request)
+  if (denied) return denied
   try {
     const { id } = await ctx.params
     if (!isConversationId(id)) return Response.json({ error: 'Invalid conversation id' }, { status: 400 })
