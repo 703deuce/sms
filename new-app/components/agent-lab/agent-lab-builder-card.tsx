@@ -81,13 +81,13 @@ function BuilderCard({ id, answered }: { id: string; answered?: boolean }) {
             {answered && running ? 'Answered the Builder · building continues' : answered ? 'Answered the Builder' : running ? 'Building in Builder' : stopped ? 'Stopped in Builder' : 'Built in Builder'}
           </div>
         </div>
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2 max-sm:w-full">
           {live?.url ? (
-            <a href={live.url} target="_blank" rel="noopener" className="flex items-center gap-1 rounded-lg border border-border px-2.5 py-1.5 text-xs hover:bg-muted/60">
+            <a href={live.url} target="_blank" rel="noopener" className="flex items-center gap-1 rounded-lg border border-border px-2.5 py-1.5 text-xs hover:bg-muted/60 max-sm:h-11 max-sm:flex-1 max-sm:justify-center max-sm:text-sm">
               Live preview <ExternalLink className="size-3" />
             </a>
           ) : null}
-          <a href={builderHref(id)} className="flex items-center gap-1 rounded-lg bg-primary px-2.5 py-1.5 text-xs font-medium text-primary-foreground hover:opacity-90">
+          <a href={builderHref(id)} className="flex items-center gap-1 rounded-lg bg-primary px-2.5 py-1.5 text-xs font-medium text-primary-foreground hover:opacity-90 max-sm:h-11 max-sm:flex-1 max-sm:justify-center max-sm:text-sm">
             Open in Builder <ExternalLink className="size-3" />
           </a>
         </div>
