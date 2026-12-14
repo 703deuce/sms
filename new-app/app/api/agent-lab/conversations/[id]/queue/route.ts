@@ -1,6 +1,5 @@
 import { harnessQueueUpdate, isHarnessChat } from '@/lib/server/agent-lab-harness'
 import { agentLabErrorResponse, isConversationId } from '@/lib/server/agent-lab'
-import { requireSiteAccess } from '@/lib/site-access'
 
 export const dynamic = 'force-dynamic'
 
@@ -9,8 +8,6 @@ export const dynamic = 'force-dynamic'
  * still waiting in the agent's inbox (stock session/updateQueue). 409 when it already reached the agent.
  */
 export async function POST(request: Request, ctx: { params: Promise<{ id: string }> }) {
-  const denied = await requireSiteAccess(request)
-  if (denied) return denied
   try {
     const { id } = await ctx.params
     if (!isConversationId(id) || !(await isHarnessChat(id).catch(() => false))) return Response.json({ error: 'Unknown conversation' }, { status: 404 })

@@ -6,7 +6,6 @@ import { feedFrames, openLiveFeed } from '@/lib/server/agent-lab-read'
 import { linkifyAgentFiles } from '@/lib/server/agent-lab-files'
 import { openConversationEvents, statusFromEvent } from '@/lib/server/agent-lab-live'
 import { earlier, reminderItems } from '@/lib/server/agent-lab-reminders'
-import { requireSiteAccess } from '@/lib/site-access'
 
 export const dynamic = 'force-dynamic'
 
@@ -66,8 +65,6 @@ async function runStatus(id: string): Promise<string | null> {
 }
 
 export async function GET(request: Request, ctx: { params: Promise<{ id: string }> }) {
-  const denied = await requireSiteAccess(request)
-  if (denied) return denied
   const { id } = await ctx.params
   if (!isConversationId(id)) return Response.json({ error: 'Unknown conversation' }, { status: 404 })
   if (await isHarnessChat(id).catch(() => false)) return harnessLive(id, request)

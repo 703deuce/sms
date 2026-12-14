@@ -1,12 +1,9 @@
 import { harnessCancel, isHarnessChat } from '@/lib/server/agent-lab-harness'
 import { agentLabErrorResponse, agentLabJson, isConversationId, runnerJson } from '@/lib/server/agent-lab'
-import { requireSiteAccess } from '@/lib/site-access'
 
 export const dynamic = 'force-dynamic'
 
 export async function POST(_request: Request, ctx: { params: Promise<{ id: string }> }) {
-  const denied = await requireSiteAccess(_request)
-  if (denied) return denied
   try {
     const { id } = await ctx.params
     if (!isConversationId(id)) return Response.json({ error: 'Invalid conversation id' }, { status: 400 })

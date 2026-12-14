@@ -1,6 +1,5 @@
 import { agentLabErrorResponse, agentLabJson, jobDir } from '@/lib/server/agent-lab'
 import { harnessTodos, isHarnessChat } from '@/lib/server/agent-lab-harness'
-import { requireSiteAccess } from '@/lib/site-access'
 
 export const dynamic = 'force-dynamic'
 
@@ -9,8 +8,6 @@ type Milestone = { id: string; text: string; status: string; criteria?: string[]
 
 /** The agent's task record (log/task.json): milestones as checklist items, each with its success criteria. */
 export async function GET(_request: Request, ctx: { params: Promise<{ id: string }> }) {
-  const denied = await requireSiteAccess(_request)
-  if (denied) return denied
   try {
     const { id } = await ctx.params
     const dir = jobDir(id)

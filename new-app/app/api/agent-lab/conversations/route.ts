@@ -1,6 +1,5 @@
 import { harnessChats, harnessPrompt, harnessUploadFile, promptImages, reasonStatus } from '@/lib/server/agent-lab-harness'
 import { agentLabErrorResponse, agentLabJson, attachmentNote, readMessageRequest, redactSecrets, runnerJson, saveAttachments } from '@/lib/server/agent-lab'
-import { requireSiteAccess } from '@/lib/site-access'
 export const dynamic = 'force-dynamic'
 
 type ConvInfo = {
@@ -34,9 +33,7 @@ function startingChats(known: Set<string>, runs: { items: QueuedRun[] } | null) 
     }))
 }
 
-export async function GET(request: Request) {
-  const denied = await requireSiteAccess(request)
-  if (denied) return denied
+export async function GET() {
   try {
     // Dec 6 2026: the three sources are read in parallel (they were one after another: ~210 + 85 + 220 ms).
     // Dec 11 2026 (Contabo cutover): chats run on the stock harness (launcher :6190). The legacy agent server (:8000) and
@@ -82,8 +79,6 @@ export async function GET(request: Request) {
  * accepted (the harness queues it durably); the reply streams on the live route.
  */
 export async function POST(request: Request) {
-  const denied = await requireSiteAccess(request)
-  if (denied) return denied
   try {
     const { message: text, files, timezone, agentId, agentMain, profile, plan } = await readMessageRequest(request)
     if (!text && !files.length) return Response.json({ error: 'Message is required' }, { status: 400 })
