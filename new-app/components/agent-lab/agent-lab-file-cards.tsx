@@ -2,6 +2,7 @@
 
 import { useState } from 'react'
 import { Download, ExternalLink, FileText, Film } from 'lucide-react'
+import { DocPreview, docPreviewKind } from '@/components/agent-lab/agent-lab-doc-preview'
 
 /** One file the agent declared as a deliverable with the stock `present` tool (a `files` item from the harness's
  *  `deliverables/presented` event). The page never reads reply text to find files. */
@@ -54,9 +55,13 @@ function FileCard({ f }: { f: DeliveredFile }) {
         </a>
       ) : f.kind === 'audio' ? (
         <audio src={f.url} controls preload="metadata" className="w-full" />
+      ) : docPreviewKind(f.name) ? (
+        <div className="p-2 pb-0">
+          <DocPreview url={f.url} name={f.name} title={f.title} size="chat" />
+        </div>
       ) : null}
       <div className="flex items-center gap-3 px-3 py-2.5">
-        {f.kind === 'other' ? <FileText className="size-4 shrink-0 text-muted-foreground" /> : null}
+        {f.kind === 'other' && !docPreviewKind(f.name) ? <FileText className="size-4 shrink-0 text-muted-foreground" /> : null}
         <div className="min-w-0 flex-1">
           <div className="truncate text-sm font-medium">{f.title}</div>
           {f.description ? <div className="truncate text-xs text-muted-foreground">{f.description}</div> : null}

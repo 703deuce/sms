@@ -5,6 +5,37 @@ import { HostFileError } from '@/lib/server/agent-lab-host-files'
 
 export const dynamic = 'force-dynamic'
 
+const OFFICE_PREVIEW = new Set(['docx', 'doc', 'odt', 'rtf', 'xlsx', 'xls', 'ods', 'pptx', 'ppt', 'odp'])
+
+/** Ask transovo-filepreview (Rust, agent server) for a PDF rendition of an Office document. */
+async function officePreviewPdf(path: string, name: string, signal: AbortSignal): Promise<Response> {
+  const token = process.env.AGENT_LAB_TOKEN?.trim()
+  if (!token) return Response.json({ error: 'AgentLab is not configured' }, { status: 503 })
+  const u = new URL(process.env.AGENT_LAB_URL?.trim() || 'http://127.0.0.1:8000')
+  const base = process.env.AGENT_LAB_FILEPREVIEW_URL?.trim().replace(/\/+$/, '') || `http://${u.hostname}:6210`
+  let res: Response
+  try {
+    res = await fetch(`${base}/v1/preview?path=${encodeURIComponent(path)}`, {
+      headers: { Authorization: `Bearer ${token}` },
+      cache: 'no-store',
+      signal: AbortSignal.any([signal, AbortSignal.timeout(120_000)]),
+    })
+  } catch {
+    return Response.json({ error: 'Preview unavailable' }, { status: 502 })
+  }
+  if (!res.ok) return Response.json({ error: `Preview not available (${res.status})` }, { status: res.status === 404 ? 404 : 502 })
+  const pdfName = name.replace(/\.[^.]+$/, '') + '.pdf'
+  return new Response(res.body, {
+    status: 200,
+    headers: {
+      'Content-Type': 'application/pdf',
+      'Content-Disposition': `inline; filename="${pdfName}"`,
+      'Cache-Control': 'private, no-store, no-transform',
+      'X-Content-Type-Options': 'nosniff',
+    },
+  })
+}
+
 const TYPES: Record<string, string> = {
   mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm', mkv: 'video/x-matroska',
   png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif',
@@ -43,6 +74,22 @@ export async function GET(request: Request) {
     out.set('Content-Encoding', 'identity')
     out.set('X-Accel-Buffering', 'no')
     out.set('Content-Disposition', `${url.searchParams.get('download') ? 'attachment' : 'inline'}; filename="${name}"`)
+    if ((ext === 'html' || ext === 'htm' || ext === 'svg') && !url.searchParams.get('download')) {
+      // Agent-made HTML/SVG opened in a tab must never run script on transovo.ai: sandbox gives it an opaque origin.
+      if (ext === 'html' || ext === 'htm') out.set('Content-Type', 'text/html; charset=utf-8')
+      out.set('Content-Security-Policy', 'sandbox')
+    }
+    out.set('X-Content-Type-Options', 'nosniff')
+
+    // preview=pdf (Dec 14 2026): an Office document rendered to PDF by the Rust preview service on the agent server
+    // (transovo-filepreview, :6210), so DOCX/XLSX/PPTX show inline in the chat like a PDF. PDFs pass straight through.
+    if (url.searchParams.get('preview') === 'pdf' && !url.searchParams.get('download')) {
+      if (ext !== 'pdf' && OFFICE_PREVIEW.has(ext)) {
+        return officePreviewPdf(path, name, request.signal)
+      } else if (ext !== 'pdf') {
+        return Response.json({ error: 'No preview for this file type' }, { status: 415 })
+      }
+    }
 
     const chat = chatOf(path)
     // A first play of video/audio often has no Range. 200 media is gzipped by the edge (even with no-transform),

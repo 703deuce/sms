@@ -8,6 +8,7 @@ import { Bot, Check, CheckCircle2, ChevronRight, Copy, FileText, Flag, Folder, K
 import { AgentMarkdown } from '@/components/agent-lab/agent-lab-markdown'
 import { PreviewCards } from '@/components/agent-lab/agent-lab-preview-card'
 import { FileCards, VideoPlayer, type DeliveredFile } from '@/components/agent-lab/agent-lab-file-cards'
+import { DocPreview, docPreviewKind } from '@/components/agent-lab/agent-lab-doc-preview'
 import { WorkingOnCard } from '@/components/agent-lab/working-on-card'
 import { ReadAloudButton } from '@/components/agent-lab/agent-lab-voice'
 import {
@@ -80,7 +81,6 @@ const SKIP = 'Skip that: drop the part you are working on right now, note it as 
 const VIDEO = /\.(mp4|m4v|mov|webm)$/i
 const IMAGE = /\.(png|jpe?g|webp|gif)$/i
 const AUDIO = /\.(mp3|wav|m4a)$/i
-const TEXT_PREVIEW = /\.(md|txt|json|srt|vtt|pdf)$/i
 
 function fileUrl(path: string, download = false) {
   return agentFileUrl(path, download)
@@ -1970,8 +1970,8 @@ export function AgentLabChat() {
               <img src={fileUrl(preview.path)} alt={preview.name} className="w-full rounded" />
             ) : AUDIO.test(preview.name) ? (
               <audio key={preview.path} src={fileUrl(preview.path)} controls className="w-full" />
-            ) : TEXT_PREVIEW.test(preview.name) ? (
-              <iframe src={fileUrl(preview.path)} title={preview.name} className="h-48 w-full rounded bg-background" />
+            ) : docPreviewKind(preview.name) ? (
+              <DocPreview url={fileUrl(preview.path)} name={preview.name} size="panel" />
             ) : (
               <p className="rounded bg-muted px-2 py-6 text-center text-xs text-muted-foreground">No preview for this file type. Use Download to open it.</p>
             )}
@@ -2362,6 +2362,8 @@ export function AgentLabChat() {
                 <img src={pinned.url} alt={pinned.title || pinned.name} className="w-full rounded" />
               ) : pinned.kind === 'audio' ? (
                 <audio key={pinned.url} src={pinned.url} controls className="w-full" />
+              ) : docPreviewKind(pinned.name) ? (
+                <DocPreview key={pinned.url} url={pinned.url} name={pinned.name} title={pinned.title || pinned.name} size="pane" />
               ) : (
                 <div className="flex flex-col items-center gap-3 rounded-lg border border-border px-3 py-8 text-center">
                   <FileText className="size-6 text-muted-foreground" />
