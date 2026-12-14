@@ -1,13 +1,16 @@
+import { Suspense } from 'react'
 import { Page } from '@/components/app/page-primitives'
-import { SecurityPage } from '@/components/agent-lab/security/security-page'
+import { SecurityHomePage } from '@/components/agent-lab/security/security-pages'
 
 export const metadata = { title: 'Security' }
 export const dynamic = 'force-dynamic'
 
-export default function Page_() {
+export default function SecurityRoutePage() {
   return (
     <Page fluid>
-      <SecurityPage />
+      <Suspense>
+        <SecurityHomePage />
+      </Suspense>
     </Page>
   )
 }
