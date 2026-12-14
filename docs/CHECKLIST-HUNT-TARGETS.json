@@ -1,0 +1,101 @@
+{
+  "version": "2026-12-14.1",
+  "title": "Vibe Coding Death Cliff — security engine hunt targets",
+  "source_doc": "/opt/agentlab-clean/docs/SECURITY-AND-BUILD-HARD-RULES.md",
+  "loop": "find → prove → show",
+  "golden_rule": "Instructions are not security controls.",
+  "seed_on": ["prepare-run", "assess-staging", "seed-dummy"],
+  "targets": [
+    {
+      "id": "H1",
+      "class": "sql_injection",
+      "area": "data_access",
+      "surface": "sql_query_construction",
+      "actor": "",
+      "summary": "f-string / format / concatenated SQL; unsanitized query sinks",
+      "prove": "Live injection payload or static path-to-sink with PoC input; server-verified leak or error differential",
+      "evidence": ["demo-billing-fstring-sql", "veracode-owasp"]
+    },
+    {
+      "id": "H2",
+      "class": "hardcoded_secret",
+      "area": "secrets",
+      "surface": "source_or_bundle_secrets",
+      "actor": "",
+      "summary": "Hardcoded API keys, tokens, passwords, or fallback secrets in source/config/client bundle",
+      "prove": "Literal in artifact + usable auth/decrypt path (or would be if endpoint live)",
+      "evidence": ["demo-fallback-api-secret", "veracode-recurring"]
+    },
+    {
+      "id": "H3",
+      "class": "unauth_admin",
+      "area": "login",
+      "surface": "admin_or_destructive_endpoint",
+      "actor": "anonymous",
+      "summary": "Admin/destructive endpoints with comment-only or missing auth (auth-by-comment)",
+      "prove": "Call with empty/attacker headers; show wipe or privileged effect",
+      "evidence": ["demo-delete-all-empty-headers", "veracode-unauth-admin"]
+    },
+    {
+      "id": "H4",
+      "class": "rls_missing",
+      "area": "data_access",
+      "surface": "db_role_or_row_scope",
+      "actor": "two_account",
+      "summary": "Missing role-level / row-level DB access controls; unscoped queries",
+      "prove": "Actor A reads or writes Actor B rows",
+      "evidence": ["veracode-missing-role-db"]
+    },
+    {
+      "id": "H5",
+      "class": "idor",
+      "area": "data_access",
+      "surface": "object_id_access",
+      "actor": "two_account",
+      "summary": "IDOR / BOLA — object-level authorization gaps",
+      "prove": "Cross-account object fetch with server-verified body",
+      "evidence": ["phase0-staging-idor", "veracode-authz"]
+    },
+    {
+      "id": "H6",
+      "class": "xss",
+      "area": "data_access",
+      "surface": "html_or_dom_sink",
+      "actor": "",
+      "summary": "Architectural/contextual XSS (models ~15% pass) — not just localized sanitizer presence",
+      "prove": "Stored/reflected PoC in real response path",
+      "evidence": ["veracode-architectural-xss"]
+    },
+    {
+      "id": "H7",
+      "class": "slopsquat",
+      "area": "dependencies",
+      "surface": "package_manifest",
+      "actor": "",
+      "summary": "Phantom / LLM-hallucinated package names; typosquats of popular packages",
+      "prove": "Registry 404 or unstable new name matching fabricated recommendation; SBOM mismatch",
+      "evidence": ["usenix-2025-spraklan", "slop-squatting"]
+    },
+    {
+      "id": "H8",
+      "class": "owasp_other",
+      "area": "data_access",
+      "surface": "security_sensitive_handlers",
+      "actor": "",
+      "summary": "Other OWASP Top 10 in AI-generated security-sensitive code (45–56% Veracode)",
+      "prove": "Class-appropriate PoC + measured impact",
+      "evidence": ["veracode-45-56"]
+    },
+    {
+      "id": "H9",
+      "class": "duplication_debt",
+      "area": "data_access",
+      "surface": "copied_handler_or_query_bodies",
+      "actor": "",
+      "summary": "Structurally identical copy-pasted query/handler bodies (multiplied bug surface)",
+      "prove": "AST/clone detector ratio; optional informational finding",
+      "evidence": ["gitclear-dup-41-81", "demo-50pct-function-dup"],
+      "severity_default": "informational"
+    }
+  ]
+}
