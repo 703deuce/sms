@@ -117,7 +117,7 @@ export function PageHeader({
             {meta && <div className="flex flex-wrap items-center gap-2">{meta}</div>}
           </div>
         </div>
-        {actions && <div className="flex items-center gap-2">{actions}</div>}
+        {actions && <div className="flex max-w-full flex-wrap items-center gap-2">{actions}</div>}
       </header>
     </div>
   )

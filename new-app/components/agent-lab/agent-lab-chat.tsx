@@ -1,10 +1,13 @@
 'use client'
 import { agentFileUrl } from '@/lib/agent-lab/file-url'
 
-import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
-import { Bot, Check, CheckCircle2, ChevronRight, Copy, FileText, Flag, Folder, KeyRound, Loader2, Menu, MessageSquare, MessagesSquare, Monitor, Mic, Paperclip, Plus, RefreshCw, Send, SkipForward, Sparkles, Terminal, User, X } from 'lucide-react'
+import { ArrowDown, Bot, Check, CheckCircle2, ChevronDown, ChevronRight, Copy, FileText, Flag, Folder, KeyRound, Loader2, Menu, MessageSquare, MessagesSquare, Monitor, Mic, MoreHorizontal, Paperclip, Plus, RefreshCw, Send, Settings2, SkipForward, Sparkles, SquarePen, Terminal, User, X } from 'lucide-react'
+import { BottomSheet } from '@/components/ui/bottom-sheet'
+import { useSidebar } from '@/components/ui/sidebar'
+import { useIsMobile } from '@/hooks/use-mobile'
 import { AgentMarkdown } from '@/components/agent-lab/agent-lab-markdown'
 import { PreviewCards } from '@/components/agent-lab/agent-lab-preview-card'
 import { FileCards, VideoPlayer, type DeliveredFile } from '@/components/agent-lab/agent-lab-file-cards'
@@ -278,19 +281,19 @@ const ChatMessage = memo(function ChatMessage({ item, waiting = false }: { item:
   return (
     <div className={cn('group flex items-end gap-2', mine ? 'justify-end' : 'justify-start')} data-role={mine ? 'user' : 'agent'}>
       {mine ? null : agent?.avatar ? (
-        <AgentAvatar avatar={agent.avatar} name={agent.name} className="mb-5 size-7 rounded-full text-sm" />
+        <AgentAvatar avatar={agent.avatar} name={agent.name} className="mb-5 size-7 rounded-full text-sm max-md:hidden" />
       ) : (
-        <div className="mb-5 flex size-7 shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary">
+        <div className="mb-5 flex size-7 shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary max-md:hidden">
           <Bot className="size-4" />
         </div>
       )}
-      <div className={cn('flex min-w-0 max-w-[80%] flex-col', mine ? 'items-end' : 'items-start')}>
+      <div className={cn('flex min-w-0 flex-col', mine ? 'max-w-[85%] items-end md:max-w-[80%]' : 'w-full max-w-full items-start md:w-auto md:max-w-[80%]')}>
         <div
           className={cn(
-            'relative min-w-0 max-w-full break-words px-4 py-2.5 text-sm shadow-sm [-webkit-touch-callout:none]',
+            'relative min-w-0 max-w-full break-words px-4 py-2.5 text-[15px] leading-relaxed shadow-sm [-webkit-touch-callout:none] md:text-sm md:leading-normal',
             mine
               ? 'agent-bubble-user whitespace-pre-wrap rounded-2xl rounded-br-md bg-primary text-primary-foreground'
-              : 'agent-bubble-agent rounded-2xl rounded-bl-md border border-border bg-background text-foreground',
+              : 'agent-bubble-agent rounded-2xl rounded-bl-md border border-border bg-background text-foreground max-md:w-full max-md:rounded-none max-md:border-0 max-md:bg-transparent max-md:px-1 max-md:py-0.5 max-md:shadow-none',
           )}
           onPointerDown={(e) => {
             if (e.pointerType !== 'touch' && e.pointerType !== 'pen') return
@@ -333,7 +336,7 @@ const ChatMessage = memo(function ChatMessage({ item, waiting = false }: { item:
         </div>
       </div>
       {mine ? (
-        <div className="mb-5 flex size-7 shrink-0 items-center justify-center rounded-full bg-muted">
+        <div className="mb-5 flex size-7 shrink-0 items-center justify-center rounded-full bg-muted max-md:hidden">
           <User className="size-4" />
         </div>
       ) : null}
@@ -343,7 +346,7 @@ const ChatMessage = memo(function ChatMessage({ item, waiting = false }: { item:
 
 const MAX_RECORDING_SECS = 300
 
-function VoiceButton({ onRecorded, onRecordingChange, stopRef, disabled, busy }: { onRecorded: (file: File) => void; onRecordingChange: (recording: boolean) => void; stopRef: { current: (() => void) | null }; disabled?: boolean; busy?: boolean }) {
+export function VoiceButton({ onRecorded, onRecordingChange, stopRef, disabled, busy }: { onRecorded: (file: File) => void; onRecordingChange: (recording: boolean) => void; stopRef: { current: (() => void) | null }; disabled?: boolean; busy?: boolean }) {
   const [rec, setRec] = useState<MediaRecorder | null>(null)
   const [secs, setSecs] = useState(0)
   useEffect(() => {
@@ -440,7 +443,7 @@ function ActivityGroup({ steps, last, live, startedAt = null, children }: { step
     if (live) setOpen(true)
   }, [live])
   return (
-    <details className="group/act ml-9 max-w-[80%] rounded-xl border border-dashed border-border bg-muted/30 px-3 py-1.5 text-xs" open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
+    <details className="group/act max-w-full md:ml-9 md:max-w-[80%] rounded-xl border border-dashed border-border bg-muted/30 px-3 py-1.5 text-xs" open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary className="flex cursor-pointer list-none items-center gap-1.5 text-muted-foreground select-none [&::-webkit-details-marker]:hidden">
         <ChevronRight className="size-3 shrink-0 transition-transform group-open/act:rotate-90" />
         <Terminal className="size-3 shrink-0" />
@@ -641,7 +644,7 @@ function ApprovalCard({ chatId, pending }: { chatId: string; pending: ApprovalPe
     }
   }
   return (
-    <div className="ml-9 max-w-[92%] rounded-2xl rounded-bl-md border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm" data-testid="approval-card">
+    <div className="max-w-full rounded-2xl rounded-bl-md border border-amber-500/40 md:ml-9 md:max-w-[92%] bg-amber-500/10 px-4 py-3 text-sm" data-testid="approval-card">
       <span className="flex items-center gap-2 font-medium">
         <KeyRound className="size-4 shrink-0 text-amber-600" />
         {q.header || 'Approval needed'}
@@ -681,7 +684,7 @@ function NeedsYouCard({
 }) {
   const [busy, setBusy] = useState(false)
   return (
-    <div className="ml-9 max-w-[92%] rounded-2xl rounded-bl-md border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm" data-testid="needs-you-card">
+    <div className="max-w-full rounded-2xl rounded-bl-md border border-amber-500/40 md:ml-9 md:max-w-[92%] bg-amber-500/10 px-4 py-3 text-sm" data-testid="needs-you-card">
       <div className="flex flex-wrap items-baseline gap-x-2">
         <span className="flex items-center gap-2 font-medium">
           <KeyRound className="size-4 shrink-0 self-center text-amber-600" />
@@ -805,6 +808,26 @@ export function AgentLabChat() {
   const [composerFocused, setComposerFocused] = useState(false)
   const [showScreen, setShowScreen] = useState(false)
   const [showVault, setShowVault] = useState(false)
+  // Mobile pass (Dec 14): one compact top bar that hides while reading/typing, a "more" sheet, jump-to-latest.
+  const isMobile = useIsMobile()
+  const sidebar = useSidebar()
+  const [moreOpen, setMoreOpen] = useState(false)
+  const [barHidden, setBarHidden] = useState(false)
+  const [atBottom, setAtBottom] = useState(true)
+  const lastScrollY = useRef(0)
+  const lastUserScroll = useRef(0)
+  const composerRef = useRef<HTMLTextAreaElement>(null)
+  // The composer is a one-line pill on a phone that grows with the text up to ~5 lines.
+  useLayoutEffect(() => {
+    const el = composerRef.current
+    if (!el) return
+    if (!isMobile) {
+      el.style.height = ''
+      return
+    }
+    el.style.height = 'auto'
+    el.style.height = `${Math.min(el.scrollHeight, 144)}px`
+  }, [draft, isMobile, composerFocused])
   const desk = useDesktopStatus()
   const reloadDesk = desk.reload
   const handoffWaiting = desk.status?.status === 'waiting'
@@ -849,6 +872,14 @@ export function AgentLabChat() {
   const cParam = searchParams?.get('c') ?? null
   // On a phone, /app/agent-lab with no agent picked is the agent list (home screen); desktop shows list + chat.
   const phoneHome = !agentParam && !cParam
+  // Phone chat screen: the app's global top bar steps aside so the chat has a single compact bar (see globals.css).
+  useEffect(() => {
+    if (phoneHome) return
+    document.documentElement.dataset.agentChat = '1'
+    return () => {
+      delete document.documentElement.dataset.agentChat
+    }
+  }, [phoneHome])
   // The main menu opens the Vault and Live screen panels here with ?panel=vault / ?panel=screen (they left the chat header).
   const panelParam = searchParams?.get('panel') ?? null
   const agentsQ = useAgents()
@@ -2016,36 +2047,58 @@ export function AgentLabChat() {
         </div>
       ) : null}
       {/* The sign-in hand-off no longer lives up here as a banner: it is the needs-you card in the thread below. */}
-      {showVault ? (
+      {showVault && !isMobile ? (
         <div className="shrink-0 overflow-y-auto border-b border-border">
           <VaultPanel onClose={() => setShowVault(false)} />
         </div>
       ) : null}
-      {showScreen ? (
+      {showScreen && !isMobile ? (
         <div className="shrink-0 overflow-y-auto border-b border-border">
           <LiveScreen onClose={() => setShowScreen(false)} />
         </div>
       ) : null}
-
-      {mobileAgents ? (
-        <div className="absolute inset-0 z-20 md:hidden">
-          <button type="button" className="absolute inset-0 bg-black/40" aria-label="Close agents" onClick={() => setMobileAgents(false)} />
-          <aside className="absolute inset-y-0 left-0 flex w-[min(22rem,88vw)] flex-col bg-card shadow-xl">
-            <div className="min-h-0 flex-1" onClick={(e) => { if ((e.target as HTMLElement).closest('a[data-agent-row]')) setMobileAgents(false) }}>
-              <AgentList currentId={currentAgent?.id} className="w-full" />
+      <BottomSheet open={showVault && isMobile} onClose={() => setShowVault(false)} hideHeader maxHeight="88dvh" testId="vault">
+        <VaultPanel onClose={() => setShowVault(false)} />
+      </BottomSheet>
+      <BottomSheet open={showScreen && isMobile} onClose={() => setShowScreen(false)} hideHeader maxHeight="88dvh" testId="live-screen">
+        <LiveScreen onClose={() => setShowScreen(false)} />
+      </BottomSheet>
+      <BottomSheet open={moreOpen && isMobile} onClose={() => setMoreOpen(false)} title={agentName} subtitle={activeTitle} testId="more">
+        <div className="flex flex-col px-2 pb-3">
+          {activeId && !isMainChat && currentAgent?.conversation_id ? (
+            <SheetRow icon={MessageSquare} label={`Back to main chat with ${agentName}`} onClick={() => { setMoreOpen(false); openMainChat() }} />
+          ) : null}
+          <SheetRow icon={MessagesSquare} label="Threads" detail={earlierConversations.length ? String(earlierConversations.length) : undefined} onClick={() => { setMoreOpen(false); setMobileList(true) }} />
+          <SheetRow icon={Folder} label="Files in this chat" detail={files.length ? String(files.length) : undefined} onClick={() => { setMoreOpen(false); setMobileFiles(true) }} />
+          <SheetRow icon={Monitor} label="Live screen" detail={showScreen ? 'Open' : undefined} onClick={() => { setMoreOpen(false); setShowScreen(true) }} />
+          <SheetRow icon={KeyRound} label="Vault" onClick={() => { setMoreOpen(false); setShowVault(true) }} />
+          {running ? (
+            <>
+              <SheetRow icon={Flag} label="Wrap up now" detail="Best result so far" disabled={sending} onClick={() => { setMoreOpen(false); steer(WRAP_UP) }} />
+              <SheetRow icon={SkipForward} label="Skip this part" detail="Continue with the rest" disabled={sending} onClick={() => { setMoreOpen(false); steer(SKIP) }} />
+            </>
+          ) : null}
+          {currentAgent ? (
+            <SheetRow icon={Settings2} label="Agent settings" href={`/app/agent-lab/team?agent=${encodeURIComponent(currentAgent.id)}`} onClick={() => setMoreOpen(false)} />
+          ) : null}
+          {adminView.isAdmin ? (
+            <div className="flex items-center justify-between gap-2 px-3 py-2">
+              <span className="text-sm text-muted-foreground">Detail view</span>
+              <DetailToggle detail={adminView.detail} onChange={adminView.setDetail} />
             </div>
-            <div className="border-t border-border p-3">
-              <div className="flex items-center gap-2">
-                <p className="min-w-0 flex-1 truncate text-xs text-muted-foreground">Each agent has a main conversation plus threads for topics. Use + above to add an agent.</p>
-                <Button size="icon" variant="ghost" className="size-11 shrink-0 rounded-full" aria-label="Close agents list" onClick={() => setMobileAgents(false)}>
-                  <X className="size-5" />
-                </Button>
-              </div>
-            </div>
-          </aside>
+          ) : null}
         </div>
-      ) : null}
-      {mobileList ? (
+      </BottomSheet>
+
+      <BottomSheet open={mobileAgents && isMobile} onClose={() => setMobileAgents(false)} title="Switch agent" subtitle="Each agent keeps a main chat plus threads for topics" testId="agents">
+        <div className="min-h-[40dvh]" onClick={(e) => { if ((e.target as HTMLElement).closest('a[data-agent-row]')) setMobileAgents(false) }}>
+          <AgentList currentId={currentAgent?.id} className="w-full" />
+        </div>
+      </BottomSheet>
+      <BottomSheet open={mobileList && isMobile} onClose={() => setMobileList(false)} title={`${agentName} · Threads`} testId="threads">
+        <div className="flex flex-col gap-2 px-3 pb-3">{threadsBody}</div>
+      </BottomSheet>
+      {mobileList && !isMobile ? (
         <div className="absolute inset-0 z-20">
           <button type="button" className="absolute inset-0 bg-black/40" aria-label="Close threads" onClick={() => setMobileList(false)} />
           <aside className="absolute inset-y-0 right-0 flex w-[min(22rem,90vw)] flex-col gap-2 bg-card p-3 shadow-xl">
@@ -2059,7 +2112,24 @@ export function AgentLabChat() {
           </aside>
         </div>
       ) : null}
-      {pickerOpen ? (
+      <BottomSheet open={pickerOpen && isMobile} onClose={() => setPickerOpen(false)} title="Start a new chat" subtitle="A fresh thread — the agent keeps everything it knows" testId="new-chat">
+        <div className="flex flex-col gap-1 px-2 pb-3">
+          {agents.map((a) => (
+            <button key={a.id} type="button" onClick={() => pickAgent(a)} className="flex min-h-14 items-center gap-3 rounded-xl px-3 py-2.5 text-left transition active:bg-muted">
+              <AgentAvatar avatar={a.avatar} name={a.name} running={a.running} />
+              <span className="min-w-0 flex-1">
+                <span className="flex items-center gap-2 text-[15px] font-medium">
+                  <span className="truncate">{a.name}</span>
+                  {a.id === currentAgent?.id ? <Badge variant="outline" className="shrink-0">Open now</Badge> : null}
+                </span>
+                {a.role ? <span className="block truncate text-xs text-muted-foreground">{a.role}</span> : null}
+              </span>
+              <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
+            </button>
+          ))}
+        </div>
+      </BottomSheet>
+      {pickerOpen && !isMobile ? (
         <div className="absolute inset-0 z-30">
           <button type="button" className="absolute inset-0 bg-black/40" aria-label="Close agent picker" onClick={() => setPickerOpen(false)} />
           <div className="absolute top-1/2 left-1/2 w-[min(26rem,92vw)] -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-border bg-card p-4 shadow-xl">
@@ -2097,20 +2167,45 @@ export function AgentLabChat() {
           </div>
         </div>
       ) : null}
-      {mobileFiles ? (
-        <div className="absolute inset-0 z-20 md:hidden">
-          <button type="button" className="absolute inset-0 bg-black/40" aria-label="Close files" onClick={() => setMobileFiles(false)} />
-          <aside className="absolute inset-y-0 right-0 flex w-[min(20rem,88vw)] flex-col bg-card shadow-xl">{filesBody}</aside>
-        </div>
-      ) : null}
+      <BottomSheet open={mobileFiles && isMobile} onClose={() => setMobileFiles(false)} hideHeader height="80dvh" bodyClassName="flex flex-col" testId="files">
+        {filesBody}
+      </BottomSheet>
 
       <div className="flex min-h-0 flex-1">
         {/* GB-18: the agent list is the primary navigation: middle column on desktop, the home screen on a phone. */}
         <aside className={cn('h-full w-full shrink-0 border-r border-border bg-card md:flex md:w-80', phoneHome ? 'flex' : 'hidden')}>
           <AgentList currentId={phoneHome ? null : currentAgent?.id} className="w-full" />
         </aside>
-        <section className={cn('min-h-0 min-w-0 flex-1 flex-col', phoneHome ? 'hidden md:flex' : 'flex')}>
-          <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border px-2 py-1.5 md:px-3">
+        <section className={cn('relative min-h-0 min-w-0 flex-1 flex-col', phoneHome ? 'hidden md:flex' : 'flex')}>
+          {/* Phone: one compact bar (menu · agent + status · new chat · more). It slides away while reading or typing. */}
+          <div className={cn('shrink-0 overflow-hidden transition-[max-height,opacity] duration-200 ease-out md:hidden', isMobile && (barHidden || composerFocused) ? 'max-h-0 opacity-0' : 'max-h-24 opacity-100')} data-testid="agent-mobile-bar">
+            <div className="flex items-center gap-0.5 border-b border-border bg-background/95 px-1 pt-[env(safe-area-inset-top)] backdrop-blur supports-[backdrop-filter]:bg-background/80">
+              <Button size="icon" variant="ghost" className="size-11 shrink-0" aria-label="Open menu" onClick={() => sidebar.setOpenMobile(true)}>
+                <Menu className="size-5" />
+              </Button>
+              <button type="button" className="flex h-14 min-w-0 flex-1 items-center gap-2.5 rounded-xl px-1.5 text-left transition-colors active:bg-muted" aria-label="Switch agent" onClick={() => setMobileAgents(true)}>
+                {currentAgent ? <AgentAvatar avatar={currentAgent.avatar} name={currentAgent.name} size="sm" running={currentAgent.running} /> : null}
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-center gap-1 text-[15px] leading-tight font-semibold tracking-[-0.01em]">
+                    <span className="truncate">{agentName}</span>
+                    <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
+                  </span>
+                  <span className="mt-0.5 flex items-center gap-1.5 text-xs leading-tight text-muted-foreground">
+                    <span className={cn('inline-block size-2 shrink-0 rounded-full', handoffWaiting || takeoverToken ? 'bg-amber-500' : running || backgroundActive ? 'animate-pulse bg-emerald-500' : 'bg-emerald-500/60')} aria-hidden />
+                    <span className="truncate">{handoffWaiting || takeoverToken ? 'Needs you' : running || backgroundActive ? 'Working…' : activeId && !isMainChat ? activeTitle : 'Ready'}</span>
+                  </span>
+                </span>
+              </button>
+              <Button size="icon" variant="ghost" className="size-11 shrink-0" aria-label="Start a new chat" onClick={() => setPickerOpen(true)}>
+                <SquarePen className="size-5" />
+              </Button>
+              <Button size="icon" variant="ghost" className="relative size-11 shrink-0" aria-label="More" onClick={() => setMoreOpen(true)}>
+                <MoreHorizontal className="size-5" />
+                {showScreen || running ? <span aria-hidden className="absolute top-2.5 right-2.5 size-2 rounded-full bg-primary" /> : null}
+              </Button>
+            </div>
+          </div>
+          <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border px-2 py-1.5 max-md:hidden md:px-3">
             <Button size="icon" variant="ghost" className="size-11 shrink-0 md:hidden" aria-label="Agents" onClick={() => setMobileAgents(true)}>
               <Menu className="size-5" />
             </Button>
@@ -2190,8 +2285,27 @@ export function AgentLabChat() {
           <WorkingOnCard conversationId={activeId} />
           <JobsStrip jobs={jobs} />
           {activeId ? <HandoffStrip items={handoffs} conversationId={activeId} agents={agents} /> : null}
-          <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-            <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-4 px-4 py-5 sm:px-6">
+          <div
+            className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain"
+            data-testid="chat-scroll"
+            onTouchMove={() => { lastUserScroll.current = Date.now() }}
+            onWheel={() => { lastUserScroll.current = Date.now() }}
+            onScroll={(e) => {
+              const el = e.currentTarget
+              const y = el.scrollTop
+              const dy = y - lastScrollY.current
+              lastScrollY.current = y
+              const bottom = el.scrollHeight - y - el.clientHeight < 120
+              setAtBottom((v) => (v === bottom ? v : bottom))
+              if (!isMobile) return
+              if (y < 24 || bottom) setBarHidden(false)
+              else if (Date.now() - lastUserScroll.current < 700) {
+                if (dy > 8) setBarHidden(true)
+                else if (dy < -8) setBarHidden(false)
+              }
+            }}
+          >
+            <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-4 px-3 py-4 sm:px-6 sm:py-5">
               {items.length === 0 ? (
                 <div className="m-auto flex max-w-md flex-col items-center text-center">
                   {activeId ? null : <GradientIcon icon={MessageSquare} size="lg" className="mb-4" />}
@@ -2230,7 +2344,7 @@ export function AgentLabChat() {
                 </ChatAgentContext.Provider>
               )}
               {running && streamText.trim() ? (
-                <div className="ml-9 max-w-[92%] text-sm" aria-live="polite" data-role="agent" data-draft="true">
+                <div className="max-w-full px-1 text-[15px] leading-relaxed md:ml-9 md:max-w-[92%] md:px-0 md:text-sm md:leading-normal" aria-live="polite" data-role="agent" data-draft="true">
                   <AgentMarkdown text={streamText} />
                 </div>
               ) : null}
@@ -2258,6 +2372,19 @@ export function AgentLabChat() {
               ) : null}
               <div ref={endRef} />
             </div>
+            {!atBottom && items.length ? (
+              <div className="pointer-events-none sticky bottom-3 z-10 flex justify-center">
+                <button
+                  type="button"
+                  aria-label="Jump to latest"
+                  onClick={() => endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })}
+                  className="pointer-events-auto inline-flex h-10 items-center gap-1.5 rounded-full border border-border bg-card/95 px-4 text-xs font-medium shadow-lg backdrop-blur transition active:scale-95"
+                  data-testid="jump-latest"
+                >
+                  <ArrowDown className="size-4" /> Latest
+                </button>
+              </div>
+            ) : null}
           </div>
           {showTakeover && takeoverToken ? (
             <TakeoverViewer token={takeoverToken} reason={takeover.info?.reason} agentName={agentName} onClose={() => setShowTakeover(false)} onDone={finishTakeover} />
@@ -2277,8 +2404,8 @@ export function AgentLabChat() {
               ))}
             </div>
           ) : null}
-          <div className="shrink-0 border-t border-border p-2 sm:p-3">
-          <div className="mx-auto flex w-full max-w-3xl items-end gap-1 rounded-xl border border-border bg-card p-1 shadow-sm transition-shadow duration-300 focus-within:shadow-glow dark:bg-input/30">
+          <div className="shrink-0 border-t border-border px-2 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:p-3">
+          <div className="mx-auto flex w-full max-w-3xl items-end gap-1 rounded-[1.6rem] border md:rounded-xl border-border bg-card p-1 shadow-sm transition-shadow duration-300 focus-within:shadow-glow dark:bg-input/30">
             <input
               ref={fileInput}
               type="file"
@@ -2300,13 +2427,14 @@ export function AgentLabChat() {
               }}
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
-              placeholder={running ? "Steer it while it works (e.g. “skip the intro”, “wrap it up”). It reads your message before its next step." : `Message ${agentName}…`}
+              ref={composerRef}
+              placeholder={isMobile ? (running ? 'Steer it while it works…' : 'Message…') : running ? "Steer it while it works (e.g. “skip the intro”, “wrap it up”). It reads your message before its next step." : `Message ${agentName}…`}
               onFocus={() => setComposerFocused(true)}
               onBlur={() => setComposerFocused(false)}
               rows={1}
               className={cn(
                 'flex-1 resize-none border-0 bg-transparent px-2 py-2.5 shadow-none focus-visible:ring-0 dark:bg-transparent',
-                composerFocused ? 'max-h-72 min-h-32' : draft ? 'max-h-48 min-h-11' : 'h-11 min-h-11 overflow-hidden',
+                composerFocused ? 'max-h-36 min-h-11 md:max-h-72 md:min-h-32' : draft ? 'max-h-36 min-h-11 md:max-h-48' : 'h-11 min-h-11 overflow-hidden',
               )}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !e.shiftKey) {
@@ -2385,4 +2513,22 @@ export function AgentLabChat() {
       </div>
     </div>
   )
+}
+
+
+/** One row of a phone action sheet: a 52 px tap target with an icon, a label and an optional count/state on the right. */
+function SheetRow({ icon: Icon, label, detail, onClick, href, disabled }: { icon: typeof Folder; label: string; detail?: string; onClick?: () => void; href?: string; disabled?: boolean }) {
+  const cls = 'flex min-h-[52px] w-full items-center gap-3 rounded-xl px-3 text-left text-[15px] transition-colors active:bg-muted disabled:opacity-50'
+  const body = (
+    <>
+      <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-foreground/80">
+        <Icon className="size-[18px]" />
+      </span>
+      <span className="min-w-0 flex-1 truncate font-medium">{label}</span>
+      {detail ? <span className="shrink-0 text-sm text-muted-foreground">{detail}</span> : null}
+      <ChevronRight className="size-4 shrink-0 text-muted-foreground/70" />
+    </>
+  )
+  if (href) return <Link href={href} className={cls} onClick={onClick}>{body}</Link>
+  return <button type="button" className={cls} onClick={onClick} disabled={disabled}>{body}</button>
 }

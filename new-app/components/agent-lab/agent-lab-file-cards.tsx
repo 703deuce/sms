@@ -60,20 +60,25 @@ function FileCard({ f }: { f: DeliveredFile }) {
           <DocPreview url={f.url} name={f.name} title={f.title} size="chat" />
         </div>
       ) : null}
-      <div className="flex items-center gap-3 px-3 py-2.5">
-        {f.kind === 'other' && !docPreviewKind(f.name) ? <FileText className="size-4 shrink-0 text-muted-foreground" /> : null}
-        <div className="min-w-0 flex-1">
-          <div className="truncate text-sm font-medium">{f.title}</div>
-          {f.description ? <div className="truncate text-xs text-muted-foreground">{f.description}</div> : null}
+      {/* Phone: title and description on their own lines, then two full-width 44 px buttons. Desktop: one row. */}
+      <div className="flex flex-col gap-2.5 px-3 py-3 sm:flex-row sm:items-center sm:gap-3 sm:py-2.5">
+        <div className="flex min-w-0 flex-1 items-start gap-2.5 sm:items-center">
+          {f.kind === 'other' && !docPreviewKind(f.name) ? <FileText className="mt-0.5 size-4 shrink-0 text-muted-foreground sm:mt-0" /> : null}
+          <div className="min-w-0 flex-1">
+            <div className="line-clamp-2 text-sm font-medium sm:truncate">{f.title}</div>
+            {f.description ? <div className="line-clamp-2 text-xs text-muted-foreground sm:truncate">{f.description}</div> : null}
+          </div>
         </div>
-        {f.kind === 'other' ? (
-          <a href={f.url} target="_blank" rel="noopener" className="flex items-center gap-1 rounded-lg border border-border px-2.5 py-1.5 text-xs hover:bg-muted/60">
-            Open <ExternalLink className="size-3" />
+        <div className="grid grid-flow-col auto-cols-fr gap-2 sm:flex sm:shrink-0">
+          {f.kind === 'other' ? (
+            <a href={f.url} target="_blank" rel="noopener" className="flex h-11 items-center justify-center gap-1.5 rounded-xl border border-border px-3 text-sm font-medium hover:bg-muted/60 sm:h-8 sm:rounded-lg sm:px-2.5 sm:text-xs sm:font-normal">
+              Open <ExternalLink className="size-3.5 sm:size-3" />
+            </a>
+          ) : null}
+          <a href={f.downloadUrl} className="flex h-11 items-center justify-center gap-1.5 rounded-xl bg-primary px-3 text-sm font-medium text-primary-foreground sm:h-8 sm:rounded-lg sm:px-2.5 sm:text-xs">
+            <Download className="size-3.5 sm:size-3" /> Download
           </a>
-        ) : null}
-        <a href={f.downloadUrl} className="flex items-center gap-1 rounded-lg bg-primary px-2.5 py-1.5 text-xs font-medium text-primary-foreground">
-          <Download className="size-3" /> Download
-        </a>
+        </div>
       </div>
     </div>
   )
@@ -82,7 +87,7 @@ function FileCard({ f }: { f: DeliveredFile }) {
 export function FileCards({ files }: { files: DeliveredFile[] }) {
   if (!files.length) return null
   return (
-    <div className="ml-9 flex max-w-[80%] flex-col gap-2">
+    <div className="flex w-full max-w-full flex-col gap-2 md:ml-9 md:max-w-[80%]">
       {files.map((f) => (
         <FileCard key={f.url} f={f} />
       ))}

@@ -168,7 +168,7 @@ export function TurnSummary({ lines, onMakeReusable }: { lines: string[]; onMake
   const [open, setOpen] = useState(false)
   if (!lines.length) return null
   return (
-    <div className="ml-9 max-w-[80%] text-xs text-muted-foreground" data-testid="turn-summary">
+    <div className="max-w-full text-xs text-muted-foreground md:ml-9 md:max-w-[80%]" data-testid="turn-summary">
       <button type="button" className="flex items-center gap-1 hover:text-foreground" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
         <ChevronRight className={cn('size-3 transition-transform', open && 'rotate-90')} /> What I did
       </button>

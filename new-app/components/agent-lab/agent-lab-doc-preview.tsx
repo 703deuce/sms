@@ -1,5 +1,6 @@
 'use client'
 
+import { cn } from '@/lib/utils'
 import { useEffect, useState } from 'react'
 import { FileText, Loader2 } from 'lucide-react'
 
@@ -103,21 +104,34 @@ function CsvTable({ url, name, height }: { url: string; name: string; height: st
   if (!rows.length) return <Fallback text="This file is empty." />
   const [head, ...body] = rows
   const shown = body.slice(0, MAX_TABLE_ROWS)
+  // Compact sheet look (Dec 14): the box fits the rows (capped at the preview height, no empty gap under a short file),
+  // columns size to their content instead of stretching across, rows are one tight line, and the first column stays put.
+  const maxH = height.replace(/^h-/, 'max-h-')
   return (
-    <div className={`${height} w-full overflow-auto rounded border border-border bg-background`} data-preview="csv">
-      <table className="w-full border-collapse text-left text-xs">
-        <thead className="sticky top-0 bg-muted">
-          <tr>{head.map((h, i) => <th key={i} className="border-b border-border px-2 py-1.5 font-medium">{h}</th>)}</tr>
-        </thead>
-        <tbody>
-          {shown.map((r, i) => (
-            <tr key={i} className="odd:bg-muted/30">
-              {head.map((_, j) => <td key={j} className="border-b border-border/60 px-2 py-1 align-top">{r[j] ?? ''}</td>)}
+    <div className="w-full overflow-hidden rounded-lg border border-border bg-background" data-preview="csv">
+      <div className={`${maxH} w-full overflow-auto overscroll-contain`}>
+        <table className="w-max min-w-full border-separate border-spacing-0 text-left text-xs leading-tight tabular-nums">
+          <thead className="sticky top-0 z-10">
+            <tr>
+              {head.map((h, i) => (
+                <th key={i} className={cn('max-w-[16rem] truncate border-b border-border bg-muted px-2.5 py-1.5 font-semibold whitespace-nowrap', i === 0 && 'sticky left-0 z-10 border-r')}>{h}</th>
+              ))}
             </tr>
-          ))}
-        </tbody>
-      </table>
-      {body.length > shown.length ? <p className="px-2 py-1 text-[11px] text-muted-foreground">Showing the first {shown.length} of {body.length} rows. Download the file for all of them.</p> : null}
+          </thead>
+          <tbody>
+            {shown.map((r, i) => (
+              <tr key={i} className="group">
+                {head.map((_, j) => (
+                  <td key={j} title={r[j] ?? ''} className={cn('max-w-[16rem] truncate border-b border-border/50 px-2.5 py-[5px] whitespace-nowrap group-odd:bg-muted/25', j === 0 && 'sticky left-0 border-r bg-background font-medium group-odd:bg-muted')}>{r[j] ?? ''}</td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="border-t border-border bg-muted/40 px-2.5 py-1 text-xs text-muted-foreground">
+        {body.length > shown.length ? `Showing the first ${shown.length} of ${body.length} rows · ${head.length} columns. Download the file for all of them.` : `${body.length} row${body.length === 1 ? '' : 's'} · ${head.length} column${head.length === 1 ? '' : 's'}`}
+      </p>
     </div>
   )
 }

@@ -18,6 +18,10 @@ export function HeroRibbon() {
         @media (max-width: 1023px) {
           .tv-band { clip-path: polygon(30% 0, 100% 0, 100% 38%, 0 58%); opacity: 0.55; }
         }
+        /* Phone: the band stays a corner accent above the headline instead of running under the body copy. */
+        @media (max-width: 639px) {
+          .tv-band { clip-path: polygon(48% 0, 100% 0, 100% 19%); opacity: 0.6; }
+        }
         .tv-band-fill {
           background:
             radial-gradient(28% 38% at 30% 42%, #1e3a8a 0%, transparent 72%),

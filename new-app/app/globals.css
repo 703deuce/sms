@@ -395,3 +395,10 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Mobile pass (Dec 14 2026): on a phone the agent chat screen owns the whole top bar (agent name, status, menu, more). */
+@media (max-width: 767px) {
+  html[data-agent-chat] [data-testid='app-topbar'] {
+    display: none;
+  }
+}

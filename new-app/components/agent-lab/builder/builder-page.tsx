@@ -10,10 +10,12 @@ import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useCallback, useEffect, useMemo, useRef, useState, type Ref } from 'react'
 import {
-  ArrowLeft, Box, CalendarCheck, Check, Code2, Copy, Database, Download, ExternalLink, GitBranch, Globe, HardHat, History, Inbox, LayoutGrid, ListChecks, ListPlus, KeyRound, Loader2, Monitor, MousePointerClick, Palette, Paperclip, Pencil, ShieldCheck,
-  Plus, RefreshCw, RotateCcw, Rocket, Scissors, Search, Send, ShoppingBag, Smartphone, Sparkles, Stethoscope, Store, Tablet, Trash2, UtensilsCrossed, Wrench, X,
+  ArrowLeft, Box, CalendarCheck, Check, ChevronDown, ChevronUp, Code2, Copy, Database, Download, ExternalLink, GitBranch, Globe, HardHat, History, Inbox, LayoutGrid, ListChecks, ListPlus, KeyRound, Loader2, Monitor, MousePointerClick, Palette, Paperclip, Pencil, ShieldCheck,
+  MessageSquare, MoreHorizontal, Play, Plus, RefreshCw, RotateCcw, Rocket, Scissors, Search, Send, Share2, ShoppingBag, Smartphone, Sparkles, Stethoscope, Store, Tablet, Trash2, UtensilsCrossed, Wrench, X,
 } from 'lucide-react'
-import { CustomerThread } from '@/components/agent-lab/agent-lab-chat'
+import { CustomerThread, VoiceButton } from '@/components/agent-lab/agent-lab-chat'
+import { BottomSheet } from '@/components/ui/bottom-sheet'
+import { useIsMobile } from '@/hooks/use-mobile'
 import { ProgressDock } from '@/components/agent-lab/agent-lab-progress'
 import { deriveProgress, type PlanStep } from '@/lib/agent-lab/progress'
 import { previewBase, SITES_DOMAIN } from '@/components/agent-lab/agent-lab-preview-card'
@@ -48,6 +50,11 @@ import { QueuedStrip, settleQueued, type QueuedMessage } from './queued-strip'
 import { copyText } from '@/lib/copy'
 
 type Project = { id: string; title: string; status: string; createdAt: string | null; updatedAt: string | null }
+/** Phone suggestion chips above the input (after a build), next to the finish-the-job chips and the usual next steps. */
+const MOBILE_QUICK: { id: string; label: string; ask: string }[] = [
+  { id: 'darker', label: 'Make it darker', ask: 'Switch the design to a darker color scheme, keeping text readable and the brand colors.' },
+  { id: 'phone-polish', label: 'Polish for phones', ask: 'Polish the layout for phones: spacing, tap targets of at least 44px, font sizes, and no sideways scrolling.' },
+]
 const RUNNING = new Set(['running', 'queued', 'starting'])
 
 /** Starter card art: a Harbor-family gradient + icon per kind (the picture a first-timer decides by, Lovable-gallery style). */
@@ -282,17 +289,17 @@ function BuilderHome() {
                 ))}
               </div>
             ) : null}
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <input ref={fileInput} type="file" multiple hidden onChange={(e) => setFiles((l) => [...l, ...Array.from(e.target.files ?? [])].slice(0, 8))} />
               <div className="flex items-center gap-1">
                 <Button type="button" variant="ghost" size="sm" onClick={() => fileInput.current?.click()} title="Attach a screenshot, logo or file">
                   <Paperclip className="size-4" /> Attach
                 </Button>
                 <Button type="button" variant="ghost" size="sm" onClick={improve} disabled={busy || !draft.trim()} title="Send your idea to the builder agent first: it hands it back as a clear, structured plan you can edit before anything is built" data-builder-improve="home">
-                  <Sparkles className="size-4" /> Improve my prompt
+                  <Sparkles className="size-4" /> <span className="max-sm:hidden">Improve my prompt</span><span className="sm:hidden">Improve</span>
                 </Button>
               </div>
-              <Button type="button" onClick={submit} disabled={busy || (!draft.trim() && !files.length)} data-builder-send="home">
+              <Button type="button" onClick={submit} disabled={busy || (!draft.trim() && !files.length)} data-builder-send="home" className="max-sm:h-11 max-sm:w-full">
                 {busy ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />} Build it
               </Button>
             </div>
@@ -733,6 +740,18 @@ function BuilderWorkspace({ id }: { id: string }) {
   const currentApp = (current && pv.previews.find((p) => p.key === current)?.name) || null
   const [pane, setPane] = useState<Pane>('preview')
   const [mobileTab, setMobileTab] = useState<'chat' | 'preview'>('chat')
+  // Phone layout (Dec 14 2026): one pane at a time with a thumb-reach bottom switch, a full-screen preview with floating
+  // controls and a peek bar, the chat as a sheet over the preview, and everything else in the ⋯ sheet.
+  const isMobile = useIsMobile()
+  const [moreOpen, setMoreOpen] = useState(false)
+  const [chatSheet, setChatSheet] = useState(false)
+  const [peekCollapsed, setPeekCollapsed] = useState(false)
+  const [mDevice, setMDevice] = useState<'phone' | 'desktop'>('phone')
+  const [typing, setTyping] = useState(false)
+  const [transcribing, setTranscribing] = useState(false)
+  const [recording, setRecording] = useState(false)
+  const stopRecordingRef = useRef<(() => void) | null>(null)
+  const swipe = useRef<{ x: number; y: number } | null>(null)
   const [device, setDevice] = useState<Device>('desktop')
   const [frameKey, setFrameKey] = useState(0)
   const [publishOpen, setPublishOpen] = useState(false)
@@ -750,6 +769,32 @@ function BuilderWorkspace({ id }: { id: string }) {
   const [pStatus, setPStatus] = useState<PreviewStatus | null>(null)
   const frameRef = useRef<HTMLIFrameElement | null>(null)
 
+  // Phone: when a build starts, show the live preview (it fills with the checklist, then the site as it comes up).
+  const mWasRunning = useRef(false)
+  useEffect(() => {
+    if (isMobile && running && !mWasRunning.current) {
+      setMobileTab('preview')
+      setPane('preview')
+    }
+    mWasRunning.current = running
+  }, [isMobile, running])
+  // Voice: the agent chat's recorder, turned into text in the box (reviewed before sending).
+  const transcribeInto = async (file: File) => {
+    setTranscribing(true)
+    setSendErr(null)
+    try {
+      const res = await fetch('/api/agent-lab/voice/transcribe', { method: 'POST', headers: { 'Content-Type': file.type || 'audio/webm' }, body: file })
+      const data = (await res.json().catch(() => ({}))) as { text?: string; error?: string }
+      if (!res.ok) throw new Error(data.error ?? `Could not turn the recording into text (${res.status})`)
+      const words = String(data.text ?? '').trim()
+      if (!words) throw new Error('No words were heard in that recording.')
+      setDraft((d) => (d.trim() ? `${d} ${words}` : words))
+    } catch (e) {
+      setSendErr(e instanceof Error ? e.message : String(e))
+    } finally {
+      setTranscribing(false)
+    }
+  }
   // A new live link (or a finished turn) reloads the preview so the customer sees the change.
   const prevCount = useRef(0)
   useEffect(() => {
@@ -933,6 +978,7 @@ function BuilderWorkspace({ id }: { id: string }) {
   if (seoBad.length) finishChips.push({ id: 'seo', label: `Fix the ${seoBad.length} SEO issue${seoBad.length === 1 ? '' : 's'}`, ask: `Please fix these search and share problems on my live site, then publish again:\n- ${seoBad.join('\n- ')}` })
   if (paneData.forms !== null && paneData.forms.length === 0 && curEntry) finishChips.push({ id: 'form', label: 'Add a contact / booking form', ask: 'Add a contact / booking form to the site, wired so the submissions land in the Forms tab.' })
 
+  const base = current ? previewBase(current) : null
   const chat = (
     <div className="flex min-h-0 flex-1 flex-col" data-builder="chat">
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-3 py-4">
@@ -940,7 +986,7 @@ function BuilderWorkspace({ id }: { id: string }) {
         <QuestionCards id={id} open={questions} />
         <SelfCheckShots chat={id} running={running} since={lastAskAt} />
         {!running && versions.length ? (
-          <div className="flex flex-wrap gap-1.5 pl-9" data-builder="next-steps">
+          <div className="flex flex-wrap gap-1.5 pl-9 max-md:hidden" data-builder="next-steps">
             {finishChips.map((c) => (
               <button
                 key={c.id}
@@ -958,6 +1004,23 @@ function BuilderWorkspace({ id }: { id: string }) {
               </button>
             ))}
           </div>
+        ) : null}
+        {isMobile && !running && versions.length && base ? (
+          <button
+            type="button"
+            onClick={() => { setPane('preview'); setMobileTab('preview'); setChatSheet(false) }}
+            className="flex w-full items-center gap-3 rounded-2xl border border-border bg-card p-3 text-left shadow-sm transition active:scale-[0.99]"
+            data-builder="version-card"
+          >
+            <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-brand-gradient text-white">
+              <Play className="size-5" />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-xs font-medium text-muted-foreground">Version {displayVersion || versions.length}{isPublished ? ' · Live' : ''}</span>
+              <span className="block truncate text-sm font-semibold">{(versions[versions.length - 1]?.request || title).split('\n')[0].slice(0, 80)}</span>
+            </span>
+            <span className="shrink-0 rounded-full bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground">Preview</span>
+          </button>
         ) : null}
         <div ref={endRef} />
       </div>
@@ -983,9 +1046,23 @@ function BuilderWorkspace({ id }: { id: string }) {
           </div>
         ) : null}
         <QueuedStrip queued={queued} running={running} act={queueAct} />
+        {isMobile && !running && versions.length ? (
+          <div className="-mx-2 mb-1.5 flex gap-1.5 overflow-x-auto px-2 pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" data-builder="chips">
+            {[...finishChips, ...MOBILE_QUICK, ...NEXT_STEPS.map((x) => ({ id: x.id, label: x.label, ask: x.ask }))].map((c) => (
+              <button
+                key={c.id}
+                type="button"
+                className={cn('h-9 shrink-0 rounded-full border px-3.5 text-[13px] font-medium whitespace-nowrap transition active:scale-95', 'publish' in c && c.publish ? 'border-primary bg-primary text-primary-foreground' : 'border-border bg-card')}
+                onClick={() => ('publish' in c && c.publish ? setPublishOpen(true) : 'ask' in c && c.ask ? void ask(c.ask) : undefined)}
+              >
+                {c.label}
+              </button>
+            ))}
+          </div>
+        ) : null}
         <QuickEditResult qe={qe} />
         <SelectedChips ve={ve} />
-        <div className="flex items-end gap-1.5 rounded-xl border border-border bg-background p-1.5 focus-within:ring-2 focus-within:ring-primary/40">
+        <div className="flex items-end gap-1.5 rounded-xl border border-border bg-background p-1.5 focus-within:ring-2 focus-within:ring-primary/40 max-md:flex-wrap max-md:items-center max-md:gap-1 max-md:rounded-2xl">
           <input ref={fileInput} type="file" multiple hidden onChange={(e) => setFiles((l) => [...l, ...Array.from(e.target.files ?? [])].slice(0, 8))} />
           <Button type="button" variant="ghost" size="icon" aria-label="Attach files" onClick={() => fileInput.current?.click()}>
             <Paperclip className="size-4" />
@@ -1007,7 +1084,7 @@ function BuilderWorkspace({ id }: { id: string }) {
               }
             }}
             placeholder={ve.selected.length ? 'Ask about the selected element…' : running ? 'Add a change or say stop…' : 'Ask for a change…'}
-            className="max-h-40 min-h-[40px] flex-1 resize-none border-0 bg-transparent px-1 py-2 text-sm shadow-none focus-visible:ring-0"
+            className="max-h-40 min-h-[40px] flex-1 resize-none border-0 bg-transparent px-1 py-2 text-sm shadow-none focus-visible:ring-0 max-md:order-first max-md:max-h-36 max-md:w-full max-md:basis-full max-md:px-2 max-md:text-base"
             data-builder-input="chat"
           />
           {running ? (
@@ -1016,7 +1093,12 @@ function BuilderWorkspace({ id }: { id: string }) {
             </Button>
           ) : null}
           {ve.selected.length === 1 && !running ? <QuickEditButton qe={qe} disabled={!draft.trim() || !current} onClick={() => void quick()} /> : null}
-          <Button type="button" size="icon" aria-label="Send" onClick={() => void submit()} disabled={!draft.trim() && !files.length} data-builder-send="chat">
+          {isMobile ? (
+            <span className="ml-auto">
+              <VoiceButton disabled={transcribing} busy={transcribing} onRecorded={(f) => void transcribeInto(f)} onRecordingChange={setRecording} stopRef={stopRecordingRef} />
+            </span>
+          ) : null}
+          <Button type="button" size="icon" aria-label="Send" onClick={() => void submit()} disabled={!draft.trim() && !files.length} data-builder-send="chat" className="max-md:size-11 max-md:rounded-full">
             <Send className="size-4" />
           </Button>
         </div>
@@ -1024,7 +1106,26 @@ function BuilderWorkspace({ id }: { id: string }) {
     </div>
   )
 
-  const base = current ? previewBase(current) : null
+  const otherPanes = (
+    <>
+        {pane === 'code' && codeMode ? (
+          <CodePanel chat={id} files={codeFiles} running={running} live={live} changes={changes.state} refreshChanges={changes.refresh} onChanged={onCodeChanged} />
+        ) : null}
+        {pane === 'database' ? <DatabasePane id={id} running={running} onData={onDbData} /> : null}
+        {pane === 'seo' ? <SeoPane chat={id} app={currentApp ?? pStatus?.name ?? current} version={previewVersion(pv, current)} running={running} onFix={(t) => void ask(t)} onReport={onSeoReport} /> : null}
+        {pane === 'forms' ? <FormsPane chat={id} signal={formsSignal} onData={onFormsData} /> : null}
+        {pane === 'secrets' ? <SecretsPane chat={id} app={currentApp ?? pStatus?.name ?? current} running={running} /> : null}
+        {pane === 'history' ? (
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            <ProjectMemory chat={id} running={running} />
+            <SecurityPanel chat={id} running={running} signal={builderEv?.kind === 'security' ? builderEv : null} onAsk={(t) => void ask(t)} />
+            <StepsPanel chat={id} running={running} onRestored={onCodeChanged} />
+            <h3 className="px-3 pt-3 text-xs font-medium text-muted-foreground" data-builder="history-teach">History — every version, newest first · restore any of them</h3>
+            <HistoryPane id={id} versions={versions} rev={codeRev} running={running} onRestore={(t) => void ask(t)} onRestored={onCodeChanged} />
+          </div>
+        ) : null}
+    </>
+  )
   const right = (
     <div className="flex min-h-0 flex-1 flex-col bg-surface-raised" data-builder="right">
       <div className="flex flex-wrap items-center gap-1 border-b border-border bg-card px-2 py-1.5">
@@ -1078,25 +1179,244 @@ function BuilderWorkspace({ id }: { id: string }) {
             </div>
           </div>
         ) : null}
-        {pane === 'code' && codeMode ? (
-          <CodePanel chat={id} files={codeFiles} running={running} live={live} changes={changes.state} refreshChanges={changes.refresh} onChanged={onCodeChanged} />
-        ) : null}
-        {pane === 'database' ? <DatabasePane id={id} running={running} onData={onDbData} /> : null}
-        {pane === 'seo' ? <SeoPane chat={id} app={currentApp ?? pStatus?.name ?? current} version={previewVersion(pv, current)} running={running} onFix={(t) => void ask(t)} onReport={onSeoReport} /> : null}
-        {pane === 'forms' ? <FormsPane chat={id} signal={formsSignal} onData={onFormsData} /> : null}
-        {pane === 'secrets' ? <SecretsPane chat={id} app={currentApp ?? pStatus?.name ?? current} running={running} /> : null}
-        {pane === 'history' ? (
-          <div className="min-h-0 flex-1 overflow-y-auto">
-            <ProjectMemory chat={id} running={running} />
-            <SecurityPanel chat={id} running={running} signal={builderEv?.kind === 'security' ? builderEv : null} onAsk={(t) => void ask(t)} />
-            <StepsPanel chat={id} running={running} onRestored={onCodeChanged} />
-            <h3 className="px-3 pt-3 text-xs font-medium text-muted-foreground" data-builder="history-teach">History — every version, newest first · restore any of them</h3>
-            <HistoryPane id={id} versions={versions} rev={codeRev} running={running} onRestore={(t) => void ask(t)} onRestored={onCodeChanged} />
-          </div>
-        ) : null}
+        {otherPanes}
       </div>
     </div>
   )
+
+  if (isMobile) {
+    const kindApp = pStatus?.kind === 'expo'
+    const doneBuilding = !running && !!curEntry
+    const PANE_LABEL: Record<Pane, string> = { preview: 'Preview', code: 'Code', database: 'Database', secrets: 'Secrets', seo: 'SEO', history: 'History', forms: 'Forms' }
+    const openPane = (p: Pane) => {
+      if (p === 'code' && !codeMode) setCodeMode(true)
+      setPane(p)
+      setMobileTab('preview')
+      setMoreOpen(false)
+    }
+    const share = async () => {
+      const url = curEntry?.url || (base ? `${base}/` : '')
+      if (!url) return
+      const nav = navigator as Navigator & { share?: (d: { title?: string; url?: string }) => Promise<void> }
+      if (nav.share) await nav.share({ title, url }).catch(() => null)
+      else await copyText(url, { success: 'Link copied' })
+    }
+    const peekLine = running ? (dock.line || checkingLine || 'Building…') : questions.length ? 'The builder has a question for you' : versions.length ? `Version ${displayVersion || versions.length} is ready — ask for a change` : 'Describe a change'
+    const mobilePreview = (
+      <div className="absolute inset-0 flex flex-col bg-surface-raised" data-builder="m-preview">
+        {pane !== 'preview' ? (
+          <div className="flex h-12 shrink-0 items-center gap-1 border-b border-border bg-card px-1">
+            <button type="button" aria-label="Back to preview" onClick={() => setPane('preview')} className="inline-flex size-11 items-center justify-center rounded-full active:bg-muted">
+              <ArrowLeft className="size-5" />
+            </button>
+            <span className="text-[15px] font-semibold">{PANE_LABEL[pane]}</span>
+          </div>
+        ) : null}
+        <div className="relative min-h-0 flex-1 overflow-auto">
+          {pane === 'preview' ? (
+            <div className="absolute inset-0">
+              <VisualEditBar ve={ve} running={running} onDiscard={() => setFrameKey((k) => k + 1)} />
+              <PreviewPane base={base} device={device} frameKey={frameKey} running={running} building={pv.pending} failedApps={pv.failed} redeploy={pv.redeploy} frameRef={frameRef} query={ve.frameQuery} onStatus={setPStatus} steps={running ? dock.plan : []} line={running ? (dock.line || checkingLine) : null} mobile={mDevice} />
+            </div>
+          ) : (
+            otherPanes
+          )}
+          {pane === 'preview' && base ? (
+            <>
+              <button type="button" onClick={() => setMobileTab('chat')} className="absolute top-2 left-2 z-20 inline-flex h-10 items-center gap-1.5 rounded-full border border-border bg-background/90 pr-3.5 pl-2.5 text-[13px] font-medium shadow-md backdrop-blur active:scale-95" data-builder="back-to-chat">
+                <ArrowLeft className="size-4" /> Chat
+              </button>
+              <div className="absolute top-2 right-2 z-20 flex items-center gap-1 rounded-full border border-border bg-background/90 p-1 shadow-md backdrop-blur" data-builder="float-controls">
+                {!kindApp ? (
+                  <button type="button" aria-label={mDevice === 'phone' ? 'Show the desktop layout' : 'Show the phone layout'} onClick={() => setMDevice((d) => (d === 'phone' ? 'desktop' : 'phone'))} className="inline-flex size-9 items-center justify-center rounded-full active:bg-muted">
+                    {mDevice === 'phone' ? <Monitor className="size-4" /> : <Smartphone className="size-4" />}
+                  </button>
+                ) : null}
+                <button type="button" aria-label="Reload preview" onClick={() => setFrameKey((k) => k + 1)} className="inline-flex size-9 items-center justify-center rounded-full active:bg-muted">
+                  <RefreshCw className="size-4" />
+                </button>
+                <button type="button" aria-label="Share" onClick={() => void share()} className="inline-flex size-9 items-center justify-center rounded-full active:bg-muted">
+                  <Share2 className="size-4" />
+                </button>
+                <a href={`${base}/`} target="_blank" rel="noopener" aria-label="Open in a new tab" className="inline-flex size-9 items-center justify-center rounded-full active:bg-muted">
+                  <ExternalLink className="size-4" />
+                </a>
+              </div>
+            </>
+          ) : null}
+        </div>
+        {pane === 'preview' ? (
+          peekCollapsed ? (
+            <button type="button" aria-label="Show the chat bar" onClick={() => setPeekCollapsed(false)} className="absolute right-3 bottom-3 z-20 inline-flex size-12 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-xl active:scale-95" data-builder="peek-fab">
+              {running ? <span className="absolute top-1 right-1 size-2.5 animate-pulse rounded-full bg-emerald-400 ring-2 ring-primary" /> : null}
+              <MessageSquare className="size-5" />
+            </button>
+          ) : (
+            <div className="absolute inset-x-2 bottom-2 z-20 rounded-2xl border border-border bg-card/95 shadow-2xl backdrop-blur" data-builder="peek">
+              <div
+                className="flex touch-none items-center gap-2 px-3 pt-1.5"
+                onPointerDown={(e) => { swipe.current = { x: e.clientX, y: e.clientY } }}
+                onPointerUp={(e) => {
+                  const st = swipe.current
+                  swipe.current = null
+                  if (!st) return
+                  const dy = e.clientY - st.y
+                  if (dy < -24 || Math.abs(dy) < 6) setChatSheet(true)
+                  else if (dy > 24) setPeekCollapsed(true)
+                }}
+              >
+                <span className={cn('size-2 shrink-0 rounded-full', running ? 'animate-pulse bg-emerald-500' : questions.length ? 'bg-amber-500' : 'bg-primary/60')} aria-hidden />
+                <span className="min-w-0 flex-1 truncate py-1 text-[13px] text-foreground/90" aria-live="polite" data-builder="peek-line">{peekLine}</span>
+                <ChevronUp className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                <button type="button" aria-label="Hide the chat bar" onPointerDown={(e) => e.stopPropagation()} onPointerUp={(e) => e.stopPropagation()} onClick={() => setPeekCollapsed(true)} className="-mr-1 inline-flex size-9 shrink-0 items-center justify-center rounded-full text-muted-foreground active:bg-muted">
+                  <ChevronDown className="size-4" />
+                </button>
+              </div>
+              <form
+                className="flex items-center gap-1.5 p-1.5 pt-1"
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  if (!draft.trim()) return
+                  void (running ? later() : submit())
+                }}
+              >
+                <input
+                  value={draft}
+                  onChange={(e) => setDraft(e.target.value)}
+                  placeholder={running ? 'Queue a change for after this step…' : 'Ask for a change…'}
+                  className="h-11 min-w-0 flex-1 rounded-full bg-muted px-4 text-base outline-none placeholder:text-muted-foreground focus:ring-2 focus:ring-primary/40"
+                  enterKeyHint="send"
+                  data-builder-input="peek"
+                />
+                <Button type="submit" size="icon" className="size-11 shrink-0 rounded-full" aria-label={running ? 'Queue' : 'Send'} disabled={!draft.trim()}>
+                  {running ? <ListPlus className="size-4" /> : <Send className="size-4" />}
+                </Button>
+              </form>
+            </div>
+          )
+        ) : null}
+      </div>
+    )
+    return (
+      <div
+        className="flex min-h-0 flex-1 flex-col bg-background"
+        data-builder="workspace"
+        data-project={id}
+        data-mobile="1"
+        onFocusCapture={(e) => { const t = e.target as HTMLElement; if (t.matches('textarea, input[type=text], input:not([type])')) setTyping(true) }}
+        onBlurCapture={() => setTyping(false)}
+      >
+        <header className="flex h-[52px] shrink-0 items-center gap-0.5 border-b border-border bg-card px-1 pt-[env(safe-area-inset-top)]">
+          <Link href="/app/agent-lab/builder" aria-label="All projects" className="inline-flex size-11 shrink-0 items-center justify-center rounded-full text-muted-foreground active:bg-muted">
+            <ArrowLeft className="size-5" />
+          </Link>
+          <button type="button" onClick={() => setMoreOpen(true)} className="flex min-w-0 flex-1 flex-col items-start rounded-xl px-1.5 py-1 text-left active:bg-muted" aria-label="Project menu" data-builder="project-menu">
+            <span className="flex w-full min-w-0 items-center gap-1">
+              <span className="truncate text-[15px] leading-tight font-semibold tracking-[-0.01em]" data-builder="title">{title}</span>
+              <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
+            </span>
+            <span className="flex w-full min-w-0 items-center gap-1.5 text-xs leading-tight text-muted-foreground">
+              <span className={cn('size-1.5 shrink-0 rounded-full', running ? 'animate-pulse bg-emerald-500' : isPublished ? 'bg-emerald-500' : 'bg-muted-foreground/50')} aria-hidden />
+              <span className="truncate" data-builder="status">{headerStatus(running, questions.some((q) => q.questions.some((x) => x.intent?.kind === 'plan-review')), questions.length > 0, displayVersion)}</span>
+            </span>
+          </button>
+          {doneBuilding ? (
+            <Button type="button" size="sm" className="h-9 shrink-0 gap-1.5 rounded-full bg-brand-gradient px-3.5 text-white" onClick={() => setPublishOpen(true)} data-builder="publish">
+              <Rocket className="size-4" /> {isPublished ? 'Update' : 'Publish'}
+            </Button>
+          ) : null}
+        </header>
+        <div
+          className="relative flex min-h-0 flex-1 flex-col"
+          onTouchStart={(e) => { const t = e.touches[0]; swipe.current = { x: t.clientX, y: t.clientY } }}
+          onTouchEnd={(e) => {
+            const st = swipe.current
+            swipe.current = null
+            const t = e.changedTouches[0]
+            if (!st || !t) return
+            const dx = t.clientX - st.x
+            const dy = t.clientY - st.y
+            if (Math.abs(dx) > 80 && Math.abs(dx) > Math.abs(dy) * 2) setMobileTab(dx < 0 ? 'preview' : 'chat')
+          }}
+        >
+          {mobileTab === 'chat' ? chat : mobilePreview}
+        </div>
+        {/* Thumb-reach switch (Lovable-style): new project · Chat | Preview · more. It steps aside while typing. */}
+        <nav className={cn('shrink-0 border-t border-border bg-card/95 px-2 pt-1.5 backdrop-blur', typing ? 'hidden' : 'flex items-center gap-2')} style={{ paddingBottom: 'max(0.375rem, env(safe-area-inset-bottom))' }} data-builder="bottom-bar">
+          <Link href="/app/agent-lab/builder" aria-label="New project" className="inline-flex size-11 shrink-0 items-center justify-center rounded-full border border-border bg-background active:bg-muted">
+            <Plus className="size-5" />
+          </Link>
+          <div role="tablist" aria-label="Chat or preview" className="flex h-11 min-w-0 flex-1 items-center rounded-full bg-muted p-1">
+            {(['chat', 'preview'] as const).map((t) => (
+              <button
+                key={t}
+                role="tab"
+                aria-selected={mobileTab === t}
+                type="button"
+                onClick={() => setMobileTab(t)}
+                className={cn('flex h-full flex-1 items-center justify-center gap-1.5 rounded-full text-sm font-medium transition-all duration-200', mobileTab === t ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground')}
+                data-mtab={t}
+              >
+                {t === 'chat' ? <MessageSquare className="size-4" /> : <Globe className="size-4" />}
+                {t === 'chat' ? 'Chat' : 'Preview'}
+                {t === 'preview' && running ? <span className="size-1.5 animate-pulse rounded-full bg-emerald-500" aria-label="Building" /> : null}
+              </button>
+            ))}
+          </div>
+          <button type="button" aria-label="More" onClick={() => setMoreOpen(true)} className="inline-flex size-11 shrink-0 items-center justify-center rounded-full border border-border bg-background active:bg-muted" data-builder="more">
+            <MoreHorizontal className="size-5" />
+          </button>
+        </nav>
+        <BottomSheet open={chatSheet} onClose={() => setChatSheet(false)} height="85dvh" title={title} subtitle={running ? 'Building — you can keep talking' : 'Chat with the builder'} bodyClassName="flex flex-col overflow-hidden" testId="builder-chat">
+          {chat}
+        </BottomSheet>
+        <BottomSheet open={publishOpen} onClose={() => setPublishOpen(false)} hideHeader testId="publish">
+          <PublishSheet
+            inline
+            chat={id}
+            app={currentApp ?? pStatus?.name ?? current}
+            entry={curEntry}
+            version={displayVersion}
+            pubState={pubState}
+            onClose={() => setPublishOpen(false)}
+            onAsk={(t) => { setPublishOpen(false); void ask(t) }}
+            onPublishAsk={(t) => void ask(t)}
+            onPublished={(rec) => { writePublishRecord(id, rec); setLocalRec(rec) }}
+            goPane={(p) => { setPublishOpen(false); openPane(p) }}
+          />
+        </BottomSheet>
+        <BottomSheet open={moreOpen} onClose={() => setMoreOpen(false)} title={title} subtitle={curEntry?.url ? curEntry.url.replace(/^https?:\/\//, '').replace(/\/$/, '') : undefined} testId="builder-more">
+          <div className="flex flex-col gap-1 px-3 pb-4">
+            <Button type="button" className="mb-2 h-12 w-full gap-2 rounded-xl bg-brand-gradient text-base text-white" disabled={!curEntry} onClick={() => { setMoreOpen(false); setPublishOpen(true) }} data-builder="more-publish">
+              <Rocket className="size-5" /> {isPublished ? 'Publish updates' : 'Publish'}
+            </Button>
+            {([
+              ['history', History, 'Version history', versions.length ? String(versions.length) : ''],
+              ['code', Code2, 'Code & files', codeMode ? 'On' : ''],
+              ['database', Database, 'Database', paneData.dbTables != null ? String(paneData.dbTables) : ''],
+              ['forms', Inbox, 'Forms', paneData.forms ? String(formsTotal(paneData.forms)) : ''],
+              ['seo', Search, 'SEO', ''],
+              ['secrets', KeyRound, 'Secrets', ''],
+            ] as const).map(([p, Icon, label, detail]) => (
+              <button key={p} type="button" onClick={() => openPane(p)} className="flex min-h-[52px] items-center gap-3 rounded-xl px-2 text-left text-[15px] font-medium active:bg-muted" data-more-pane={p}>
+                <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted"><Icon className="size-[18px]" /></span>
+                <span className="flex-1">{label}</span>
+                {detail ? <span className="text-sm text-muted-foreground">{detail}</span> : null}
+              </button>
+            ))}
+            <button type="button" disabled={!base} onClick={() => { setMoreOpen(false); setMobileTab('preview'); setPane('preview'); ve.setEditing(!ve.editing) }} className="flex min-h-[52px] items-center gap-3 rounded-xl px-2 text-left text-[15px] font-medium active:bg-muted disabled:opacity-50">
+              <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted"><MousePointerClick className="size-[18px]" /></span>
+              <span className="flex-1">{ve.editing ? 'Stop editing text' : 'Edit text in the preview'}</span>
+            </button>
+            <button type="button" disabled={!base} onClick={() => { setMoreOpen(false); void share() }} className="flex min-h-[52px] items-center gap-3 rounded-xl px-2 text-left text-[15px] font-medium active:bg-muted disabled:opacity-50">
+              <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted"><Share2 className="size-[18px]" /></span>
+              <span className="flex-1">Share link</span>
+            </button>
+          </div>
+        </BottomSheet>
+      </div>
+    )
+  }
 
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-builder="workspace" data-project={id}>
@@ -1136,7 +1456,7 @@ function BuilderWorkspace({ id }: { id: string }) {
           <Button type="button" size="sm" onClick={() => setPublishOpen((o) => !o)} data-builder="publish">
             <Rocket className="size-4" /> Publish
           </Button>
-          {publishOpen ? (
+          {publishOpen && !isMobile ? (
             <PublishSheet
               chat={id}
               app={currentApp ?? pStatus?.name ?? current}
@@ -1212,8 +1532,17 @@ function DeviceBtn({ d, cur, set, icon: Icon, label }: { d: Device; cur: Device;
   )
 }
 
-function PreviewPane({ base, device, frameKey, running, building = [], failedApps = [], redeploy = null, frameRef, query = '', onStatus, steps = [], line = null, editHint = false }: { base: string | null; device: Device; frameKey: number; running: boolean; building?: string[]; failedApps?: string[]; redeploy?: PreviewState['redeploy']; frameRef?: Ref<HTMLIFrameElement>; query?: string; onStatus?: (s: PreviewStatus | null) => void; steps?: PlanStep[]; line?: string | null; editHint?: boolean }) {
+function PreviewPane({ base, device, frameKey, running, building = [], failedApps = [], redeploy = null, frameRef, query = '', onStatus, steps = [], line = null, editHint = false, mobile }: { base: string | null; device: Device; frameKey: number; running: boolean; building?: string[]; failedApps?: string[]; redeploy?: PreviewState['redeploy']; frameRef?: Ref<HTMLIFrameElement>; query?: string; onStatus?: (s: PreviewStatus | null) => void; steps?: PlanStep[]; line?: string | null; editHint?: boolean; mobile?: 'phone' | 'desktop' }) {
   const [kind, setKind] = useState<string | null>(null)
+  const boxRef = useRef<HTMLDivElement | null>(null)
+  const [box, setBox] = useState<{ w: number; h: number } | null>(null)
+  useEffect(() => {
+    const el = boxRef.current
+    if (!el || !mobile) return
+    const ro = new ResizeObserver(() => setBox({ w: el.clientWidth, h: el.clientHeight }))
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [mobile, base])
   useEffect(() => {
     if (!base) return
     let live = true
@@ -1261,6 +1590,31 @@ function PreviewPane({ base, device, frameKey, running, building = [], failedApp
     )
   }
   const phoneApp = kind === 'expo'
+  if (mobile) {
+    // On a phone the user's own screen is the phone: the app renders edge to edge (no mockup frame); a website shows its
+    // phone layout full width, or its desktop layout (1280 px) scaled down to fit.
+    const msrc = phoneApp ? `${base}/` : `${base}/${query}`
+    const desk = !phoneApp && mobile === 'desktop'
+    const scale = desk && box ? box.w / 1280 : 1
+    return (
+      <div ref={boxRef} className="relative h-full w-full overflow-hidden bg-white" data-builder="preview" data-device={desk ? 'desktop' : 'phone'} data-edge="1">
+        {redeploy && redeploy.state !== 'done' ? (
+          <div className={cn('absolute inset-x-3 top-14 z-10 rounded-xl border px-3 py-2 text-center text-xs shadow-sm', redeploy.state === 'failed' ? 'border-destructive/40 bg-destructive/10 text-destructive' : 'border-border bg-background/95 text-muted-foreground')} data-builder="redeploy" data-state={redeploy.state}>
+            {redeploy.state === 'failed' ? 'Your change is saved, but the live preview could not be updated. Ask the agent to fix it.' : 'Updating the live preview…'}
+          </div>
+        ) : null}
+        <iframe
+          key={`${base}-${frameKey}-${query ? 'edit' : 'view'}-${desk ? 'd' : 'm'}`}
+          ref={frameRef}
+          src={msrc}
+          title="Live preview"
+          style={desk ? { width: 1280, height: box ? box.h / scale : '100%', transform: `scale(${scale})`, transformOrigin: '0 0' } : undefined}
+          className={cn('border-0 bg-white', desk ? 'absolute top-0 left-0' : 'h-full w-full')}
+          allow="fullscreen; autoplay; clipboard-write; gamepad; xr-spatial-tracking"
+        />
+      </div>
+    )
+  }
   const width = phoneApp ? null : DEVICE_WIDTH[device]
   const src = phoneApp ? `${base}/__preview/phone` : `${base}/${query}`
   return (
@@ -1769,7 +2123,8 @@ function PublishCheckRow({ icon: Icon, label, state, tone, onClick }: { icon: ty
  * A failed security check is the only blocker, flagged in words above the button. Domain / export / GitHub are demoted
  * below a ruled "Other ways to share this project" group so Publish is unmistakably the main act.
  */
-function PublishSheet({ chat, app, entry, version, pubState, onClose, onAsk, onPublishAsk, onPublished, goPane }: {
+function PublishSheet({ chat, app, entry, version, pubState, onClose, onAsk, onPublishAsk, onPublished, goPane, inline = false }: {
+  inline?: boolean
   chat: string
   app: string | null
   entry: PreviewEntry | null
@@ -1881,7 +2236,7 @@ function PublishSheet({ chat, app, entry, version, pubState, onClose, onAsk, onP
 
   if (sent) {
     return (
-      <div className="absolute right-0 top-10 z-30 w-96 max-w-[calc(100vw-1.5rem)] rounded-xl border border-border bg-popover p-3 text-sm shadow-lg" data-builder="publish-menu" data-publish-state="sent">
+      <div className={inline ? 'px-4 pt-1 pb-5 text-sm' : 'absolute right-0 top-10 z-30 w-96 max-w-[calc(100vw-1.5rem)] rounded-xl border border-border bg-popover p-3 text-sm shadow-lg'} data-builder="publish-menu" data-publish-state="sent">
         <div className="mb-2 flex items-center justify-between">
           <span className="font-medium">Publishing…</span>
           <button type="button" aria-label="Close" onClick={onClose}><X className="size-4" /></button>
@@ -1904,7 +2259,7 @@ function PublishSheet({ chat, app, entry, version, pubState, onClose, onAsk, onP
   }
 
   return (
-    <div className="absolute right-0 top-10 z-30 w-96 max-w-[calc(100vw-1.5rem)] rounded-xl border border-border bg-popover p-3 text-sm shadow-lg" data-builder="publish-menu" data-publish-state={published ? 'live' : 'review'}>
+    <div className={inline ? 'px-4 pt-1 pb-5 text-sm' : 'absolute right-0 top-10 z-30 w-96 max-w-[calc(100vw-1.5rem)] rounded-xl border border-border bg-popover p-3 text-sm shadow-lg'} data-builder="publish-menu" data-publish-state={published ? 'live' : 'review'}>
       <div className="mb-2 flex items-center justify-between">
         <span className="font-medium">Publish</span>
         <button type="button" aria-label="Close" onClick={onClose}><X className="size-4" /></button>
@@ -1985,7 +2340,7 @@ function PublishSheet({ chat, app, entry, version, pubState, onClose, onAsk, onP
           ) : null}
         </div>
       ) : null}
-      <Button type="button" className="mt-3 w-full bg-brand-gradient text-white hover:opacity-90" disabled={!canPublish} onClick={doPublish} data-publish-go>
+      <Button type="button" className={cn('mt-3 w-full bg-brand-gradient text-white hover:opacity-90', inline && 'h-12 text-base')} disabled={!canPublish} onClick={doPublish} data-publish-go>
         <Rocket className="size-4" /> {published ? 'Publish updates' : 'Publish'}
       </Button>
       <div className="mt-3 border-t border-border pt-2.5">

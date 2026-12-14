@@ -22,13 +22,18 @@ export const metadata: Metadata = {
   title: { default: 'Transovo', template: '%s · Transovo' },
   description: 'The business platform your AI agent runs: phone, SMS, AI receptionist, inbox, CRM, calendar, invoices and payments.',
   icons: { icon: [{ url: '/icon.svg', type: 'image/svg+xml' }] },
+  appleWebApp: { capable: true, title: 'Transovo', statusBarStyle: 'default' },
 }
 
 export const viewport: Viewport = {
   themeColor: [
-    { media: '(prefers-color-scheme: dark)', color: '#ffffff' },
+    { media: '(prefers-color-scheme: dark)', color: '#0f0f12' },
     { media: '(prefers-color-scheme: light)', color: '#ffffff' },
   ],
+  width: 'device-width',
+  initialScale: 1,
+  viewportFit: 'cover',
+  interactiveWidget: 'resizes-content',
 }
 
 export default function RootLayout({

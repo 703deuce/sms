@@ -56,7 +56,8 @@ function PreviewCard({ id }: { id: string }) {
   const gone = st?.status === 'missing' || st?.status === 'expired'
   return (
     <div className="w-full overflow-hidden rounded-xl border border-border bg-card text-card-foreground" data-preview-id={id}>
-      <div className="flex items-center gap-3 px-3 py-2.5">
+      <div className="flex flex-col gap-2.5 px-3 py-3 sm:flex-row sm:items-center sm:gap-3 sm:py-2.5">
+        <div className="flex min-w-0 flex-1 items-center gap-3">
         <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/15 text-primary">
           {phone ? <Smartphone className="size-4" /> : <Play className="size-4" />}
         </div>
@@ -67,22 +68,23 @@ function PreviewCard({ id }: { id: string }) {
             {gone ? 'No longer live' : `${KIND[st?.kind ?? ''] ?? 'Live preview'}${asleep ? ' · wakes up when you open it' : ''}`}
           </div>
         </div>
+        </div>
         {!gone ? (
-          <>
-            <button type="button" onClick={() => setOpen((o) => !o)} className="rounded-lg border border-border px-2.5 py-1.5 text-xs hover:bg-muted/60">
-              {open ? <X className="size-3.5" /> : 'Try it here'}
+          <div className="grid grid-cols-2 gap-2 sm:flex sm:shrink-0">
+            <button type="button" onClick={() => setOpen((o) => !o)} className="flex h-11 items-center justify-center gap-1.5 rounded-xl border border-border px-3 text-sm font-medium hover:bg-muted/60 sm:h-8 sm:rounded-lg sm:px-2.5 sm:text-xs sm:font-normal">
+              {open ? <><X className="size-3.5" /> <span className="sm:sr-only">Close</span></> : 'Try it here'}
             </button>
-            <a href={phone ? `${base}/__preview/phone` : `${base}/`} target="_blank" rel="noopener" className="flex items-center gap-1 rounded-lg bg-primary px-2.5 py-1.5 text-xs font-medium text-primary-foreground hover:opacity-90">
-              Open <ExternalLink className="size-3" />
+            <a href={phone ? `${base}/__preview/phone` : `${base}/`} target="_blank" rel="noopener" className="flex h-11 items-center justify-center gap-1.5 rounded-xl bg-primary px-3 text-sm font-medium text-primary-foreground hover:opacity-90 sm:h-8 sm:rounded-lg sm:px-2.5 sm:text-xs">
+              Open <ExternalLink className="size-3.5 sm:size-3" />
             </a>
-          </>
+          </div>
         ) : null}
       </div>
       {open && !gone ? (
         <iframe
           src={frameSrc}
           title={st?.title || 'Live preview'}
-          className={cn('block w-full border-0 border-t border-border bg-black', phone ? 'h-[900px]' : 'h-[560px]')}
+          className={cn('block w-full border-0 border-t border-border bg-black', phone ? 'h-[min(900px,78dvh)]' : 'h-[min(560px,70dvh)]')}
           allow="fullscreen; autoplay; clipboard-write; gamepad; xr-spatial-tracking"
         />
       ) : null}
