@@ -10,6 +10,64 @@ import { cn } from '@/lib/utils'
  * the browser/OS back gesture, a tap on the backdrop, the close button, or a downward swipe on the grab handle/header.
  * Safe-area aware. Use it for every phone panel instead of side drawers or inline panels that push the page around.
  */
+/**
+ * One shared history entry for all open sheets, so the phone back gesture closes the top sheet instead of leaving
+ * the page. Sheets that hand off to each other in the same tick (a row in one sheet opening another) reuse the entry:
+ * the closing sheet's history.back() is deferred and skipped when another sheet is open by then. Per-sheet entries
+ * with an immediate back() raced: the async popstate from the first sheet closing landed on the next sheet and shut it.
+ */
+const sheetHistory = (() => {
+  const stack: { close: () => void }[] = []
+  let hasEntry = false
+  let ignorePops = 0
+  let listening = false
+  const onPop = () => {
+    if (ignorePops > 0) {
+      ignorePops--
+      return
+    }
+    if (!hasEntry) return
+    hasEntry = false
+    const top = stack[stack.length - 1]
+    top?.close()
+    // Still sheets underneath: give them their own back step.
+    queueMicrotask(() => {
+      if (stack.length && !hasEntry) push()
+    })
+  }
+  const push = () => {
+    try {
+      window.history.pushState({ ...(window.history.state ?? {}), __sheet: true }, '')
+      hasEntry = true
+    } catch {
+      /* history unavailable */
+    }
+  }
+  return {
+    open(entry: { close: () => void }) {
+      if (!listening) {
+        window.addEventListener('popstate', onPop)
+        listening = true
+      }
+      stack.push(entry)
+      if (!hasEntry) push()
+    },
+    close(entry: { close: () => void }) {
+      const i = stack.indexOf(entry)
+      if (i >= 0) stack.splice(i, 1)
+      setTimeout(() => {
+        // Only pop our entry if no sheet took over and the page did not navigate away from it.
+        if (stack.length || !hasEntry) return
+        hasEntry = false
+        if (window.history.state?.__sheet) {
+          ignorePops++
+          window.history.back()
+        }
+      }, 0)
+    },
+  }
+})()
+
 export function BottomSheet({
   open,
   onClose,
@@ -45,7 +103,6 @@ export function BottomSheet({
   const startY = React.useRef<number | null>(null)
   const onCloseRef = React.useRef(onClose)
   onCloseRef.current = onClose
-  const id = React.useId()
 
   React.useEffect(() => setMounted(true), [])
 
@@ -62,26 +119,13 @@ export function BottomSheet({
     return () => window.removeEventListener('keydown', onKey)
   }, [open])
 
-  // Back closes: one history entry per open sheet; popping it closes the sheet. Closing any other way pops our entry
-  // (only while it is still the current one, so a link inside the sheet that navigated away is never undone).
+  // Back closes the top sheet (see sheetHistory below).
   React.useEffect(() => {
     if (!open || typeof window === 'undefined') return
-    let popped = false
-    try {
-      window.history.pushState({ ...(window.history.state ?? {}), __sheet: id }, '')
-    } catch {
-      return
-    }
-    const onPop = () => {
-      popped = true
-      onCloseRef.current()
-    }
-    window.addEventListener('popstate', onPop)
-    return () => {
-      window.removeEventListener('popstate', onPop)
-      if (!popped && window.history.state?.__sheet === id) window.history.back()
-    }
-  }, [open, id])
+    const entry = { close: () => onCloseRef.current() }
+    sheetHistory.open(entry)
+    return () => sheetHistory.close(entry)
+  }, [open])
 
   // The page behind does not scroll while a sheet is up.
   React.useEffect(() => {
