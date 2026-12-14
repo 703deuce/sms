@@ -10,6 +10,7 @@ import { useSidebar } from '@/components/ui/sidebar'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { AgentMarkdown } from '@/components/agent-lab/agent-lab-markdown'
 import { PreviewCards } from '@/components/agent-lab/agent-lab-preview-card'
+import { BuilderCards, BuilderUpdateRow, parseBuilderUpdate } from '@/components/agent-lab/agent-lab-builder-card'
 import { FileCards, VideoPlayer, type DeliveredFile } from '@/components/agent-lab/agent-lab-file-cards'
 import { DocPreview, docPreviewKind } from '@/components/agent-lab/agent-lab-doc-preview'
 import { WorkingOnCard } from '@/components/agent-lab/working-on-card'
@@ -270,6 +271,8 @@ const ChatMessage = memo(function ChatMessage({ item, waiting = false }: { item:
     pressTimer.current = null
   }, [])
   useEffect(() => clearPress, [clearPress])
+  const builderUpdate = mine ? parseBuilderUpdate(item.text) : null
+  if (builderUpdate) return <BuilderUpdateRow u={builderUpdate} time={time} />
   const handoff = mine ? parseHandoff(item.text) : null
   if (handoff) return <HandoffCard h={handoff} time={time} agents={agents} />
   // A message relayed in from another agent is agent-to-agent traffic, not the customer typing: show it as a card.
@@ -322,6 +325,7 @@ const ChatMessage = memo(function ChatMessage({ item, waiting = false }: { item:
             <span className="absolute -top-7 left-1/2 z-10 -translate-x-1/2 rounded-full bg-foreground px-2 py-0.5 text-[10px] font-medium whitespace-nowrap text-background shadow">Copied</span>
           ) : null}
         </div>
+        {mine ? null : <BuilderCards text={item.text} />}
         {mine ? null : <PreviewCards text={item.text} />}
         <div className={cn('mt-1 flex items-center gap-1', mine ? 'flex-row-reverse' : 'flex-row')}>
           {mine && (item.pending || waiting) ? (
