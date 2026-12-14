@@ -879,9 +879,9 @@ export function AgentLabChat() {
   // Phone chat screen: the app's global top bar steps aside so the chat has a single compact bar (see globals.css).
   useEffect(() => {
     if (phoneHome) return
-    document.documentElement.dataset.agentChat = '1'
+    document.documentElement.dataset.immersive = '1'
     return () => {
-      delete document.documentElement.dataset.agentChat
+      delete document.documentElement.dataset.immersive
     }
   }, [phoneHome])
   // The main menu opens the Vault and Live screen panels here with ?panel=vault / ?panel=screen (they left the chat header).

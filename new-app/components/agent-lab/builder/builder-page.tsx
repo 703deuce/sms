@@ -778,6 +778,13 @@ function BuilderWorkspace({ id }: { id: string }) {
     }
     mWasRunning.current = running
   }, [isMobile, running])
+  // Phone: the project screen has its own top bar, so the app's global one steps aside (see globals.css).
+  useEffect(() => {
+    document.documentElement.dataset.immersive = '1'
+    return () => {
+      delete document.documentElement.dataset.immersive
+    }
+  }, [])
   // Voice: the agent chat's recorder, turned into text in the box (reviewed before sending).
   const transcribeInto = async (file: File) => {
     setTranscribing(true)
