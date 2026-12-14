@@ -50,7 +50,7 @@ export function MarketingNav({ current }: { current?: 'home' | 'ai-clipper' | 'v
           </PrimaryCta>
           <details className="relative md:hidden">
             <summary
-              className="flex size-9 list-none items-center justify-center rounded-lg border border-border bg-card text-foreground outline-none marker:content-none focus-visible:ring-3 focus-visible:ring-ring/50 [&::-webkit-details-marker]:hidden"
+              className="flex size-11 list-none items-center justify-center rounded-lg border border-border bg-card text-foreground outline-none marker:content-none focus-visible:ring-3 focus-visible:ring-ring/50 [&::-webkit-details-marker]:hidden"
               aria-label="Open menu"
             >
               <Menu className="size-4" aria-hidden />
