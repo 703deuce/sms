@@ -15,7 +15,7 @@ export type SidebarNavIcon =
   | 'agentChat' | 'agentNeeds' | 'agentResponsibilities' | 'agentActivity' | 'agentCalendar' | 'callTracking'
   | 'agentAssignments' | 'agentPermissions' | 'agentConnections' | 'agentComputer' | 'agentFiles' | 'agentHome' | 'agentMemory'
   | 'agentGoals' | 'agentTeam' | 'agentBrain' | 'agentVault' | 'agentSkills' | 'agentRules' | 'agentImprovements' | 'agentBuilder'
-  | 'inbox' | 'sms' | 'receptionist' | 'phoneNumbers' | 'contacts' | 'deals' | 'crmTasks' | 'crmReports' | 'crmSequences' | 'reviews' | 'estimates' | 'invoices' | 'payments' | 'automations' | 'compliance'
+  | 'security' | 'inbox' | 'sms' | 'receptionist' | 'phoneNumbers' | 'contacts' | 'deals' | 'crmTasks' | 'crmReports' | 'crmSequences' | 'reviews' | 'estimates' | 'invoices' | 'payments' | 'automations' | 'compliance'
 export type SidebarNavItem = {
   id: string
   label: string
@@ -173,6 +173,7 @@ export const PLATFORM_NAV: SidebarNavItem[] = [
   { id: 'payments', label: 'Payments', href: '/app/agent-lab/payments', icon: 'payments', group: 'business' },
   // Tony t2378u/t2380u: the website / app builder (chat + live preview), on the same Agent Lab plumbing.
   { id: 'agent-builder', label: 'Builder', href: '/app/agent-lab/builder', icon: 'agentBuilder', group: 'build' },
+  { id: 'security', label: 'Security', href: '/app/agent-lab/security', icon: 'security', group: 'build' },
   { id: 'agent-connections', label: 'Connections', href: '/app/agent-lab/connections', icon: 'agentConnections', group: 'build' },
 ]
 
