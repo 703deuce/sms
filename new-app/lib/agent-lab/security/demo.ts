@@ -46,6 +46,7 @@ export function demoGet(path: string[]): Record<string, unknown> | null {
     const findings = DEMO_FINDINGS.filter((f) => f.project_id === id)
     if (!sub) return { project: p, findings: findings.map(({ evidence, repair, verification, regression, transitions, ...rest }) => ({ ...rest, evidence_count: evidence.length, verified_evidence: evidence.filter((e) => e.server_verified && !e.superseded).length, has_repair: Boolean(repair), verification: verification?.result ?? null, regression: regression?.result ?? null, transitions: transitions.length })) }
     if (sub === 'timeline') return { project: { id: p.id, name: p.name, budget: p.budget, run_state: p.run_state }, items: DEMO_TIMELINE[id] ?? [] }
+    if (sub === 'events') return { project_id: id, run_id: null, run_state: 'idle', run_status: null, items: [] }
     if (sub === 'monitoring') return { project: { id: p.id, name: p.name, run_state: p.run_state }, monitoring: DEMO_MONITORING[id] }
     return null
   }
@@ -59,6 +60,7 @@ export function demoGet(path: string[]): Record<string, unknown> | null {
 }
 
 const ACTIONS: Record<string, string> = {
+  target: 'Demo: the site address would be saved and the next run would use it.',
   assess: 'A new assessment would start now. In this demo nothing is sent to the app.',
   'approve-repair': 'The fix would be applied, deployed, then re-tested by a fresh attack before it can be marked Verified.',
   retest: 'A fresh attack would be run against this finding now.',

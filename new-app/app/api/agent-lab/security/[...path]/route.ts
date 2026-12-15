@@ -27,12 +27,38 @@ function isHtmlUpstream(upstream: string) {
   return upstream.startsWith('/v1/kb/')
 }
 
+/** Live run feed: pass the sec-api event stream straight through (no buffering, no timeout; ends when the browser leaves).
+ * Not available in demo mode or without sec-api: the page then falls back to refreshing only while a run is active. */
+async function streamEvents(req: Request, upstream: string, search: string, wantDemo: boolean) {
+  if (wantDemo || !securityBase() || !(process.env.SEC_API_TOKEN ?? '').trim()) return new Response(null, { status: 204 })
+  const res = await securityFetch(`${upstream}${search}`, {
+    method: 'GET',
+    headers: { Accept: 'text/event-stream' },
+    timeoutMs: 0,
+    signal: req.signal,
+  })
+  if (!res.ok || !res.body) return NextResponse.json({ error: 'The live feed is not available.' }, { status: res.ok ? 502 : res.status })
+  return new Response(res.body, {
+    status: 200,
+    headers: {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'private, no-store, no-transform',
+      Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no',
+    },
+  })
+}
+
 async function proxy(req: Request, ctx: { params: Promise<{ path: string[] }> }) {
   const { path } = await ctx.params
   const url = new URL(req.url)
   const wantDemo = url.searchParams.get('demo') === '1'
   const upstream = upstreamPath(path, url.search)
   if (!upstream) return NextResponse.json({ error: 'not found' }, { status: 404 })
+
+  if (req.method === 'GET' && path.length === 4 && path[0] === 'projects' && path[2] === 'events' && path[3] === 'stream') {
+    return streamEvents(req, upstream, url.search, wantDemo)
+  }
 
   if (!wantDemo && !isHtmlUpstream(upstream)) {
     if (!securityBase() || !(process.env.SEC_API_TOKEN ?? '').trim()) {
