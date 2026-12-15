@@ -196,11 +196,11 @@ export function SecurityHomePage() {
 
 /* ------------------------------------------------------------------------------------------------ Project shell */
 
-function ProjectShell({
+export function ProjectShell({
   id, active, project, demoFlag, children, actions,
 }: {
   id: string
-  active: 'overview' | 'findings' | 'activity' | 'monitoring'
+  active: 'overview' | 'findings' | 'assets' | 'traffic' | 'graph' | 'agents' | 'activity' | 'monitoring'
   project: { name: string; run_state: RunState } | null | undefined
   demoFlag: boolean | undefined
   children: React.ReactNode
