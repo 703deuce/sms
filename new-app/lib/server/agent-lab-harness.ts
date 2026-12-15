@@ -564,9 +564,19 @@ function hostPathOf(id: string, pagePath: string): { abs: string; within: string
  */
 export async function harnessFiles(id: string): Promise<Array<{ path: string; name: string; size: number; modifiedAt: string; description?: string }>> {
   // The presented-files events come from the session log (Rust read service) while the host lists the folder, in parallel.
-  const [c, fromLog] = await Promise.all([harness(id), sessionLog(id, ['deliverables/presented'])])
+  // Chat-open fix (Dec 15 2026): the host listing (ensure + socket + folder walk) took 20-80 s while the host was busy.
+  // Give it a short budget; past it, answer from the presented-files records in the stored session log (Rust read
+  // service) and let the host finish in the background. AGENT_LAB_FILES_HOST_WAIT=1 restores the unbounded wait.
+  const hostWait = process.env.AGENT_LAB_FILES_HOST_WAIT === '1'
+  const hostList = harness(id).then(async (c) => ({ c, listed: await listChatFiles(c.remote, c.sessionId) }))
+  hostList.catch(() => undefined)
+  const [hosted, fromLog] = await Promise.all([
+    hostWait ? hostList : Promise.race([hostList.catch(() => null), new Promise<null>((resolve) => setTimeout(() => resolve(null), FILES_HOST_BUDGET_MS).unref?.())]),
+    sessionLog(id, ['deliverables/presented']),
+  ])
   if (!fromLog) throw new AgentLabError('Files are briefly unavailable. Retrying…', 503)
-  const listed = await listChatFiles(c.remote, c.sessionId)
+  const c = hosted?.c ?? null
+  const listed = hosted?.listed ?? []
   const events: WireEvent[] = fromLog.events
   const lastTime = fromLog.last?.time
   const dir = HOST_JOBS + id + '/'
@@ -580,7 +590,8 @@ export async function harnessFiles(id: string): Promise<Array<{ path: string; na
       let size = bySize.get(abs)
       if (size === undefined) {
         // Presented from outside the deliverable folders: keep it only if the host still has it.
-        const st = await c.remote.workspaceFiles.stat(c.sessionId, abs).catch(() => null)
+        // Without the host (budget passed) a presented file is kept as presented; the download link checks it exists.
+        const st = c ? await c.remote.workspaceFiles.stat(c.sessionId, abs).catch(() => null) : { ok: true, value: { bytes: 0 } }
         if (!st?.ok) continue
         size = st.value.bytes ?? 0
       }
@@ -611,6 +622,12 @@ export async function harnessFileBytes(id: string, pagePath: string, signal?: Ab
   return readChatFileBytes(c.remote, c.sessionId, p.abs, undefined, signal, p.within)
 }
 
+/** How long the files list waits for the chat host before answering from the stored log alone. */
+const FILES_HOST_BUDGET_MS = 2_500
+
+/** How long an open chat's history waits for the host's queue state before answering from the stored log alone. */
+const HISTORY_HOST_BUDGET_MS = 1_500
+
 /** Whole history plus status, for the conversation route. */
 export async function harnessHistory(id: string) {
   // Dec 6 2026: the events the page shows, straight from the session log (Rust read service): no host start, no host
@@ -619,12 +636,25 @@ export async function harnessHistory(id: string) {
   if (log) {
     const events = log.events
     let state: any = null
-    if (log.open) {
+    // Chat-open fix (Dec 15 2026): an open turn reads "running" straight from the stored log (open = a turn/start with no
+    // later turn/end), so showing the history never waits on the chat host (ensure + socket + state call took tens of
+    // seconds while the host was busy or restarting). The host is warmed in the background instead. The messages still
+    // waiting ("after this run") come from the host only if it answers within a short budget; the live stream follows.
+    // AGENT_LAB_HISTORY_HOST_STATE=1 restores the old behaviour (wait for the host's live state).
+    if (log.open && process.env.AGENT_LAB_HISTORY_HOST_STATE === '1') {
       const c = await harness(id)
       state = await c.remote.session.state({ sessionId: c.sessionId })
+    } else if (log.open) {
+      void harness(id).catch(() => undefined)
+      state = await Promise.race([
+        harness(id).then((c) => c.remote.session.state({ sessionId: c.sessionId })).catch(() => null),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), HISTORY_HOST_BUDGET_MS).unref?.()),
+      ])
     }
     const lastEnd = [...events].reverse().find((e) => e.type === 'turn/end')
-    const status = state?.ok && state.value.running ? 'running' : lastEnd ? turnEndStatus(lastEnd) : 'idle'
+    const status = log.open && process.env.AGENT_LAB_HISTORY_HOST_STATE !== '1'
+      ? 'running'
+      : state?.ok && state.value.running ? 'running' : lastEnd ? turnEndStatus(lastEnd) : 'idle'
     const title = [...events].reverse().find((e) => e.type === 'session/title')?.data?.title
     return { status, title: title as string | undefined, items: harnessItems(events, chat?.limit as OurLimit), lastTs: log.last ? new Date(log.last.time).toISOString() : null, queued: queuedOf(state) }
   }

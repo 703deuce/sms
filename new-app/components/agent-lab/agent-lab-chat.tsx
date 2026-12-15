@@ -73,6 +73,8 @@ type JobsPollResult = { ok: true; active: number } | { ok: false; stale: true } 
 type FileEntry = { path: string; name: string; size: number; modifiedAt: string }
 
 const RUNNING = new Set(['running', 'queued', 'starting'])
+const HISTORY_REFETCH_LEGACY = process.env.NEXT_PUBLIC_AGENT_LAB_HISTORY_REFETCH_LEGACY === '1'
+const HISTORY_RELOAD_DEBOUNCE_MS = 400
 /** Live stream watchdog: the server sends a `ping` at least every 15 s, so this much silence means the stream stalled. */
 const LIVE_STALL_MS = 45_000
 const LIVE_WATCHDOG_MS = 5_000
@@ -1445,6 +1447,32 @@ export function AgentLabChat() {
           })
       }, wait)
     }
+    // At most one history reload per burst of live finish-check records: wait a moment for the rest, never run two at once.
+    let reloadTimer: ReturnType<typeof setTimeout> | undefined
+    let reloadBusy = false
+    let reloadAgain = false
+    const scheduleHistoryReload = () => {
+      if (reloadBusy) {
+        reloadAgain = true
+        return
+      }
+      if (reloadTimer !== undefined) return
+      reloadTimer = setTimeout(() => {
+        reloadTimer = undefined
+        if (stopped) return
+        reloadBusy = true
+        void loadHistory(activeId)
+          .then((st) => onTurnState(st))
+          .catch(() => {})
+          .finally(() => {
+            reloadBusy = false
+            if (reloadAgain) {
+              reloadAgain = false
+              scheduleHistoryReload()
+            }
+          })
+      }, HISTORY_RELOAD_DEBOUNCE_MS)
+    }
     const openLive = () => {
       if (stopped || es) return
       const after = lastTs.current
@@ -1494,7 +1522,7 @@ export function AgentLabChat() {
         // rendered copy of a rejected reply (h-<seq>, exactly the Builder page's rejectedIds discipline), clear
         // the live draft, and reload history — the bounded reconciliation that replaces reliance on the watchdog.
         try {
-          const d = JSON.parse((m as MessageEvent<string>).data) as { kind?: string; phase?: string; rejected?: number[] }
+          const d = JSON.parse((m as MessageEvent<string>).data) as { kind?: string; phase?: string; rejected?: number[]; replay?: boolean }
           if (d.kind !== 'verify') return
           const rej = rejectedItemIds(Array.isArray(d.rejected) ? d.rejected : [])
           if (rej.size) {
@@ -1503,7 +1531,12 @@ export function AgentLabChat() {
             draftAttempt.current = null
           }
           if (rej.size || d.phase === 'complete' || d.phase === 'finishing') {
-            void loadHistory(activeId).then((st) => onTurnState(st)).catch(() => {})
+            // Chat-open fix (Dec 15 2026): the stream's opening replay re-sends every old finish-check record, and each one used
+            // to re-read the whole history (about 8 reads a few seconds after opening a chat). A replayed record only applies
+            // its removal above; a live one reloads once, however many records arrive together.
+            // NEXT_PUBLIC_AGENT_LAB_HISTORY_REFETCH_LEGACY=1 restores one reload per record.
+            if (HISTORY_REFETCH_LEGACY) void loadHistory(activeId).then((st) => onTurnState(st)).catch(() => {})
+            else if (!d.replay) scheduleHistoryReload()
           }
         } catch {
           /* a malformed builder frame never breaks the stream */
@@ -1573,6 +1606,7 @@ export function AgentLabChat() {
       es?.close()
       clearInterval(watchdog)
       clearTimeout(reconnectTimer)
+      clearTimeout(reloadTimer)
       document.removeEventListener('visibilitychange', onVisible)
       window.removeEventListener('focus', onVisible)
     }
