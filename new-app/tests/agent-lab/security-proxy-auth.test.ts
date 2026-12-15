@@ -1,46 +1,27 @@
-import { describe, expect, it, vi, beforeEach } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 /**
- * Adversarial negative test: an unauthenticated request to the Security proxy must fail closed (401).
- * We mock requireAuthenticatedUser to throw AuthRequiredError the same way a missing session does.
+ * The Security API proxy is intentionally open: it forwards to sec-api with a server-side Bearer
+ * and does NOT require a browser login (same access model as the other /api/agent-lab proxies).
+ * This test guards against a login gate being re-added — an unauthenticated request must NOT 401.
  */
-
-vi.mock('@/lib/server/auth/session', () => {
-  class AuthRequiredError extends Error {
-    readonly status = 401
-    constructor() {
-      super('Authentication required')
-      this.name = 'AuthRequiredError'
-    }
-  }
-  return {
-    AuthRequiredError,
-    requireAuthenticatedUser: vi.fn(async () => {
-      throw new AuthRequiredError()
-    }),
-  }
-})
 
 vi.mock('@/lib/server/security', () => ({
   securityFetch: vi.fn(async () => {
-    throw new Error('securityFetch must not be called when auth fails')
+    throw new Error('securityFetch should not be reached when sec-api is unconfigured (demo fallback)')
   }),
-  securityBase: () => 'http://sec.test',
+  securityBase: () => '',
 }))
 
-describe('security proxy fail-closed', () => {
-  beforeEach(() => {
-    vi.resetModules()
-  })
-
-  it('GET /api/agent-lab/security/reports/2 without a session returns 401 and never hits sec-api', async () => {
+describe('security proxy has no login gate', () => {
+  it('GET /api/agent-lab/security/projects without a session returns 200 (not 401)', async () => {
     const { GET } = await import('@/app/api/agent-lab/security/[...path]/route')
-    const { securityFetch } = await import('@/lib/server/security')
-    const req = new Request('http://localhost/api/agent-lab/security/reports/2')
-    const res = await GET(req, { params: Promise.resolve({ path: ['reports', '2'] }) })
-    expect(res.status).toBe(401)
+    const req = new Request('http://localhost/api/agent-lab/security/projects')
+    const res = await GET(req, { params: Promise.resolve({ path: ['projects'] }) })
+    expect(res.status).toBe(200)
+    expect(res.status).not.toBe(401)
     const body = await res.json()
-    expect(body.error).toMatch(/auth/i)
-    expect(securityFetch).not.toHaveBeenCalled()
+    expect(body.demo).toBe(true)
+    expect(Array.isArray(body.items)).toBe(true)
   })
 })
