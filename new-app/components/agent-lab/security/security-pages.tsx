@@ -23,6 +23,7 @@ import {
   CoverageBar, DemoBanner, DiffView, EvidenceCard, LIFE, LifecyclePill, LifecycleStepper, OUTCOME, ProofBadge, RUN, RunPill, SEV,
   SecurityTabs, SeverityPill, coverageStats, cvssPlain, fmtET, minutes, money, useDemoSuffix,
 } from './security-kit'
+import { LiveProgress, SiteAddress, useLiveRun } from './security-live'
 
 const API = '/api/agent-lab/security'
 const BASE = '/app/agent-lab/security'
@@ -42,7 +43,7 @@ type OverviewReply = WithDemo<{ project: SecProject; findings: FindingSummary[] 
 function useAction(demo: string) {
   const [busy, setBusy] = useState<string | null>(null)
   const [note, setNote] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null)
-  async function run(path: string, label: string, body: Record<string, unknown> = {}) {
+  async function run(path: string, label: string, body: Record<string, unknown> = {}): Promise<boolean> {
     setBusy(label)
     setNote(null)
     try {
@@ -50,8 +51,10 @@ function useAction(demo: string) {
       const json = (await res.json().catch(() => ({}))) as { message?: string; error?: string; demo?: boolean }
       if (!res.ok) throw new Error(json.error || 'That did not work.')
       setNote({ tone: 'ok', text: (json.demo ? 'Demo: ' : '') + (json.message || 'Done.') })
+      return true
     } catch (e) {
       setNote({ tone: 'error', text: e instanceof Error ? e.message : 'That did not work.' })
+      return false
     } finally {
       setBusy(null)
     }
@@ -280,6 +283,7 @@ export function SecurityOverviewPage({ id }: { id: string }) {
   const demo = useDemoSuffix()
   const q = usePolled<OverviewReply>(`${API}/projects/${id}${demo}`)
   const act = useAction(demo)
+  const live = useLiveRun(id, demo, q.reload)
   const p = q.data?.project
   const findings = q.data?.findings ?? []
   const sevCounts = useMemo(() => {
@@ -304,13 +308,26 @@ export function SecurityOverviewPage({ id }: { id: string }) {
       project={p}
       demoFlag={q.data?.demo}
       actions={
-        <Button className="gap-2" disabled={act.busy !== null || p?.run_state === 'assessing'} onClick={() => act.run(`projects/${id}/assess`, 'assess')}>
-          {p?.run_state === 'assessing' ? <RefreshCw className="size-4 animate-spin" /> : <Play className="size-4" />}
-          {p?.run_state === 'assessing' ? 'Assessing\u2026' : 'Assess now'}
-        </Button>
+        <div className="flex w-full flex-wrap items-start gap-2">
+          <SiteAddress id={id} demo={demo} project={p} eventUrl={live.savedUrl} onSaved={() => { live.refresh(); q.reload() }} />
+          <Button
+            className="gap-2"
+            disabled={act.busy !== null || p?.run_state === 'assessing' || live.status === 'running'}
+            onClick={async () => {
+              if (await act.run(`projects/${id}/assess`, 'assess')) {
+                live.watch()
+                q.reload()
+              }
+            }}
+          >
+            {p?.run_state === 'assessing' || live.status === 'running' ? <RefreshCw className="size-4 animate-spin" /> : <Play className="size-4" />}
+            {p?.run_state === 'assessing' || live.status === 'running' ? 'Assessing\u2026' : 'Assess now'}
+          </Button>
+        </div>
       }
     >
       {act.view}
+      <LiveProgress live={live} />
       {q.loading && !q.data ? <OpsLoading rows={4} /> : null}
       {q.error ? <OpsError message={q.error} onRetry={q.reload} /> : null}
       {p && (
