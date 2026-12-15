@@ -12,6 +12,12 @@ export type BuilderItem = {
   text: string
   pending?: boolean
   accepted?: boolean
+  /** GB-268: POST failed; bubble stays with Retry. */
+  failed?: boolean
+  /** Original words for a failed-send retry. */
+  pendingText?: string
+  /** Files held for a failed-send retry (client-only). */
+  pendingFiles?: File[]
   /** LC11: an agent answer with no tool call (the ready signal the platform verifies before the job is complete) */
   final?: boolean
   [k: string]: unknown

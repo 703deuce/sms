@@ -13,7 +13,7 @@ import { cn } from '@/lib/utils'
  * It starts a normal chat through POST /api/agent-lab/conversations and follows it on the chat's live stream (SSE). The agent edits
  * automations with its `automations` tool; the page updates from the service's own SSE, so nothing here polls.
  */
-type ChatItem = { id: string; ts: string; type: string; role?: 'user' | 'agent'; text: string; pending?: boolean; accepted?: boolean; [k: string]: unknown }
+type ChatItem = { id: string; ts: string; type: string; role?: 'user' | 'agent'; text: string; pending?: boolean; accepted?: boolean; failed?: boolean; pendingText?: string; [k: string]: unknown }
 
 export type AskAgent = { title?: string; label?: string; context?: string; prompt?: string; send?: boolean; placeholder?: string; chips?: string[] }
 
@@ -116,7 +116,7 @@ function useAgentChat(storeKey: string) {
       if (!message) return
       setError(null)
       setBusy(true)
-      const local: ChatItem = { id: `local-${crypto.randomUUID()}`, ts: new Date().toISOString(), type: 'message', role: 'user', text: message, pending: true, accepted: true }
+      const local: ChatItem = { id: `local-${crypto.randomUUID()}`, ts: new Date().toISOString(), type: 'message', role: 'user', text: message, pending: true, accepted: true, pendingText: message }
       setItems((p) => [...p, local])
       try {
         if (!id) {
@@ -141,13 +141,50 @@ function useAgentChat(storeKey: string) {
           setStatus((s) => (RUNNING.has(s) ? s : 'running'))
         }
       } catch (e) {
-        setItems((p) => p.filter((i) => i.id !== local.id))
+        // GB-268: keep the bubble as not-delivered with Retry.
+        setItems((p) => p.map((i) => (i.id === local.id ? { ...i, failed: true, accepted: false, pendingText: message } : i)))
         setError(e instanceof Error ? e.message : String(e))
       } finally {
         setBusy(false)
       }
     },
     [id, storeKey],
+  )
+
+  const retryFailed = useCallback(
+    async (pendingId: string) => {
+      const item = items.find((i) => i.id === pendingId && i.pending && i.failed)
+      if (!item || busy) return
+      const message = (typeof item.pendingText === 'string' ? item.pendingText : item.text) || ''
+      if (!message) return
+      setItems((p) => p.map((i) => (i.id === pendingId ? { ...i, failed: false, accepted: true } : i)))
+      setError(null)
+      setBusy(true)
+      try {
+        if (!id) {
+          const full = PREAMBLE + ' Load the lab-automations-agent skill first and use the automations tool. Do not send real texts or emails.' + MARK + message
+          const r = await fetch('/api/agent-lab/conversations', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ message: full, timezone: tz() }) })
+          const d = (await r.json().catch(() => ({}))) as { id?: string; error?: string }
+          if (!r.ok || !d.id) throw new Error(d.error || 'Your agent could not start this chat. Try again in a moment.')
+          try { sessionStorage.setItem(storeKey, d.id) } catch { /* optional */ }
+          setStatus('queued')
+          setId(d.id)
+        } else {
+          const form = new FormData()
+          form.set('message', message)
+          const r = await fetch('/api/agent-lab/conversations/' + encodeURIComponent(id) + '/messages', { method: 'POST', body: form, headers: { 'x-request-id': pendingId } })
+          const d = (await r.json().catch(() => ({}))) as { error?: string }
+          if (!r.ok) throw new Error(d.error || 'Could not send')
+          setStatus((s) => (RUNNING.has(s) ? s : 'running'))
+        }
+      } catch (e) {
+        setItems((p) => p.map((i) => (i.id === pendingId ? { ...i, failed: true, accepted: false } : i)))
+        setError(e instanceof Error ? e.message : String(e))
+      } finally {
+        setBusy(false)
+      }
+    },
+    [id, storeKey, items, busy],
   )
   const reset = useCallback(() => {
     try {
@@ -160,7 +197,7 @@ function useAgentChat(storeKey: string) {
     setStatus('idle')
     lastTs.current = null
   }, [storeKey])
-  return { id, items, status, error, busy, send, reset }
+  return { id, items, status, error, busy, send, retryFailed, reset }
 }
 
 export function AgentPanelProvider({ storeKey, defaultContext, defaultLabel, defaultChips, children }: { storeKey: string; defaultContext?: string; defaultLabel?: string; defaultChips?: string[]; children: ReactNode }) {
@@ -256,7 +293,7 @@ export function AgentPanelProvider({ storeKey, defaultContext, defaultLabel, def
                 </div>
               ) : (
                 <div className="flex flex-col gap-3">
-                  <CustomerThread items={visible as never} live={live} />
+                  <CustomerThread items={visible as never} live={live} onRetrySend={(rid) => void chat.retryFailed(rid)} />
                   <div ref={endRef} />
                 </div>
               )}
