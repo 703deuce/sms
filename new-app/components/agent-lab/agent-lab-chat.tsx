@@ -59,6 +59,12 @@ type Item = {
   pending?: boolean
   /** The page has accepted it (queued for the agent). Shown as sent; delivery can still be in progress. */
   accepted?: boolean
+  /** GB-268: the POST failed; bubble stays with a Retry control instead of vanishing. */
+  failed?: boolean
+  /** Original words (before the attachment line) kept for a failed-send retry. */
+  pendingText?: string
+  /** Files held for a failed-send retry (client-only; never sent to the server as part of history). */
+  pendingFiles?: File[]
   /** How many messages with the same words were already on screen when this one was sent (see poll). */
   pendingBase?: number
   /** One tool call in plain words. Customers see these only as the single status line (agent-lab-progress.tsx). */
@@ -258,7 +264,7 @@ function CopyButton({ text }: { text: string }) {
   )
 }
 
-const ChatMessage = memo(function ChatMessage({ item, waiting = false }: { item: Item; waiting?: boolean }) {
+const ChatMessage = memo(function ChatMessage({ item, waiting = false, onRetrySend }: { item: Item; waiting?: boolean; onRetrySend?: (id: string) => void }) {
   const mine = item.role === 'user'
   const time = fmtTime(item.ts)
   const { agent, agents } = useContext(ChatAgentContext)
@@ -328,7 +334,21 @@ const ChatMessage = memo(function ChatMessage({ item, waiting = false }: { item:
         {mine ? null : <BuilderCards text={item.text} />}
         {mine ? null : <PreviewCards text={item.text} />}
         <div className={cn('mt-1 flex items-center gap-1', mine ? 'flex-row-reverse' : 'flex-row')}>
-          {mine && (item.pending || waiting) ? (
+          {mine && item.failed ? (
+            <>
+              <span className="px-1 text-[10px] text-destructive">Not delivered</span>
+              {onRetrySend ? (
+                <button
+                  type="button"
+                  className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium text-destructive hover:bg-destructive/10"
+                  onClick={() => onRetrySend(item.id)}
+                >
+                  <RefreshCw className="size-3" />
+                  Retry
+                </button>
+              ) : null}
+            </>
+          ) : mine && (item.pending || waiting) ? (
             <span className="px-1 text-[10px] text-muted-foreground">
               {item.pending && !item.accepted ? 'Sending…' : `Delivered · ${agent?.name || 'your agent'} will see it at its next step`}
             </span>
@@ -572,7 +592,7 @@ const PLAIN_ERROR = 'Something went wrong on our side; please try again'
  * The customer's thread: their messages, the agent's answers, and nothing in between. Tool calls and the agent's step-by-step
  * narration are not rows here; they feed the one status line (ProgressDock). A finished turn gets a small "What I did" summary.
  */
-export function CustomerThread({ items, live = false, onMakeReusable }: { items: Item[]; live?: boolean; onMakeReusable?: (lines: string[]) => void }) {
+export function CustomerThread({ items, live = false, onMakeReusable, onRetrySend }: { items: Item[]; live?: boolean; onMakeReusable?: (lines: string[]) => void; onRetrySend?: (id: string) => void }) {
   const [shown, setShown] = useState(THREAD_WINDOW)
   const turns = splitTurns(items)
   const out: ReactNode[] = []
@@ -587,7 +607,7 @@ export function CustomerThread({ items, live = false, onMakeReusable }: { items:
         }
         if (item.role === 'agent' && !keep.has(item.id)) return
         const waiting = turnLive && item === items[items.length - 1] && item.role === 'user' && !item.pending && items.some((x, j) => j < items.length - 1 && (x.type !== 'message' || x.role === 'agent'))
-        out.push(<ChatMessage key={item.id} item={item} waiting={waiting} />)
+        out.push(<ChatMessage key={item.id} item={item} waiting={waiting} onRetrySend={onRetrySend} />)
         return
       }
       if (item.type === 'files') {
@@ -1611,8 +1631,8 @@ export function AgentLabChat() {
       .finally(() => setInflight((n) => Math.max(0, n - 1)))
   }
 
-  /** Shown at once while the message goes out; replaced by the saved copy. */
-  function showPending(text: string, fileNames: string[] = []) {
+  /** Shown at once while the message goes out; replaced by the saved copy. GB-268: marked accepted immediately so the bubble looks sent (input already cleared); reconciles when the saved copy arrives. */
+  function showPending(text: string, fileNames: string[] = [], files: File[] = []) {
     const words = text || FILES_ONLY_TEXT
     const key = messageKey(words)
     const already = itemsRef.current.filter((i) => i.type === 'message' && i.role === 'user' && messageKey(i.text) === key).length
@@ -1623,11 +1643,12 @@ export function AgentLabChat() {
       role: 'user',
       text: withAttachmentLine(words, fileNames),
       pending: true,
+      accepted: true,
+      pendingText: text,
+      pendingFiles: files.length ? files : undefined,
       pendingBase: already,
     }
     setItems((prev) => [...prev, item])
-    // GB-210: no timer. The bubble reads “Sending…” until the server's POST answer confirms it (markAccepted after the
-    // await); a failed send drops it and puts the words back with the error.
     return item.id
   }
 
@@ -1635,6 +1656,26 @@ export function AgentLabChat() {
     if (!pendingId) return
     clearAcceptTimer(pendingId)
     setItems((prev) => prev.filter((i) => i.id !== pendingId))
+  }
+
+  /** GB-268: keep the bubble; mark not-delivered with Retry instead of removing it or restoring the draft. */
+  function markFailed(pendingId?: string) {
+    if (!pendingId) return
+    clearAcceptTimer(pendingId)
+    setItems((prev) =>
+      prev.some((i) => i.id === pendingId && i.pending)
+        ? prev.map((i) => (i.id === pendingId ? { ...i, failed: true, accepted: false } : i))
+        : prev,
+    )
+  }
+
+  function clearFailed(pendingId?: string) {
+    if (!pendingId) return
+    setItems((prev) =>
+      prev.some((i) => i.id === pendingId && i.failed)
+        ? prev.map((i) => (i.id === pendingId ? { ...i, failed: false, accepted: true } : i))
+        : prev,
+    )
   }
 
   /** After a failed send: did the server get the message anyway? Counted against the copies already on screen. */
@@ -1704,7 +1745,7 @@ export function AgentLabChat() {
           markAccepted(pendingId)
           setError(null)
         } else {
-          dropPending(pendingId)
+          markFailed(pendingId)
           setError(e instanceof Error ? e.message : String(e))
         }
       }
@@ -1730,7 +1771,7 @@ export function AgentLabChat() {
     const creating = id ? null : creatingRef.current // a new chat is already being created: this message goes to it, after it
     const holder: { id: string | null } | null = id || creating ? null : { id: null }
     const pendingFiles = attachments
-    const pendingId = showPending(message, pendingFiles.map((f) => f.name))
+    const pendingId = showPending(message, pendingFiles.map((f) => f.name), pendingFiles)
     setDraft('')
     setAttachments([])
     if (fileInput.current) fileInput.current.value = ''
@@ -1772,10 +1813,72 @@ export function AgentLabChat() {
           markAccepted(pendingId)
           setError(null)
         } else {
-          dropPending(pendingId)
-          // Put the words and files back without overwriting what they have typed since.
-          setDraft((d) => (d.trim() ? `${message}\n${d}` : message))
-          setAttachments((a) => [...pendingFiles, ...a].slice(0, 20))
+          // GB-268: leave the bubble as not-delivered with Retry; do not put words back in the composer.
+          markFailed(pendingId)
+          setError(e instanceof Error ? e.message : String(e))
+        }
+      } finally {
+        if (holder && creatingRef.current === holder) creatingRef.current = null
+      }
+    })
+  }
+
+  /** GB-268: re-POST a failed optimistic message without touching the composer. */
+  function retryFailed(pendingId: string) {
+    if (sendBusy.current) return
+    const item = itemsRef.current.find((i) => i.id === pendingId && i.pending && i.failed)
+    if (!item) return
+    const message = item.pendingText ?? ''
+    const pendingFiles = item.pendingFiles ?? []
+    if (!message && !pendingFiles.length) return
+    if (addressWaiting) {
+      setError('Opening this agent. Please send your message again in a moment.')
+      return
+    }
+    const shownId = activeId ?? freshIdRef.current
+    const foreign = Boolean(shownId && currentAgent && convMapLoaded && !conversationBelongsTo(shownId, currentAgent.id, ownerCtx))
+    const id = foreign ? null : shownId
+    const creating = id ? null : creatingRef.current
+    const holder: { id: string | null } | null = id || creating ? null : { id: null }
+    clearFailed(pendingId)
+    setError(null)
+    if (holder) creatingRef.current = holder
+    sendBusy.current = true
+    queueMicrotask(() => { sendBusy.current = false })
+    enqueueSend(async () => {
+      const target = id ?? creating?.id ?? null
+      try {
+        const form = new FormData()
+        form.append('message', message)
+        form.append('timezone', browserTimeZone())
+        for (const f of pendingFiles) form.append('files', f, f.name)
+        if (holder) {
+          keepPendingRef.current = true
+          if (currentAgent) form.append('agentId', currentAgent.id)
+          if (currentAgent && (freshChat.current || (currentAgent.conversation_id && currentAgent.conversation_id !== id))) form.append('agentMain', '0')
+          const started = await postForm<{ id: string }>('/api/agent-lab/conversations', form)
+          freshChat.current = false
+          holder.id = started.id
+          freshIdRef.current = started.id
+          localOwners.current.set(started.id, currentAgent?.id ?? defaultAgentId)
+          setActiveId(started.id)
+          markAccepted(pendingId)
+          void loadConversations()
+          void loadConvMap()
+          teamChanged()
+        } else if (target) {
+          await postForm('/api/agent-lab/conversations/' + target + '/messages', form)
+          markAccepted(pendingId)
+          if (activeIdRef.current === target) setStatus('running')
+        } else {
+          throw new Error('The new chat could not be started. Please send your message again.')
+        }
+      } catch (e) {
+        if (target && (await recoverAfterSend(target, message))) {
+          markAccepted(pendingId)
+          setError(null)
+        } else {
+          markFailed(pendingId)
           setError(e instanceof Error ? e.message : String(e))
         }
       } finally {
@@ -2344,7 +2447,7 @@ export function AgentLabChat() {
                 </div>
               ) : (
                 <ChatAgentContext.Provider value={{ agent: currentAgent, agents }}>
-                  {showDetail ? <ChatThread items={detailItems} live={running} /> : <CustomerThread items={items} live={running} onMakeReusable={makeReusable} />}
+                  {showDetail ? <ChatThread items={detailItems} live={running} /> : <CustomerThread items={items} live={running} onMakeReusable={makeReusable} onRetrySend={retryFailed} />}
                 </ChatAgentContext.Provider>
               )}
               {running && streamText.trim() ? (

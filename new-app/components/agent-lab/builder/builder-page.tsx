@@ -634,7 +634,17 @@ function useBuilderChat(id: string) {
   const send = useCallback(async (text: string, files: File[] = [], context: BuilderContext | null = null, plan = false) => {
     const message = text.trim()
     if (!message && !files.length) return
-    const local: BuilderItem = { id: `local-${crypto.randomUUID()}`, ts: new Date().toISOString(), type: 'message', role: 'user', text: message, pending: true }
+    const local: BuilderItem = {
+      id: `local-${crypto.randomUUID()}`,
+      ts: new Date().toISOString(),
+      type: 'message',
+      role: 'user',
+      text: message,
+      pending: true,
+      accepted: true,
+      pendingText: message,
+      pendingFiles: files.length ? files : undefined,
+    }
     setItems((prev) => [...prev, local])
     if (!RUNNING.has(statusRef.current)) setVerify(null)   // LC11: a new run; the last run's completion does not carry over
     try {
@@ -646,14 +656,36 @@ function useBuilderChat(id: string) {
       if (plan) form.set('plan', '1')
       for (const f of files) form.append('files', f)
       await api(`/api/agent-lab/conversations/${encodeURIComponent(id)}/messages`, { method: 'POST', body: form, headers: { 'x-request-id': local.id } })
-      setItems((prev) => prev.map((i) => (i.id === local.id ? { ...i, accepted: true } : i)))
+      setItems((prev) => prev.map((i) => (i.id === local.id ? { ...i, accepted: true, failed: false } : i)))
       setStatus((s) => (RUNNING.has(s) ? s : 'running'))
     } catch (e) {
-      setItems((prev) => prev.filter((i) => i.id !== local.id))
+      // GB-268: keep the bubble as not-delivered with Retry (shared CustomerThread).
+      setItems((prev) => prev.map((i) => (i.id === local.id ? { ...i, failed: true, accepted: false } : i)))
       setError(e instanceof Error ? e.message : String(e))
       throw e
     }
   }, [id])
+
+  const retryFailed = useCallback(async (pendingId: string) => {
+    const item = items.find((i) => i.id === pendingId && i.pending && i.failed)
+    if (!item) return
+    const message = (typeof item.pendingText === 'string' ? item.pendingText : item.text) || ''
+    const files = Array.isArray(item.pendingFiles) ? (item.pendingFiles as File[]) : []
+    setItems((prev) => prev.map((i) => (i.id === pendingId ? { ...i, failed: false, accepted: true } : i)))
+    setError(null)
+    try {
+      const form = new FormData()
+      form.set('message', message)
+      for (const f of files) form.append('files', f)
+      await api(`/api/agent-lab/conversations/${encodeURIComponent(id)}/messages`, { method: 'POST', body: form, headers: { 'x-request-id': pendingId } })
+      setItems((prev) => prev.map((i) => (i.id === pendingId ? { ...i, accepted: true, failed: false } : i)))
+      setStatus((s) => (RUNNING.has(s) ? s : 'running'))
+    } catch (e) {
+      setItems((prev) => prev.map((i) => (i.id === pendingId ? { ...i, failed: true, accepted: false } : i)))
+      setError(e instanceof Error ? e.message : String(e))
+    }
+  }, [id, items])
+
 
   // Item 8: "after this run" messages wait as stock next-turn queue items (editable / removable until the agent takes them).
   useEffect(() => {
@@ -678,7 +710,7 @@ function useBuilderChat(id: string) {
     }
   }, [id, queued])
 
-  return { items, status, title, error, send, reload: load, pv, questions, builderEv, queued, sendLater, queueAct, newBuild, verify, sentBack }
+  return { items, status, title, error, send, retryFailed, reload: load, pv, questions, builderEv, queued, sendLater, queueAct, newBuild, verify, sentBack }
 }
 
 type Pane = 'preview' | 'code' | 'database' | 'secrets' | 'seo' | 'history' | 'forms'
@@ -703,7 +735,7 @@ export function writePlanFirst(chat: string, on: boolean) {
 }
 
 function BuilderWorkspace({ id }: { id: string }) {
-  const { items: allItems, status, title, error, send, pv, questions, builderEv, queued, sendLater, queueAct, newBuild, verify, sentBack } = useBuilderChat(id)
+  const { items: allItems, status, title, error, send, retryFailed, pv, questions, builderEv, queued, sendLater, queueAct, newBuild, verify, sentBack } = useBuilderChat(id)
   const running = RUNNING.has(status)
   // LC11: replies the finish check sent back are never shown, and the run's final answer waits until the platform completes the job
   const hidden = useMemo(() => rejectedIds(sentBack), [sentBack])
@@ -897,12 +929,10 @@ function BuilderWorkspace({ id }: { id: string }) {
     const attach = files
     if (!text.trim() && !attach.length) return
     const plan = planNext && !running
+    // GB-268: clear the composer immediately; on failure the bubble stays with Retry (do not put words back).
     setDraft('')
     setFiles([])
-    if (!(await ask(text, attach, plan))) {
-      setDraft(text)
-      setFiles(attach)
-    }
+    await ask(text, attach, plan)
   }
 
   // The preview reloads when its registered version moves (pushed: the agent's `preview`, a redeploy after a hand edit / undo).
@@ -989,7 +1019,7 @@ function BuilderWorkspace({ id }: { id: string }) {
   const chat = (
     <div className="flex min-h-0 flex-1 flex-col" data-builder="chat">
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-3 py-4">
-        <CustomerThread items={items as never} live={running} />
+        <CustomerThread items={items as never} live={running} onRetrySend={(id) => void retryFailed(id)} />
         <QuestionCards id={id} open={questions} />
         <SelfCheckShots chat={id} running={running} since={lastAskAt} />
         {!running && versions.length ? (
