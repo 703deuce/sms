@@ -32,7 +32,7 @@ export type ScanEvent = {
   payload: Record<string, unknown>
 }
 type EventsReply = { run_id?: number | null; run_state?: string; items?: ScanEvent[] }
-export type LiveStatus = 'idle' | 'running' | 'done' | 'failed'
+export type LiveStatus = 'idle' | 'running' | 'done' | 'failed' | 'stopped'
 
 /** The backend sends Postgres-style timestamps ("2026-12-15 05:55:17.19+00"); make them parseable everywhere. */
 export function eventTime(at: string): string {
@@ -62,7 +62,8 @@ function withDemo(path: string, demo: string, extra: Record<string, string> = {}
   return `${API}/${path}${s ? `?${s}` : ''}`
 }
 
-const isFinished = (e: ScanEvent) => e.kind === 'run_finished' || e.kind === 'run_failed'
+const isFinished = (e: ScanEvent) => e.kind === 'run_finished' || e.kind === 'run_failed' || e.kind === 'run_stopped'
+const finishedAs = (e: ScanEvent): LiveStatus => (e.kind === 'run_failed' ? 'failed' : e.kind === 'run_stopped' ? 'stopped' : 'done')
 
 function mergeEvents(prev: ScanEvent[], incoming: ScanEvent[]): ScanEvent[] {
   if (!incoming.length) return prev
@@ -91,7 +92,7 @@ export function useLiveRun(id: string, demo: string, onFinished?: () => void) {
     setEvents((prev) => (replace ? mergeEvents([], items) : mergeEvents(prev, items)))
     if (reply.run_id !== undefined) setRunId(reply.run_id)
     const s = reply.run_state
-    setStatus(s === 'assessing' ? 'running' : s === 'failed' ? 'failed' : s === 'done' ? 'done' : 'idle')
+    setStatus(s === 'assessing' ? 'running' : s === 'failed' ? 'failed' : s === 'stopped' ? 'stopped' : s === 'done' ? 'done' : 'idle')
     return s
   }, [])
 
@@ -155,7 +156,7 @@ export function useLiveRun(id: string, demo: string, onFinished?: () => void) {
           if (!res.ok) return
           const reply = (await res.json()) as EventsReply
           const s = apply(reply, false)
-          if (s !== 'assessing') finish(s === 'failed' ? 'failed' : 'done')
+          if (s !== 'assessing') finish(s === 'failed' ? 'failed' : s === 'stopped' ? 'stopped' : 'done')
         } catch {
           /* keep trying while the run is active */
         }
@@ -173,7 +174,7 @@ export function useLiveRun(id: string, demo: string, onFinished?: () => void) {
           lastId.current = Math.max(lastId.current, ev.id)
           if (ev.run_id != null) setRunId((cur) => (cur !== ev.run_id ? ev.run_id : cur))
           setEvents((prev) => mergeEvents(prev, [ev]))
-          if (ev.id > startedAfter && isFinished(ev)) finish(ev.kind === 'run_failed' ? 'failed' : 'done')
+          if (ev.id > startedAfter && isFinished(ev)) finish(finishedAs(ev))
         } catch {
           /* ignore a malformed frame */
         }
@@ -306,7 +307,7 @@ export function SiteAddress({
 /* ------------------------------------------------------------------------------------------------ Progress panel */
 
 const PHASE_LABEL: Record<string, string> = {
-  setup: 'Setup', start: 'Start', recon: 'Recon', surface: 'Surface map', probe: 'Probes', confirm: 'Confirm', done: 'Done',
+  setup: 'Setup', start: 'Start', context: 'Context', plan: 'Planning', attack: 'Attack', engine: 'Engine', ingest: 'Verify', critic: 'Critic', recon: 'Recon', surface: 'Surface map', probe: 'Probes', confirm: 'Confirm', done: 'Done',
 }
 const phaseLabel = (p: string) => PHASE_LABEL[p] ?? (p ? p.charAt(0).toUpperCase() + p.slice(1) : 'Step')
 
@@ -314,6 +315,7 @@ function rowTone(e: ScanEvent): { dot: string; text: string } {
   const k = e.kind
   if (k === 'finding') return { dot: 'bg-destructive', text: 'text-foreground' }
   if (k === 'probe_error' || k === 'run_failed') return { dot: 'bg-destructive', text: 'text-destructive' }
+  if (k === 'run_stopped') return { dot: 'bg-warning', text: 'text-foreground' }
   if (k === 'run_finished') return { dot: 'bg-success', text: 'text-foreground' }
   if (k === 'probe_result') {
     const s = e.payload?.status
@@ -345,7 +347,7 @@ export function LiveProgress({ live }: { live: ReturnType<typeof useLiveRun> }) 
   if (!loaded || (status === 'idle' && !events.length)) return null
 
   const pill =
-    status === 'running' ? <Pill tone="info">Running</Pill> : status === 'failed' ? <Pill tone="danger">Failed</Pill> : <Pill tone="success">Done</Pill>
+    status === 'running' ? <Pill tone="info">Running</Pill> : status === 'failed' ? <Pill tone="danger">Failed</Pill> : status === 'stopped' ? <Pill tone="warning">Stopped</Pill> : <Pill tone="success">Done</Pill>
   const started = events[0]?.at
   const findingCount = events.filter((e) => e.kind === 'finding').length
 
@@ -353,7 +355,7 @@ export function LiveProgress({ live }: { live: ReturnType<typeof useLiveRun> }) 
     <Panel
       title={
         <span className="inline-flex items-center gap-2">
-          {status === 'running' ? <Radio className="size-4 animate-pulse text-primary" aria-hidden /> : status === 'failed' ? <CircleAlert className="size-4 text-destructive" aria-hidden /> : <CheckCircle2 className="size-4 text-success" aria-hidden />}
+          {status === 'running' ? <Radio className="size-4 animate-pulse text-primary" aria-hidden /> : status === 'failed' || status === 'stopped' ? <CircleAlert className="size-4 text-destructive" aria-hidden /> : <CheckCircle2 className="size-4 text-success" aria-hidden />}
           {status === 'running' ? 'Live progress' : 'Last run'}
         </span>
       }
