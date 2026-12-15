@@ -277,12 +277,16 @@ export function CoverageBar({ area }: { area: CoverageArea }) {
   )
 }
 
-export function SecurityTabs({ projectId, active }: { projectId: string; active: 'overview' | 'findings' | 'activity' | 'monitoring' }) {
+export function SecurityTabs({ projectId, active }: { projectId: string; active: 'overview' | 'findings' | 'assets' | 'traffic' | 'graph' | 'agents' | 'activity' | 'monitoring' }) {
   const demo = useDemoSuffix()
   const tabs = [
     { key: 'overview', label: 'Overview', href: `/app/agent-lab/security/${projectId}` },
     { key: 'findings', label: 'Findings', href: `/app/agent-lab/security/${projectId}/findings` },
     { key: 'activity', label: 'Activity', href: `/app/agent-lab/security/${projectId}/activity` },
+    { key: 'assets', label: 'Assets', href: `/app/agent-lab/security/${projectId}/assets` },
+    { key: 'traffic', label: 'Traffic', href: `/app/agent-lab/security/${projectId}/traffic` },
+    { key: 'graph', label: 'Graph', href: `/app/agent-lab/security/${projectId}/graph` },
+    { key: 'agents', label: 'Agents', href: `/app/agent-lab/security/${projectId}/agents` },
     { key: 'monitoring', label: 'Monitoring', href: `/app/agent-lab/security/${projectId}/monitoring` },
   ] as const
   return (
