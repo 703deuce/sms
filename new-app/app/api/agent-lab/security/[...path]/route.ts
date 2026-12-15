@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server'
+import { AuthRequiredError, requireAuthenticatedUser } from '@/lib/server/auth/session'
 import { securityBase, securityFetch } from '@/lib/server/security'
 import { demoGet, demoPost } from '@/lib/agent-lab/security/demo'
 
@@ -6,7 +7,7 @@ export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
 
 /** /api/agent-lab/security/<path> -> sec-api /v1/ui/<path> (or /v1/kb/reports/{id}/html).
- * Same access model as the other /api/agent-lab proxies: server-side Bearer to sec-api only; no browser login gate.
+ * Fail-closed: requires a signed-in Transovo user. Service token stays on the server.
  * When sec-api is not configured or unreachable (?demo=1 forces fixtures), JSON routes fall back to labelled demo data.
  */
 const SEGMENT = /^[A-Za-z0-9_.+-]{1,120}$/
@@ -27,7 +28,22 @@ function isHtmlUpstream(upstream: string) {
   return upstream.startsWith('/v1/kb/')
 }
 
+async function authorize(req: Request) {
+  try {
+    await requireAuthenticatedUser(req)
+  } catch (e) {
+    if (e instanceof AuthRequiredError) {
+      return NextResponse.json({ error: 'Authentication required' }, { status: 401 })
+    }
+    throw e
+  }
+  return null
+}
+
 async function proxy(req: Request, ctx: { params: Promise<{ path: string[] }> }) {
+  const denied = await authorize(req)
+  if (denied) return denied
+
   const { path } = await ctx.params
   const url = new URL(req.url)
   const wantDemo = url.searchParams.get('demo') === '1'
