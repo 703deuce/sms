@@ -3,6 +3,7 @@
 import { cn } from '@/lib/utils'
 import { useEffect, useState } from 'react'
 import { FileText, Loader2 } from 'lucide-react'
+import { previewFetch } from '@/components/agent-lab/lazy-preview'
 
 /**
  * Inline previews for files the agent presents (Dec 14 2026, Tony: a PDF report showed "No preview for this file type here").
@@ -66,7 +67,7 @@ function useText(url: string, enabled: boolean) {
     if (!enabled) return
     let live = true
     setState({})
-    fetch(url, { cache: 'no-store' })
+    previewFetch(url, { cache: 'no-store' })
       .then(async (r) => {
         if (!r.ok) throw new Error(String(r.status))
         const buf = await r.arrayBuffer()
@@ -158,7 +159,7 @@ function PdfFrame({ url, title, height, office }: { url: string; title: string; 
     let live = true
     setState('loading')
     // The first view of an Office file converts it (a few seconds); check it worked before showing the frame.
-    fetch(pdfRenditionUrl(url), { cache: 'no-store' })
+    previewFetch(pdfRenditionUrl(url), { cache: 'no-store' })
       .then((r) => { if (live) setState(r.ok && (r.headers.get('content-type') ?? '').includes('pdf') ? 'ok' : 'error') })
       .catch(() => { if (live) setState('error') })
     return () => { live = false }

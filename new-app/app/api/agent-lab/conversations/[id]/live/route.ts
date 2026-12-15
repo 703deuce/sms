@@ -361,7 +361,9 @@ function harnessLive(id: string, request: Request) {
             emitHold(res, new Date(e.time).toISOString(), typeof e.seq === 'number' ? e.seq : null, replay)
           }
           const replayable = e.data?.kind === 'verify' || e.data?.kind === 'plan'
-          if ((!replay || replayable) && e.data && typeof e.data === 'object') send('builder', e.data)
+          // Chat-open fix (Dec 15 2026): a replayed record is marked so the page applies it (drops a rejected reply) but does not
+          // re-read the whole history for it (the page loaded history just before opening this stream). Old pages ignore the mark.
+          if ((!replay || replayable) && e.data && typeof e.data === 'object') send('builder', replay ? { ...e.data, replay: true } : e.data)
           return
         }
         if (e.type === 'turn/start') {

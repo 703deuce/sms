@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import { Download, ExternalLink, FileText, Film } from 'lucide-react'
 import { DocPreview, docPreviewKind } from '@/components/agent-lab/agent-lab-doc-preview'
+import { NearViewport } from '@/components/agent-lab/lazy-preview'
 
 /** One file the agent declared as a deliverable with the stock `present` tool (a `files` item from the harness's
  *  `deliverables/presented` event). The page never reads reply text to find files. */
@@ -46,6 +47,8 @@ export function VideoPlayer({ url, downloadUrl, title, className, inline }: { ur
 function FileCard({ f }: { f: DeliveredFile }) {
   return (
     <div className="w-full overflow-hidden rounded-xl border border-border bg-card text-card-foreground" data-file-card={f.name}>
+      {f.kind === 'other' && !docPreviewKind(f.name) ? null : (
+        <NearViewport minHeight={f.kind === 'audio' ? 40 : 160}>
       {f.kind === 'video' ? (
         <VideoPlayer url={f.url} downloadUrl={f.downloadUrl} title={f.title} />
       ) : f.kind === 'image' ? (
@@ -60,6 +63,8 @@ function FileCard({ f }: { f: DeliveredFile }) {
           <DocPreview url={f.url} name={f.name} title={f.title} size="chat" />
         </div>
       ) : null}
+        </NearViewport>
+      )}
       {/* Phone: title and description on their own lines, then two full-width 44 px buttons. Desktop: one row. */}
       <div className="flex flex-col gap-2.5 px-3 py-3 sm:flex-row sm:items-center sm:gap-3 sm:py-2.5">
         <div className="flex min-w-0 flex-1 items-start gap-2.5 sm:items-center">
