@@ -148,17 +148,18 @@ export const AGENT_PAGES: SidebarNavItem[] = [
 
 /**
  * Platform menu, in order. Deuce (Dec 16 2026): the main menu is the Agent (with its full dropdown
- * above), Security and Builder — everything else came off the menu. No page was deleted: Dashboard,
- * Inbox, SMS, AI Receptionist, Automations, Phone numbers, Call tracking, Compliance, Contacts,
- * Deals, Tasks, Reports, Sequences, Calendar, Reviews, Estimates, Invoices, Payments and Connections
- * all still open by URL; they are simply not listed here anymore. Items with `planned` open a
- * placeholder page until they are built.
+ * above), Security, Builder and Connections — everything else came off the menu. No page was
+ * deleted: Dashboard, Inbox, SMS, AI Receptionist, Automations, Phone numbers, Call tracking,
+ * Compliance, Contacts, Deals, Tasks, Reports, Sequences, Calendar, Reviews, Estimates, Invoices
+ * and Payments all still open by URL; they are simply not listed here anymore. Items with `planned`
+ * open a placeholder page until they are built.
  */
 export const PLATFORM_NAV: SidebarNavItem[] = [
   AGENT_PARENT,
   { id: 'security', label: 'Security', href: '/app/agent-lab/security', icon: 'security', group: 'top' },
   // Tony t2378u/t2380u: the website / app builder (chat + live preview), on the same Agent Lab plumbing.
   { id: 'agent-builder', label: 'Builder', href: '/app/agent-lab/builder', icon: 'agentBuilder', group: 'top' },
+  { id: 'agent-connections', label: 'Connections', href: '/app/agent-lab/connections', icon: 'agentConnections', group: 'top' },
 ]
 
 /** Every Agent Lab menu item in display order (platform menu with the Agent pages after the Agent row). */
