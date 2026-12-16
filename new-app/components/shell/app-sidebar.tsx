@@ -438,16 +438,18 @@ export function AppSidebar({
             )}
           </SidebarMenu>
         </SidebarGroup>
-        {(['communication', 'customers', 'business', 'build'] as const).map((g) => (
-          <SidebarGroup key={g} data-nav-group={g}>
-            <SidebarGroupLabel>{NAV_GROUP_LABELS[g]}</SidebarGroupLabel>
-            <SidebarMenu>
-              {group(g).map((i) => (
-                <NavItemRow key={i.id} item={i} active={activeAgentId === i.id} />
-              ))}
-            </SidebarMenu>
-          </SidebarGroup>
-        ))}
+        {(['communication', 'customers', 'business', 'build'] as const).map((g) =>
+          group(g).length > 0 ? (
+            <SidebarGroup key={g} data-nav-group={g}>
+              <SidebarGroupLabel>{NAV_GROUP_LABELS[g]}</SidebarGroupLabel>
+              <SidebarMenu>
+                {group(g).map((i) => (
+                  <NavItemRow key={i.id} item={i} active={activeAgentId === i.id} />
+                ))}
+              </SidebarMenu>
+            </SidebarGroup>
+          ) : null,
+        )}
         {!VIDEO_NAV_HIDDEN && (
           <SidebarGroup data-nav-group="home">
             <SidebarMenu>

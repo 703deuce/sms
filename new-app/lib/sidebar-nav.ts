@@ -147,34 +147,18 @@ export const AGENT_PAGES: SidebarNavItem[] = [
 ]
 
 /**
- * Platform menu (Tony t2724u/t2726u), in order. Items with `planned` open a placeholder page until they are built.
- * Responsibilities moved into Automations (its Responsibilities tab); the Agent menu keeps a link to it. Assignments and Goals stay.
+ * Platform menu, in order. Deuce (Dec 16 2026): the main menu is the Agent (with its full dropdown
+ * above), Security and Builder — everything else came off the menu. No page was deleted: Dashboard,
+ * Inbox, SMS, AI Receptionist, Automations, Phone numbers, Call tracking, Compliance, Contacts,
+ * Deals, Tasks, Reports, Sequences, Calendar, Reviews, Estimates, Invoices, Payments and Connections
+ * all still open by URL; they are simply not listed here anymore. Items with `planned` open a
+ * placeholder page until they are built.
  */
 export const PLATFORM_NAV: SidebarNavItem[] = [
-  { id: 'agent-home', label: 'Dashboard', href: '/app', icon: 'agentHome', group: 'top' },
   AGENT_PARENT,
-  { id: 'inbox', label: 'Inbox', href: '/app/agent-lab/inbox', icon: 'inbox', group: 'communication' },
-  { id: 'sms', label: 'SMS', href: '/app/agent-lab/sms', icon: 'sms', group: 'communication' },
-  { id: 'receptionist', label: 'AI Receptionist', href: '/app/agent-lab/receptionist', icon: 'receptionist', group: 'communication' },
-  { id: 'automations', label: 'Automations', href: '/app/agent-lab/automations', icon: 'automations', group: 'communication' },
-  { id: 'phone-numbers', label: 'Phone numbers', href: '/app/agent-lab/phone-numbers', icon: 'phoneNumbers', group: 'communication' },
-  // Calls are part of Call tracking now (the old Calls log is its Calls tab): one call area.
-  { id: 'call-tracking', label: 'Call tracking', href: '/app/agent-lab/call-tracking', icon: 'callTracking', group: 'communication' },
-  { id: 'compliance', label: 'Compliance', href: '/app/agent-lab/compliance', icon: 'compliance', group: 'communication' },
-  { id: 'contacts', label: 'Contacts', href: '/app/agent-lab/contacts', icon: 'contacts', group: 'customers' },
-  { id: 'deals', label: 'Deals', href: '/app/agent-lab/deals', icon: 'deals', group: 'customers' },
-  { id: 'crm-tasks', label: 'Tasks', href: '/app/agent-lab/tasks', icon: 'crmTasks', group: 'customers' },
-  { id: 'crm-reports', label: 'Reports', href: '/app/agent-lab/reports', icon: 'crmReports', group: 'customers' },
-  { id: 'crm-sequences', label: 'Sequences', href: '/app/agent-lab/sequences', icon: 'crmSequences', group: 'customers' },
-  { id: 'agent-calendar', label: 'Calendar', href: '/app/agent-lab/calendar', icon: 'agentCalendar', group: 'customers' },
-  { id: 'reviews', label: 'Reviews', href: '/app/agent-lab/reviews', icon: 'reviews', group: 'customers' },
-  { id: 'estimates', label: 'Estimates', href: '/app/agent-lab/estimates', icon: 'estimates', group: 'business' },
-  { id: 'invoices', label: 'Invoices', href: '/app/agent-lab/invoices', icon: 'invoices', group: 'business' },
-  { id: 'payments', label: 'Payments', href: '/app/agent-lab/payments', icon: 'payments', group: 'business' },
+  { id: 'security', label: 'Security', href: '/app/agent-lab/security', icon: 'security', group: 'top' },
   // Tony t2378u/t2380u: the website / app builder (chat + live preview), on the same Agent Lab plumbing.
-  { id: 'agent-builder', label: 'Builder', href: '/app/agent-lab/builder', icon: 'agentBuilder', group: 'build' },
-  { id: 'security', label: 'Security', href: '/app/agent-lab/security', icon: 'security', group: 'build' },
-  { id: 'agent-connections', label: 'Connections', href: '/app/agent-lab/connections', icon: 'agentConnections', group: 'build' },
+  { id: 'agent-builder', label: 'Builder', href: '/app/agent-lab/builder', icon: 'agentBuilder', group: 'top' },
 ]
 
 /** Every Agent Lab menu item in display order (platform menu with the Agent pages after the Agent row). */
