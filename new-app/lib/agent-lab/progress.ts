@@ -462,6 +462,19 @@ export function visibleAgentMessageIds(turn: ProgressItem[], live: boolean): Set
   return keep
 }
 
+/**
+ * The turn did work (at least one real step) but no agent message ever landed after the first step:
+ * whatever the customer sees as the "answer" is the pre-work acknowledgement, not a delivered answer.
+ * A closed turn in this shape ended before its answer — it must be presented as unfinished, never as
+ * a completed reply (Dec 16 2026 front-end test: a stopped turn showed "I'll verify that… before
+ * answering" as if it were the final answer).
+ */
+export function turnEndedWithoutAnswer(turn: ProgressItem[]): boolean {
+  const firstStepAt = turn.findIndex((i) => i.step && !i.step.quiet)
+  if (firstStepAt < 0) return false
+  return !turn.some((i, idx) => idx > firstStepAt && i.type === 'message' && i.role === 'agent' && !i.systemNote)
+}
+
 /** A few plain lines on what was done in a finished turn (never tool names or commands). */
 export function summarizeTurn(turn: ProgressItem[]): string[] {
   const steps = coalesceSteps(turn).filter((s) => !s.quiet)

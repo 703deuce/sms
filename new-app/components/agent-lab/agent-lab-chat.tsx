@@ -37,7 +37,7 @@ import { LIVE_ACTIVITY } from '@/components/agent-lab/ops/use-ops-data'
 import { parseHandoff, parseRelayMessage, type Handoff, type TeamAgent } from '@/lib/agent-lab/team'
 import { conversationBelongsTo, resolveChatAddress, type OwnerContext } from '@/lib/agent-lab/conversation-owner'
 import { DetailToggle, ProgressDock, TurnSummary, useAdminDetail, useNow } from '@/components/agent-lab/agent-lab-progress'
-import { fmtClock, parseEventTime, splitTurns, summarizeTurn, visibleAgentMessageIds, type StepInfo } from '@/lib/agent-lab/progress'
+import { fmtClock, parseEventTime, splitTurns, summarizeTurn, turnEndedWithoutAnswer, visibleAgentMessageIds, type StepInfo } from '@/lib/agent-lab/progress'
 import { rejectedItemIds, seqOfItemId } from '@/lib/agent-lab/delivery'
 
 /** GB-18: which named agent this chat belongs to (avatar + name on its messages), and the team (hand-off cards). */
@@ -572,7 +572,7 @@ const PLAIN_ERROR = 'Something went wrong on our side; please try again'
  * The customer's thread: their messages, the agent's answers, and nothing in between. Tool calls and the agent's step-by-step
  * narration are not rows here; they feed the one status line (ProgressDock). A finished turn gets a small "What I did" summary.
  */
-export function CustomerThread({ items, live = false, onMakeReusable }: { items: Item[]; live?: boolean; onMakeReusable?: (lines: string[]) => void }) {
+export function CustomerThread({ items, live = false, endedBadly = false, onMakeReusable }: { items: Item[]; live?: boolean; endedBadly?: boolean; onMakeReusable?: (lines: string[]) => void }) {
   const [shown, setShown] = useState(THREAD_WINDOW)
   const turns = splitTurns(items)
   const out: ReactNode[] = []
@@ -599,6 +599,11 @@ export function CustomerThread({ items, live = false, onMakeReusable }: { items:
         out.push(<SystemNote key={item.id} text={/could not start/i.test(item.text) ? item.text : PLAIN_ERROR} />)
       }
     })
+    // The conversation ended stopped/cancelled/failed and the last turn never produced its answer (only the
+    // pre-work acknowledgement is on screen): say so plainly instead of letting that note pose as the answer.
+    if (endedBadly && t === turns.length - 1 && turnEndedWithoutAnswer(turn)) {
+      out.push(<SystemNote key={`unfinished-${turn[0].id}`} text="This answer didn’t finish — the agent stopped before completing it." />)
+    }
     if (!turnLive) {
       const lines = summarizeTurn(turn)
       if (lines.length) out.push(<TurnSummary key={`sum-${turn[0].id}`} lines={lines} onMakeReusable={onMakeReusable ? () => onMakeReusable(lines) : undefined} />)
@@ -1739,19 +1744,28 @@ export function AgentLabChat() {
     sendBusy.current = true
     queueMicrotask(() => { sendBusy.current = false })
     enqueueSend(async () => {
+      // The chat this message goes to may have been in creation by the send ahead of it in the chain; the chain
+      // runs in order, so that creation has finished by now — one way or the other.
       const target = id ?? creating?.id ?? null
+      let myHolder = holder
+      if (!target && !myHolder && creating && (!creatingRef.current || creatingRef.current === creating)) {
+        // The creation this message waited on failed (its holder never got an id): start this message's own chat
+        // instead of failing the message with "could not be started" (front-end test Dec 16 2026, F1).
+        myHolder = { id: null }
+        creatingRef.current = myHolder
+      }
       try {
         const form = new FormData()
         form.append('message', message)
         form.append('timezone', browserTimeZone())
         for (const f of pendingFiles) form.append('files', f, f.name)
-        if (holder) {
+        if (myHolder) {
           keepPendingRef.current = true
           if (currentAgent) form.append('agentId', currentAgent.id)
           if (currentAgent && (freshChat.current || (currentAgent.conversation_id && currentAgent.conversation_id !== id))) form.append('agentMain', '0')
           const started = await postForm<{ id: string }>('/api/agent-lab/conversations', form)
           freshChat.current = false // only once the chat exists: a failed start keeps the screen on the fresh chat instead of falling back to the main one
-          holder.id = started.id
+          myHolder.id = started.id
           freshIdRef.current = started.id
           localOwners.current.set(started.id, currentAgent?.id ?? defaultAgentId) // BT-33: ours, before the server's map lists it
           setActiveId(started.id)
@@ -1773,13 +1787,19 @@ export function AgentLabChat() {
           setError(null)
         } else {
           dropPending(pendingId)
-          // Put the words and files back without overwriting what they have typed since.
-          setDraft((d) => (d.trim() ? `${message}\n${d}` : message))
+          // Put the words and files back without overwriting what they have typed since — and never stack the
+          // same words twice when two failed sends of one message both restore the draft.
+          setDraft((d) => {
+            const t = d.trim()
+            if (!t) return message
+            if (t === message || t.startsWith(`${message}\n`)) return d
+            return `${message}\n${d}`
+          })
           setAttachments((a) => [...pendingFiles, ...a].slice(0, 20))
           setError(e instanceof Error ? e.message : String(e))
         }
       } finally {
-        if (holder && creatingRef.current === holder) creatingRef.current = null
+        if (myHolder && creatingRef.current === myHolder) creatingRef.current = null
       }
     })
   }
@@ -2344,7 +2364,7 @@ export function AgentLabChat() {
                 </div>
               ) : (
                 <ChatAgentContext.Provider value={{ agent: currentAgent, agents }}>
-                  {showDetail ? <ChatThread items={detailItems} live={running} /> : <CustomerThread items={items} live={running} onMakeReusable={makeReusable} />}
+                  {showDetail ? <ChatThread items={detailItems} live={running} /> : <CustomerThread items={items} live={running} endedBadly={!running && ['stopped', 'cancelled', 'canceled', 'failed', 'error'].includes(status)} onMakeReusable={makeReusable} />}
                 </ChatAgentContext.Provider>
               )}
               {running && streamText.trim() ? (
