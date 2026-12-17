@@ -90,6 +90,8 @@ function StartChat() {
     }
     setBusy(true)
     setError(null)
+    const ac = new AbortController()
+    const timeout = setTimeout(() => ac.abort(), 35_000)
     try {
       const form = new FormData()
       form.append('message', message)
@@ -98,14 +100,27 @@ function StartChat() {
       let url = '/api/agent-lab/conversations'
       if (target.conversation_id) url = `/api/agent-lab/conversations/${encodeURIComponent(target.conversation_id)}/messages`
       else form.append('agentId', target.id)
-      const res = await fetch(url, { method: 'POST', body: form })
-      const data = (await res.json().catch(() => ({}))) as { error?: string }
+      const requestId = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : undefined
+      const res = await fetch(url, {
+        method: 'POST',
+        body: form,
+        headers: requestId ? { 'X-Request-Id': requestId } : undefined,
+        signal: ac.signal,
+      })
+      const data = (await res.json().catch(() => ({}))) as { id?: string; error?: string }
       if (!res.ok) throw new Error(data.error || `${target.name} could not take this message. Try again in a moment.`)
       teamChanged()
-      router.push(agentHref(target.id))
+      const baseHref = agentHref(target.id)
+      const dest = !target.conversation_id && data.id ? `${baseHref}${baseHref.includes('?') ? '&' : '?'}c=${encodeURIComponent(data.id)}` : baseHref
+      router.push(dest)
+      // Fallback: if client navigation does not unmount this page, release the button so it never sticks on "Sending…".
+      setTimeout(() => setBusy(false), 5_000)
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      const aborted = e instanceof DOMException && e.name === 'AbortError'
+      setError(aborted ? `${target.name} took too long to respond. Try sending again.` : e instanceof Error ? e.message : String(e))
       setBusy(false)
+    } finally {
+      clearTimeout(timeout)
     }
   }
 

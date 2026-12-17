@@ -92,6 +92,28 @@ export async function harnessChats(fresh = false): Promise<Chat[]> {
   }
   return chatsCache.chats
 }
+
+/** Single-chat lookup via agentread (/v1/chats/:id, ~170 ms) instead of scanning all chats (/v1/chats, ~3.4 s). */
+async function harnessChatOne(id: string): Promise<Chat | null> {
+  const r = await agentRead<{ chat?: Chat }>(`/v1/chats/${encodeURIComponent(id)}`, 5_000)
+  if (r?.chat) {
+    chatsCache?.ids.add(id)
+    return r.chat
+  }
+  return null
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  return Promise.race([
+    promise,
+    new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new AgentLabError(`${label} timed out. Please try again.`, 504)), ms)
+    }),
+  ]).finally(() => {
+    if (timer) clearTimeout(timer)
+  })
+}
 export type AppDbTable = { name: string; count: number; columns: string[]; rows: Array<Record<string, unknown>>; error?: string }
 export type AppDb = { name: string; app: string; created?: string; tables: AppDbTable[] }
 /** Builder Database pane: this chat's own app databases with their tables and first rows (launcher GET /chats/<id>/appdb). */
@@ -219,6 +241,7 @@ export async function harnessVersions(id: string): Promise<AppVersion[]> {
 /** True for chats that run on the harness (everything started since the switch); older chats stay read-only history. */
 export async function isHarnessChat(id: string): Promise<boolean> {
   if (chatsCache?.ids.has(id)) return true
+  if (await harnessChatOne(id)) return true
   chatsCache = null
   return (await harnessChats()).some((c) => c.id === id)
 }
@@ -251,7 +274,7 @@ function touchClient(id: string) {
  * card is held here and pushed on the chat's live stream, so an Agent chat no longer burns the stock 120 s time-out.
  * `_builder` is kept for callers; it no longer gates questions.
  */
-async function connect(e: Ensure, _builder = false): Promise<Client> {
+async function connect(e: Ensure, _builder = false, onDead?: () => void): Promise<Client> {
   const interactions = 'answer'
   const r = await tlsFetch(new URL(`connect?token=${encodeURIComponent(e.token)}&interactions=${interactions}`, e.url), {
     redirect: 'manual',
@@ -261,6 +284,14 @@ async function connect(e: Ensure, _builder = false): Promise<Client> {
   const cookie = (r.headers.get('set-cookie') || '').split(';')[0]
   if (r.status !== 302 || !cookie) throw new AgentLabError(`AgentLab chat host refused the connection (${r.status})`, 502)
   const ctx = new Context()
+  let disposed = false
+  const kill = () => {
+    if (disposed) return
+    disposed = true
+    onDead?.()
+    // Dispose the Cordis context so installConnection never retries forever with a stale host cookie after a restart.
+    void ctx.fiber.dispose().catch(() => {})
+  }
   installConnection(ctx, {
     interactions,
     transport: {
@@ -268,14 +299,14 @@ async function connect(e: Ensure, _builder = false): Promise<Client> {
       fetch: ((input: string, init: RequestInit) =>
         tlsFetch(new URL(input, e.url), { ...(init as any), headers: { ...Object.fromEntries(new Headers(init.headers)), cookie }, dispatcher })) as any,
       createWebSocket: (url: string) => {
-        const ws = new WebSocket(url, { headers: { cookie }, ca: CA, handshakeTimeout: WS_HANDSHAKE_MS })
         const chatId = e.sessionId.slice('session-'.length)
+        if (disposed) throw new Error(`chat host context for ${chatId} already disposed`)
+        const ws = new WebSocket(url, { headers: { cookie }, ca: CA, handshakeTimeout: WS_HANDSHAKE_MS })
         // The stock client never notices a host that went quiet without closing; this drops such a socket (see the module).
         watchSocketLiveness(ws, `chat host socket for ${chatId}`)
         ws.on('close', (code: number) => {
           console.info(`[agent-lab harness] chat host socket for ${chatId} closed (${code})`)
-          clients.delete(chatId)
-          clientUsed.delete(chatId)
+          kill()
         })
         return ws as any
       },
@@ -312,10 +343,16 @@ export async function harness(id: string, opts: { agentId?: string; main?: boole
   let c = clients.get(id) ? await clients.get(id)!.catch(() => null) : null
   if (!c || c.token !== e.token) {
     if (c) void c.ctx.fiber.dispose()
-    const profile = opts.profile ?? (await harnessChats().catch(() => [] as Chat[])).find((x) => x.id === id)?.profile
-    const p = connect(e, profile === 'builder')
+    let p!: Promise<Client>
+    const evict = () => {
+      if (clients.get(id) === p) {
+        clients.delete(id)
+        clientUsed.delete(id)
+      }
+    }
+    p = connect(e, opts.profile === 'builder', evict)
     clients.set(id, p)
-    p.catch(() => clients.delete(id))
+    p.catch(evict)
     c = await p
   }
   touchClient(id)
@@ -352,26 +389,30 @@ export async function promptImages(files: File[]): Promise<PromptImage[]> {
  */
 export async function harnessPrompt(id: string, text: string, opts: { agentId?: string; main?: boolean; profile?: string; timezone?: string; requestId?: string; images?: PromptImage[]; plan?: boolean; later?: boolean } = {}) {
   const c = await harness(id, { agentId: opts.agentId, main: opts.main, profile: opts.profile })
-  if (c.fresh) ok(await c.remote.session.create({ cwd: HOST_JOBS + id, sessionId: c.sessionId }), 'Starting the chat')
-  const working = c.fresh ? false : (await harnessChats(true).catch(() => [] as Chat[])).find((x) => x.id === id)?.turn === 'working'
+  if (c.fresh) ok(await withTimeout(c.remote.session.create({ cwd: HOST_JOBS + id, sessionId: c.sessionId }), 20_000, 'Starting the chat'), 'Starting the chat')
+  const working = c.fresh ? false : (await harnessChatOne(id))?.turn === 'working'
   if (opts.plan && !working) {
     // Builder "plan first": the stock plan mode (dsh-plan-mode `/plan <message>`), run as the stock commands RPC exactly as
     // the web composer runs it. The agent plans, then exit_plan_mode asks for approval through the Builder's plan card.
-    const r = await (c.ctx as any).connection.rpc.call('/api', 'commands/execute', {
-      args: { agentId: c.sessionId, line: `/plan ${text.replaceAll('/workspace/jobs/', HOST_JOBS)}`, submittedAttachments: [] },
-    })
+    const r = await withTimeout(
+      (c.ctx as any).connection.rpc.call('/api', 'commands/execute', {
+        args: { agentId: c.sessionId, line: `/plan ${text.replaceAll('/workspace/jobs/', HOST_JOBS)}`, submittedAttachments: [] },
+      }),
+      30_000,
+      'Starting the plan',
+    )
     ok(r, 'Starting the plan')
     if (r.value?.result?.kind && r.value.result.kind !== 'success') throw new AgentLabError(`Starting the plan failed: ${r.value.result.text ?? r.value.result.kind}`, 502)
     return
   }
-  ok(await c.remote.session.prompt({
+  ok(await withTimeout(c.remote.session.prompt({
     requestId: opts.requestId ?? crypto.randomUUID(),
     sessionId: c.sessionId,
     // later (Builder item 8): the customer chose "after this run": a stock next-turn queue item they can still edit or remove.
     mode: working && !opts.later ? 'steer' : 'queue',
     content: [{ type: 'text', text: text.replaceAll('/workspace/jobs/', HOST_JOBS) }, ...(opts.images ?? [])],
     ...(opts.timezone ? { clientTimeZone: opts.timezone } : {}),
-  }), 'Sending the message')
+  }), 30_000, 'Sending the message'), 'Sending the message')
 }
 
 /**
@@ -423,7 +464,7 @@ export type OurLimit = 'paused' | 'budget' | null | undefined
 
 /** The launcher's view of one chat (cached list), including any limit we impose on its customer. */
 export async function harnessChat(id: string): Promise<Chat | undefined> {
-  return (await harnessChats().catch(() => [] as Chat[])).find((c) => c.id === id)
+  return (await harnessChatOne(id)) ?? (await harnessChats().catch(() => [] as Chat[])).find((c) => c.id === id)
 }
 
 /**
@@ -622,11 +663,25 @@ export async function harnessHistory(id: string) {
     const events = log.events
     let state: any = null
     if (log.open) {
-      const c = await harness(id)
-      state = await c.remote.session.state({ sessionId: c.sessionId })
+      // Optional live-queue lookup: never block initial history / SSE open if the host socket is busy or reconnecting.
+      state = await withTimeout(
+        harness(id).then((c) => c.remote.session.state({ sessionId: c.sessionId })),
+        2_500,
+        'Reading chat state',
+      ).catch(() => null)
     }
     const lastEnd = [...events].reverse().find((e) => e.type === 'turn/end')
-    const status = state?.ok && state.value.running ? 'running' : lastEnd ? turnEndStatus(lastEnd) : 'idle'
+    const status = state?.ok
+      ? state.value.running
+        ? 'running'
+        : lastEnd
+          ? turnEndStatus(lastEnd)
+          : 'idle'
+      : log.open
+        ? 'running'
+        : lastEnd
+          ? turnEndStatus(lastEnd)
+          : 'idle'
     const title = [...events].reverse().find((e) => e.type === 'session/title')?.data?.title
     return { status, title: title as string | undefined, items: harnessItems(events, chat?.limit as OurLimit), lastTs: log.last ? new Date(log.last.time).toISOString() : null, queued: queuedOf(state) }
   }
