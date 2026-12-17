@@ -35,11 +35,26 @@ async function notStartedYet(id: string, since: string | null) {
 export async function GET(request: Request, ctx: { params: Promise<{ id: string }> }) {
   try {
     const { id } = await ctx.params
-    const since = new URL(request.url).searchParams.get('since')
+    const url = new URL(request.url)
+    const since = url.searchParams.get('since')
+    const beforeSeqRaw = Number(url.searchParams.get('beforeSeq') ?? '')
+    const beforeSeq = Number.isFinite(beforeSeqRaw) && beforeSeqRaw > 0 ? Math.floor(beforeSeqRaw) : undefined
+    const limitRaw = Number(url.searchParams.get('limit') ?? '')
+    const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(Math.floor(limitRaw), 1000) : undefined
     if (await isHarnessChat(id).catch(() => false)) {
-      const h = await harnessHistory(id)
+      const h = await harnessHistory(id, { limit, beforeSeq })
       // Files the agent made arrive as `files` items from its own `present` calls (see harnessItems); reply text is not rewritten.
-      return Response.json({ id, title: redactSecrets(h.title || 'New conversation'), status: h.status, model: 'muse-ember-1.1', lastTs: h.lastTs, items: h.items, queued: h.queued })
+      return Response.json({
+        id,
+        title: redactSecrets(h.title || 'New conversation'),
+        status: h.status,
+        model: 'muse-ember-1.1',
+        lastTs: h.lastTs,
+        items: h.items,
+        queued: h.queued,
+        hasMore: h.hasMore,
+        firstSeq: h.firstSeq,
+      })
     }
     let info: { title?: string | null; execution_status?: string; stats?: any; current_model_id?: string | null; agent?: { llm?: { model?: string | null } | null } | null }
     let events: Awaited<ReturnType<typeof listConversationEvents>>

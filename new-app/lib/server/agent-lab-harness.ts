@@ -654,15 +654,24 @@ export async function harnessFileBytes(id: string, pagePath: string, signal?: Ab
   return readChatFileBytes(c.remote, c.sessionId, p.abs, undefined, signal, p.within)
 }
 
-/** Whole history plus status, for the conversation route. */
-export async function harnessHistory(id: string) {
+/** Default page window for chat history (~15-25 visible bubbles / ~100 KB instead of 4,000 events / 1.9 MB). */
+export const HISTORY_PAGE_LIMIT = 250
+const HISTORY_PAGE_MAX_BYTES = 512 * 1024
+
+/** Paginated history plus status, for the conversation route. Pass `beforeSeq` to load older messages on scroll-up. */
+export async function harnessHistory(id: string, opts: { limit?: number; beforeSeq?: number } = {}) {
   // Dec 6 2026: the events the page shows, straight from the session log (Rust read service): no host start, no host
-  // socket, no multi-MB page transfer. Only a chat with an open turn asks its host for the live state (running + queue).
-  const [log, chat] = await Promise.all([sessionLog(id, HISTORY_TYPES, { customerOnly: true, stripStream: true }), harnessChat(id)])
+  // socket, no multi-MB page transfer. Only the latest window of a chat with an open turn asks its host for live state.
+  const limit = opts.limit && opts.limit > 0 ? Math.min(Math.floor(opts.limit), 1000) : HISTORY_PAGE_LIMIT
+  const beforeSeq = opts.beforeSeq && opts.beforeSeq > 0 ? Math.floor(opts.beforeSeq) : undefined
+  const [log, chat] = await Promise.all([
+    sessionLog(id, HISTORY_TYPES, { customerOnly: true, stripStream: true, limit, beforeSeq, maxBytes: HISTORY_PAGE_MAX_BYTES }),
+    harnessChat(id),
+  ])
   if (log) {
     const events = log.events
     let state: any = null
-    if (log.open) {
+    if (log.open && !beforeSeq) {
       // Optional live-queue lookup: never block initial history / SSE open if the host socket is busy or reconnecting.
       state = await withTimeout(
         harness(id).then((c) => c.remote.session.state({ sessionId: c.sessionId })),
@@ -683,7 +692,15 @@ export async function harnessHistory(id: string) {
           ? turnEndStatus(lastEnd)
           : 'idle'
     const title = [...events].reverse().find((e) => e.type === 'session/title')?.data?.title
-    return { status, title: title as string | undefined, items: harnessItems(events, chat?.limit as OurLimit), lastTs: log.last ? new Date(log.last.time).toISOString() : null, queued: queuedOf(state) }
+    return {
+      status,
+      title: title as string | undefined,
+      items: harnessItems(events, chat?.limit as OurLimit),
+      lastTs: log.last ? new Date(log.last.time).toISOString() : null,
+      queued: queuedOf(state),
+      hasMore: Boolean(log.hasMore),
+      firstSeq: typeof log.firstSeq === 'number' ? log.firstSeq : null,
+    }
   }
   // GB-210: no whole-Session fallback. Pulling every event over the host socket into this process (multi-MB JSON, several
   // streams at once) is what ran the web server out of heap whenever the read service restarted. A short 503 instead;

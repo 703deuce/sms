@@ -55,17 +55,32 @@ export async function agentRead<T>(path: string, timeoutMs = 8_000): Promise<T |
 }
 
 type LogEvent = { type: string; seq: number; time: number; data: any }
-export type SessionLogRead = { events: LogEvent[]; last: { seq: number; time: number; type: string } | null; open: boolean; count: number }
+export type SessionLogRead = {
+  events: LogEvent[]
+  last: { seq: number; time: number; type: string } | null
+  open: boolean
+  count: number
+  hasMore?: boolean
+  firstSeq?: number | null
+}
 
 /**
  * One chat's durable Session events of the given types (in log order), plus the newest event of any type and whether a turn
  * is open (a turn/start with no later turn/end). `customerOnly` keeps only the user/message events the customer sent
  * (source.kind "user"); `stripStream` drops assistant/message data.stream (the raw chunk timeline; the page reads data.message).
+ * Optional `limit` / `beforeSeq` / `maxBytes` paginate backwards from the newest window.
  */
-export function sessionLog(id: string, types: readonly string[], opts: { customerOnly?: boolean; stripStream?: boolean } = {}) {
+export function sessionLog(
+  id: string,
+  types: readonly string[],
+  opts: { customerOnly?: boolean; stripStream?: boolean; limit?: number; beforeSeq?: number; maxBytes?: number } = {},
+) {
   const qs = new URLSearchParams({ types: types.join(',') })
   if (opts.customerOnly) qs.set('users', 'customer')
   if (opts.stripStream) qs.set('strip', 'stream')
+  if (typeof opts.limit === 'number' && opts.limit > 0) qs.set('limit', String(Math.floor(opts.limit)))
+  if (typeof opts.beforeSeq === 'number' && opts.beforeSeq > 0) qs.set('beforeSeq', String(Math.floor(opts.beforeSeq)))
+  if (typeof opts.maxBytes === 'number' && opts.maxBytes > 0) qs.set('maxBytes', String(Math.floor(opts.maxBytes)))
   return agentRead<SessionLogRead>(`/v1/chats/${encodeURIComponent(id)}/events?${qs}`, 15_000)
 }
 

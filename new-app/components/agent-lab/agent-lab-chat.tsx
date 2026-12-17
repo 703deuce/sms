@@ -874,6 +874,13 @@ export function AgentLabChat() {
   const itemsRef = useRef<Item[]>([])
   const activeIdRef = useRef<string | null>(null)
   const endRef = useRef<HTMLDivElement>(null)
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const [hasMore, setHasMore] = useState(false)
+  const [loadingOlder, setLoadingOlder] = useState(false)
+  const firstSeqRef = useRef<number | null>(null)
+  const loadingOlderRef = useRef(false)
+  const prependSnapRef = useRef<{ height: number; top: number } | null>(null)
+  const skipBottomScrollRef = useRef(false)
   const jobsPollGenRef = useRef(0)
   const jobsAbortRef = useRef<AbortController | null>(null)
 
@@ -1299,17 +1306,65 @@ export function AgentLabChat() {
     })
   }, [])
 
-  /** One history load (everything that happened while the page was closed); the live stream takes over after it. */
-  const loadHistory = useCallback(async (id: string) => {
-    const data = await api<{ items: Item[]; status: string; lastTs: string | null }>(`/api/agent-lab/conversations/${id}`)
+  /** Prepend an older page of items above the current thread, deduplicating by id. */
+  const prependItems = useCallback((older: Item[]) => {
+    if (!older.length) return
+    setItems((prev) => {
+      const seen = new Set(prev.map((i) => i.id))
+      const fresh: Item[] = []
+      for (const i of older) {
+        if (seen.has(i.id)) continue
+        seen.add(i.id)
+        fresh.push(i)
+      }
+      return fresh.length ? [...fresh, ...prev] : prev
+    })
+  }, [])
+
+  /** One history load (latest window; older messages lazy-load on scroll-up); the live stream takes over after it. */
+  const loadHistory = useCallback(async (id: string, opts: { reset?: boolean } = {}) => {
+    const reset = opts.reset !== false
+    const data = await api<{ items: Item[]; status: string; lastTs: string | null; hasMore?: boolean; firstSeq?: number | null }>(`/api/agent-lab/conversations/${id}`)
     // BT-33: they switched chats (or agents) while this loaded: its items must not appear in the chat that is open now.
     if (activeIdRef.current !== id) return data.status
     lastTs.current = data.lastTs
     noteSeqs(data.items)
     applyStatus(id, data.status)
-    mergeItems(data.items, true)
+    if (reset) {
+      setHasMore(Boolean(data.hasMore))
+      firstSeqRef.current = typeof data.firstSeq === 'number' ? data.firstSeq : null
+    }
+    mergeItems(data.items, reset)
     return data.status
   }, [applyStatus, mergeItems])
+
+  /** Lazy-load the next older window when scrolling to the top, preserving the viewport's scroll position. */
+  const loadOlder = useCallback(async () => {
+    const id = activeIdRef.current
+    const before = firstSeqRef.current
+    if (!id || !before || loadingOlderRef.current) return
+    loadingOlderRef.current = true
+    setLoadingOlder(true)
+    try {
+      const data = await api<{ items: Item[]; hasMore?: boolean; firstSeq?: number | null }>(
+        `/api/agent-lab/conversations/${encodeURIComponent(id)}?beforeSeq=${before}`,
+      )
+      if (activeIdRef.current !== id) return
+      const el = scrollRef.current
+      if (el && data.items.length) {
+        prependSnapRef.current = { height: el.scrollHeight, top: el.scrollTop }
+        skipBottomScrollRef.current = true
+      }
+      setHasMore(Boolean(data.hasMore))
+      firstSeqRef.current = typeof data.firstSeq === 'number' ? data.firstSeq : null
+      prependItems(data.items)
+    } catch {
+      /* leave hasMore as-is so a later scroll-up can retry */
+    } finally {
+      loadingOlderRef.current = false
+      setLoadingOlder(false)
+    }
+  }, [prependItems])
 
   useEffect(() => {
     void loadConversations()
@@ -1412,7 +1467,7 @@ export function AgentLabChat() {
         setStreamText('')
         void loadFiles()
         void loadConversations()
-        if (catchUp) void loadHistory(activeId).catch(() => {})
+        if (catchUp) void loadHistory(activeId, { reset: false }).catch(() => {})
       }
       if (wasRunning !== isRunning) {
         // Other parts of the page (notifications, agent list, desktop notice) refresh once on a turn change.
@@ -1444,7 +1499,7 @@ export function AgentLabChat() {
       reconnectTimer = setTimeout(() => {
         reconnectTimer = undefined
         if (stopped) return
-        void loadHistory(activeId)
+        void loadHistory(activeId, { reset: false })
           .then((s) => {
             if (!stopped) onTurnState(s)
           })
@@ -1566,6 +1621,12 @@ export function AgentLabChat() {
     lastTs.current = null
     lastSeq.current = 0
     draftAttempt.current = null
+    firstSeqRef.current = null
+    loadingOlderRef.current = false
+    prependSnapRef.current = null
+    skipBottomScrollRef.current = false
+    setHasMore(false)
+    setLoadingOlder(false)
     setStreamText('')
     const keep = keepPendingRef.current
     keepPendingRef.current = false
@@ -1591,7 +1652,19 @@ export function AgentLabChat() {
     }
   }, [activeId, loadHistory, applyStatus, mergeItems, loadFiles, loadConversations, loadTurnExtras, reloadDesk])
 
+  useLayoutEffect(() => {
+    const snap = prependSnapRef.current
+    const el = scrollRef.current
+    if (!snap || !el) return
+    prependSnapRef.current = null
+    el.scrollTop = snap.top + (el.scrollHeight - snap.height)
+  }, [items])
+
   useEffect(() => {
+    if (skipBottomScrollRef.current) {
+      skipBottomScrollRef.current = false
+      return
+    }
     endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
   }, [items.length])
 
@@ -2318,6 +2391,7 @@ export function AgentLabChat() {
           <JobsStrip jobs={jobs} />
           {activeId ? <HandoffStrip items={handoffs} conversationId={activeId} agents={agents} /> : null}
           <div
+            ref={scrollRef}
             className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain"
             data-testid="chat-scroll"
             onTouchMove={() => { lastUserScroll.current = Date.now() }}
@@ -2327,6 +2401,7 @@ export function AgentLabChat() {
               const y = el.scrollTop
               const dy = y - lastScrollY.current
               lastScrollY.current = y
+              if (dy < 0 && y < 140 && hasMore && !loadingOlderRef.current) void loadOlder()
               const bottom = el.scrollHeight - y - el.clientHeight < 120
               setAtBottom((v) => (v === bottom ? v : bottom))
               if (!isMobile) return
@@ -2371,9 +2446,29 @@ export function AgentLabChat() {
                   ) : null}
                 </div>
               ) : (
-                <ChatAgentContext.Provider value={{ agent: currentAgent, agents }}>
+                <>
+                  {hasMore || loadingOlder ? (
+                    <div className="flex justify-center py-1" data-testid="load-older">
+                      {loadingOlder ? (
+                        <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+                          <Loader2 className="size-3.5 animate-spin" />
+                          Loading older messages…
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => void loadOlder()}
+                          className="rounded-full border border-border bg-card px-3 py-1 text-xs text-muted-foreground transition hover:border-primary/30 hover:text-foreground"
+                        >
+                          Load older messages
+                        </button>
+                      )}
+                    </div>
+                  ) : null}
+                  <ChatAgentContext.Provider value={{ agent: currentAgent, agents }}>
                   {showDetail ? <ChatThread items={detailItems} live={running} /> : <CustomerThread items={items} live={running} endedBadly={!running && ['stopped', 'cancelled', 'canceled', 'failed', 'error'].includes(status)} onMakeReusable={makeReusable} />}
-                </ChatAgentContext.Provider>
+                  </ChatAgentContext.Provider>
+                </>
               )}
               {running && streamText.trim() ? (
                 <div className="max-w-full px-1 text-[15px] leading-relaxed md:ml-9 md:max-w-[92%] md:px-0 md:text-sm md:leading-normal" aria-live="polite" data-role="agent" data-draft="true">
