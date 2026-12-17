@@ -1,6 +1,7 @@
 'use client'
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
+import { LIVE_ACTIVITY } from '@/components/agent-lab/ops/use-ops-data'
 
 /**
  * Phase 4 (platformfix4): the pinned "Working on" card — one row per concurrent agent
@@ -28,13 +29,11 @@ type WorkingJob = {
 type Payload = { jobs: WorkingJob[]; active: number; cap: number; spendTotal: number }
 
 const TERMINAL = new Set(['done', 'failed', 'cancelled'])
-const POLL_MS = 4_000
 
 export function WorkingOnCard({ conversationId }: { conversationId: string | null }) {
   const [data, setData] = useState<Payload | null>(null)
   const [openId, setOpenId] = useState<string | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
-  const timer = useRef<ReturnType<typeof setInterval> | null>(null)
 
   const load = useCallback(async (id: string) => {
     try {
@@ -44,12 +43,21 @@ export function WorkingOnCard({ conversationId }: { conversationId: string | nul
     } catch { /* card hides on failure rather than erroring the chat */ }
   }, [])
 
+  // Dec 16 2026 (no polling): loaded when the chat opens, when a turn starts or ends (the chat's live stream announces
+  // LIVE_ACTIVITY), and when the tab comes back; no more 4 s timer while the chat is open.
   useEffect(() => {
     setData(null)
     if (!conversationId) return
     void load(conversationId)
-    timer.current = setInterval(() => void load(conversationId), POLL_MS)
-    return () => { if (timer.current) clearInterval(timer.current) }
+    const refresh = () => {
+      if (document.visibilityState === 'visible') void load(conversationId)
+    }
+    window.addEventListener(LIVE_ACTIVITY, refresh)
+    document.addEventListener('visibilitychange', refresh)
+    return () => {
+      window.removeEventListener(LIVE_ACTIVITY, refresh)
+      document.removeEventListener('visibilitychange', refresh)
+    }
   }, [conversationId, load])
 
   const act = useCallback(async (jobId: string, action: 'cancel' | 'next') => {

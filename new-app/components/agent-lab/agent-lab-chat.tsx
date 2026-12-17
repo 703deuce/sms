@@ -14,6 +14,7 @@ import { BuilderCards, BuilderUpdateRow, parseBuilderUpdate } from '@/components
 import { FileCards, VideoPlayer, type DeliveredFile } from '@/components/agent-lab/agent-lab-file-cards'
 import { DocPreview, docPreviewKind } from '@/components/agent-lab/agent-lab-doc-preview'
 import { WorkingOnCard } from '@/components/agent-lab/working-on-card'
+import { AgentQuestionCard, type QuestionPending } from '@/components/agent-lab/agent-lab-question-card'
 import { ReadAloudButton } from '@/components/agent-lab/agent-lab-voice'
 import {
   LiveScreen,
@@ -799,6 +800,8 @@ export function AgentLabChat() {
   }, [])
   const [error, setError] = useState<string | null>(null)
   const [approvals, setApprovals] = useState<ApprovalPending[]>([])
+  // Dec 16 2026 (P1-3): the agent's other open questions (ask_user_question, plan review), answered on an inline card.
+  const [asks, setAsks] = useState<QuestionPending[]>([])
   const [attachments, setAttachments] = useState<File[]>([])
   const fileInput = useRef<HTMLInputElement>(null)
     const [mobileList, setMobileList] = useState(false)
@@ -1400,12 +1403,16 @@ export function AgentLabChat() {
     const alive = () => {
       lastFrame = Date.now()
     }
-    const onTurnState = (s: string) => {
+    // catchUp: the turn ended on the live stream (not a reconnect, which just reloaded the history itself): one history
+    // read reconciles the thread. Dec 16 2026: this single read per turn replaces the full-history reload on every
+    // finish-check (verify) frame.
+    const onTurnState = (s: string, catchUp = false) => {
       const isRunning = RUNNING.has(s)
       if (wasRunning && !isRunning) {
         setStreamText('')
         void loadFiles()
         void loadConversations()
+        if (catchUp) void loadHistory(activeId).catch(() => {})
       }
       if (wasRunning !== isRunning) {
         // Other parts of the page (notifications, agent list, desktop notice) refresh once on a turn change.
@@ -1465,8 +1472,11 @@ export function AgentLabChat() {
       es.addEventListener('ping', alive)
       es.addEventListener('questions', (m) => {
         alive()
-        const d = JSON.parse((m as MessageEvent<string>).data) as { questions?: ApprovalPending[] }
-        setApprovals((d.questions ?? []).filter((q) => q.questions.some((x) => x.intent?.kind === 'approval')).map((q) => ({ ...q, chat: activeId })))
+        const d = JSON.parse((m as MessageEvent<string>).data) as { questions?: QuestionPending[] }
+        const open = d.questions ?? []
+        const isApproval = (q: QuestionPending) => q.questions.some((x) => x.intent?.kind === 'approval')
+        setApprovals(open.filter(isApproval).map((q) => ({ ...q, chat: activeId })))
+        setAsks(open.filter((q) => !isApproval(q)).map((q) => ({ ...q, chat: activeId })))
       })
       es.addEventListener('status', (m) => {
         alive()
@@ -1475,7 +1485,7 @@ export function AgentLabChat() {
         if (d.startFailed) {
           mergeItems([{ id: `start-failed-${activeId}`, ts: new Date().toISOString(), type: 'error', text: 'This chat could not start. Please send your message again.', isError: true }])
         }
-        onTurnState(d.status)
+        onTurnState(d.status, true)
       })
       es.addEventListener('items', (m) => {
         alive()
@@ -1497,7 +1507,8 @@ export function AgentLabChat() {
         // Phase 1: the finish check's verdict is a first-class live event here (it used to have no listener, so a
         // sent-back reply stayed rendered until a stall-triggered reload). On a verify record: remove every
         // rendered copy of a rejected reply (h-<seq>, exactly the Builder page's rejectedIds discipline), clear
-        // the live draft, and reload history — the bounded reconciliation that replaces reliance on the watchdog.
+        // the live draft. Dec 16 2026 (no polling): no full-history reload here any more; the route's hold already drops a
+        // rejected reply and releases the accepted one as an `items` frame, and the turn's end does one catch-up read.
         try {
           const d = JSON.parse((m as MessageEvent<string>).data) as { kind?: string; phase?: string; rejected?: number[] }
           if (d.kind !== 'verify') return
@@ -1506,9 +1517,6 @@ export function AgentLabChat() {
             setItems((prev) => prev.filter((i) => !rej.has(i.id)))
             setStreamText('')
             draftAttempt.current = null
-          }
-          if (rej.size || d.phase === 'complete' || d.phase === 'finishing') {
-            void loadHistory(activeId).then((st) => onTurnState(st)).catch(() => {})
           }
         } catch {
           /* a malformed builder frame never breaks the stream */
@@ -2373,6 +2381,7 @@ export function AgentLabChat() {
                 </div>
               ) : null}
               {activeId ? approvals.filter((a) => a.chat === activeId).map((a) => <ApprovalCard key={a.key} chatId={activeId} pending={a} />) : null}
+              {activeId ? asks.filter((a) => a.chat === activeId).map((a) => <AgentQuestionCard key={a.key} chat={activeId} pending={a} />) : null}
               {handoffWaiting ? (
                 <NeedsYouCard
                   agentName={agentName}

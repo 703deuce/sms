@@ -100,6 +100,39 @@ export function pendingQuestions(chatId: string): PendingQuestion[] {
   return [...(pending.get(chatId)?.values() ?? [])].map(({ key, questions, createdAt }) => ({ key, questions, createdAt }))
 }
 
+/** Every chat's open questions (Needs you page, Dec 16 2026): one entry per held request, with its chat id. */
+export function allPendingQuestions(): Array<PendingQuestion & { chatId: string }> {
+  const out: Array<PendingQuestion & { chatId: string }> = []
+  for (const [chatId, map] of pending) for (const { key, questions, createdAt } of map.values()) out.push({ chatId, key, questions, createdAt })
+  return out
+}
+
+/** Needs-you id for a held harness question: `h_<chat>_<key>` (both UUIDs; fits the answer route's id pattern). */
+export const HARNESS_QUESTION_PREFIX = 'h_'
+export function harnessQuestionId(chatId: string, key: string): string {
+  return `${HARNESS_QUESTION_PREFIX}${chatId}_${key}`
+}
+export function parseHarnessQuestionId(id: string): { chatId: string; key: string } | null {
+  if (!id.startsWith(HARNESS_QUESTION_PREFIX)) return null
+  const [chatId, key, ...rest] = id.slice(HARNESS_QUESTION_PREFIX.length).split('_')
+  return chatId && key && !rest.length ? { chatId, key } : null
+}
+
+/**
+ * Answer a held question with one typed or picked reply (Needs you page): a reply that equals an offered label selects it,
+ * anything else is the free-text answer, for every question in the batch. Approvals are never answered this way.
+ */
+export function answerQuestionText(chatId: string, key: string, text: string): 'ok' | 'gone' | 'bad' {
+  const held = pending.get(chatId)?.get(key)
+  if (!held) return 'gone'
+  if (held.questions.some((q) => q.intent?.kind === 'approval')) return 'bad'
+  const reply = text.trim()
+  if (!reply) return 'bad'
+  return answerQuestion(chatId, key, {
+    answers: held.questions.map((q) => ((q.options ?? []).some((o) => o.label === reply) ? { id: q.id, selected: [reply] } : { id: q.id, selected: [], custom: reply })),
+  })
+}
+
 /**
  * Answer one held question. The batch must name every question once; for each, `selected` holds offered labels only (a
  * skip is `selected: []` with no `custom`, which the tool tells the model is a skip).

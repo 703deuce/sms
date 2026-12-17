@@ -1,4 +1,6 @@
 import { agentLabErrorResponse, redactSecrets, runnerJson } from '@/lib/server/agent-lab'
+import { harnessChats } from '@/lib/server/agent-lab-harness'
+import { allPendingQuestions, harnessQuestionId } from '@/lib/server/agent-lab-questions'
 
 export const dynamic = 'force-dynamic'
 
@@ -70,6 +72,20 @@ export async function GET() {
       runnerJson<{ items: RunnerRoutine[] }>('/routines', { timeoutMs: 15_000 }),
       runnerJson<{ items: RunnerQuestion[] }>('/questions', { timeoutMs: 15_000 }),
     ])
+    // Dec 16 2026 (P1-3): the questions harness chats are waiting on right now (held in this server), next to the runner's.
+    // Approval cards stay in the chat only.
+    const held = allPendingQuestions().filter((p) => !p.questions.some((q) => q.intent?.kind === 'approval'))
+    const titles = held.length ? new Map((await harnessChats().catch(() => [])).map((c) => [c.id, c.title ?? null])) : new Map<string, string | null>()
+    const harnessQuestions = held.map((p) => ({
+      id: harnessQuestionId(p.chatId, p.key),
+      runId: null,
+      conversationId: p.chatId,
+      title: clip(titles.get(p.chatId) ?? null, 200),
+      question: clip(p.questions.map((q) => q.question).join('\n\n'), 1200) ?? '',
+      choices: p.questions.length === 1 ? (p.questions[0].options ?? []).map((o) => clip(o.label, 120) ?? '').filter(Boolean).slice(0, 8) : [],
+      createdAt: p.createdAt,
+      expiresAt: null,
+    }))
     return Response.json({
       runs:
         runs.status === 'fulfilled'
@@ -107,8 +123,8 @@ export async function GET() {
             }))
           : null,
       questions:
-        questions.status === 'fulfilled'
-          ? questions.value.items.map((q) => ({
+        questions.status === 'fulfilled' || harnessQuestions.length
+          ? [...harnessQuestions, ...(questions.status === 'fulfilled' ? questions.value.items : []).map((q) => ({
               id: q.id,
               runId: q.run_id,
               conversationId: q.conversation_id,
@@ -117,7 +133,7 @@ export async function GET() {
               choices: parseChoices(q.choices),
               createdAt: q.created_at,
               expiresAt: q.expires_at,
-            }))
+            }))]
           : null,
     })
   } catch (err) {

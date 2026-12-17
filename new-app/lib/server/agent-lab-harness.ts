@@ -247,10 +247,11 @@ function touchClient(id: string) {
 /**
  * Connect a stock client to the chat's host with `interactions=answer`; it answers forwarded requests for THIS chat's Session
  * only (lib/server/agent-lab-questions.ts). Every chat answers `approval/request` (the action guard's Approve / Reject card,
- * Dec 8 2026); `builder` chats also answer question / plan-review requests. A request nobody here claims falls through to the
- * host's next answerer exactly as before (general chats' questions keep their stock time-out-to-pending path).
+ * Dec 8 2026) and, since Dec 16 2026, every chat (Agent and Builder) also answers question / plan-review requests: the
+ * card is held here and pushed on the chat's live stream, so an Agent chat no longer burns the stock 120 s time-out.
+ * `_builder` is kept for callers; it no longer gates questions.
  */
-async function connect(e: Ensure, builder = false): Promise<Client> {
+async function connect(e: Ensure, _builder = false): Promise<Client> {
   const interactions = 'answer'
   const r = await tlsFetch(new URL(`connect?token=${encodeURIComponent(e.token)}&interactions=${interactions}`, e.url), {
     redirect: 'manual',
@@ -294,7 +295,8 @@ async function connect(e: Ensure, builder = false): Promise<Client> {
       resolve: (sessionId: string) => (sessionId === e.sessionId ? ctx : undefined),
     })
     ;(ctx as any).remote.$on('approval/request', (request: any) => holdApproval(chatId, request))
-    if (builder) (ctx as any).remote.$on('user-questions/request', (request: any) => holdQuestion(chatId, request))
+    // Dec 16 2026 (P1-3): questions are held for every chat, not only Builder (the Agent chat renders the same inline card).
+    ;(ctx as any).remote.$on('user-questions/request', (request: any) => holdQuestion(chatId, request))
   }
   return { ctx, remote: (ctx as any).remote, sessionId: e.sessionId, token: e.token }
 }

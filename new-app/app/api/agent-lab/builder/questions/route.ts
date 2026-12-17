@@ -54,8 +54,7 @@ export async function POST(req: Request) {
     const chat = await anyChat(body.chat ?? null)
     if (!chat || typeof body.key !== 'string') return Response.json({ error: 'Unknown project' }, { status: 404 })
     const held = pendingQuestions(chat).find((q) => q.key === body.key)
-    // Non-approval questions stay Builder-only, as before.
-    if (held && !isApproval(held) && !(await builderChat(chat))) return Response.json({ error: 'Unknown project' }, { status: 404 })
+    // Dec 16 2026 (P1-3): question cards are answered for every AgentLab chat (Agent and Builder), not only Builder projects.
     if (held && isApproval(held) && fromAgentLabServer(req)) return Response.json({ error: 'Only the customer can approve this.' }, { status: 403 })
     const r = answerQuestion(chat, body.key, body.answer as QuestionAnswer)
     if (r === 'gone') return Response.json({ error: 'That question is no longer open.' }, { status: 409 })
