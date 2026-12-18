@@ -290,7 +290,7 @@ const ChatMessage = memo(function ChatMessage({ item, waiting = false, sources }
   return (
     <div className={cn('group flex items-end gap-2', mine ? 'justify-end' : 'justify-start')} data-role={mine ? 'user' : 'agent'}>
       {mine ? null : (
-        <AgentAvatar avatar={agent?.avatar} name={agent?.name ?? 'Agent'} color={agent?.color} agentId={agent?.id} isDefault={agent?.is_default} className="mb-5 size-7 max-md:hidden" />
+        <AgentAvatar avatar={agent?.avatar} name={agent?.name ?? 'Agent'} color={agent?.color} agentId={agent?.id} isDefault={agent?.is_default} className="mb-5 size-7 max-md:size-6" />
       )}
       <div className={cn('flex min-w-0 flex-col', mine ? 'max-w-[85%] items-end md:max-w-[78%]' : 'w-full max-w-full items-start md:w-auto md:max-w-[80%]')}>
         <div
