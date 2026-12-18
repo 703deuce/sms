@@ -7,7 +7,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Check, ChevronRight, Circle, Loader2, Sparkles, Terminal } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import { deriveProgress, fmtClock, narrationLine, type PlanStep, type ProgressItem } from '@/lib/agent-lab/progress'
+import { deriveProgress, fmtClock, narrationLine, parseEventTime, type PlanStep, type ProgressItem } from '@/lib/agent-lab/progress'
 
 const ADMIN_KEY = 'agentlab.admin'
 
@@ -123,6 +123,7 @@ export function ProgressDock({
   need = null,
   stats = false,
   line: lineOverride = null,
+  freshSince = null,
 }: {
   items: ProgressItem[]
   live: boolean
@@ -134,11 +135,32 @@ export function ProgressDock({
   line?: string | null
   /** Admin detail: show counts of calls by kind. Never for customers. */
   stats?: boolean
+  /**
+   * COS-156 follow-up: when the customer just sent a message (ms), until that message shows up in the thread the status
+   * still belongs to the previous turn. Show a clean opener timed from the send instead of the old turn's line and clock.
+   */
+  freshSince?: number | null
 }) {
-  const p = useMemo(() => deriveProgress(items, live, { needsYou }), [items, live, needsYou])
+  const derived = useMemo(() => deriveProgress(items, live, { needsYou }), [items, live, needsYou])
+  const awaitingNewTurn = useMemo(() => {
+    if (!freshSince) return false
+    for (let i = items.length - 1; i >= 0; i--) {
+      const it = items[i]
+      if (it.type === 'message' && it.role === 'user' && !it.systemNote) {
+        if (it.pending) return false
+        const at = parseEventTime(it.ts)
+        return at == null ? false : at < freshSince - 5000
+      }
+    }
+    return true
+  }, [items, freshSince])
+  const p = useMemo(
+    () => (awaitingNewTurn ? { ...derived, line: 'Starting on your request', plan: [], planStep: 0, steps: 0, startedAt: freshSince, waiting: false } : derived),
+    [derived, awaitingNewTurn, freshSince],
+  )
   const now = useNow(live)
   const [historyOpen, setHistoryOpen] = useState(false)
-  const history = useMemo(() => (historyOpen ? activityHistory(items) : []), [items, historyOpen])
+  const history = useMemo(() => (historyOpen && !awaitingNewTurn ? activityHistory(items) : []), [items, historyOpen, awaitingNewTurn])
   if (!live && !backgroundActive) return null
   const line = lineOverride || p.line || (backgroundActive ? 'Working in the background' : 'Getting started on your request')
   const secs = p.startedAt ? Math.max(0, now - p.startedAt) : 0

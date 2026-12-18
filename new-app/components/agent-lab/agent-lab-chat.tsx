@@ -849,6 +849,12 @@ export function AgentLabChat() {
   const handoffWaiting = desk.status?.status === 'waiting'
   // GB-199: the agent's own (sandboxed) browser handed to the customer: live view + input + Done, per chat.
   const takeover = useTakeover(activeId)
+  const reloadTakeover = takeover.reload
+  useEffect(() => {
+    if (showScreen) void reloadTakeover()
+  }, [showScreen, reloadTakeover])
+  // COS-156 follow-up: the customer just sent a message; the progress pill starts clean from this moment.
+  const [sentAt, setSentAt] = useState<number | null>(null)
   const takeoverToken = takeover.info?.waiting && takeover.info.token ? takeover.info.token : null
   const [showTakeover, setShowTakeover] = useState(false)
   const adminView = useAdminDetail()
@@ -1541,6 +1547,7 @@ export function AgentLabChat() {
         alive()
         const d = JSON.parse((m as MessageEvent<string>).data) as { status: string; startFailed?: boolean }
         applyStatus(activeId, d.status)
+        void reloadTakeover()
         if (d.startFailed) {
           mergeItems([{ id: `start-failed-${activeId}`, ts: new Date().toISOString(), type: 'error', text: 'This chat could not start. Please send your message again.', isError: true }])
         }
@@ -1560,6 +1567,8 @@ export function AgentLabChat() {
         // A sign-in hand-off (the agent waiting on its screen) starts mid-turn: check the desktop notice when the
         // agent runs `handoff`, not on every event.
         if (d.items.some((i) => i.type === 'action' && /(?:^|[\s;&|/])handoff(?:\s|$)/.test(i.text))) void reloadDesk()
+        // Takeover state is re-read on live events (no polling): browser steps and turn messages can start or end a hand-off.
+        if (d.items.some((i) => i.type === 'message' || /browser|takeover|handoff/i.test(`${i.tool ?? ''} ${i.title ?? ''}`))) void reloadTakeover()
       })
       es.addEventListener('builder', (m) => {
         alive()
@@ -1716,6 +1725,7 @@ export function AgentLabChat() {
       pendingBase: already,
     }
     setItems((prev) => [...prev, item])
+    setSentAt(Date.now())
     // GB-210: no timer. The bubble reads “Sending…” until the server's POST answer confirms it (markAccepted after the
     // await); a failed send drops it and puts the words back with the error.
     return item.id
@@ -2526,7 +2536,7 @@ export function AgentLabChat() {
           {showTakeover && takeoverToken ? (
             <TakeoverViewer token={takeoverToken} reason={takeover.info?.reason} agentName={agentName} onClose={() => setShowTakeover(false)} onDone={finishTakeover} />
           ) : null}
-          <ProgressDock items={items} live={running} backgroundActive={backgroundActive} needsYou={handoffWaiting || !!takeoverToken} need={handoffWaiting ? (desk.status?.message ?? null) : takeoverToken ? (takeover.info?.reason || 'Finish the step in the live browser') : null} stats={showDetail} />
+          <ProgressDock items={items} live={running} backgroundActive={backgroundActive} needsYou={handoffWaiting || !!takeoverToken} need={handoffWaiting ? (desk.status?.message ?? null) : takeoverToken ? (takeover.info?.reason || 'Finish the step in the live browser') : null} stats={showDetail} freshSince={sentAt} />
           {attachments.length ? (
             <div className="flex shrink-0 flex-wrap gap-1.5 border-t border-border px-3 pt-2">
               {attachments.map((f, i) => (

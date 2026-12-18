@@ -20,7 +20,7 @@ async function post<T>(body: Record<string, unknown>): Promise<T> {
   return d
 }
 
-/** Polls the chat's takeover state (every 4 s while the chat is open). */
+/** The chat's takeover state: read once per chat, then re-read on focus and on live-stream events (never polled). */
 export function useTakeover(conversationId: string | null): { info: TakeoverInfo | null; reload: () => Promise<void> } {
   const [info, setInfo] = useState<TakeoverInfo | null>(null)
   const reload = useCallback(async () => {
@@ -37,8 +37,17 @@ export function useTakeover(conversationId: string | null): { info: TakeoverInfo
     setInfo(null)
     if (!conversationId) return
     void reload()
-    const t = setInterval(() => void reload(), 4000)
-    return () => clearInterval(t)
+    // COS-156 follow-up (no polling): re-read once when the customer comes back to the tab. Live changes arrive through
+    // the chat's SSE events (status / items), which call reload(); opening the Live screen re-reads it too.
+    const onBack = () => {
+      if (document.visibilityState === 'visible') void reload()
+    }
+    window.addEventListener('focus', onBack)
+    document.addEventListener('visibilitychange', onBack)
+    return () => {
+      window.removeEventListener('focus', onBack)
+      document.removeEventListener('visibilitychange', onBack)
+    }
   }, [conversationId, reload])
   return { info, reload }
 }

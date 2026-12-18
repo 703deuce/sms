@@ -257,6 +257,8 @@ function turnItems(items: ProgressItem[]): ProgressItem[] {
 export function narrationLine(text: string): string {
   const t = clean(text.replace(/[*_`#>]/g, ''))
   if (!t || /[\\/]\w|https?:|\bexec\b|\.(py|js|sh)\b/.test(t)) return ''
+  // COS-156 follow-up: a formatted answer (table rows, code, list/heading markup) is never a status line.
+  if (/\||```|^\s*(?:[-*+]\s|\d+[.)]\s|#{1,6}\s)/m.test(text)) return ''
   const first = t.split(/(?<=[a-z0-9)][.!?…])\s+(?=[A-Z])|\s[—–-]\s/)[0] ?? ''
   if (first.length < 8) return ''
   return short(first.replace(/[.\s]+$/, ''), 90)
