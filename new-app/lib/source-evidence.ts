@@ -337,7 +337,11 @@ export function matchEvidenceForClaim(
 
       // A quoted phrase in the claim must actually appear in the highlighted sentence.
       if (ok) {
-        const quotes = [...cleanPassageText(claimText).matchAll(/[“"]([^”"]{12,240})[”"]/g)].map((q) => q[1])
+        const cleanedClaim = cleanPassageText(claimText)
+        const quotes = [...cleanedClaim.matchAll(/[“"]([^”"]{12,240})[”"]/g)].map((q) => q[1])
+        // A citation placed right after the closing quote can drop it; use the rest of the claim as the quote.
+        const openQ = cleanedClaim.search(/[“]/)
+        if (!quotes.length && openQ >= 0 && cleanedClaim.length - openQ > 16) quotes.push(cleanedClaim.slice(openQ + 1))
         if (quotes.length) {
           const norm = (x: string) => x.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
           const ns = ' ' + norm(s) + ' '
