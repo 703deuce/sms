@@ -116,25 +116,101 @@ function BusinessProfileForm() {
   )
 }
 
-function ToggleRow({
-  id,
-  label,
-  hint,
-  defaultChecked,
-}: {
-  id: string
-  label: string
-  hint: string
-  defaultChecked?: boolean
-}) {
+function SecuritySettings() {
+  const [require2fa, setRequire2fa] = useState(false)
+  const [loaded, setLoaded] = useState(false)
+  const [saving, setSaving] = useState(false)
+
+  useEffect(() => {
+    billing<{ settings: Record<string, string> }>('settings')
+      .then((r) => {
+        setRequire2fa(r.settings.require_2fa === 'true' || r.settings.require_2fa === '1')
+        setLoaded(true)
+      })
+      .catch(() => setLoaded(true))
+  }, [])
+
+  async function onToggle2fa(next: boolean) {
+    const prev = require2fa
+    setRequire2fa(next)
+    setSaving(true)
+    try {
+      await billing('settings', { method: 'PATCH', body: { require_2fa: next ? 'true' : 'false' } })
+      toast.success(next ? 'Two-factor authentication required' : 'Two-factor authentication requirement turned off')
+    } catch (err) {
+      setRequire2fa(prev)
+      toast.error(err instanceof Error ? err.message : 'Could not update 2FA setting')
+    } finally {
+      setSaving(false)
+    }
+  }
+
   return (
-    <div className="flex items-start justify-between gap-4 py-3">
-      <div className="flex flex-col gap-0.5">
-        <Label htmlFor={id}>{label}</Label>
-        <p className="text-sm text-muted-foreground">{hint}</p>
+    <Panel title="Security" bodyClassName="divide-y py-0">
+      <div className="flex items-start justify-between gap-4 py-3">
+        <div className="flex flex-col gap-0.5">
+          <Label htmlFor="s-2fa">Require two-factor authentication</Label>
+          <p className="text-sm text-muted-foreground">All team members must enable 2FA to sign in.</p>
+        </div>
+        <Switch id="s-2fa" checked={require2fa} disabled={!loaded || saving} onCheckedChange={onToggle2fa} />
       </div>
-      <Switch id={id} defaultChecked={defaultChecked} />
-    </div>
+      <div className="flex items-center justify-between gap-4 py-3">
+        <div className="flex flex-col gap-0.5">
+          <span className="text-sm font-medium">Delete workspace</span>
+          <p className="text-sm text-muted-foreground">Permanently deletes projects, uploads and exports.</p>
+        </div>
+        <Button variant="destructive" onClick={() => toast.error('Contact support to delete this workspace.')}>
+          Delete
+        </Button>
+      </div>
+    </Panel>
+  )
+}
+
+function BillingSettingsPanel({ testMode }: { testMode: boolean }) {
+  const [showPlanDetails, setShowPlanDetails] = useState(false)
+  return (
+    <Panel
+      title={testMode ? 'Test mode' : 'Plan'}
+      description={testMode ? 'All features unlocked — billing enforcement ships in M16.' : 'Usage and credits'}
+      actions={
+        <Button size="sm" variant="outline" onClick={() => setShowPlanDetails((v) => !v)}>
+          {showPlanDetails ? 'Hide plan details' : 'Manage plan'}
+        </Button>
+      }
+    >
+      <ul className="grid grid-cols-1 gap-5 md:grid-cols-2">
+        {USAGE.map((u) => {
+          const ratio = u.limit ? u.used / u.limit : 0
+          return (
+            <li key={u.label} className="flex flex-col gap-2">
+              <div className="flex items-baseline justify-between text-sm">
+                <span className="font-medium">{u.label}</span>
+                <span className="tabular-nums text-muted-foreground">
+                  {u.used.toLocaleString()} / {u.limit.toLocaleString()} {u.unit}
+                </span>
+              </div>
+              <Progress value={ratio * 100} aria-label={`${u.label} usage`} />
+            </li>
+          )
+        })}
+      </ul>
+      {showPlanDetails ? (
+        <div className="mt-5 rounded-lg border bg-muted/40 p-4 text-sm">
+          <p className="font-medium">{testMode ? 'Workspace is in Test Mode' : 'Usage-based Plan'}</p>
+          <p className="mt-1 text-muted-foreground">
+            {testMode
+              ? 'All Transovo surfaces (Chat, Agents, Images Studio, Builder, and World) are unlocked with no charges during preview.'
+              : 'Your workspace is billed based on actual usage across Agents, Images, and Builder.'}
+          </p>
+          <div className="mt-3 flex flex-wrap gap-3">
+            <Link className="text-primary underline-offset-4 hover:underline" href="/app/agent-lab/invoices/settings">
+              Open Billing &amp; Invoices settings →
+            </Link>
+          </div>
+        </div>
+      ) : null}
+    </Panel>
   )
 }
 
@@ -170,28 +246,7 @@ export function SettingsTabs() {
       </TabsContent>
 
       <TabsContent value="billing" className="flex flex-col gap-6">
-        <Panel
-          title={testMode ? 'Test mode' : 'Plan'}
-          description={testMode ? 'All features unlocked — billing enforcement ships in M16.' : 'Usage and credits'}
-          actions={<Button size="sm" variant="outline">Manage plan</Button>}
-        >
-          <ul className="grid grid-cols-1 gap-5 md:grid-cols-2">
-            {USAGE.map((u) => {
-              const ratio = u.limit ? u.used / u.limit : 0
-              return (
-                <li key={u.label} className="flex flex-col gap-2">
-                  <div className="flex items-baseline justify-between text-sm">
-                    <span className="font-medium">{u.label}</span>
-                    <span className="tabular-nums text-muted-foreground">
-                      {u.used.toLocaleString()} / {u.limit.toLocaleString()} {u.unit}
-                    </span>
-                  </div>
-                  <Progress value={ratio * 100} aria-label={`${u.label} usage`} />
-                </li>
-              )
-            })}
-          </ul>
-        </Panel>
+        <BillingSettingsPanel testMode={testMode} />
       </TabsContent>
 
       <TabsContent value="preferences">
@@ -209,18 +264,7 @@ export function SettingsTabs() {
       </TabsContent>
 
       <TabsContent value="security">
-        <Panel title="Security" bodyClassName="divide-y py-0">
-          <ToggleRow id="s-2fa" label="Require two-factor authentication" hint="All team members must enable 2FA to sign in." />
-          <div className="flex items-center justify-between gap-4 py-3">
-            <div className="flex flex-col gap-0.5">
-              <span className="text-sm font-medium">Delete workspace</span>
-              <p className="text-sm text-muted-foreground">Permanently deletes projects, uploads and exports.</p>
-            </div>
-            <Button variant="destructive" onClick={() => toast.error('Contact support to delete this workspace.')}>
-              Delete
-            </Button>
-          </div>
-        </Panel>
+        <SecuritySettings />
       </TabsContent>
     </Tabs>
   )
