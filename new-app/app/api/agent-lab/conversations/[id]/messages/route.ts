@@ -1,5 +1,6 @@
 import { after } from 'next/server'
-import { harnessBuilderContext, harnessPrompt, harnessUploadFile, isHarnessChat, promptImages } from '@/lib/server/agent-lab-harness'
+import { buildIsolatedAgentPrefix } from '@/lib/server/agent-lab-agents'
+import { harnessBuilderContext, harnessChat, harnessPrompt, harnessUploadFile, isHarnessChat, promptImages } from '@/lib/server/agent-lab-harness'
 import { agentLabErrorResponse, agentLabJson, attachmentNote, isConversationId, readMessageRequest, recordCustomerMessage, runnerJson, saveAttachments, userMessage } from '@/lib/server/agent-lab'
 
 export const dynamic = 'force-dynamic'
@@ -30,7 +31,9 @@ export async function POST(request: Request, ctx: { params: Promise<{ id: string
         })
       }
       try {
-        await harnessPrompt(id, hMessage, { requestId: request.headers.get('x-request-id') ?? undefined, images, later, plan: plan === true })
+        const chatMeta = await harnessChat(id).catch(() => undefined)
+        const agentPrefix = chatMeta?.profile === 'builder' ? '' : await buildIsolatedAgentPrefix(id, chatMeta?.agentId).catch(() => '')
+        await harnessPrompt(id, agentPrefix + hMessage, { requestId: request.headers.get('x-request-id') ?? undefined, images, later, plan: plan === true })
       } catch (err) {
         if (withContext) await harnessBuilderContext(id, null, true).catch(() => undefined)
         throw err

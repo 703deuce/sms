@@ -1,4 +1,5 @@
 import { harnessChats, harnessPrompt, harnessUploadFile, promptImages, reasonStatus } from '@/lib/server/agent-lab-harness'
+import { buildIsolatedAgentPrefix } from '@/lib/server/agent-lab-agents'
 import { agentLabErrorResponse, agentLabJson, attachmentNote, readMessageRequest, redactSecrets, runnerJson, saveAttachments } from '@/lib/server/agent-lab'
 export const dynamic = 'force-dynamic'
 
@@ -89,7 +90,8 @@ export async function POST(request: Request) {
     // The chat runs on the stock harness: its own host (started by the launcher), its own Session; no runner in between.
     // `plan` (approve a plan before building) is a Builder option only. A Builder project is never an agent's main chat
     // (team hand-offs go to the customer's main agent, not to a project).
-    await harnessPrompt(id, message, { agentId, main: profile === 'builder' ? false : agentMain !== false, profile, timezone, requestId: crypto.randomUUID(), images, plan: profile === 'builder' && plan === true })
+    const agentPrefix = profile === 'builder' ? '' : await buildIsolatedAgentPrefix(id, agentId).catch(() => '')
+    await harnessPrompt(id, agentPrefix + message, { agentId, main: profile === 'builder' ? false : agentMain !== false, profile, timezone, requestId: crypto.randomUUID(), images, plan: profile === 'builder' && plan === true })
     return Response.json({ id, runId: null })
   } catch (err) {
     return agentLabErrorResponse(err)

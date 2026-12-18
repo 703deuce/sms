@@ -32,6 +32,9 @@ import { TakeoverViewer, useTakeover } from '@/components/agent-lab/takeover-vie
 import { Textarea } from '@/components/ui/textarea'
 import { cn } from '@/lib/utils'
 import { AgentAvatar } from '@/components/agent-lab/team/agent-avatar'
+import { AgentSwitcher } from '@/components/agent-lab/agent-switcher'
+import { AgentSettingsDrawer, type AgentSettingsTab } from '@/components/agent-lab/agent-settings-drawer'
+import { AGENT_THREADS_CHANGED_EVENT } from '@/components/shell/sidebar-recent-threads'
 import { AgentList, markAgentSeen } from '@/components/agent-lab/team/agent-list'
 import { HandoffCard, HandoffStrip, RelayCard } from '@/components/agent-lab/team/handoff-card'
 import { teamChanged, useAgents } from '@/components/agent-lab/team/use-team'
@@ -824,6 +827,8 @@ export function AgentLabChat() {
   const [composerFocused, setComposerFocused] = useState(false)
   const [showScreen, setShowScreen] = useState(false)
   const [showVault, setShowVault] = useState(false)
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [settingsTab, setSettingsTab] = useState<AgentSettingsTab>('soul')
   // Mobile pass (Dec 14): one compact top bar that hides while reading/typing, a "more" sheet, jump-to-latest.
   const isMobile = useIsMobile()
   const sidebar = useSidebar()
@@ -1968,6 +1973,22 @@ export function AgentLabChat() {
     ? agentName
     : `${agentName} · ${displayName(conversations.find((c) => c.id === activeId)?.title) || 'Earlier chat'}`
   // Chats in the list: the ones that belong to the open agent (old chats belong to the main agent).
+  useEffect(() => {
+    window.dispatchEvent(new CustomEvent(AGENT_THREADS_CHANGED_EVENT))
+  }, [agentId, conversations.length])
+
+  function switchToAgent(a: TeamAgent) {
+    setAgentId(a.id)
+    setActiveId(a.conversation_id ?? null)
+    const url = new URL(window.location.href)
+    url.searchParams.set('agent', a.id)
+    if (a.conversation_id) url.searchParams.set('c', a.conversation_id)
+    else url.searchParams.delete('c')
+    url.searchParams.delete('new')
+    window.history.replaceState(null, '', url.toString())
+    window.dispatchEvent(new CustomEvent(AGENT_THREADS_CHANGED_EVENT))
+  }
+
   const agentConversations = conversations.filter((c) => (convMap[c.id] ?? defaultAgentId) === (currentAgent?.id ?? defaultAgentId))
   const mainConversation = currentAgent?.conversation_id ? agentConversations.find((c) => c.id === currentAgent.conversation_id) : undefined
   const earlierConversations = agentConversations.filter((c) => c.id !== currentAgent?.conversation_id)
@@ -2290,12 +2311,17 @@ export function AgentLabChat() {
         {filesBody}
       </BottomSheet>
 
+      <AgentSettingsDrawer
+        open={settingsOpen}
+        initialTab={settingsTab}
+        agent={currentAgent}
+        agents={agents}
+        onClose={() => setSettingsOpen(false)}
+        onToggleLiveScreen={() => setShowScreen((v) => !v)}
+      />
+
       <div className="flex min-h-0 flex-1">
-        {/* GB-18: the agent list is the primary navigation: middle column on desktop, the home screen on a phone. */}
-        <aside className={cn('h-full w-full shrink-0 border-r border-border bg-card md:flex md:w-80', phoneHome ? 'flex' : 'hidden')}>
-          <AgentList currentId={phoneHome ? null : currentAgent?.id} className="w-full" />
-        </aside>
-        <section className={cn('relative min-h-0 min-w-0 flex-1 flex-col', phoneHome ? 'hidden md:flex' : 'flex')}>
+        <section className="relative flex min-h-0 min-w-0 flex-1 flex-col">
           {/* Phone: one compact bar (menu · agent + status · new chat · more). It slides away while reading or typing. */}
           <div className={cn('shrink-0 overflow-hidden transition-[max-height,opacity] duration-200 ease-out md:hidden', isMobile && (barHidden || composerFocused) ? 'max-h-0 opacity-0' : 'max-h-24 opacity-100')} data-testid="agent-mobile-bar">
             <div className="flex items-center gap-0.5 border-b border-border bg-background/95 px-1 pt-[env(safe-area-inset-top)] backdrop-blur supports-[backdrop-filter]:bg-background/80">
@@ -2315,6 +2341,19 @@ export function AgentLabChat() {
                   </span>
                 </span>
               </button>
+              <Button
+                size="icon"
+                variant="ghost"
+                className="size-11 shrink-0"
+                aria-label="Agent settings"
+                data-testid="mobile-agent-settings-btn"
+                onClick={() => {
+                  setSettingsTab('soul')
+                  setSettingsOpen(true)
+                }}
+              >
+                <Settings2 className="size-5" />
+              </Button>
               <Button size="icon" variant="ghost" className="size-11 shrink-0" aria-label="Start a new chat" onClick={() => setPickerOpen(true)}>
                 <SquarePen className="size-5" />
               </Button>
@@ -2328,20 +2367,35 @@ export function AgentLabChat() {
             <Button size="icon" variant="ghost" className="size-11 shrink-0 md:hidden" aria-label="Agents" onClick={() => setMobileAgents(true)}>
               <Menu className="size-5" />
             </Button>
-            {currentAgent ? (
-              <Link href={`/app/agent-lab/team?agent=${encodeURIComponent(currentAgent.id)}`} title="Agent settings" className="grid shrink-0 place-items-center max-md:hidden">
-                <AgentAvatar avatar={currentAgent.avatar} name={currentAgent.name} size="sm" running={currentAgent.running} />
-              </Link>
-            ) : null}
-            <span className="flex min-w-0 flex-1 items-baseline gap-2.5 text-sm">
-              <span className="shrink-0 font-semibold tracking-[-0.01em] text-foreground">{activeTitle}</span>
-              {currentAgent?.role && (!activeId || isMainChat) ? (
-                <span className="hidden min-w-0 items-center gap-2.5 lg:flex">
-                  <span aria-hidden className="h-3.5 w-px shrink-0 bg-border" />
-                  <span className="min-w-0 truncate text-xs text-muted-foreground">{currentAgent.role}</span>
+            <div className="flex min-w-0 flex-1 items-center gap-2">
+              <AgentSwitcher
+                agents={agents}
+                currentAgent={currentAgent}
+                onSelectAgent={(a) => switchToAgent(a)}
+                onAgentCreated={(created) => {
+                  agentsQ.reload()
+                  switchToAgent(created)
+                }}
+              />
+              {activeId && !isMainChat ? (
+                <span className="hidden min-w-0 truncate text-xs text-muted-foreground lg:inline">
+                  · {displayName(conversations.find((c) => c.id === activeId)?.title) || 'Thread'}
                 </span>
               ) : null}
-            </span>
+            </div>
+            <Button
+              size="xs"
+              variant="outline"
+              data-testid="agent-settings-btn"
+              className="gap-1.5"
+              onClick={() => {
+                setSettingsTab('soul')
+                setSettingsOpen(true)
+              }}
+            >
+              <Settings2 className="size-3.5" />
+              <span>Agent Settings</span>
+            </Button>
             {activeId && !isMainChat && currentAgent?.conversation_id ? (
               <Button size="xs" variant="outline" className="max-md:h-11" onClick={openMainChat} title={`Back to chat with ${agentName}`}><span className="md:hidden">Main chat</span><span className="max-md:hidden">Back to chat with {agentName}</span></Button>
             ) : null}

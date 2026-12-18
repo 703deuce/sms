@@ -22,6 +22,7 @@ import {
   X,
 } from 'lucide-react'
 import { MarketingLogo } from '@/components/marketing/logo'
+import { SidebarTrigger } from '@/components/ui/sidebar'
 import { hrefs } from '@/components/marketing/links'
 import {
   ASPECT_RATIOS,
@@ -471,6 +472,7 @@ export function ImagesStudioShell() {
       <header className="sticky top-0 z-40 border-b border-border/60 bg-background/80 backdrop-blur-xl backdrop-saturate-150">
         <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-3 px-4 sm:px-8">
           <div className="flex min-w-0 items-center gap-2.5">
+            <SidebarTrigger className="-ml-1" aria-label="Toggle navigation sidebar" />
             <MarketingLogo />
             <span className="hidden rounded-full border border-[#1652f0]/20 bg-[#eaf1ff] px-2.5 py-0.5 text-[11px] font-semibold text-[#0f3fc4] sm:inline-flex">
               Images

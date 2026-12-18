@@ -68,6 +68,7 @@ import { Wordmark } from '@/components/brand/wordmark'
 import { DriveWorkspaceSwitcher } from '@/components/drive/drive-workspace-switcher'
 import { ClipsProjectsNav } from '@/components/shell/clips-projects-nav'
 import { SidebarCreateMenu } from '@/components/shell/sidebar-create-menu'
+import { SidebarRecentThreads } from '@/components/shell/sidebar-recent-threads'
 import { useClipsWorkspace } from '@/components/providers/clips-workspace-provider'
 import { AgentAvatar } from '@/components/agent-lab/team/agent-avatar'
 import { useAgents } from '@/components/agent-lab/team/use-team'
@@ -133,6 +134,8 @@ const ICONS: Record<SidebarNavIcon, LucideIcon> = {
   learn: GraduationCap,
   settings: Settings,
   agentLab: Bot,
+  freeChat: Sparkles,
+  imagesStudio: Images,
   agentChat: MessageSquare,
   agentNeeds: Inbox,
   agentResponsibilities: ListChecks,
@@ -192,10 +195,9 @@ function NavItemRow({ item, active }: { item: SidebarNavItem; active: boolean })
         className={navButtonClass}
         render={
           <Link
-            prefetch={false}
             href={item.href}
             title={item.label}
-            prefetch={HEAVY_NAV_HREF_NO_PREFETCH.has(item.href) ? false : undefined}
+            prefetch={false}
             onClick={() => {
               if (item.id === 'ad-studio') console.info('[nav:ad-studio] navigate', { href: item.href })
               closeOnPhone()
@@ -368,13 +370,15 @@ export function AppSidebar({
   const activeId = activeSidebarId(pathname ?? '', searchParams)
   const activeAgentId = activeAgentNavId(pathname ?? '')
   const group = (g: SidebarNavGroup) => items.filter((i) => i.group === g)
+  const footerSecurity = group('footer').find((i) => i.id === 'security')
   const footerSettings = group('footer').find((i) => i.id === 'settings')
   const footerLearn = group('footer').find((i) => i.id === 'learn')
 
   const footerBody = (
     <>
       <SidebarMenu data-nav-group="footer">
-        {footerSettings && <NavItemRow item={footerSettings} active={activeId === footerSettings.id} />}
+        {footerSecurity && <NavItemRow item={footerSecurity} active={activeAgentId === footerSecurity.id} />}
+        {footerSettings && <NavItemRow item={footerSettings} active={activeAgentId === footerSettings.id || activeId === footerSettings.id} />}
         {footerLearn && (
           <SidebarMenuItem>
             <SidebarMenuButton
@@ -412,32 +416,25 @@ export function AppSidebar({
           <Wordmark className="text-[1.15rem] group-data-[collapsible=icon]:hidden" />
           <LogoMark className="hidden size-7 shrink-0 group-data-[collapsible=icon]:grid" />
         </a>
-        <div data-nav-id="workspace-switcher" className="flex items-center gap-2 max-md:[&_button]:min-h-11">
-          <div className="min-w-0 flex-1 group-data-[collapsible=icon]:hidden">
-            <DriveWorkspaceSwitcher />
+        {!VIDEO_NAV_HIDDEN && (
+          <div data-nav-id="workspace-switcher" className="flex items-center gap-2 max-md:[&_button]:min-h-11">
+            <div className="min-w-0 flex-1 group-data-[collapsible=icon]:hidden">
+              <DriveWorkspaceSwitcher />
+            </div>
           </div>
-        </div>
+        )}
         {!VIDEO_NAV_HIDDEN && <SidebarCreateMenu items={createMenuItems(flags)} />}
       </SidebarHeader>
       <SidebarContent>
-        {/* Agents: top of the phone menu only (t906u); on desktop they are on the dashboard and in the chat's left column (t907u). */}
-        {isMobile ? (
-          <>
-            <PhoneAgentsNav />
-            <SidebarSeparator className="mx-3 w-auto" />
-          </>
-        ) : null}
         <SidebarGroup data-nav-group="top">
           <SidebarMenu>
-            {group('top').map((i) =>
-              i.id === AGENT_PARENT.id ? (
-                <AgentDropdown key={i.id} activeId={activeAgentId} hrefFor={keepChat} />
-              ) : (
-                <NavItemRow key={i.id} item={i} active={activeAgentId === i.id} />
-              ),
-            )}
+            {group('top').map((i) => (
+              <NavItemRow key={i.id} item={i} active={activeAgentId === i.id} />
+            ))}
           </SidebarMenu>
         </SidebarGroup>
+        <SidebarSeparator className="mx-3 w-auto group-data-[collapsible=icon]:hidden" />
+        <SidebarRecentThreads />
         {(['communication', 'customers', 'business', 'build'] as const).map((g) =>
           group(g).length > 0 ? (
             <SidebarGroup key={g} data-nav-group={g}>

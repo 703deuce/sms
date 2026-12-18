@@ -9,6 +9,7 @@ import { AppTopBar } from '@/components/shell/app-topbar'
 import { BreadcrumbTitleProvider } from '@/components/shell/breadcrumb-context'
 import { ShellContextProvider } from '@/components/shell/shell-context-provider'
 import type { PersistedShellContext } from '@/lib/nav-shell-context'
+import { isFreeChatRoute, isImagesStudioRoute } from '@/lib/sidebar-nav'
 import {
   isClipEditorPath,
   SIDEBAR_AUTO_COLLAPSE_MAX_WIDTH_PX,
@@ -84,7 +85,7 @@ export function AppShell({
               collapsible={isClipEditorPath(pathname ?? '') ? 'offcanvas' : 'icon'}
             />
             <SidebarInset className="min-w-0 bg-background has-[main[data-immersive]]:h-dvh has-[main[data-immersive]]:overflow-hidden has-[main[data-fill-height]]:h-dvh has-[main[data-fill-height]]:overflow-hidden">
-              <AppTopBar />
+              {!(isFreeChatRoute(pathname ?? '') || isImagesStudioRoute(pathname ?? '')) && <AppTopBar />}
               <AppMain>{children}</AppMain>
             </SidebarInset>
           </SidebarProvider>

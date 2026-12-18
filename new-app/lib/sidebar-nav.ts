@@ -11,7 +11,7 @@ export type SidebarNavGroup =
   | 'top' | 'agentSub' | 'communication' | 'customers' | 'business' | 'build'
 export type SidebarNavIcon =
   | 'home' | 'clips' | 'streamer' | 'editor' | 'youtubeVideo' | 'captions' | 'record' | 'aiVideo'
-  | 'studio' | 'motionStudio' | 'media' | 'brand' | 'templates' | 'exports' | 'learn' | 'settings' | 'agentLab'
+  | 'studio' | 'motionStudio' | 'media' | 'brand' | 'templates' | 'exports' | 'learn' | 'settings' | 'agentLab' | 'freeChat' | 'imagesStudio'
   | 'agentChat' | 'agentNeeds' | 'agentResponsibilities' | 'agentActivity' | 'agentCalendar' | 'callTracking'
   | 'agentAssignments' | 'agentPermissions' | 'agentConnections' | 'agentComputer' | 'agentFiles' | 'agentHome' | 'agentMemory'
   | 'agentGoals' | 'agentTeam' | 'agentBrain' | 'agentVault' | 'agentSkills' | 'agentRules' | 'agentImprovements' | 'agentBuilder'
@@ -115,69 +115,46 @@ export const NAV_GROUP_LABELS: Partial<Record<SidebarNavGroup, string>> = {
   build: 'Build',
 }
 
-/** The Agent dropdown row itself. It only opens and closes the sub-pages below; it is not a page. */
-export const AGENT_PARENT: SidebarNavItem = { id: 'agent', label: 'Agent', href: '/app/agent-lab', icon: 'agentLab', group: 'top' }
+/** Top-level Agents item (no bloated dropdown; internals live inside Agent Settings). */
+export const AGENT_PARENT: SidebarNavItem = { id: 'agent', label: 'Agents', href: '/app/agent-lab', icon: 'agentLab', group: 'top' }
+
+/** Legacy agent sub-pages removed from the main sidebar (all routes remain alive by URL; core internals moved into Agent Settings). */
+export const AGENT_PAGES: SidebarNavItem[] = []
 
 /**
- * Pages under the Agent dropdown (Tony t2727u): Chat first, then the agent's own pages, grouped by a small sub-heading.
- * Agent-specific setup (brain, rules, permissions, skills, ...) lives here, not under Settings.
- */
-export const AGENT_PAGES: SidebarNavItem[] = [
-  // The existing chat route: opens the agent conversation view with no chat id or ?c= in the link.
-  { id: 'agent-chat', label: 'Chat', href: '/app/agent-lab', icon: 'agentChat', group: 'agentSub' },
-  { id: 'agent-needs-you', label: 'Needs you', href: '/app/agent-lab/needs-you', icon: 'agentNeeds', group: 'agentSub' },
-  { id: 'agent-activity', label: 'Activity', href: '/app/agent-lab/activity', icon: 'agentActivity', group: 'agentSub' },
-  { id: 'agent-responsibilities', label: 'Responsibilities', href: '/app/agent-lab/automations?tab=responsibilities', icon: 'agentResponsibilities', group: 'agentSub', section: 'Work' },
-  { id: 'agent-assignments', label: 'Assignments', href: '/app/agent-lab/assignments', icon: 'agentAssignments', group: 'agentSub', section: 'Work' },
-  { id: 'agent-goals', label: 'Goals', href: '/app/agent-lab/goals', icon: 'agentGoals', group: 'agentSub', section: 'Work' },
-  // Click proof Dec 9: the agent's own calendar (work done and coming up, agent filter, Call follow-ups) was only linked
-  // from the chat side panel and Team, so people landed on the bookings Calendar instead. It gets its own Work entry.
-  { id: 'agent-work-calendar', label: 'Agent calendar', href: '/app/agent-lab/agent-calendar', icon: 'agentCalendar', group: 'agentSub', section: 'Work' },
-  { id: 'agent-your-agent', label: 'Your agent', href: '/app/agent-lab/your-agent', icon: 'agentMemory', group: 'agentSub', section: 'Team & knowledge' },
-  { id: 'agent-team', label: 'Team', href: '/app/agent-lab/team', icon: 'agentTeam', group: 'agentSub', section: 'Team & knowledge' },
-  { id: 'agent-brain', label: 'Business brain', href: '/app/agent-lab/brain', icon: 'agentBrain', group: 'agentSub', section: 'Team & knowledge' },
-  { id: 'agent-rules', label: 'Rules', href: '/app/agent-lab/rules', icon: 'agentRules', group: 'agentSub', section: 'Team & knowledge' },
-  { id: 'agent-improvements', label: 'Improvements', href: '/app/agent-lab/improvements', icon: 'agentImprovements', group: 'agentSub', section: 'Team & knowledge' },
-  { id: 'agent-permissions', label: 'Permissions', href: '/app/agent-lab/permissions', icon: 'agentPermissions', group: 'agentSub', section: 'Access & tools' },
-  { id: 'agent-skills', label: 'Skills', href: '/app/agent-lab/skills', icon: 'agentSkills', group: 'agentSub', section: 'Access & tools' },
-  { id: 'agent-computer', label: 'Computer', href: '/app/agent-lab/computer', icon: 'agentComputer', group: 'agentSub', section: 'Access & tools' },
-  // t904u-t905u: Files, Memory & skills and Pages are off the menu (their pages stay, by URL; Files is in the chat header).
-  // Vault opens the chat's existing Vault panel.
-  { id: 'agent-vault', label: 'Vault', href: '/app/agent-lab?panel=vault', icon: 'agentVault', group: 'agentSub', section: 'Access & tools' },
-]
-
-/**
- * Platform menu, in order. Deuce (Dec 16 2026): the main menu is the Agent (with its full dropdown
- * above), Security, Builder and Connections — everything else came off the menu. No page was
- * deleted: Dashboard, Inbox, SMS, AI Receptionist, Automations, Phone numbers, Call tracking,
- * Compliance, Contacts, Deals, Tasks, Reports, Sequences, Calendar, Reviews, Estimates, Invoices
- * and Payments all still open by URL; they are simply not listed here anymore. Items with `planned`
- * open a placeholder page until they are built.
+ * Ultra-lean unified Transovo main menu (John Jones, Dec 18 2026):
+ * 4 top-level items (Chat, Agents, Images, Builder) + Security & Settings in the footer.
+ * Cleanly maps 1:1 to web and the upcoming mobile app.
  */
 export const PLATFORM_NAV: SidebarNavItem[] = [
+  { id: 'free-chat', label: 'Chat', href: '/chat', icon: 'freeChat', group: 'top' },
   AGENT_PARENT,
-  { id: 'security', label: 'Security', href: '/app/agent-lab/security', icon: 'security', group: 'top' },
-  // Tony t2378u/t2380u: the website / app builder (chat + live preview), on the same Agent Lab plumbing.
+  { id: 'images', label: 'Images', href: '/images', icon: 'imagesStudio', group: 'top' },
   { id: 'agent-builder', label: 'Builder', href: '/app/agent-lab/builder', icon: 'agentBuilder', group: 'top' },
-  { id: 'agent-connections', label: 'Connections', href: '/app/agent-lab/connections', icon: 'agentConnections', group: 'top' },
+  { id: 'security', label: 'Security', href: '/app/agent-lab/security', icon: 'security', group: 'footer' },
 ]
 
-/** Every Agent Lab menu item in display order (platform menu with the Agent pages after the Agent row). */
-export const AGENT_NAV: SidebarNavItem[] = PLATFORM_NAV.flatMap((i) => (i.id === AGENT_PARENT.id ? [i, ...AGENT_PAGES] : [i]))
+/** Every primary menu item in display order. */
+export const AGENT_NAV: SidebarNavItem[] = PLATFORM_NAV
 
-/** The menu as shown: Agent Lab pages first, then whatever products are not hidden, then the footer. */
+/** The menu as shown: ultra-lean top nav + Security & Settings in footer. */
 export function visibleSidebarNav(f: SidebarNavFlags): SidebarNavItem[] {
-  const base = buildSidebarNav(f).filter((i) => i.id !== 'agent-lab' && !(VIDEO_NAV_HIDDEN && VIDEO_NAV_IDS.has(i.id)))
+  const base = buildSidebarNav(f).filter(
+    (i) => i.id !== 'agent-lab' && i.id !== 'learn' && !(VIDEO_NAV_HIDDEN && VIDEO_NAV_IDS.has(i.id)),
+  )
   return [...AGENT_NAV, ...base]
 }
 
-/** Which Agent Lab menu item is active for a path (null outside Agent Lab). */
+/** Which unified sidebar item is active for a path. */
 export function activeAgentNavId(pathname: string): string | null {
   const p = pathname.replace(/\/+$/, '') || '/'
-  if (p === '/app' || p === '/app/home' || p === '/app/dashboard') return 'agent-home'
-  if (p === '/app/agent-lab') return 'agent-chat'
-  const hit = AGENT_NAV.find((i) => i.href !== '/app/agent-lab' && i.href !== '/app' && (p === i.href || p.startsWith(`${i.href}/`)))
-  return hit?.id ?? null
+  if (p === '/chat' || p.startsWith('/chat/')) return 'free-chat'
+  if (p === '/images' || p.startsWith('/images/')) return 'images'
+  if (p === '/app/agent-lab/builder' || p.startsWith('/app/agent-lab/builder/')) return 'agent-builder'
+  if (p === '/app/agent-lab/security' || p.startsWith('/app/agent-lab/security/')) return 'security'
+  if (p === '/app/settings' || p.startsWith('/app/settings/')) return 'settings'
+  if (p === '/app/agent-lab' || p.startsWith('/app/agent-lab/')) return 'agent'
+  return null
 }
 
 /** Exactly one id (or null) is active for any URL. Order matters. */
@@ -232,4 +209,14 @@ export function isAgentChatRoute(pathname: string): boolean {
 export function isBuilderRoute(pathname: string): boolean {
   const p = pathname.replace(/\/+$/, '') || '/'
   return p === '/app/agent-lab/builder'
+}
+
+export function isFreeChatRoute(pathname: string): boolean {
+  const p = pathname.replace(/\/+$/, '') || '/'
+  return p === '/chat' || p.startsWith('/chat/')
+}
+
+export function isImagesStudioRoute(pathname: string): boolean {
+  const p = pathname.replace(/\/+$/, '') || '/'
+  return p === '/images' || p.startsWith('/images/')
 }

@@ -27,6 +27,14 @@ import {
   X,
 } from 'lucide-react'
 import { MarketingLogo } from '@/components/marketing/logo'
+import { SidebarTrigger } from '@/components/ui/sidebar'
+import {
+  FREE_CHAT_NEW_EVENT,
+  FREE_CHAT_SELECT_EVENT,
+  getFreeChatThread,
+  saveFreeChatThread,
+  setActiveFreeChatThreadId,
+} from '@/lib/free-chat-threads'
 import {
   InlineCitationLink,
   SourceEvidenceProvider,
@@ -396,6 +404,62 @@ export function FreeChatShell() {
   const [focusedSourceNumber, setFocusedSourceNumber] = useState<number | null>(null)
   const [focusedOverride, setFocusedOverride] = useState<SourceItem | null>(null)
   const [focusTick, setFocusTick] = useState(0)
+  const [threadId, setThreadId] = useState<string>(() => `chat-${Date.now().toString(36)}`)
+
+  useEffect(() => {
+    if (messages.length === 0) return
+    const firstUser = messages.find((m) => m.role === 'user')?.text?.trim() || 'New chat'
+    const title = firstUser.length > 64 ? firstUser.slice(0, 64) + '…' : firstUser
+    saveFreeChatThread({
+      id: threadId,
+      title,
+      updatedAt: new Date().toISOString(),
+      messages: messages.map((m) => ({
+        id: m.id,
+        role: m.role,
+        text: m.text,
+        sources: m.sources,
+        images: m.images,
+        elapsedMs: m.elapsedMs,
+        generatedImage: m.generatedImage,
+      })),
+    })
+  }, [messages, threadId])
+
+  useEffect(() => {
+    const onSelect = (ev: Event) => {
+      const id = (ev as CustomEvent<{ id?: string }>).detail?.id
+      if (!id) return
+      const found = getFreeChatThread(id)
+      if (!found) return
+      abortRef.current?.abort()
+      setStreaming(false)
+      setThreadId(found.id)
+      setActiveFreeChatThreadId(found.id)
+      setMessages(found.messages as ChatMessage[])
+      setSelectedResearchMsgId(null)
+      setFocusedSourceNumber(null)
+      setFocusedOverride(null)
+    }
+    const onNew = () => {
+      abortRef.current?.abort()
+      setStreaming(false)
+      setThreadId(`chat-${Date.now().toString(36)}`)
+      setActiveFreeChatThreadId(null)
+      setMessages([])
+      setInput('')
+      setSelectedResearchMsgId(null)
+      setFocusedSourceNumber(null)
+      setFocusedOverride(null)
+      void fetch('/api/free-chat/reset', { method: 'POST' }).catch(() => {})
+    }
+    window.addEventListener(FREE_CHAT_SELECT_EVENT, onSelect)
+    window.addEventListener(FREE_CHAT_NEW_EVENT, onNew)
+    return () => {
+      window.removeEventListener(FREE_CHAT_SELECT_EVENT, onSelect)
+      window.removeEventListener(FREE_CHAT_NEW_EVENT, onNew)
+    }
+  }, [])
 
   const abortRef = useRef<AbortController | null>(null)
   const endRef = useRef<HTMLDivElement | null>(null)
@@ -463,6 +527,8 @@ export function FreeChatShell() {
 
   const handleNewChat = useCallback(async () => {
     handleStop()
+    setThreadId(`chat-${Date.now().toString(36)}`)
+    setActiveFreeChatThreadId(null)
     setMessages([])
     setInput('')
     setSelectedResearchMsgId(null)
@@ -903,7 +969,8 @@ export function FreeChatShell() {
       {/* Top Navigation matching transovo.ai */}
       <header className="sticky top-0 z-40 border-b border-border/60 bg-background/80 backdrop-blur-xl backdrop-saturate-150">
         <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-5 sm:px-8">
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2.5">
+            <SidebarTrigger className="-ml-1" aria-label="Toggle navigation sidebar" />
             <MarketingLogo />
             <span className="hidden rounded-full border border-[#1652f0]/20 bg-[#eaf1ff] px-2.5 py-0.5 text-[11px] font-semibold text-[#0f3fc4] sm:inline-flex">
               Free Chat
