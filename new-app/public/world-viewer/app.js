@@ -1448,13 +1448,14 @@ function v3RelationshipsHtml() {
   if (!rels.length) return v3Empty("No relationships yet", "Directional trust, respect, and familiarity between inhabitants will appear here.");
   const ids = state.inhabitants.map((x) => x.id);
   const groups = ids.length ? ids : [...new Set(rels.map((r) => r.from_id))];
-  return `<p class="v3-note">${rels.length} directional relationships · how each inhabitant sees each neighbor. Warmth reflects familiarity; tension counts disagreements.</p>` + groups.map((gid) => {
+  return `<p class="v3-note">${rels.length} directional relationships · how each inhabitant sees each neighbor. Warmth and tension are the village's live relationship scores.</p>` + groups.map((gid) => {
     const rows = rels.filter((r) => r.from_id === gid);
     if (!rows.length) return "";
     return `<section class="card v3-rel-group">
       <div class="card-title"><span><span class="actor-dot" style="background:${esc(v3Color(gid))}"></span> ${esc(v3Name(gid))}'s view</span></div>
       <div class="v3-rel-list">${rows.map((r) => {
-        const tension = Math.min(100, v3Num(r.disagreements) * 20);
+        const warmth = r.warmth != null ? r.warmth : r.familiarity;
+        const tension = r.tension != null ? v3Num(r.tension) : Math.min(100, v3Num(r.disagreements) * 20);
         return `<div class="v3-rel-card">
           <div class="v3-rel-head">
             <span class="v3-rel-pair">${actorChipHtml(r.from_id)}<span class="actor-arrow">→</span>${actorChipHtml(r.to_id)}</span>
@@ -1463,8 +1464,8 @@ function v3RelationshipsHtml() {
           <div class="v3-rel-metrics">
             ${v3RelMetric("Trust", r.trust, "v3-fill-trust")}
             ${v3RelMetric("Respect", r.respect, "v3-fill-respect")}
-            ${v3RelMetric("Warmth", r.familiarity, "v3-fill-warmth")}
-            <div class="v3-rel-metric"><span>Tension</span><div class="v3-trait-track"><div class="v3-trait-fill v3-fill-tension" style="width:${tension}%"></div></div><strong>${esc(v3Num(r.disagreements))}</strong></div>
+            ${v3RelMetric("Warmth", warmth, "v3-fill-warmth")}
+            <div class="v3-rel-metric"><span>Tension</span><div class="v3-trait-track"><div class="v3-trait-fill v3-fill-tension" style="width:${v3Clamp(tension)}%"></div></div><strong>${Math.round(v3Num(tension))}</strong></div>
           </div>
           ${r.last_interaction_note ? `<p class="v3-rel-note">${esc(r.last_interaction_note)}</p>` : ""}
           <div class="v3-rel-foot">${esc(v3Num(r.collaborations))} collaborations · ${esc(v3Num(r.disagreements))} disagreements</div>
