@@ -2433,7 +2433,7 @@ export function AgentLabChat() {
             {/* Hero top-center active bot (John, Dec 18 2026): ~52px Tovo Cube + agent name + live status; click opens the agent switcher. */}
             <button
               type="button"
-              className="absolute left-1/2 top-1/2 flex max-w-[20rem] -translate-x-1/2 -translate-y-1/2 items-center gap-3 rounded-2xl px-2 py-0.5 text-left transition-colors hover:bg-muted/50 max-lg:max-w-[14rem]"
+              className="mx-auto flex min-w-0 max-w-[20rem] shrink items-center gap-3 rounded-2xl px-2 py-0.5 text-left transition-colors hover:bg-muted/50 max-lg:max-w-[14rem]"
               aria-label={`Switch agent (currently ${agentName})`}
               aria-haspopup="menu"
               data-testid="desktop-agent-header"
@@ -2455,6 +2455,7 @@ export function AgentLabChat() {
                 </span>
               </span>
             </button>
+            <div className="flex min-w-0 flex-1 items-center justify-end gap-1.5">
             <Button
               size="xs"
               variant="outline"
@@ -2530,6 +2531,7 @@ export function AgentLabChat() {
                 <Folder /> <span className="max-md:sr-only">Files</span>
                 {files.length > 0 ? <Badge variant="secondary">{files.length}</Badge> : null}
               </Button>
+            </div>
             </div>
           </div>
           <WorkingOnCard conversationId={activeId} />
