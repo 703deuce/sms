@@ -411,7 +411,7 @@ export function deriveProgress(items: ProgressItem[], live: boolean, opts: { nee
       let lastStepAt = -1
       for (let i = turn.length - 1; i >= 0; i--) if (turn[i].step && !turn[i].step!.quiet) { lastStepAt = i; break }
       const narAt = lastAgentMsg ? turn.indexOf(lastAgentMsg) : -1
-      line = nar && narAt > lastStepAt ? nar : last ? last.label : steps.length ? 'Getting ready' : 'Thinking about your request'
+      line = nar && narAt > lastStepAt ? nar : last ? last.label : steps.length ? 'Getting ready' : 'Getting started on your request'
     }
   }
   return { line, plan, planStep, startedAt, steps: loud.length, failed, byKind, waiting }

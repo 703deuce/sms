@@ -93,7 +93,7 @@ function PlanRow({ step }: { step: PlanStep }) {
 export function activityHistory(items: ProgressItem[]): string[] {
   let start = 0
   for (let i = items.length - 1; i >= 0; i--) {
-    if (items[i].type === 'message' && items[i].role === 'user' && !items[i].pending) { start = i; break }
+    if (items[i].type === 'message' && items[i].role === 'user' && !items[i].systemNote) { start = i; break }
   }
   const out: string[] = []
   const push = (t: string) => {
