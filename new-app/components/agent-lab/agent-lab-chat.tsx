@@ -2599,7 +2599,7 @@ export function AgentLabChat() {
             <Button size="icon" variant="ghost" className="size-11 shrink-0 md:hidden" aria-label="Agents" onClick={() => setMobileAgents(true)}>
               <Menu className="size-5" />
             </Button>
-            <div className="flex min-w-0 flex-1 items-center gap-2">
+            <div className="flex shrink-0 items-center gap-2">
               <AgentSwitcher
                 iconOnly
                 agents={agents}
@@ -2614,9 +2614,10 @@ export function AgentLabChat() {
               />
             </div>
             {/* Hero top-center active bot (John, Dec 18 2026): ~52px Tovo Cube + agent name + live status; click opens the agent switcher. */}
+            <div className="flex min-w-0 flex-1 items-center justify-center px-1">
             <button
               type="button"
-              className="mx-auto flex min-w-0 max-w-[20rem] shrink items-center gap-3 rounded-2xl px-2 py-0.5 text-left transition-colors hover:bg-muted/50 max-lg:max-w-[14rem]"
+              className="flex min-w-0 max-w-full items-center gap-3 rounded-2xl px-2 py-0.5 text-left transition-colors hover:bg-muted/50"
               aria-label={`Switch agent (currently ${agentName})`}
               aria-haspopup="menu"
               data-testid="desktop-agent-header"
@@ -2638,7 +2639,8 @@ export function AgentLabChat() {
                 </span>
               </span>
             </button>
-            <div className="flex min-w-0 flex-1 items-center justify-end gap-1 md:flex-nowrap">
+            </div>
+            <div className="flex shrink-0 items-center justify-end gap-1 md:flex-nowrap">
             <Button
               size="xs"
               variant="outline"

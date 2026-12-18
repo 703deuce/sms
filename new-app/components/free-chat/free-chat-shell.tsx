@@ -1551,7 +1551,7 @@ export function FreeChatShell() {
             </div>
 
             {/* Sticky Bottom Composer */}
-            <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 bg-gradient-to-t from-background via-background/95 to-transparent pt-6 pb-4">
+            <div className="pointer-events-none sticky bottom-0 z-30 mt-auto w-full bg-gradient-to-t from-background via-background/95 to-transparent pt-6 pb-4">
               <div
                 className={cn(
                   'mx-auto w-full px-4 sm:px-8',

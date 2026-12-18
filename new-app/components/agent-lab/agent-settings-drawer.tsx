@@ -178,7 +178,7 @@ export function AgentSettingsDrawer({
         fetch(gbUrl(`responsibilities?agent=${encodeURIComponent(agent.id)}`), { cache: 'no-store' })
           .then((r) => (r.ok ? r.json() : null))
           .catch(() => null),
-        fetch('/api/agent-lab/automations/workflows', { cache: 'no-store' })
+        fetch('/api/agent-lab/automations/automations', { cache: 'no-store' })
           .then((r) => (r.ok ? r.json() : null))
           .catch(() => null),
       ]).then(([respData, autoData]) => {
