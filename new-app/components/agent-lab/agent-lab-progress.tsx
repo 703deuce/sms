@@ -5,7 +5,7 @@
  * The data comes from lib/agent-lab/progress.ts (plain labels made on the server from the engine's tool events).
  */
 import { useEffect, useMemo, useState } from 'react'
-import { Check, ChevronRight, Circle, Loader2, Sparkles, Terminal } from 'lucide-react'
+import { Check, ChevronRight, Circle, Loader2, Sparkles, Square, Terminal } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { deriveProgress, fmtClock, narrationLine, parseEventTime, type PlanStep, type ProgressItem } from '@/lib/agent-lab/progress'
 import { AgentAvatar } from '@/components/agent-lab/team/agent-avatar'
@@ -151,6 +151,10 @@ export function ProgressDock({
   line: lineOverride = null,
   freshSince = null,
   agent = null,
+  workerLine = null,
+  workerStartedAt = null,
+  onStopWorker,
+  stoppingWorker = false,
 }: {
   items: ProgressItem[]
   live: boolean
@@ -169,6 +173,14 @@ export function ProgressDock({
   freshSince?: number | null
   /** The active agent, so the status line shows its own Tovo Cube colorway. */
   agent?: { id?: string | null; name?: string | null; avatar?: string | null; color?: string | null; is_default?: boolean } | null
+  /** Live plain-English label from an active non-blocking background worker. */
+  workerLine?: string | null
+  /** Epoch ms when the active background worker started (drives live elapsed timer). */
+  workerStartedAt?: number | null
+  /** Instant 1-click stop handler for an active background worker. */
+  onStopWorker?: () => void
+  /** True while a worker abort request is in flight. */
+  stoppingWorker?: boolean
 }) {
   const derived = useMemo(() => deriveProgress(items, live, { needsYou }), [items, live, needsYou])
   const awaitingNewTurn = useMemo(() => {
@@ -187,13 +199,14 @@ export function ProgressDock({
     () => (awaitingNewTurn ? { ...derived, line: 'Starting on your request', plan: [], planStep: 0, steps: 0, startedAt: freshSince, waiting: false } : derived),
     [derived, awaitingNewTurn, freshSince],
   )
-  const now = useNow(live)
+  const workerActive = Boolean(workerLine)
+  const now = useNow(live || workerActive)
   const [historyOpen, setHistoryOpen] = useState(false)
   const history = useMemo(() => (historyOpen && !awaitingNewTurn ? activityHistory(items) : []), [items, historyOpen, awaitingNewTurn])
-  if (!live && !backgroundActive) return null
-  const line = lineOverride || p.line || (backgroundActive ? 'Working in the background' : 'Getting started')
+  if (!live && !backgroundActive && !workerActive) return null
+  const line = lineOverride || (live ? p.line : workerLine) || workerLine || p.line || (backgroundActive ? 'Working in the background' : 'Getting started')
   const shownLine = awaitingNewTurn && !lineOverride ? 'Getting started' : line
-  const clockFrom = p.startedAt ?? freshSince ?? null
+  const clockFrom = (live ? (p.startedAt ?? freshSince) : (workerStartedAt ?? p.startedAt)) ?? workerStartedAt ?? freshSince ?? null
   const secs = clockFrom ? Math.max(0, now - clockFrom) : 0
   const win = planWindow(p.plan)
   return (
@@ -217,23 +230,39 @@ export function ProgressDock({
             >
               {shownLine}
             </span>
-            {live && clockFrom ? (
+            {(live || workerActive) && clockFrom ? (
               <span className="shrink-0 text-xs tabular-nums text-muted-foreground/80" data-testid="elapsed">
                 · {fmtElapsedShort(secs)}
               </span>
             ) : null}
           </span>
-          <button
-            type="button"
-            className="ml-auto inline-flex size-7 shrink-0 items-center justify-center rounded-full text-muted-foreground/70 transition hover:bg-primary/10 hover:text-foreground max-md:size-9"
+          <div className="ml-auto flex shrink-0 items-center gap-1">
+            {onStopWorker ? (
+              <button
+                type="button"
+                disabled={stoppingWorker}
+                onClick={onStopWorker}
+                className="inline-flex h-7 items-center gap-1 rounded-full border border-[#dbe4ef] bg-card px-2.5 text-[11px] font-medium text-muted-foreground transition hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive disabled:opacity-50 dark:border-border"
+                aria-label="Stop background worker"
+                title="Stop background worker immediately"
+                data-testid="worker-status-stop"
+              >
+                {stoppingWorker ? <Loader2 className="size-3 animate-spin" /> : <Square className="size-2.5 fill-current" />}
+                <span>Stop</span>
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="inline-flex size-7 shrink-0 items-center justify-center rounded-full text-muted-foreground/70 transition hover:bg-primary/10 hover:text-foreground max-md:size-9"
             aria-expanded={historyOpen}
             aria-label={historyOpen ? 'Hide activity history' : 'Show activity history'}
             title={historyOpen ? 'Hide activity history' : 'Show activity history'}
             data-testid="progress-history-toggle"
             onClick={() => setHistoryOpen((v) => !v)}
           >
-            <ChevronRight className={cn('size-3.5 transition-transform', historyOpen && 'rotate-90')} />
-          </button>
+              <ChevronRight className={cn('size-3.5 transition-transform', historyOpen && 'rotate-90')} />
+            </button>
+          </div>
         </div>
         {historyOpen ? (
           <div className="mx-1.5 mb-1.5 flex flex-col gap-1.5 rounded-2xl border border-[#dbe4ef] bg-gradient-to-b from-[#f7faff] to-card px-2 py-2 shadow-[0_1px_2px_rgba(11,31,51,0.03),0_8px_24px_-18px_rgba(15,63,196,0.35)] md:ml-9 dark:border-border dark:from-card" data-testid="progress-history-panel">

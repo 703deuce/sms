@@ -4,7 +4,7 @@ import { agentFileUrl } from '@/lib/agent-lab/file-url'
 import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
-import { ArrowDown, Bot, Check, CheckCircle2, ChevronDown, ChevronRight, Copy, FileText, Flag, Folder, KeyRound, Loader2, Menu, MessageSquare, MessagesSquare, Monitor, Mic, MoreHorizontal, Paperclip, Plus, RefreshCw, Send, Settings2, SkipForward, Sparkles, SquarePen, Terminal, User, X } from 'lucide-react'
+import { ArrowDown, Bot, Check, CheckCircle2, ChevronDown, ChevronRight, Compass, Copy, FileText, Flag, Folder, KeyRound, Loader2, Menu, MessageSquare, MessagesSquare, Monitor, Mic, MoreHorizontal, Paperclip, Plus, RefreshCw, Send, Settings2, SkipForward, Sparkles, Square, SquarePen, Terminal, User, X } from 'lucide-react'
 import { BottomSheet } from '@/components/ui/bottom-sheet'
 import { useSidebar } from '@/components/ui/sidebar'
 import { useIsMobile } from '@/hooks/use-mobile'
@@ -50,6 +50,21 @@ import { rejectedItemIds, seqOfItemId } from '@/lib/agent-lab/delivery'
 
 /** GB-18: which named agent this chat belongs to (avatar + name on its messages), and the team (hand-off cards). */
 const ChatAgentContext = createContext<{ agent: TeamAgent | null; agents: TeamAgent[] }>({ agent: null, agents: [] })
+
+type BgWorker = {
+  job_id: string
+  title: string
+  kind: string
+  status: 'queued' | 'running' | 'completed' | 'aborted' | 'failed'
+  label: string
+  elapsed_s: number
+  created_at_ms: number
+  started_at_ms: number | null
+  finished_at_ms: number | null
+  steer_count: number
+}
+
+const WORKER_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 type Item = {
   id: string
@@ -806,6 +821,11 @@ export function AgentLabChat() {
   /** Reply text arriving token by token (OpenHands StreamingDeltaEvent); replaced by the saved message when it lands. */
   const [streamText, setStreamText] = useState('')
   const [jobsActiveCount, setJobsActiveCount] = useState(0)
+  const [bgWorkers, setBgWorkers] = useState<BgWorker[]>([])
+  const [steerWorkerId, setSteerWorkerId] = useState<string | null>(null)
+  const [abortingWorker, setAbortingWorker] = useState(false)
+  const [workerNotice, setWorkerNotice] = useState<string | null>(null)
+  const workerNoticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [files, setFiles] = useState<FileEntry[]>([])
   const [task, setTask] = useState<TaskRecord | null>(null)
   const [preview, setPreview] = useState<FileEntry | null>(null)
@@ -1076,6 +1096,8 @@ export function AgentLabChat() {
     setStatus('idle')
     setJobs([])
     setJobsActiveCount(0)
+    setBgWorkers([])
+    setSteerWorkerId(null)
     setMobileList(false)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [agentParam, cParam, agentsQ.data, convMap, convMapLoaded, agentWaitExpired])
@@ -1449,6 +1471,138 @@ export function AgentLabChat() {
     if (!activeId) return
     void pollJobs(activeId, jobsAbortRef.current?.signal)
   }, [activeId, pollJobs])
+
+  // Non-blocking background workers: pure push SSE stream (zero polling, cleanly closed on unmount/switch).
+  useEffect(() => {
+    setBgWorkers([])
+    setSteerWorkerId(null)
+    if (!activeId || !WORKER_UUID_RE.test(activeId)) return
+
+    let closed = false
+    const upsertWorker = (worker: BgWorker) => {
+      if (!worker || !worker.job_id) return
+      setBgWorkers((prev) => {
+        const idx = prev.findIndex((w) => w.job_id === worker.job_id)
+        if (idx === -1) return [worker, ...prev].slice(0, 24)
+        const next = prev.slice()
+        next[idx] = worker
+        return next
+      })
+    }
+
+    const resyncSnapshot = async () => {
+      try {
+        const data = await api<{ workers?: BgWorker[] }>(
+          `/api/agent-lab/conversations/${encodeURIComponent(activeId)}/workers`,
+        )
+        if (!closed && Array.isArray(data.workers)) setBgWorkers(data.workers)
+      } catch {
+        /* ignore transient resync error; SSE stays connected */
+      }
+    }
+
+    const es = new EventSource(`/api/agent-lab/conversations/${encodeURIComponent(activeId)}/workers/events`)
+    es.addEventListener('snapshot', (ev: MessageEvent) => {
+      if (closed) return
+      try {
+        const parsed = JSON.parse(ev.data) as { workers?: BgWorker[] }
+        if (Array.isArray(parsed.workers)) setBgWorkers(parsed.workers)
+      } catch {
+        /* ignore malformed frame */
+      }
+    })
+    const onWorkerFrame = (ev: MessageEvent) => {
+      if (closed) return
+      try {
+        upsertWorker(JSON.parse(ev.data) as BgWorker)
+      } catch {
+        /* ignore malformed frame */
+      }
+    }
+    for (const name of [
+      'worker_queued',
+      'worker_started',
+      'worker_progress',
+      'worker_steered',
+      'worker_completed',
+      'worker_aborted',
+      'worker_failed',
+    ]) {
+      es.addEventListener(name, onWorkerFrame)
+    }
+    es.addEventListener('lagged', () => {
+      if (!closed) void resyncSnapshot()
+    })
+
+    return () => {
+      closed = true
+      es.close()
+    }
+  }, [activeId])
+
+  const flashWorkerNotice = useCallback((text: string) => {
+    setWorkerNotice(text)
+    if (workerNoticeTimer.current) clearTimeout(workerNoticeTimer.current)
+    workerNoticeTimer.current = setTimeout(() => setWorkerNotice(null), 3200)
+  }, [])
+
+  useEffect(() => () => {
+    if (workerNoticeTimer.current) clearTimeout(workerNoticeTimer.current)
+  }, [])
+
+  const steerBgWorker = useCallback(async (jobId: string, message: string) => {
+    if (!activeId) return
+    const text = message.trim()
+    if (!text) return
+    try {
+      const res = await fetch(
+        `/api/agent-lab/conversations/${encodeURIComponent(activeId)}/workers/${encodeURIComponent(jobId)}/steer`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ message: text }),
+        },
+      )
+      const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string; worker?: BgWorker }
+      if (!res.ok) throw new Error(data.error || `Could not steer worker (${res.status})`)
+      if (data.worker) {
+        setBgWorkers((prev) => prev.map((w) => (w.job_id === jobId ? data.worker! : w)))
+      }
+      setDraft('')
+      setSteerWorkerId(null)
+      setError(null)
+      flashWorkerNotice('Steer sent to background task')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    }
+  }, [activeId, flashWorkerNotice])
+
+  const abortBgWorker = useCallback(async (jobId?: string) => {
+    if (!activeId || abortingWorker) return
+    setAbortingWorker(true)
+    try {
+      const endpoint = jobId
+        ? `/api/agent-lab/conversations/${encodeURIComponent(activeId)}/workers/${encodeURIComponent(jobId)}/abort`
+        : `/api/agent-lab/conversations/${encodeURIComponent(activeId)}/workers/abort`
+      const res = await fetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
+      const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string; worker?: BgWorker; aborted?: string[] | boolean }
+      if (!res.ok) throw new Error(data.error || `Could not stop worker (${res.status})`)
+      if (jobId && data.worker) {
+        setBgWorkers((prev) => prev.map((w) => (w.job_id === jobId ? data.worker! : w)))
+      } else {
+        setBgWorkers((prev) =>
+          prev.map((w) => (w.status === 'running' || w.status === 'queued' ? { ...w, status: 'aborted' } : w)),
+        )
+      }
+      setSteerWorkerId(null)
+      setError(null)
+      flashWorkerNotice('Background task stopped')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setAbortingWorker(false)
+    }
+  }, [activeId, abortingWorker, flashWorkerNotice])
 
   /**
    * Side panels (jobs strip, hand-offs, checklist, desktop notice): loaded when the chat opens and once when a turn
@@ -1836,6 +1990,19 @@ export function AgentLabChat() {
     if (sendBusy.current) return
     const message = spoken ? [draft.trim(), spoken.trim()].filter(Boolean).join('\n\n') : draft.trim()
     if (!message && !attachments.length) return
+    if (steerWorkerId && !attachments.length) {
+      const targetWorker = bgWorkers.find((w) => w.job_id === steerWorkerId && (w.status === 'running' || w.status === 'queued'))
+      if (targetWorker) {
+        if (message.toLowerCase() === 'stop') {
+          setDraft('')
+          void abortBgWorker(targetWorker.job_id)
+        } else {
+          void steerBgWorker(targetWorker.job_id, message)
+        }
+        return
+      }
+      setSteerWorkerId(null)
+    }
     if (addressWaiting) {
       setError('Opening this agent. Please send your message again in a moment.')
       return
@@ -1976,17 +2143,33 @@ export function AgentLabChat() {
     markAgentSeen(currentAgent.id, seenAt)
   }, [currentAgent?.id, seenAt, phoneHome]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const backgroundActive = jobsActiveCount > 0
+  const activeBgWorkers = useMemo(
+    () => bgWorkers.filter((w) => w.status === 'running' || w.status === 'queued'),
+    [bgWorkers],
+  )
+  const primaryBgWorker = activeBgWorkers[0] ?? null
+  const activeSteerWorker = useMemo(
+    () => (steerWorkerId ? activeBgWorkers.find((w) => w.job_id === steerWorkerId) ?? null : null),
+    [activeBgWorkers, steerWorkerId],
+  )
+  const backgroundActive = jobsActiveCount > 0 || activeBgWorkers.length > 0
   // For the needs-you card: what is still moving while the agent waits on the user, said in words. The agent itself is
   // blocked on the hand-off, so only background jobs count; with none, it is honestly paused.
   const meanwhileLine = useMemo(() => {
     const active = jobs.filter((j) => !/finished|done|completed|failed|error|cancelled|canceled|stopped/i.test(j.status))
-    return active.length ? active.map((j) => jobStripLine(j)).join(' · ') : 'Paused — nothing else running'
-  }, [jobs])
+    if (active.length) return active.map((j) => jobStripLine(j)).join(' · ')
+    if (activeBgWorkers.length) return activeBgWorkers.map((w) => w.label || w.title || 'Working in background').join(' · ')
+    return 'Paused — nothing else running'
+  }, [jobs, activeBgWorkers])
   const agentName = currentAgent?.name ?? 'your agent'
   // Top header live state (John, Dec 18 2026): busy from the millisecond Send is pressed until the reply finishes.
   const headerBusy = running || backgroundActive || sending
-  const headerLine = useMemo(() => (headerBusy ? deriveProgress(items, true, { needsYou: handoffWaiting || !!takeoverToken }).line : ''), [items, headerBusy, handoffWaiting, takeoverToken])
+  const headerLine = useMemo(() => {
+    if (!headerBusy) return ''
+    if (running || sending) return deriveProgress(items, true, { needsYou: handoffWaiting || !!takeoverToken }).line
+    if (primaryBgWorker) return primaryBgWorker.label || primaryBgWorker.title || 'Working in background'
+    return deriveProgress(items, true, { needsYou: handoffWaiting || !!takeoverToken }).line
+  }, [items, headerBusy, running, sending, primaryBgWorker, handoffWaiting, takeoverToken])
   const headerSubtitle = handoffWaiting || takeoverToken ? 'Needs you' : headerBusy ? shortWorkingSubtitle(headerLine) : null
   const isMainChat = Boolean(activeId && currentAgent?.conversation_id === activeId)
   const activeTitle = !activeId || isMainChat
@@ -2666,7 +2849,76 @@ export function AgentLabChat() {
           {showTakeover && takeoverToken ? (
             <TakeoverViewer token={takeoverToken} reason={takeover.info?.reason} agentName={agentName} onClose={() => setShowTakeover(false)} onDone={finishTakeover} />
           ) : null}
-          <ProgressDock items={items} live={running || sending} backgroundActive={backgroundActive} needsYou={handoffWaiting || !!takeoverToken} need={handoffWaiting ? (desk.status?.message ?? null) : takeoverToken ? (takeover.info?.reason || 'Finish the step in the live browser') : null} stats={showDetail} freshSince={sentAt} agent={currentAgent} />
+          {primaryBgWorker ? (
+            <div className="shrink-0 bg-background px-2 pt-1.5 sm:px-4" data-testid="active-worker-bar">
+              <div className="mx-auto flex w-full max-w-5xl items-center">
+                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2 rounded-full border border-[#dbe4ef] bg-[#f4f8fd] px-3 py-1.5 text-xs text-foreground shadow-[0_1px_2px_rgba(11,31,51,0.03)] md:ml-9 dark:border-border dark:bg-card">
+                  <span className="size-2 shrink-0 animate-pulse rounded-full bg-primary" aria-hidden="true" />
+                  <span className="min-w-0 flex-1 truncate font-medium">
+                    {primaryBgWorker.title || 'Background task'}
+                    {activeBgWorkers.length > 1 ? (
+                      <span className="ml-1.5 font-normal text-muted-foreground">+{activeBgWorkers.length - 1} more</span>
+                    ) : null}
+                  </span>
+                  {primaryBgWorker.steer_count > 0 ? (
+                    <span className="hidden rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary sm:inline">
+                      Steered ×{primaryBgWorker.steer_count}
+                    </span>
+                  ) : null}
+                  <div className="ml-auto flex shrink-0 items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = activeSteerWorker ? null : primaryBgWorker.job_id
+                        setSteerWorkerId(next)
+                        if (next) composerRef.current?.focus()
+                      }}
+                      className={cn(
+                        'inline-flex h-6 items-center gap-1 rounded-full border px-2.5 text-[11px] font-medium transition',
+                        activeSteerWorker
+                          ? 'border-primary bg-primary text-primary-foreground shadow-xs'
+                          : 'border-[#cbd8e8] bg-card text-foreground hover:border-primary/40 hover:bg-primary/5 dark:border-border',
+                      )}
+                      data-testid="worker-steer-toggle"
+                    >
+                      <Compass className="size-3" />
+                      <span>{activeSteerWorker ? 'Steering' : 'Steer'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={abortingWorker}
+                      onClick={() => void abortBgWorker(activeBgWorkers.length > 1 ? undefined : primaryBgWorker.job_id)}
+                      className="inline-flex h-6 items-center gap-1 rounded-full border border-[#cbd8e8] bg-card px-2.5 text-[11px] font-medium text-muted-foreground transition hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive disabled:opacity-50 dark:border-border"
+                      data-testid="worker-stop-btn"
+                    >
+                      {abortingWorker ? <Loader2 className="size-3 animate-spin" /> : <Square className="size-2.5 fill-current" />}
+                      <span>Stop</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          ) : workerNotice ? (
+            <div className="shrink-0 bg-background px-2 pt-1.5 sm:px-4" data-testid="worker-notice">
+              <div className="mx-auto flex w-full max-w-5xl items-center">
+                <p className="px-2 text-xs text-muted-foreground md:ml-9">{workerNotice}</p>
+              </div>
+            </div>
+          ) : null}
+          <ProgressDock
+            items={items}
+            live={running || sending}
+            backgroundActive={backgroundActive}
+            needsYou={handoffWaiting || !!takeoverToken}
+            need={handoffWaiting ? (desk.status?.message ?? null) : takeoverToken ? (takeover.info?.reason || 'Finish the step in the live browser') : null}
+            stats={showDetail}
+            freshSince={sentAt}
+            agent={currentAgent}
+            workerLine={primaryBgWorker ? (primaryBgWorker.label || primaryBgWorker.title || 'Working in background') : null}
+            workerStartedAt={primaryBgWorker ? (primaryBgWorker.started_at_ms ?? primaryBgWorker.created_at_ms) : null}
+            onStopWorker={primaryBgWorker ? () => void abortBgWorker(activeBgWorkers.length > 1 ? undefined : primaryBgWorker.job_id) : undefined}
+            stoppingWorker={abortingWorker}
+          />
           {attachments.length ? (
             <div className="flex shrink-0 flex-wrap gap-1.5 border-t border-border px-3 pt-2">
               {attachments.map((f, i) => (
@@ -2705,7 +2957,7 @@ export function AgentLabChat() {
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
               ref={composerRef}
-              placeholder={isMobile ? (running ? 'Steer it while it works…' : 'Message…') : running ? "Steer it while it works (e.g. “skip the intro”, “wrap it up”). It reads your message before its next step." : `Message ${agentName}…`}
+              placeholder={activeSteerWorker ? (isMobile ? 'Steer background task…' : 'Steer background task mid-flight (e.g. “focus on pricing”, “skip step 2”)…') : primaryBgWorker ? (isMobile ? 'Chat while task runs…' : `Message ${agentName} while background task runs…`) : isMobile ? (running ? 'Steer it while it works…' : 'Message…') : running ? "Steer it while it works (e.g. “skip the intro”, “wrap it up”). It reads your message before its next step." : `Message ${agentName}…`}
               onFocus={() => setComposerFocused(true)}
               onBlur={() => setComposerFocused(false)}
               rows={1}
