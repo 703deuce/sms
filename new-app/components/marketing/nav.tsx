@@ -7,6 +7,7 @@ import { cn } from '../../lib/utils'
 
 const links = [
   { href: hrefs.chat, label: 'Free Chat' },
+  { href: hrefs.images, label: 'Images' },
   { href: hrefs.agent, label: 'Agent' },
   { href: hrefs.builder, label: 'Builder' },
   { href: hrefs.security, label: 'Security' },

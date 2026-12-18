@@ -12,7 +12,9 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
+  Download,
   ExternalLink,
+  Image as ImageIcon,
   Globe,
   Hammer,
   Loader2,
@@ -37,6 +39,7 @@ import {
 } from '@/components/free-chat/free-chat-artifacts'
 import type { SourceEvidenceItem } from '@/lib/source-evidence'
 import { hrefs } from '@/components/marketing/links'
+import { saveStudioHandoff } from '@/lib/image-gallery-db'
 import { cn } from '@/lib/utils'
 
 type ActivityStep = {
@@ -58,6 +61,15 @@ type ChatMessage = {
   streaming?: boolean
   elapsedMs?: number
   error?: string
+  imageProgress?: string
+  generatedImage?: {
+    id: string
+    dataUrl: string
+    prompt: string
+    transparent: boolean
+    width: number
+    height: number
+  }
 }
 
 type ProMode = 'agent' | 'builder' | 'security' | null
@@ -363,6 +375,8 @@ export function FreeChatShell() {
   const [proModal, setProModal] = useState<ProMode>(null)
   const [copiedId, setCopiedId] = useState<string | null>(null)
   const [rateLimited, setRateLimited] = useState(false)
+  const [imageMode, setImageMode] = useState(false)
+  const [imageTransparent, setImageTransparent] = useState(false)
 
   const abortRef = useRef<AbortController | null>(null)
   const endRef = useRef<HTMLDivElement | null>(null)
@@ -433,7 +447,100 @@ export function FreeChatShell() {
       setInput('')
       if (textareaRef.current) textareaRef.current.style.height = 'auto'
 
+      const wantsImage = imageMode
       const userMsg: ChatMessage = { id: `u-${Date.now()}`, role: 'user', text }
+      if (wantsImage) {
+        const asstId = `a-${Date.now() + 1}`
+        const asstMsg: ChatMessage = {
+          id: asstId,
+          role: 'assistant',
+          text: '',
+          imageProgress: 'Setting up your studio…',
+          streaming: true,
+        }
+        setMessages((prev) => [...prev, userMsg, asstMsg])
+        setStreaming(true)
+        const ctrl = new AbortController()
+        abortRef.current = ctrl
+        const patchAssistant = (fn: (m: ChatMessage) => ChatMessage) => {
+          setMessages((prev) => prev.map((m) => (m.id === asstId ? fn(m) : m)))
+        }
+        try {
+          const res = await fetch('/api/images/generate?stream=1', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+            body: JSON.stringify({
+              prompt: text,
+              count: 1,
+              aspectRatio: '1:1',
+              transparent: imageTransparent,
+            }),
+            signal: ctrl.signal,
+          })
+          if (!res.ok) {
+            const errData = await res.json().catch(() => ({}))
+            throw new Error(errData.error || 'Could not create your image right now.')
+          }
+          if (!res.body) throw new Error('Lost connection to the image studio.')
+          const reader = res.body.getReader()
+          const decoder = new TextDecoder()
+          let buffer = ''
+          let ev = 'message'
+          while (true) {
+            const { done, value } = await reader.read()
+            if (done) break
+            buffer += decoder.decode(value, { stream: true })
+            const lines = buffer.split('\n')
+            buffer = lines.pop() ?? ''
+            for (const raw of lines) {
+              const line = raw.trimEnd()
+              if (line.startsWith('event:')) ev = line.slice(6).trim()
+              else if (line.startsWith('data:')) {
+                const payloadStr = line.slice(5).trim()
+                if (!payloadStr) continue
+                const payload = JSON.parse(payloadStr)
+                if (ev === 'progress' && typeof payload.message === 'string') {
+                  patchAssistant((m) => ({ ...m, imageProgress: payload.message }))
+                } else if (ev === 'done' && Array.isArray(payload.images) && payload.images[0]) {
+                  const im = payload.images[0]
+                  patchAssistant((m) => ({
+                    ...m,
+                    streaming: false,
+                    imageProgress: undefined,
+                    elapsedMs: payload.elapsedMs,
+                    text: im.transparent
+                      ? 'Here is your transparent PNG — ready to drop onto any design or open in Images Studio.'
+                      : 'Here is your image — download it as PNG or open it in Images Studio to edit or make variations.',
+                    generatedImage: {
+                      id: im.id,
+                      dataUrl: im.dataUrl,
+                      prompt: text,
+                      transparent: Boolean(im.transparent),
+                      width: im.width,
+                      height: im.height,
+                    },
+                  }))
+                } else if (ev === 'error') {
+                  throw new Error(payload.error || 'Unable to create your image right now.')
+                }
+              }
+            }
+          }
+        } catch (err) {
+          if (!(err instanceof Error && err.name === 'AbortError')) {
+            patchAssistant((m) => ({
+              ...m,
+              streaming: false,
+              imageProgress: undefined,
+              error: err instanceof Error ? err.message : 'Unable to create your image right now.',
+            }))
+          }
+        } finally {
+          setStreaming(false)
+          abortRef.current = null
+        }
+        return
+      }
       const asstId = `a-${Date.now() + 1}`
       const asstMsg: ChatMessage = {
         id: asstId,
@@ -575,7 +682,7 @@ export function FreeChatShell() {
         patchAssistant((m) => (m.streaming ? { ...m, streaming: false } : m))
       }
     },
-    [input, streaming, rateLimited, remaining],
+    [input, streaming, rateLimited, remaining, imageMode, imageTransparent],
   )
 
   const handleCopy = useCallback((id: string, text: string) => {
@@ -658,7 +765,9 @@ export function FreeChatShell() {
           placeholder={
             rateLimited
               ? 'Free daily limit reached — sign up to keep going with unlimited Chat, Agent & Builder'
-              : 'Ask anything — compare products, research live facts, draft, or plan…'
+              : imageMode
+                ? 'Describe the image or transparent logo you want to create…'
+                : 'Ask anything — compare products, research live facts, draft, or plan…'
           }
           aria-label="Ask Transovo AI"
           className="w-full resize-none bg-transparent text-[15px] leading-relaxed text-[#0b1f33] placeholder:text-[#56677e] focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
@@ -666,8 +775,37 @@ export function FreeChatShell() {
       </div>
 
       {/* Bottom toolbar */}
-      <div className="flex items-center justify-between gap-2 px-3.5 pb-3 pt-1">
-        <div className="text-xs text-muted-foreground">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 pb-3 pt-1">
+        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          <button
+            type="button"
+            onClick={() => setImageMode((v) => !v)}
+            aria-pressed={imageMode}
+            className={cn(
+              'inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-all',
+              imageMode
+                ? 'border-[#1652f0]/40 bg-[#eaf1ff] text-[#0f3fc4] shadow-xs'
+                : 'border-border bg-[#f8fafc] text-[#334155] hover:border-[#1652f0]/35 hover:text-[#0f3fc4]',
+            )}
+          >
+            <ImageIcon className="size-3.5" aria-hidden />
+            <span>Create image</span>
+          </button>
+          {imageMode && (
+            <button
+              type="button"
+              onClick={() => setImageTransparent((v) => !v)}
+              aria-pressed={imageTransparent}
+              className={cn(
+                'inline-flex h-8 items-center gap-1 rounded-lg border px-2 text-[11px] font-medium transition-all',
+                imageTransparent
+                  ? 'border-[#1652f0]/40 bg-[#eaf1ff] text-[#0f3fc4]'
+                  : 'border-border bg-white text-muted-foreground hover:text-foreground',
+              )}
+            >
+              <span>{imageTransparent ? 'Transparent PNG on' : 'Transparent PNG'}</span>
+            </button>
+          )}
           {remaining <= 3 && !rateLimited ? (
             <span>
               <strong className="font-medium text-foreground">{remaining}</strong> of {limit} free messages left today
@@ -719,6 +857,12 @@ export function FreeChatShell() {
           </div>
 
           <nav aria-label="Transovo Pillars" className="hidden items-center gap-1 md:flex">
+            <Link
+              href={hrefs.images}
+              className="rounded-md px-3 py-1.5 text-sm font-medium text-foreground/75 transition-colors hover:bg-muted hover:text-foreground"
+            >
+              Images
+            </Link>
             <button
               type="button"
               onClick={() => setProModal('agent')}
@@ -743,6 +887,13 @@ export function FreeChatShell() {
           </nav>
 
           <div className="flex items-center gap-2">
+            <Link
+              href={hrefs.images}
+              className="inline-flex h-9 items-center gap-1 rounded-lg border border-border bg-white px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-muted md:hidden"
+            >
+              <ImageIcon className="size-3.5 text-[#1652f0]" aria-hidden />
+              Images
+            </Link>
             {hasMessages && (
               <button
                 type="button"
@@ -880,6 +1031,76 @@ export function FreeChatShell() {
                           sourceCount={msg.sources?.length ?? 0}
                         />
                         {msg.sources && msg.sources.length > 0 && <SourceEvidenceStrip sources={msg.sources} />}
+                        {msg.imageProgress && msg.streaming && (
+                          <div className="my-2 max-w-md rounded-2xl border border-[#1652f0]/20 bg-white px-4 py-3 shadow-xs">
+                            <div className="flex items-center gap-2.5 text-sm font-medium text-[#0b1f33]">
+                              <span className="inline-block size-2 animate-pulse rounded-full bg-[#1652f0]" />
+                              <span>{msg.imageProgress}</span>
+                            </div>
+                            <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-[#eef2f8]">
+                              <div
+                                className="h-full w-2/3 animate-pulse rounded-full"
+                                style={{ background: 'linear-gradient(90deg, #1652f0 0%, #38bdf8 60%, #2dd4bf 100%)' }}
+                              />
+                            </div>
+                          </div>
+                        )}
+                        {msg.generatedImage && (
+                          <div className="my-3 max-w-md overflow-hidden rounded-2xl border border-border bg-white shadow-sm">
+                            <div
+                              style={
+                                msg.generatedImage.transparent
+                                  ? {
+                                      backgroundColor: '#f8fafc',
+                                      backgroundImage:
+                                        'linear-gradient(45deg, #e2e8f0 25%, transparent 25%), linear-gradient(-45deg, #e2e8f0 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #e2e8f0 75%), linear-gradient(-45deg, transparent 75%, #e2e8f0 75%)',
+                                      backgroundSize: '18px 18px',
+                                      backgroundPosition: '0 0, 0 9px, 9px -9px, -9px 0px',
+                                    }
+                                  : undefined
+                              }
+                              className="relative aspect-square w-full bg-[#f8fafc]"
+                            >
+                              <img
+                                src={msg.generatedImage.dataUrl}
+                                alt={msg.generatedImage.prompt}
+                                className={cn(
+                                  'size-full',
+                                  msg.generatedImage.transparent ? 'object-contain p-4' : 'object-cover',
+                                )}
+                              />
+                              {msg.generatedImage.transparent && (
+                                <span className="absolute top-2.5 left-2.5 rounded-full bg-white/95 px-2.5 py-0.5 text-[11px] font-semibold text-[#0f3fc4] shadow-xs">
+                                  Transparent PNG
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 px-3.5 py-2.5">
+                              <a
+                                href={msg.generatedImage.dataUrl}
+                                download={`transovo-${msg.generatedImage.id}.png`}
+                                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#eaf1ff] px-3 text-xs font-semibold text-[#0f3fc4] hover:bg-[#dce8ff]"
+                              >
+                                <Download className="size-3.5" aria-hidden />
+                                Download PNG
+                              </a>
+                              <Link
+                                href={hrefs.images}
+                                onClick={() =>
+                                  saveStudioHandoff({
+                                    prompt: msg.generatedImage!.prompt,
+                                    imageUrl: msg.generatedImage!.dataUrl,
+                                    transparent: msg.generatedImage!.transparent,
+                                  })
+                                }
+                                className="inline-flex h-8 items-center gap-1 rounded-lg border border-border bg-white px-3 text-xs font-medium text-[#0b1f33] hover:bg-muted"
+                              >
+                                Open in Images Studio
+                                <ArrowRight className="size-3.5" aria-hidden />
+                              </Link>
+                            </div>
+                          </div>
+                        )}
                         {msg.error ? (
                           <div className="rounded-xl border border-[#df1b41]/25 bg-[#df1b41]/5 px-4 py-3 text-sm text-[#0b1f33]">
                             {msg.error}
