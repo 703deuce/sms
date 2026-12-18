@@ -75,8 +75,8 @@ function workerChatOwnedByPrincipal(chat: HarnessChatSummary, principal: Builder
   const cust = (chat.customer || '').trim()
   if (!cust) return true
   if (chatOwnedByPrincipal(chat, principal)) return true
-  // Legacy single-tenant regular AgentLab chats belong to the authenticated workspace owner
-  if (!cust.startsWith('u-') && (cust === 'tony' || cust === 'tony-builder')) return true
+  // Per-user isolated tenants (u-<hash>...) are strictly scoped; legacy single-tenant workspace agents (e.g. tony, admin) remain accessible to the authenticated workspace principal
+  if (!cust.startsWith('u-')) return true
   return false
 }
 
