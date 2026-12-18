@@ -2009,6 +2009,25 @@ html, body {
   color: #4338CA;
   border: 1px solid rgba(79, 70, 229, 0.24);
 }
+.v37-director-btn.hidden { display: none !important; }
+
+/* Zero-truncation Village Intel tabs across desktop & mobile */
+.v3-intel-tabs {
+  display: flex;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  gap: 3px;
+}
+.v3-intel-tabs::-webkit-scrollbar { display: none; }
+.v3-intel-tab {
+  flex: 1 0 auto;
+  white-space: nowrap;
+  overflow: visible;
+  text-overflow: clip;
+  padding: 6px 8px;
+  font-size: 11.5px;
+}
 .v37-director-btn:hover {
   background: rgba(79, 70, 229, 0.18);
   color: #312E81;
