@@ -88,9 +88,10 @@ html, body {
   background: var(--surface-strong);
   border: 1px solid var(--border-strong);
   box-shadow: 0 4px 14px rgba(15, 23, 42, 0.09);
+}
+.cube-speech-text {
   font-size: 11px;
   line-height: 1.32;
-  max-height: calc(1.32em * 2 + 13px);
   color: var(--text);
   text-align: center;
   display: -webkit-box;
@@ -998,146 +999,7 @@ html, body {
   line-height: 1.3;
   color: var(--text);
 }
-.story-bullets {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.story-bullets li {
-  font-size: 11.5px;
-  line-height: 1.4;
-  color: var(--text-secondary);
-  padding-left: 11px;
-  position: relative;
-}
-.story-bullets li::before {
-  content: "•";
-  position: absolute;
-  left: 0;
-  color: #2563EB;
-  font-weight: 800;
-}
-
-/* Auto-Pulled Firsts Strip */
-.firsts-wrap {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-}
-.firsts-label {
-  font-size: 10px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: var(--text-muted);
-  padding: 0 2px;
-}
-.firsts-strip {
-  display: flex;
-  gap: 6px;
-  overflow-x: auto;
-  padding-bottom: 2px;
-  scrollbar-width: none;
-}
-.firsts-strip::-webkit-scrollbar { display: none; }
-.first-pill {
-  appearance: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 5px 9px;
-  border-radius: 999px;
-  border: 1px solid var(--border);
-  background: #FFFFFF;
-  color: var(--text);
-  font-family: inherit;
-  font-size: 11px;
-  font-weight: 600;
-  white-space: nowrap;
-  flex-shrink: 0;
-  cursor: pointer;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
-}
-.first-pill:hover { border-color: rgba(37, 99, 235, 0.35); background: #EFF6FF; }
-.first-pill .first-who { color: var(--text-muted); font-weight: 500; }
-
-/* Today in 60 Seconds Catch-Up */
-.catchup-card {
-  border-radius: 13px;
-  background: #FFFFFF;
-  border: 1px solid var(--border);
-  overflow: hidden;
-}
-.catchup-toggle {
-  appearance: none;
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 9px 11px;
-  border: none;
-  background: #F8FAFC;
-  color: var(--text);
-  font-family: inherit;
-  font-size: 12px;
-  font-weight: 700;
-  cursor: pointer;
-}
-.catchup-toggle:hover { background: #F1F5F9; }
-.catchup-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 8px 11px 10px;
-  border-top: 1px solid var(--border);
-}
-.catchup-list.hidden { display: none; }
-.catchup-item {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: 11.5px;
-  line-height: 1.38;
-  color: var(--text-secondary);
-}
-.catchup-time {
-  font-size: 10px;
-  color: var(--text-muted);
-  font-weight: 600;
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
-/* Chasing Right Now Profile Callout */
-.chasing-card {
-  border-radius: 13px;
-  background: linear-gradient(135deg, rgba(37, 99, 235, 0.07), rgba(16, 185, 129, 0.06));
-  border: 1px solid rgba(37, 99, 235, 0.22);
-  padding: 10px 12px;
-}
-.chasing-kicker {
-  font-size: 10px;
-  font-weight: 750;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: #1D4ED8;
-  margin-bottom: 4px;
-}
-.chasing-text {
-  margin: 0;
-  font-size: 12.5px;
-  font-weight: 650;
-  line-height: 1.4;
-  color: var(--text);
-}
-
 @media (max-width: 959px) {
-  .mobile-feed-fab { bottom: 114px; }
-  .dock-shell { padding: 6px 7px; gap: 5px; }
-  .dock-goal-title { font-size: 10px; }
+  html.embedded .topbar .brand { display: none; }
+  html.embedded .topbar-left { justify-content: center; }
 }

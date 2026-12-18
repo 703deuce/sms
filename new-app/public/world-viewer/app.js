@@ -4,6 +4,8 @@ const API_BASE = window.__WORLD_API_BASE__
   || (window.location.pathname.startsWith("/world-viewer") ? "/api/world" : "../world");
 
 const DESKTOP_BP = 960;
+const isEmbedded = new URLSearchParams(window.location.search).get("embedded") === "1";
+if (isEmbedded) document.documentElement.classList.add("embedded");
 
 const state = {
   villageTime: null,
@@ -234,7 +236,7 @@ function syncLabels() {
       : (inh.speech_bubble || inh.current_activity || "").replace(/\s+/g, " ").trim();
     const speech = rawSpeech.length > 96 ? rawSpeech.slice(0, 95).trimEnd() + "…" : rawSpeech;
     el.innerHTML = `
-      ${speech ? `<div class="cube-speech">${esc(speech)}</div>` : ""}
+      ${speech ? `<div class="cube-speech"><span class="cube-speech-text">${esc(speech)}</span></div>` : ""}
       <div class="cube-nametag">
         <span class="swatch" style="background:${esc(inh.accent_color || "#3B82F6")}"></span>
         <span class="cube-act-icon" title="${esc(vis.verb)}">${vis.icon}</span>

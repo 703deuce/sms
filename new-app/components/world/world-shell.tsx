@@ -22,7 +22,7 @@ export function WorldShell() {
       </div>
 
       <iframe
-        src="/world-viewer/index.html"
+        src="/world-viewer/index.html?embedded=1"
         title="Transovo World — Live 3D Village"
         className="block h-full min-h-0 w-full flex-1 border-0 bg-[#EEF3F9]"
         allow="fullscreen"
