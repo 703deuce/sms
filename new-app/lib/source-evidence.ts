@@ -191,7 +191,7 @@ function extractFacts(text: string): Facts {
   const isConsumed = (i: number) => consumed.some(([a, b]) => i >= a && i < b)
 
   // percentages: 2.9%, 2.9 percent, 2.9 per cent
-  for (const m of t.matchAll(/(\d[\d,]*(?:\.\d+)?)\s*(?:%|percent\b|per cent\b)/gi)) {
+  for (const m of t.matchAll(/(\d[\d,]*(?:\.\d+)?)\s*(?:%|percent\b|per cent\b|percentage[- ]points?\b)/gi)) {
     f.percents.add(normNum(m[1]))
     mark(m.index ?? 0, (m.index ?? 0) + m[0].length)
   }
@@ -217,10 +217,13 @@ function extractFacts(text: string): Facts {
     f.money.add((cur === 'USD' ? '$' : cur === 'EUR' ? '€' : '£') + normNum(m[1]))
     mark(m.index ?? 0, (m.index ?? 0) + m[0].length)
   }
-  // remaining bare numbers
+  // remaining bare numbers (list numbering like "1." / "2)" is ignored)
   for (const m of t.matchAll(/\d[\d,]*(?:\.\d+)?/g)) {
     const i = m.index ?? 0
     if (isConsumed(i)) continue
+    const before = t.slice(0, i)
+    const afterCh = t[i + m[0].length] ?? ''
+    if (/(^|\n)\s*$/.test(before) && /[.)]/.test(afterCh)) continue
     const n = normNum(m[0])
     if (/^(19|20)\d{2}$/.test(n)) f.years.add(n)
     else f.numbers.add(n)
@@ -317,8 +320,16 @@ export function matchEvidenceForClaim(
         const hardHit = pHit + mHit + yHit + nHit
         const kindsOk = kinds.every(([c, h]) => c === 0 || h > 0)
         ok = kindsOk && hardHit >= Math.min(2, hardTotal)
+        // Bare numbers are supporting evidence only when the claim also has a percentage, money amount or year.
+        const strongKinds = claim.percents.size + claim.money.size + claim.years.size
+        if (strongKinds > 0 && claim.numbers.size > 0) {
+          const strongOk =
+            (claim.percents.size === 0 || pHit > 0) && (claim.money.size === 0 || mHit > 0) && (claim.years.size === 0 || yHit > 0)
+          ok = strongOk && pHit + mHit + yHit >= 1
+        }
         // A claim whose only hard fact is a single bare number also needs real wording overlap.
         if (ok && hardTotal === 1 && claim.numbers.size === 1 && wHit < 2) ok = false
+        // Claims with bare numbers only (e.g. "118,000 cases in 114 countries") — handled above via kindsOk.
       } else {
         const denom = Math.max(1, Math.min(claim.words.size, 8))
         ok = wHit >= 3 && wHit / denom >= 0.5

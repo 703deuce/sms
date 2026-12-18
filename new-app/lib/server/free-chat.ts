@@ -609,7 +609,21 @@ export async function streamFreeChatTurn(opts: {
   if (answer) {
     addSources(extractSourcesFromText(answer))
   }
-  const finalSources: FreeChatSource[] = rankedSources().map((src) => {
+  // Start from the ranked list, then make sure every URL the answer cites inline is present,
+  // even if ranking pushed it past the display cap — otherwise its citation has no evidence.
+  const baseSources = rankedSources()
+  const presentKeys = new Set(baseSources.map((x) => normalizeSourceUrl(x.url)))
+  for (const m of answer.matchAll(/\[([^\]\n]{1,160})\]\((https?:\/\/[^\s)]+)\)/g)) {
+    const url = m[2].replace(/[),.;\]]+$/, '')
+    const key = normalizeSourceUrl(url)
+    if (presentKeys.has(key)) continue
+    const known = sourcesByUrl.get(key)
+    const domain = domainOf(url)
+    if (!domain) continue
+    presentKeys.add(key)
+    baseSources.push(known ?? { title: normalizeSourceTitle(m[1].trim() || domain, url, domain), url, domain })
+  }
+  const finalSources: FreeChatSource[] = baseSources.map((src) => {
     const key = normalizeSourceUrl(src.url)
     const passages = rawPassagesByUrl.get(key) ?? []
     const ev = buildSourceEvidence(src.url, passages, answer)
