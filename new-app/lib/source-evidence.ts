@@ -800,3 +800,48 @@ export function evidenceForRenderedClaim(source: SourceEvidenceItem, claim: stri
   }
   return { excerpt: source.excerpt, verified: false, fragmentUrl: plain }
 }
+
+const INLINE_CITE = /\[([^\]\n]{0,200})\]\((https?:\/\/[^\s)]+)\)/g
+const BARE_CITE_GROUP = /(?<![\]\)!])\[(\d{1,2}(?:\s*,\s*\d{1,2})*)\](?!\()/g
+
+/**
+ * Perplexity-style inline citations: every inline citation becomes a numbered link
+ * [N](url) where N is the 1-based index of that URL in the final sources list.
+ * Bare [N] / [N, M] written by the model are resolved through the model's own
+ * numbered link labels from the same answer; unresolvable bare numbers are left as text.
+ */
+export function numberInlineCitations(answer: string, sources: { url: string }[]): string {
+  if (!answer || sources.length === 0) return answer
+  const indexByKey = new Map<string, number>()
+  sources.forEach((s, i) => {
+    const k = normalizeEvidenceUrl(s.url)
+    if (!indexByKey.has(k)) indexByKey.set(k, i + 1)
+  })
+  const modelNumberToIndex = new Map<string, number>()
+  for (const m of answer.matchAll(INLINE_CITE)) {
+    const label = m[1].trim()
+    if (!/^\d{1,2}$/.test(label)) continue
+    const idx = indexByKey.get(normalizeEvidenceUrl(m[2].replace(/[),.;\]]+$/, '')))
+    if (idx && !modelNumberToIndex.has(label)) modelNumberToIndex.set(label, idx)
+  }
+  // Protect fenced code blocks from rewriting.
+  const parts = answer.split(/(```[\s\S]*?```)/g)
+  return parts
+    .map((part, i) => {
+      if (i % 2 === 1) return part
+      let out = part.replace(INLINE_CITE, (full, _label: string, rawUrl: string) => {
+        const url = rawUrl.replace(/[),.;\]]+$/, '')
+        const idx = indexByKey.get(normalizeEvidenceUrl(url))
+        return idx ? `[${idx}](${url})` : full
+      })
+      out = out.replace(BARE_CITE_GROUP, (full, group: string) => {
+        const nums = group.split(',').map((x) => x.trim())
+        const resolved = nums.map((n) => modelNumberToIndex.get(n))
+        if (resolved.some((x) => !x)) return full
+        return resolved.map((idx) => `[${idx}](${sources[(idx as number) - 1].url})`).join('')
+      })
+      return out
+    })
+    .join('')
+}
+

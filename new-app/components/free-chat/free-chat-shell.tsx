@@ -524,7 +524,7 @@ export function FreeChatShell() {
           } else if (eventName === 'sources' || eventName === 'source') {
             // Server sends the full ranked, deduped, capped (<= 8) snapshot each time sources change.
             const list: SourceItem[] = Array.isArray(payload.sources) ? payload.sources : [payload as SourceItem]
-            patchAssistant((m) => ({ ...m, sources: list.slice(0, 8) }))
+            patchAssistant((m) => ({ ...m, sources: list }))
           } else if (eventName === 'delta') {
             if (typeof payload.text === 'string') {
               patchAssistant((m) => ({ ...m, text: payload.text }))
@@ -537,7 +537,7 @@ export function FreeChatShell() {
             patchAssistant((m) => ({
               ...m,
               text: typeof payload.text === 'string' && payload.text ? payload.text : m.text,
-              sources: Array.isArray(payload.sources) && payload.sources.length ? payload.sources.slice(0, 8) : m.sources,
+              sources: Array.isArray(payload.sources) && payload.sources.length ? payload.sources : m.sources,
               elapsedMs: typeof payload.elapsedMs === 'number' ? payload.elapsedMs : m.elapsedMs,
               streaming: false,
             }))

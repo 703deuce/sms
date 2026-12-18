@@ -2,7 +2,7 @@ import crypto from 'node:crypto'
 import type { NextRequest, NextResponse } from 'next/server'
 import { harness } from '@/lib/server/agent-lab-harness'
 import { redactSecrets } from '@/lib/server/agent-lab'
-import { addPassage, buildSourceEvidence, extractSourcesWithSnippets } from '@/lib/source-evidence'
+import { addPassage, buildSourceEvidence, extractSourcesWithSnippets, numberInlineCitations } from '@/lib/source-evidence'
 
 export const FREE_CHAT_DAILY_LIMIT = 5
 export const FREE_CHAT_MAX_CHARS = 2000
@@ -332,6 +332,7 @@ function contentBlocksText(content: unknown): string {
     .join('\n')
 }
 
+
 export async function streamFreeChatTurn(opts: {
   chatId: string
   message: string
@@ -638,13 +639,14 @@ export async function streamFreeChatTurn(opts: {
       claims: ev.claims,
     }
   })
+  const numberedAnswer = numberInlineCitations(answer, finalSources)
   opts.onActivity({ id: 'think', kind: 'thinking', label: 'Thinking…', done: true })
   if (writingSignaled) {
     opts.onActivity({ id: 'synth', kind: 'writing', label: 'Writing answer…', done: true })
   }
 
   return {
-    text: answer || 'I ran into a brief hiccup finishing that answer. Please try asking again.',
+    text: answer ? numberedAnswer : 'I ran into a brief hiccup finishing that answer. Please try asking again.',
     sources: finalSources,
     elapsedMs: Date.now() - startedAt,
   }

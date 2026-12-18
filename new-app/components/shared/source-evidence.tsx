@@ -24,6 +24,7 @@ import {
 type SourceEvidenceContextValue = {
   sources: SourceEvidenceItem[]
   findByUrl: (url: string) => SourceEvidenceItem | undefined
+  indexOfUrl?: (url: string) => number | undefined
 }
 
 const SourceEvidenceContext = createContext<SourceEvidenceContextValue>({
@@ -40,6 +41,11 @@ export function SourceEvidenceProvider({
 }) {
   const value = useMemo<SourceEvidenceContextValue>(() => {
     const list = sources ?? []
+    const indexMap = new Map<string, number>()
+    list.forEach((s, i) => {
+      const k = normalizeEvidenceUrl(s.url)
+      if (!indexMap.has(k)) indexMap.set(k, i + 1)
+    })
     const map = new Map<string, SourceEvidenceItem>()
     for (const s of list) {
       map.set(normalizeEvidenceUrl(s.url), s)
@@ -47,6 +53,7 @@ export function SourceEvidenceProvider({
     return {
       sources: list,
       findByUrl: (url: string) => map.get(normalizeEvidenceUrl(url)),
+      indexOfUrl: (url: string) => indexMap.get(normalizeEvidenceUrl(url)),
     }
   }, [sources])
 
@@ -305,8 +312,11 @@ export function InlineCitationLink({
   children: ReactNode
   variant?: 'free-chat' | 'agent'
 }) {
-  const { findByUrl } = useSourceEvidence()
+  const { findByUrl, indexOfUrl } = useSourceEvidence()
   const isHttp = typeof href === 'string' && /^https?:\/\//i.test(href)
+  const sourceNumber = isHttp && href && indexOfUrl ? indexOfUrl(href) : undefined
+  // Perplexity-style: any inline citation that maps to a listed source shows its source number.
+  const showNumberPill = Boolean(sourceNumber)
 
   const resolvedSource = useMemo<SourceEvidenceItem | null>(() => {
     if (!isHttp || !href) return null
@@ -401,13 +411,20 @@ export function InlineCitationLink({
             openFromEl(e.currentTarget, true)
           }
         }}
+        data-citation-number={showNumberPill ? sourceNumber : undefined}
         className={cn(
-          variant === 'free-chat'
+          showNumberPill
+            ? 'mx-[1.5px] inline-flex h-[18px] min-w-[18px] translate-y-[-1px] items-center justify-center rounded-[6px] bg-[#e6eeff] px-[5px] align-baseline text-[11px] font-semibold leading-none tabular-nums text-[#0f3fc4] no-underline ring-1 ring-inset ring-[#1652f0]/15 transition-colors hover:bg-[#1652f0] hover:text-white'
+            : variant === 'free-chat'
             ? 'inline-flex items-baseline gap-0.5 rounded bg-[#eaf1ff]/85 px-1.5 py-0.5 text-[13px] font-medium text-[#0f3fc4] no-underline transition-colors hover:bg-[#1652f0] hover:text-white'
             : 'inline-flex items-baseline gap-0.5 rounded bg-primary/10 px-1.5 py-0.5 text-[0.9em] font-medium text-primary no-underline transition-colors hover:bg-primary hover:text-primary-foreground',
         )}
       >
-        {children}
+        {showNumberPill ? (
+          <span aria-label={'Source ' + sourceNumber + (resolvedSource?.domain ? ' (' + resolvedSource.domain + ')' : '')}>{sourceNumber}</span>
+        ) : (
+          children
+        )}
       </a>
       {open && (
         <SourceEvidencePopover
