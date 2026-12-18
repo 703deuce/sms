@@ -17,6 +17,7 @@
 <body>
   <div id="app">
     <canvas id="world-canvas" aria-label="Transovo World 3D Village"></canvas>
+    <div id="zones-layer" class="zones-layer" aria-hidden="true"></div>
     <svg id="connectors-layer" class="connectors-layer" aria-hidden="true"></svg>
     <div id="labels-layer" aria-hidden="true"></div>
 
@@ -73,16 +74,27 @@
     <!-- Mobile Floating Live Feed Pill -->
     <button id="mobile-feed-fab" class="mobile-feed-fab" type="button" aria-label="Open Live Feed">
       <span class="fab-dot"></span>
-      <span>Live Feed</span>
+      <span>Story &amp; Live Feed</span>
     </button>
 
-    <!-- Bottom Inhabitant Switcher Bar -->
+    <!-- Always-On-Screen Cast Strip + Integrated Village Goal Bar -->
     <div id="dock-wrap" class="dock-wrap">
-      <div id="inhabitant-dock" class="inhabitant-dock" role="toolbar" aria-label="Village inhabitants"></div>
+      <div class="dock-shell">
+        <div id="inhabitant-dock" class="inhabitant-dock" role="toolbar" aria-label="Village cast scoreboard"></div>
+        <button id="dock-goal-bar" class="dock-goal-bar" type="button" title="Open Village Board & Goal">
+          <div class="dock-goal-head">
+            <span id="dock-goal-title" class="dock-goal-title">Village Goal</span>
+            <span id="dock-goal-count" class="dock-goal-count">…</span>
+          </div>
+          <div class="dock-goal-track">
+            <div id="dock-goal-fill" class="dock-goal-fill" style="width:0%"></div>
+          </div>
+        </button>
+      </div>
     </div>
 
     <!-- Right-Side Persistent Drawer (Desktop) / Bottom Sheet (Mobile) -->
-    <aside id="drawer" class="drawer hidden" aria-label="World details">
+    <aside id="drawer" class="drawer hidden" aria-label="World story and live feed">
       <div class="drawer-header">
         <div id="drawer-title-wrap" class="drawer-title-wrap">
           <button id="drawer-back" class="drawer-back hidden" type="button">← Live Feed</button>

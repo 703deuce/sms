@@ -49,6 +49,19 @@ export const CAMERA_PRESETS = {
   library:     { pos: [-18, 9.5, 8], target: [-10, 1.0, 0] },
 };
 
+export const ZONE_LABELS = [
+  { id: "town_square", label: "Town Square", x: 0, y: 0.25, z: -2.9, major: true },
+  { id: "park",        label: "Willow Park", x: -8, y: 0.25, z: -10, major: true },
+  { id: "library",     label: "Library",     x: -10, y: 3.1, z: 0, major: true },
+  { id: "workshop",    label: "Workshop",    x: 10, y: 3.1, z: -2, major: true },
+  { id: "studio",      label: "Studio",      x: 10, y: 3.1, z: 10, major: true },
+  { id: "home_nova",   label: "Nova's Cottage", x: -18, y: 2.8, z: -14, major: false },
+  { id: "home_dex",    label: "Dex's Cabin",    x: 18, y: 2.8, z: -14, major: false },
+  { id: "home_sage",   label: "Sage's Study",   x: -20, y: 2.8, z: 12, major: false },
+  { id: "home_echo",   label: "Echo's Loft",    x: 20, y: 2.8, z: 12, major: false },
+  { id: "home_milo",   label: "Milo's Hearth",  x: 0, y: 2.8, z: 22, major: false },
+];
+
 const ZONE_CENTERS = {
   town_square: [0, 0],
   library: [-10, 0],
@@ -304,27 +317,44 @@ export class VillageScene {
     this.fillLight = new THREE.DirectionalLight(0xbfdbfe, 0.42);
     this.fillLight.position.set(-22, 16, -20);
     this.scene.add(this.fillLight);
+
+    // Subtle night star dome (visible during night hours 8 PM - 6 AM)
+    const starPositions = new Float32Array(220 * 3);
+    for (let i = 0; i < 220; i++) {
+      const theta = (i * 2.39996) % (Math.PI * 2);
+      const phi = Math.acos(0.18 + ((i * 0.6180339) % 0.8));
+      const r = 82;
+      starPositions[i * 3] = r * Math.sin(phi) * Math.cos(theta);
+      starPositions[i * 3 + 1] = r * Math.cos(phi);
+      starPositions[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
+    }
+    const starGeo = new THREE.BufferGeometry();
+    starGeo.setAttribute("position", new THREE.BufferAttribute(starPositions, 3));
+    const starMat = new THREE.PointsMaterial({ color: 0xe2e8f0, size: 0.75, transparent: true, opacity: 0.85, fog: false });
+    this.starField = new THREE.Points(starGeo, starMat);
+    this.starField.visible = false;
+    this.scene.add(this.starField);
   }
 
   setVillageHour(hour) {
     const h = Number.isFinite(hour) ? hour : 13;
-    let skyHex, fogHex, sunColor, sunInt, hemiInt, lanternInt;
+    let skyHex, fogHex, sunColor, sunInt, hemiSky, hemiInt, fillInt, lanternInt, isNight = false;
 
     if (h >= 6 && h < 9) {
-      // Golden morning
-      skyHex = 0xe0f2fe; fogHex = 0xfef3c7; sunColor = 0xfde68a; sunInt = 1.35; hemiInt = 0.88; lanternInt = 0.4;
+      // Crisp golden morning
+      skyHex = 0xdbeafe; fogHex = 0xfef3c7; sunColor = 0xfde68a; sunInt = 1.4; hemiSky = 0xe0f2fe; hemiInt = 0.88; fillInt = 0.36; lanternInt = 0.45;
       this.sunLight.position.set(30, 18, 12);
     } else if (h >= 9 && h < 17) {
-      // Crisp Harbor daylight
-      skyHex = 0xdbeafe; fogHex = 0xe0f2fe; sunColor = 0xfffbeb; sunInt = 1.6; hemiInt = 0.96; lanternInt = 0.0;
+      // Warm bright Harbor daylight
+      skyHex = 0xdbeafe; fogHex = 0xe0f2fe; sunColor = 0xfffbeb; sunInt = 1.62; hemiSky = 0xf0f9ff; hemiInt = 0.96; fillInt = 0.42; lanternInt = 0.0;
       this.sunLight.position.set(22, 36, 18);
     } else if (h >= 17 && h < 20) {
-      // Warm sunset golden hour
-      skyHex = 0xfed7aa; fogHex = 0xfecaca; sunColor = 0xfb923c; sunInt = 1.25; hemiInt = 0.72; lanternInt = 1.6;
+      // Warm golden sunset
+      skyHex = 0xfed7aa; fogHex = 0xfecaca; sunColor = 0xfb923c; sunInt = 1.28; hemiSky = 0xffedd5; hemiInt = 0.74; fillInt = 0.30; lanternInt = 1.9;
       this.sunLight.position.set(-28, 14, 16);
     } else {
-      // Cozy twilight village night
-      skyHex = 0x1e293b; fogHex = 0x0f172a; sunColor = 0x93c5fd; sunInt = 0.45; hemiInt = 0.36; lanternInt = 3.2;
+      // Deep starry indigo twilight with warm glowing lanterns (night owls stand out!)
+      skyHex = 0x0f172a; fogHex = 0x1e293b; sunColor = 0x93c5fd; sunInt = 0.38; hemiSky = 0x334155; hemiInt = 0.34; fillInt = 0.18; lanternInt = 3.8; isNight = true;
       this.sunLight.position.set(-18, 28, -14);
     }
 
@@ -332,7 +362,10 @@ export class VillageScene {
     this.scene.fog.color.setHex(fogHex);
     this.sunLight.color.setHex(sunColor);
     this.sunLight.intensity = sunInt;
+    this.hemiLight.color.setHex(hemiSky);
     this.hemiLight.intensity = hemiInt;
+    if (this.fillLight) this.fillLight.intensity = fillInt;
+    if (this.starField) this.starField.visible = isNight;
     for (const l of this.lanternLights) l.intensity = lanternInt;
   }
 
@@ -676,6 +709,18 @@ export class VillageScene {
     const comp = this.companions.get(id);
     if (!comp) return null;
     const v = new THREE.Vector3(comp.currentPos.x, 2.25, comp.currentPos.z);
+    v.project(this.camera);
+    if (v.z > 1) return null;
+    const w = this.canvas.clientWidth || window.innerWidth;
+    const h = this.canvas.clientHeight || window.innerHeight;
+    return {
+      x: (v.x * 0.5 + 0.5) * w,
+      y: (-v.y * 0.5 + 0.5) * h,
+    };
+  }
+
+  getZoneScreenPosition(zoneObj) {
+    const v = new THREE.Vector3(zoneObj.x, zoneObj.y ?? 2.4, zoneObj.z);
     v.project(this.camera);
     if (v.z > 1) return null;
     const w = this.canvas.clientWidth || window.innerWidth;
