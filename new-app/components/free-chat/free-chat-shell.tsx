@@ -747,7 +747,7 @@ export function FreeChatShell() {
   }, [])
 
   const composer = (
-    <div className="w-full rounded-2xl border border-[#d5dfea] bg-white shadow-[0_14px_40px_-18px_rgba(11,31,51,0.16)] transition-shadow duration-200 focus-within:border-[#1652f0]/50 focus-within:shadow-[0_16px_44px_-16px_rgba(22,82,240,0.22)]">
+    <div className="w-full max-w-full overflow-hidden rounded-2xl border border-[#d5dfea] bg-white shadow-[0_14px_40px_-18px_rgba(11,31,51,0.16)] transition-shadow duration-200 focus-within:border-[#1652f0]/50 focus-within:shadow-[0_16px_44px_-16px_rgba(22,82,240,0.22)]">
       {/* Mode switcher bar */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 px-2.5 py-2.5 sm:px-3.5">
         <div className="inline-flex min-w-0 max-w-full items-center gap-0.5 rounded-xl bg-[#f2f5fa] p-1 sm:gap-1" role="tablist" aria-label="Transovo modes">
@@ -897,7 +897,7 @@ export function FreeChatShell() {
   )
 
   return (
-    <div data-marketing className="relative flex min-h-dvh flex-col bg-background text-foreground">
+    <div data-marketing className="relative flex min-h-dvh flex-col overflow-x-clip bg-background text-foreground">
       <style>{`@media (min-width: 768px) { html:has([data-marketing]) { font-size: 100%; } }`}</style>
 
       {/* Top Navigation matching transovo.ai */}
@@ -1074,15 +1074,15 @@ export function FreeChatShell() {
             >
               <div className="min-w-0 flex-1 space-y-8">
                 {messages.map((msg) => (
-                  <div key={msg.id}>
+                  <div key={msg.id} className="min-w-0 max-w-full">
                     {msg.role === 'user' ? (
                       <div className="flex justify-end">
-                        <div className="max-w-[85%] rounded-2xl border border-[#dce6fb] bg-[#f2f6ff] px-4 py-3 text-[15px] leading-relaxed text-[#0b1f33]">
+                        <div className="max-w-[85%] break-words rounded-2xl border border-[#dce6fb] bg-[#f2f6ff] px-4 py-3 text-[15px] leading-relaxed text-[#0b1f33]">
                           {msg.text}
                         </div>
                       </div>
                     ) : (
-                      <div className="space-y-1">
+                      <div className="min-w-0 max-w-full space-y-1">
                         <ActivityRail
                           activities={msg.activities ?? []}
                           streaming={msg.streaming}
