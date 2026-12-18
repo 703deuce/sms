@@ -398,3 +398,13 @@ export async function streamFreeChatTurn(opts: {
     addSources(extractSourcesFromText(answer))
   }
   opts.onActivity({ id: 'think', kind: 'thinking', label: 'Thinking…', done: true })
+  if (writingSignaled) {
+    opts.onActivity({ id: 'synth', kind: 'writing', label: 'Writing answer…', done: true })
+  }
+
+  return {
+    text: answer || 'I ran into a brief hiccup finishing that answer. Please try asking again.',
+    sources: [...sourcesByUrl.values()].slice(0, 8),
+    elapsedMs: Date.now() - startedAt,
+  }
+}
