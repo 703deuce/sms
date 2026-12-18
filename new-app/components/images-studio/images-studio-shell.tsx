@@ -1,32 +1,27 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import Link from 'next/link'
 import {
   Check,
-  ChevronRight,
-  Coins,
+  ChevronDown,
+  ChevronUp,
   Download,
   Expand,
-  Grid2x2,
   ImagePlus,
-  Layers,
-  Menu,
   Pencil,
   RefreshCw,
-  RotateCcw,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   Upload,
   Wand2,
   X,
 } from 'lucide-react'
-import { MarketingLogo } from '@/components/marketing/logo'
 import { SidebarTrigger } from '@/components/ui/sidebar'
-import { hrefs } from '@/components/marketing/links'
 import {
   ASPECT_RATIOS,
   IMAGE_STYLES,
+  LORA_STYLES,
   SHOWCASE_ITEMS,
   STYLE_TABS,
   getStyleById,
@@ -53,31 +48,14 @@ const CHECKERBOARD_STYLE: React.CSSProperties = {
   backgroundPosition: '0 0, 0 9px, 9px -9px, -9px 0px',
 }
 
-const QUICK_PROMPTS = [
-  {
-    label: 'Falcon logo (PNG)',
-    prompt: 'Minimalist geometric falcon emblem for Apex Cloud, clean modern tech logo',
-    styleId: 'minimalist-vector-logo',
-    transparent: true,
-  },
-  {
-    label: 'Glass app icon',
-    prompt: 'Frosted cobalt glass compass app icon with soft glowing edge',
-    styleId: 'app-icon-glass',
-    transparent: true,
-  },
-  {
-    label: 'Product studio',
-    prompt: 'Matte ceramic pour-over coffee kettle on warm travertine stone in morning sunlight',
-    styleId: 'editorial-product',
-    transparent: false,
-  },
-  {
-    label: 'Die-cut sticker',
-    prompt: 'Cheerful little red panda barista holding an iced matcha latte',
-    styleId: 'die-cut-sticker',
-    transparent: true,
-  },
+type ExploreFilter = 'all' | 'loras' | 'logos' | 'photo' | 'illustration'
+
+const EXPLORE_FILTERS: { id: ExploreFilter; label: string }[] = [
+  { id: 'all', label: 'All Showcase' },
+  { id: 'loras', label: 'Custom LoRAs' },
+  { id: 'logos', label: 'Logos & PNG' },
+  { id: 'photo', label: 'Photo & Cinema' },
+  { id: 'illustration', label: 'Illustration & 3D' },
 ]
 
 function CheckerIcon({ className }: { className?: string }) {
@@ -93,181 +71,181 @@ function CheckerIcon({ className }: { className?: string }) {
   )
 }
 
-function StudioRibbon() {
+function RatioGlyph({ ratio }: { ratio: AspectRatioId }) {
+  const dims: Record<AspectRatioId, string> = {
+    '1:1': 'h-3 w-3',
+    '16:9': 'h-2.5 w-4',
+    '9:16': 'h-4 w-2.5',
+    '3:4': 'h-3.5 w-2.5',
+    '4:3': 'h-2.5 w-3.5',
+  }
+  return <span className={cn('inline-block rounded-[2px] border-[1.5px] border-current', dims[ratio])} aria-hidden />
+}
+
+function StudioAtmosphere() {
   return (
-    <div aria-hidden className="pointer-events-none absolute inset-x-0 top-0 -z-10 h-[360px] overflow-hidden">
+    <div aria-hidden className="pointer-events-none absolute inset-x-0 top-0 -z-10 h-[420px] overflow-hidden">
       <div
-        className="absolute -inset-x-10 -top-20 h-[280px] -skew-y-[3deg] opacity-90"
+        className="absolute -inset-x-10 -top-24 h-[340px] opacity-90"
         style={{
           background:
-            'radial-gradient(60% 80% at 15% 15%, rgba(22, 82, 240, 0.14) 0%, transparent 65%), radial-gradient(50% 70% at 85% 20%, rgba(45, 212, 191, 0.14) 0%, transparent 65%), linear-gradient(180deg, #f4f8ff 0%, #ffffff 100%)',
+            'radial-gradient(55% 75% at 18% 15%, rgba(22, 82, 240, 0.11) 0%, transparent 65%), radial-gradient(48% 68% at 84% 18%, rgba(45, 212, 191, 0.11) 0%, transparent 65%), linear-gradient(180deg, #f4f7fc 0%, #ffffff 100%)',
         }}
       />
     </div>
   )
 }
 
-function triggerDownload(dataUrl: string, filename: string) {
+function triggerDownload(url: string, filename: string) {
   const a = document.createElement('a')
-  a.href = dataUrl
+  a.href = url
   a.download = filename
   document.body.appendChild(a)
   a.click()
   a.remove()
 }
 
-function BeforeAfterSlider({
-  beforeUrl,
-  afterUrl,
-  transparent,
-  showCheckerboard,
-}: {
-  beforeUrl: string
-  afterUrl: string
-  transparent: boolean
-  showCheckerboard: boolean
-}) {
-  const [split, setSplit] = useState(50)
-  const containerRef = useRef<HTMLDivElement | null>(null)
-  const draggingRef = useRef(false)
-
-  const updateFromClientX = useCallback((clientX: number) => {
-    const rect = containerRef.current?.getBoundingClientRect()
-    if (!rect || rect.width <= 0) return
-    const pct = ((clientX - rect.left) / rect.width) * 100
-    setSplit(Math.max(4, Math.min(96, pct)))
-  }, [])
-
-  return (
-    <div
-      ref={containerRef}
-      onPointerDown={(e) => {
-        draggingRef.current = true
-        e.currentTarget.setPointerCapture(e.pointerId)
-        updateFromClientX(e.clientX)
-      }}
-      onPointerMove={(e) => {
-        if (!draggingRef.current) return
-        updateFromClientX(e.clientX)
-      }}
-      onPointerUp={() => {
-        draggingRef.current = false
-      }}
-      style={transparent && showCheckerboard ? CHECKERBOARD_STYLE : undefined}
-      className="relative mx-auto aspect-square w-full max-w-[540px] cursor-ew-resize select-none overflow-hidden rounded-2xl border border-border bg-[#f8fafc] touch-none"
-    >
-      {/* After (full) */}
-      <img
-        src={afterUrl}
-        alt="Edited result"
-        className="pointer-events-none size-full object-contain"
-        draggable={false}
-      />
-      {/* Before (clipped) */}
-      <div
-        className="pointer-events-none absolute inset-0 overflow-hidden"
-        style={{ clipPath: `inset(0 ${100 - split}% 0 0)` }}
-      >
-        <img
-          src={beforeUrl}
-          alt="Original reference"
-          className="size-full object-contain bg-[#f8fafc]"
-          draggable={false}
-        />
-      </div>
-      {/* Divider line & handle */}
-      <div
-        className="pointer-events-none absolute inset-y-0 w-0.5 bg-white shadow-[0_0_8px_rgba(11,31,51,0.45)]"
-        style={{ left: `${split}%` }}
-      >
-        <div className="absolute top-1/2 left-1/2 flex size-9 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-border bg-white text-xs font-semibold text-[#0b1f33] shadow-md">
-          ↔
-        </div>
-      </div>
-      <span className="pointer-events-none absolute top-3 left-3 rounded-full bg-[#0b1f33]/75 px-2.5 py-1 text-[11px] font-medium text-white backdrop-blur-sm">
-        Before
-      </span>
-      <span className="pointer-events-none absolute top-3 right-3 rounded-full bg-[#1652f0]/90 px-2.5 py-1 text-[11px] font-medium text-white backdrop-blur-sm">
-        After
-      </span>
-    </div>
-  )
+async function urlToDataUrl(url: string): Promise<string> {
+  if (url.startsWith('data:')) return url
+  const res = await fetch(url)
+  const blob = await res.blob()
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result || ''))
+    reader.onerror = () => reject(new Error('Failed to read image'))
+    reader.readAsDataURL(blob)
+  })
 }
 
-export function ImagesStudioShell() {
-  const [viewMode, setViewMode] = useState<'create' | 'creations'>('create')
+function inferAspectRatio(width?: number, height?: number): AspectRatioId {
+  if (!width || !height) return '1:1'
+  const r = width / height
+  if (r > 1.55) return '16:9'
+  if (r > 1.18) return '4:3'
+  if (r < 0.65) return '9:16'
+  if (r < 0.85) return '3:4'
+  return '1:1'
+}
+
+interface LightboxItem {
+  id: string
+  title?: string
+  imageUrl: string
+  prompt: string
+  styleId: string | null
+  styleLabel: string
+  lora?: string | null
+  transparent?: boolean
+  width: number
+  height: number
+  aspectRatio: AspectRatioId
+  seed?: number
+  elapsedMs?: number
+  isCreation: boolean
+}
+
+export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string }) {
+  const [viewMode, setViewMode] = useState<'explore' | 'creations'>('explore')
+  const [exploreFilter, setExploreFilter] = useState<ExploreFilter>('all')
   const [prompt, setPrompt] = useState('')
-  const [activeTab, setActiveTab] = useState<ImageStyleTab>('featured')
-  const [selectedStyleId, setSelectedStyleId] = useState<string | null>('minimalist-vector-logo')
+  const [selectedStyleId, setSelectedStyleId] = useState<string | null>('transovo-3d-character')
+  const [styleDrawerOpen, setStyleDrawerOpen] = useState(false)
+  const [activeStyleTab, setActiveStyleTab] = useState<ImageStyleTab>('loras')
   const [aspectRatio, setAspectRatio] = useState<AspectRatioId>('1:1')
   const [count, setCount] = useState<1 | 4 | 8>(1)
-  const [transparent, setTransparent] = useState<boolean>(true)
-  const [autoTransparentNotice, setAutoTransparentNotice] = useState<boolean>(true)
+  const [transparent, setTransparent] = useState<boolean>(false)
   const [referenceImage, setReferenceImage] = useState<string | null>(null)
   const [dragActive, setDragActive] = useState(false)
 
   const [generating, setGenerating] = useState(false)
   const [progressPct, setProgressPct] = useState(0)
   const [progressText, setProgressText] = useState('')
+  const [elapsedSec, setElapsedSec] = useState(0)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
 
   const [activeResults, setActiveResults] = useState<StoredCreation[]>([])
   const [creations, setCreations] = useState<StoredCreation[]>([])
-  const [lightboxItem, setLightboxItem] = useState<StoredCreation | null>(null)
-  const [lightboxChecker, setLightboxChecker] = useState(true)
+  const [lightboxItem, setLightboxItem] = useState<LightboxItem | null>(null)
+  const [lightboxBackdrop, setLightboxBackdrop] = useState<'checker' | 'light' | 'dark'>('checker')
 
   const fileInputRef = useRef<HTMLInputElement | null>(null)
-  const composerRef = useRef<HTMLDivElement | null>(null)
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null)
+  const dockRef = useRef<HTMLDivElement | null>(null)
   const resultsRef = useRef<HTMLDivElement | null>(null)
   const abortRef = useRef<AbortController | null>(null)
 
   const selectedStyle = useMemo(() => getStyleById(selectedStyleId), [selectedStyleId])
-  const visibleStyles = useMemo(() => getStylesForTab(activeTab), [activeTab])
+  const tabStyles = useMemo(() => getStylesForTab(activeStyleTab), [activeStyleTab])
 
-  // Load saved creations + check handoff from /chat
+  const filteredShowcase = useMemo(() => {
+    if (exploreFilter === 'all') return SHOWCASE_ITEMS
+    return SHOWCASE_ITEMS.filter((item) => item.category === exploreFilter)
+  }, [exploreFilter])
+
   useEffect(() => {
-    void loadCreations().then((items) => setCreations(items))
+    let active = true
+    loadCreations(userScope).then((items) => {
+      if (active) setCreations(items)
+    })
+    return () => {
+      active = false
+    }
+  }, [userScope])
 
+  useEffect(() => {
     const handoff = consumeStudioHandoff()
     if (handoff) {
       if (handoff.prompt) setPrompt(handoff.prompt)
+      if (handoff.imageUrl) setReferenceImage(handoff.imageUrl)
+      if (typeof handoff.transparent === 'boolean') setTransparent(handoff.transparent)
       if (handoff.styleId) setSelectedStyleId(handoff.styleId)
-      if (typeof handoff.transparent === 'boolean') {
-        setTransparent(handoff.transparent)
-        setAutoTransparentNotice(handoff.transparent)
-      }
-      if (handoff.imageUrl) {
-        setReferenceImage(handoff.imageUrl)
-      }
     }
   }, [])
+
+  useEffect(() => {
+    if (!generating) {
+      setElapsedSec(0)
+      return
+    }
+    const start = Date.now()
+    const id = window.setInterval(() => {
+      setElapsedSec(Math.floor((Date.now() - start) / 1000))
+    }, 500)
+    return () => window.clearInterval(id)
+  }, [generating])
+
+  useEffect(() => {
+    if (!lightboxItem) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setLightboxItem(null)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [lightboxItem])
+
+  useEffect(() => {
+    const el = textareaRef.current
+    if (!el) return
+    el.style.height = 'auto'
+    el.style.height = String(Math.min(el.scrollHeight, 144)) + 'px'
+  }, [prompt])
 
   const handleSelectStyle = useCallback((style: ImageStylePreset) => {
-    setSelectedStyleId(style.id)
-    if (style.autoTransparent) {
-      setTransparent(true)
-      setAutoTransparentNotice(true)
-    } else {
-      setAutoTransparentNotice(false)
-    }
-  }, [])
-
-  const handleToggleTransparent = useCallback(() => {
-    setTransparent((prev) => {
-      const next = !prev
-      setAutoTransparentNotice(false)
-      return next
-    })
+    setSelectedStyleId((prev) => (prev === style.id ? null : style.id))
+    setTransparent(Boolean(style.autoTransparent))
   }, [])
 
   const handleFilePicked = useCallback((file: File | null | undefined) => {
-    if (!file || !file.type.startsWith('image/')) return
+    if (!file) return
+    if (!file.type.startsWith('image/')) {
+      setErrorMsg('Please upload a PNG, JPEG, or WebP image to edit.')
+      return
+    }
     const reader = new FileReader()
     reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setReferenceImage(reader.result)
-        setViewMode('create')
-      }
+      setReferenceImage(String(reader.result || ''))
+      setErrorMsg(null)
+      textareaRef.current?.focus()
     }
     reader.readAsDataURL(file)
   }, [])
@@ -276,969 +254,1012 @@ export function ImagesStudioShell() {
     async (overrides?: {
       prompt?: string
       styleId?: string | null
+      aspectRatio?: AspectRatioId
       count?: 1 | 4 | 8
       transparent?: boolean
       referenceImage?: string | null
+      seed?: number
     }) => {
-      const usePrompt = (overrides?.prompt ?? prompt).trim()
-      if (!usePrompt || generating) return
+      const effectivePrompt = (overrides?.prompt ?? prompt).trim()
+      if (!effectivePrompt) {
+        setErrorMsg('Describe what you want to create, or click Use prompt on any showcase piece below.')
+        textareaRef.current?.focus()
+        return
+      }
 
-      const useStyleId = overrides?.styleId !== undefined ? overrides.styleId : selectedStyleId
-      const useCount = overrides?.count ?? count
-      const useTransparent = overrides?.transparent !== undefined ? overrides.transparent : transparent
-      const useRefImg = overrides?.referenceImage !== undefined ? overrides.referenceImage : referenceImage
+      const targetStyleId = overrides?.styleId !== undefined ? overrides.styleId : selectedStyleId
+      const targetStyle = getStyleById(targetStyleId)
+      const targetAspect = overrides?.aspectRatio ?? aspectRatio
+      const targetCount = overrides?.count ?? count
+      const targetTransparent = overrides?.transparent !== undefined ? overrides.transparent : transparent
+      const targetRef = overrides?.referenceImage !== undefined ? overrides.referenceImage : referenceImage
 
-      setViewMode('create')
+      abortRef.current?.abort()
+      const controller = new AbortController()
+      abortRef.current = controller
+
       setErrorMsg(null)
       setGenerating(true)
       setProgressPct(10)
-      setProgressText(useRefImg ? 'Preparing your reference image…' : 'Setting up your studio…')
-      setActiveResults([])
-
-      const ctrl = new AbortController()
-      abortRef.current = ctrl
+      setProgressText(
+        targetRef
+          ? 'Preparing your reference image…'
+          : targetStyle?.lora
+            ? 'Loading ' + targetStyle.name + ' style model…'
+            : 'Setting up your studio…',
+      )
 
       try {
         const res = await fetch('/api/images/generate?stream=1', {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Accept: 'text/event-stream',
-          },
+          headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
           body: JSON.stringify({
-            prompt: usePrompt,
-            styleId: useStyleId,
-            aspectRatio,
-            count: useCount,
-            transparent: useTransparent,
-            referenceImageBase64: useRefImg,
+            prompt: effectivePrompt,
+            styleId: targetStyle?.id ?? null,
+            lora: targetStyle?.lora ?? null,
+            loraScale: targetStyle?.loraScale ?? null,
+            aspectRatio: targetAspect,
+            count: targetCount,
+            transparent: targetTransparent,
+            referenceImageBase64: targetRef,
+            seed: overrides?.seed ?? null,
           }),
-          signal: ctrl.signal,
+          signal: controller.signal,
         })
 
         if (!res.ok) {
-          const errData = await res.json().catch(() => ({}))
-          throw new Error(errData.error || 'We could not create your image right now. Please try again.')
+          const data = await res.json().catch(() => ({}))
+          throw new Error(data.error || 'We ran into a hiccup creating your image. Please try again.')
         }
 
-        const contentType = res.headers.get('content-type') ?? ''
-        if (contentType.includes('application/json')) {
-          const data = await res.json()
-          const items: StoredCreation[] = (data.images ?? []).map((im: StoredCreation) => ({
-            ...im,
-            referenceImageUrl: useRefImg ?? null,
-          }))
-          setActiveResults(items)
-          const updated = await saveCreations(items)
-          setCreations(updated)
-          setProgressPct(100)
-          return
-        }
+        const reader = res.body?.getReader()
+        if (!reader) throw new Error('Stream unavailable. Please try again.')
 
-        if (!res.body) {
-          throw new Error('Lost connection to the studio. Please try again.')
-        }
-
-        const reader = res.body.getReader()
         const decoder = new TextDecoder()
         let buffer = ''
-        let currentEvent = 'message'
+        let finalImages: StoredCreation[] = []
 
         while (true) {
           const { done, value } = await reader.read()
           if (done) break
           buffer += decoder.decode(value, { stream: true })
-          const lines = buffer.split('\n')
-          buffer = lines.pop() ?? ''
 
-          for (const rawLine of lines) {
-            const line = rawLine.trimEnd()
-            if (line.startsWith('event:')) {
-              currentEvent = line.slice(6).trim()
-            } else if (line.startsWith('data:')) {
-              const jsonStr = line.slice(5).trim()
-              if (!jsonStr) continue
-              try {
-                const payload = JSON.parse(jsonStr)
-                if (currentEvent === 'progress') {
-                  if (typeof payload.progress === 'number') setProgressPct(payload.progress)
-                  if (typeof payload.message === 'string') setProgressText(payload.message)
-                } else if (currentEvent === 'partialImages' && Array.isArray(payload.images)) {
-                  const partial: StoredCreation[] = payload.images.map((im: StoredCreation) => ({
-                    ...im,
-                    referenceImageUrl: useRefImg ?? null,
-                  }))
-                  setActiveResults(partial)
-                } else if (currentEvent === 'done' && Array.isArray(payload.images)) {
-                  const finished: StoredCreation[] = payload.images.map((im: StoredCreation) => ({
-                    ...im,
-                    referenceImageUrl: useRefImg ?? null,
-                  }))
-                  setActiveResults(finished)
-                  setProgressPct(100)
-                  const updated = await saveCreations(finished)
-                  setCreations(updated)
-                  setTimeout(() => {
-                    resultsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
-                  }, 100)
-                } else if (currentEvent === 'error') {
-                  throw new Error(payload.error || 'Unable to create your image right now.')
-                }
-              } catch (parseErr) {
-                if (currentEvent === 'error') throw parseErr
-              }
+          const events = buffer.split('\n\n')
+          buffer = events.pop() ?? ''
+
+          for (const raw of events) {
+            const lines = raw.split('\n')
+            let eventName = 'message'
+            let dataStr = ''
+            for (const line of lines) {
+              if (line.startsWith('event:')) eventName = line.slice(6).trim()
+              else if (line.startsWith('data:')) dataStr += line.slice(5).trim()
+            }
+            if (!dataStr) continue
+            const payload = JSON.parse(dataStr)
+
+            if (eventName === 'progress') {
+              if (typeof payload.progress === 'number') setProgressPct(payload.progress)
+              if (typeof payload.message === 'string') setProgressText(payload.message)
+            } else if (eventName === 'partialImages' && Array.isArray(payload.images)) {
+              const mapped: StoredCreation[] = payload.images.map((img: StoredCreation) => ({
+                ...img,
+                referenceImageUrl: targetRef,
+              }))
+              setActiveResults((prev) => [...mapped, ...prev].slice(0, 8))
+            } else if (eventName === 'done' && Array.isArray(payload.images)) {
+              finalImages = payload.images.map((img: StoredCreation) => ({
+                ...img,
+                referenceImageUrl: targetRef,
+              }))
+              setProgressPct(100)
+              setProgressText('Ready in your gallery')
+            } else if (eventName === 'error') {
+              throw new Error(payload.error || 'Unable to create your image right now.')
             }
           }
         }
-      } catch (err) {
-        if (err instanceof Error && err.name === 'AbortError') {
-          setProgressText('Creation paused.')
-        } else {
-          setErrorMsg(err instanceof Error ? err.message : 'Unable to create your image right now.')
+
+        if (finalImages.length > 0) {
+          setActiveResults(finalImages)
+          const updated = await saveCreations(finalImages, userScope)
+          setCreations(updated)
+          setTimeout(() => {
+            resultsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+          }, 80)
         }
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') return
+        setErrorMsg(err instanceof Error ? err.message : 'Unable to create your image right now.')
       } finally {
         setGenerating(false)
-        abortRef.current = null
       }
     },
-    [prompt, generating, selectedStyleId, count, transparent, referenceImage, aspectRatio],
+    [aspectRatio, count, prompt, referenceImage, selectedStyleId, transparent, userScope],
   )
 
-  const handleRemixShowcase = useCallback((item: ShowcaseItem) => {
-    setPrompt(item.prompt)
-    setSelectedStyleId(item.styleId)
-    setAspectRatio(item.aspectRatio)
-    setTransparent(Boolean(item.transparent))
-    setAutoTransparentNotice(Boolean(item.transparent))
-    setReferenceImage(null)
-    setViewMode('create')
-    composerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  const focusDock = useCallback(() => {
+    dockRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    setTimeout(() => textareaRef.current?.focus(), 180)
   }, [])
 
-  const handleEditImage = useCallback((item: StoredCreation) => {
-    setReferenceImage(item.dataUrl)
-    setPrompt(item.prompt)
-    setTransparent(item.transparent)
-    setLightboxItem(null)
-    setViewMode('create')
-    composerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-  }, [])
-
-  const handleMakeVariations = useCallback(
-    (item: StoredCreation) => {
+  const handleUsePrompt = useCallback(
+    (item: { prompt: string; styleId: string | null; aspectRatio?: AspectRatioId; transparent?: boolean }) => {
       setPrompt(item.prompt)
       setSelectedStyleId(item.styleId)
-      setTransparent(item.transparent)
+      if (item.aspectRatio) setAspectRatio(item.aspectRatio)
+      setTransparent(Boolean(item.transparent))
       setReferenceImage(null)
-      setCount(4)
+      setLightboxItem(null)
+      focusDock()
+    },
+    [focusDock],
+  )
+
+  const handleRemix = useCallback(
+    (item: { prompt: string; styleId: string | null; aspectRatio?: AspectRatioId; transparent?: boolean }) => {
+      const nextAspect = item.aspectRatio ?? '1:1'
+      const nextTransparent = Boolean(item.transparent)
+      setPrompt(item.prompt)
+      setSelectedStyleId(item.styleId)
+      setAspectRatio(nextAspect)
+      setTransparent(nextTransparent)
+      setReferenceImage(null)
       setLightboxItem(null)
       void handleGenerate({
         prompt: item.prompt,
         styleId: item.styleId,
-        count: 4,
-        transparent: item.transparent,
+        aspectRatio: nextAspect,
+        count: 1,
+        transparent: nextTransparent,
         referenceImage: null,
       })
     },
     [handleGenerate],
   )
 
-  const handleReusePrompt = useCallback((item: StoredCreation) => {
-    setPrompt(item.prompt)
-    setSelectedStyleId(item.styleId)
-    setTransparent(item.transparent)
-    setLightboxItem(null)
-    setViewMode('create')
-    composerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  const handleEditSource = useCallback(
+    async (item: { imageUrl: string; prompt: string; styleId: string | null; transparent?: boolean }) => {
+      try {
+        const dataUrl = await urlToDataUrl(item.imageUrl)
+        setReferenceImage(dataUrl)
+        setPrompt(item.prompt)
+        setSelectedStyleId(item.styleId)
+        setTransparent(Boolean(item.transparent))
+        setLightboxItem(null)
+        focusDock()
+      } catch {
+        setErrorMsg('Could not load that image into Edit mode. Try uploading a local image instead.')
+      }
+    },
+    [focusDock],
+  )
+
+  const handleDeleteCreation = useCallback(
+    async (id: string) => {
+      const updated = await deleteCreation(id, userScope)
+      setCreations(updated)
+      setActiveResults((prev) => prev.filter((x) => x.id !== id))
+      setLightboxItem((prev) => (prev?.id === id ? null : prev))
+    },
+    [userScope],
+  )
+
+  const openShowcaseLightbox = useCallback((item: ShowcaseItem) => {
+    setLightboxBackdrop(item.transparent ? 'checker' : 'light')
+    setLightboxItem({
+      id: item.id,
+      title: item.title,
+      imageUrl: item.imageUrl,
+      prompt: item.prompt,
+      styleId: item.styleId,
+      styleLabel: item.styleLabel,
+      lora: item.lora ?? null,
+      transparent: item.transparent,
+      width: item.width,
+      height: item.height,
+      aspectRatio: item.aspectRatio,
+      isCreation: false,
+    })
   }, [])
 
-  const handleDeleteCreation = useCallback(async (id: string) => {
-    const updated = await deleteCreation(id)
-    setCreations(updated)
-    setActiveResults((prev) => prev.filter((x) => x.id !== id))
-    setLightboxItem((prev) => (prev?.id === id ? null : prev))
+  const openCreationLightbox = useCallback((item: StoredCreation) => {
+    const style = getStyleById(item.styleId)
+    setLightboxBackdrop(item.transparent ? 'checker' : 'light')
+    setLightboxItem({
+      id: item.id,
+      imageUrl: item.dataUrl,
+      prompt: item.prompt,
+      styleId: item.styleId,
+      styleLabel: style?.name ?? 'Transovo Studio',
+      lora: item.lora ?? style?.lora ?? null,
+      transparent: item.transparent,
+      width: item.width,
+      height: item.height,
+      aspectRatio: inferAspectRatio(item.width, item.height),
+      seed: item.seed,
+      elapsedMs: item.elapsedMs,
+      isCreation: true,
+    })
   }, [])
-
-  const creditsPerRun = count
 
   return (
-    <div
-      data-marketing
-      className="relative flex min-h-dvh flex-col overflow-x-hidden bg-background text-foreground"
-    >
-      <style>{`@media (min-width: 768px) { html:has([data-marketing]) { font-size: 100%; } }`}</style>
+    <div className="relative flex min-h-screen w-full flex-col overflow-x-clip bg-background text-foreground">
+      <StudioAtmosphere />
 
-      {/* Top Navigation — exact Harbor theme match with transovo.ai */}
-      <header className="sticky top-0 z-40 border-b border-border/60 bg-background/80 backdrop-blur-xl backdrop-saturate-150">
-        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-3 px-4 sm:px-8">
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/png,image/jpeg,image/webp"
+        className="hidden"
+        onChange={(e) => {
+          handleFilePicked(e.target.files?.[0])
+          e.currentTarget.value = ''
+        }}
+      />
+
+      <header className="sticky top-0 z-30 border-b border-border/60 bg-background/85 backdrop-blur-xl backdrop-saturate-150">
+        <div className="mx-auto flex h-14 max-w-[1440px] items-center justify-between gap-2 px-3 sm:px-6">
           <div className="flex min-w-0 items-center gap-2.5">
-            <SidebarTrigger className="-ml-1" aria-label="Toggle navigation sidebar" />
-            <MarketingLogo />
-            <span className="hidden rounded-full border border-[#1652f0]/20 bg-[#eaf1ff] px-2.5 py-0.5 text-[11px] font-semibold text-[#0f3fc4] sm:inline-flex">
-              Images
-            </span>
+            <SidebarTrigger className="md:hidden" />
+            <div className="flex min-w-0 items-center gap-2">
+              <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#1652f0]/10 text-[#1652f0]">
+                <Sparkles className="h-3.5 w-3.5" />
+              </div>
+              <div className="min-w-0">
+                <h1 className="truncate text-[15px] font-semibold tracking-[-0.02em] text-foreground">
+                  Images Studio
+                </h1>
+              </div>
+            </div>
           </div>
 
-          <nav aria-label="Primary" className="hidden items-center gap-1 md:flex">
-            <Link
-              href={hrefs.chat}
-              className="rounded-md px-3 py-1.5 text-sm font-medium text-foreground/75 transition-colors hover:bg-muted hover:text-foreground"
+          <nav
+            aria-label="Gallery view"
+            className="flex items-center rounded-full border border-border/80 bg-muted/50 p-0.5"
+          >
+            <button
+              type="button"
+              onClick={() => setViewMode('explore')}
+              className={cn(
+                'rounded-full px-3 py-1 text-xs font-medium transition-all sm:px-3.5',
+                viewMode === 'explore'
+                  ? 'bg-background text-foreground shadow-xs'
+                  : 'text-muted-foreground hover:text-foreground',
+              )}
             >
-              Free Chat
-            </Link>
-            <Link
-              href={hrefs.images}
-              aria-current="page"
-              className="rounded-md bg-[#eaf1ff] px-3 py-1.5 text-sm font-semibold text-[#0f3fc4]"
+              Explore
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('creations')}
+              className={cn(
+                'flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-all sm:px-3.5',
+                viewMode === 'creations'
+                  ? 'bg-background text-foreground shadow-xs'
+                  : 'text-muted-foreground hover:text-foreground',
+              )}
             >
-              Images
-            </Link>
-            <Link
-              href={hrefs.agent}
-              className="rounded-md px-3 py-1.5 text-sm font-medium text-foreground/75 transition-colors hover:bg-muted hover:text-foreground"
-            >
-              Agent
-            </Link>
-            <Link
-              href={hrefs.builder}
-              className="rounded-md px-3 py-1.5 text-sm font-medium text-foreground/75 transition-colors hover:bg-muted hover:text-foreground"
-            >
-              Builder
-            </Link>
-            <Link
-              href={hrefs.security}
-              className="rounded-md px-3 py-1.5 text-sm font-medium text-foreground/75 transition-colors hover:bg-muted hover:text-foreground"
-            >
-              Security
-            </Link>
+              <span>My Creations</span>
+              {creations.length > 0 && (
+                <span className="rounded-full bg-[#1652f0]/12 px-1.5 py-0.2 text-[10px] font-semibold text-[#1652f0]">
+                  {creations.length}
+                </span>
+              )}
+            </button>
           </nav>
 
-          <div className="flex items-center gap-2">
-            <Link
-              href={hrefs.app}
-              className="hidden h-9 items-center rounded-lg px-3 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground sm:inline-flex"
-            >
-              Log in
-            </Link>
-            <Link
-              href={hrefs.app}
-              className="group hidden h-9 items-center gap-1.5 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground shadow-sm transition-all hover:bg-[#0f3fc4] sm:inline-flex"
-            >
-              Get started
-              <ChevronRight className="size-3.5 transition-transform group-hover:translate-x-0.5" aria-hidden />
-            </Link>
-            <details className="relative md:hidden">
-              <summary
-                className="flex size-10 list-none items-center justify-center rounded-lg border border-border bg-card text-foreground outline-none [&::-webkit-details-marker]:hidden"
-                aria-label="Open menu"
-              >
-                <Menu className="size-4" aria-hidden />
-              </summary>
-              <div className="absolute right-0 mt-2 w-52 rounded-xl border border-border bg-popover p-2 shadow-lg">
-                <Link href={hrefs.chat} className="block rounded-lg px-3 py-2 text-sm text-foreground hover:bg-muted">
-                  Free Chat
-                </Link>
-                <Link
-                  href={hrefs.images}
-                  className="block rounded-lg bg-[#eaf1ff] px-3 py-2 text-sm font-semibold text-[#0f3fc4]"
-                >
-                  Images Studio
-                </Link>
-                <Link href={hrefs.agent} className="block rounded-lg px-3 py-2 text-sm text-foreground hover:bg-muted">
-                  Agent
-                </Link>
-                <Link href={hrefs.builder} className="block rounded-lg px-3 py-2 text-sm text-foreground hover:bg-muted">
-                  Builder
-                </Link>
-                <Link href={hrefs.security} className="block rounded-lg px-3 py-2 text-sm text-foreground hover:bg-muted">
-                  Security
-                </Link>
-                <Link
-                  href={hrefs.app}
-                  className="mt-1 block rounded-lg bg-primary px-3 py-2 text-center text-sm font-medium text-primary-foreground"
-                >
-                  Get started
-                </Link>
-              </div>
-            </details>
-          </div>
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-border/80 bg-background px-3 py-1.5 text-xs font-medium text-foreground shadow-2xs transition hover:border-[#1652f0]/40 hover:bg-accent/50"
+          >
+            <Upload className="h-3.5 w-3.5 text-[#1652f0]" />
+            <span className="hidden sm:inline">Upload to Edit</span>
+          </button>
         </div>
       </header>
 
-      {/* Main Content */}
-      <main id="main" className="relative flex-1 pb-20">
-        <StudioRibbon />
-
-        <div className="mx-auto w-full max-w-6xl px-4 pt-6 sm:px-8 sm:pt-10">
-          {/* Studio Title + Mode Switch + Credits Badge */}
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-            <div className="min-w-0">
-              <div className="inline-flex items-center gap-2 rounded-full border border-[#1652f0]/20 bg-white/90 px-3 py-1 text-xs font-medium text-[#0f3fc4] shadow-xs">
-                <Sparkles className="size-3.5 text-[#1652f0]" aria-hidden />
-                <span>Transovo Images Studio · Native Transparent PNGs</span>
-              </div>
-              <h1 className="mt-3 text-2xl font-light tracking-[-0.03em] text-[#0b1f33] sm:text-4xl">
-                Create crisp logos, visuals &amp; studio art.
-              </h1>
+      <main className="mx-auto flex w-full max-w-[1440px] flex-1 flex-col gap-8 px-3 pt-6 pb-20 sm:px-6 sm:pt-8">
+        <section className="mx-auto w-full max-w-4xl space-y-5">
+          <div className="space-y-1.5 text-center">
+            <div className="inline-flex items-center gap-1.5 rounded-full border border-[#1652f0]/20 bg-[#1652f0]/[0.06] px-3 py-1 text-[11px] font-medium text-[#1652f0]">
+              <Sparkles className="h-3 w-3" />
+              <span>7 Custom Trained Styles · Native Transparent PNGs</span>
             </div>
-
-            <div className="flex flex-wrap items-center gap-2.5">
-              {/* Create / My Creations Mode Switch */}
-              <div
-                className="inline-flex items-center rounded-xl border border-border bg-[#f2f5fa] p-1"
-                role="tablist"
-                aria-label="Studio views"
-              >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={viewMode === 'create'}
-                  onClick={() => setViewMode('create')}
-                  className={cn(
-                    'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all',
-                    viewMode === 'create'
-                      ? 'bg-white text-[#0b1f33] shadow-xs'
-                      : 'text-muted-foreground hover:text-foreground',
-                  )}
-                >
-                  <Wand2 className="size-3.5 text-[#1652f0]" aria-hidden />
-                  Create
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={viewMode === 'creations'}
-                  onClick={() => setViewMode('creations')}
-                  className={cn(
-                    'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all',
-                    viewMode === 'creations'
-                      ? 'bg-white text-[#0b1f33] shadow-xs'
-                      : 'text-muted-foreground hover:text-foreground',
-                  )}
-                >
-                  <Grid2x2 className="size-3.5" aria-hidden />
-                  My Creations
-                  <span className="rounded-full bg-[#eaf1ff] px-1.5 py-0.5 text-[10px] font-semibold text-[#0f3fc4]">
-                    {creations.length}
-                  </span>
-                </button>
-              </div>
-
-              {/* Credits pill (Credits only, never $) */}
-              <div className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-white px-3 py-2 text-xs font-medium text-[#0b1f33] shadow-xs">
-                <Coins className="size-3.5 text-[#1652f0]" aria-hidden />
-                <span>
-                  {creditsPerRun} {creditsPerRun === 1 ? 'credit' : 'credits'} / run
-                </span>
-              </div>
-            </div>
+            <h2 className="text-2xl font-semibold tracking-[-0.03em] text-foreground sm:text-4xl">
+              Art-directed visuals in seconds.
+            </h2>
+            <p className="mx-auto max-w-xl text-sm text-muted-foreground">
+              Switch between custom-trained LoRA styles, crisp transparent PNG cutouts, and editorial photography —
+              or remix any piece in the gallery below.
+            </p>
           </div>
 
-          {viewMode === 'creations' ? (
-            /* ── MY CREATIONS GALLERY VIEW ────────────────────────────── */
-            <section className="mt-8" aria-label="My Creations Gallery">
-              {creations.length === 0 ? (
-                <div className="rounded-2xl border border-dashed border-border bg-white/80 px-6 py-16 text-center">
-                  <div className="mx-auto flex size-12 items-center justify-center rounded-2xl bg-[#eaf1ff] text-[#1652f0]">
-                    <ImagePlus className="size-6" aria-hidden />
-                  </div>
-                  <h2 className="mt-4 text-lg font-medium text-[#0b1f33]">Your gallery is ready</h2>
-                  <p className="mx-auto mt-1 max-w-md text-sm text-muted-foreground">
-                    Everything you create in Transovo Images is saved here automatically so you can inspect, edit, or
-                    download anytime.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => setViewMode('create')}
-                    className="mt-5 inline-flex h-10 items-center gap-2 rounded-xl bg-[#1652f0] px-5 text-sm font-medium text-white shadow-xs transition-colors hover:bg-[#0f3fc4]"
-                  >
-                    <Wand2 className="size-4" aria-hidden />
-                    Create your first image
-                  </button>
-                </div>
-              ) : (
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                  {creations.map((item) => (
-                    <CreationCard
-                      key={item.id}
-                      item={item}
-                      onOpen={() => {
-                        setLightboxItem(item)
-                        setLightboxChecker(true)
-                      }}
-                      onEdit={() => handleEditImage(item)}
-                      onVariations={() => handleMakeVariations(item)}
-                      onReuse={() => handleReusePrompt(item)}
-                      onDelete={() => void handleDeleteCreation(item.id)}
-                    />
-                  ))}
-                </div>
-              )}
-            </section>
-          ) : (
-            /* ── CREATE STUDIO VIEW ───────────────────────────────────── */
-            <div className="mt-6 space-y-8">
-              {/* Studio Composer Card */}
-              <div
-                ref={composerRef}
-                onDragOver={(e) => {
-                  e.preventDefault()
-                  setDragActive(true)
-                }}
-                onDragLeave={() => setDragActive(false)}
-                onDrop={(e) => {
-                  e.preventDefault()
-                  setDragActive(false)
-                  handleFilePicked(e.dataTransfer.files?.[0])
-                }}
-                className={cn(
-                  'w-full rounded-2xl border bg-white shadow-[0_12px_36px_-14px_rgba(11,31,51,0.12)] transition-all duration-200',
-                  dragActive
-                    ? 'border-[#1652f0] ring-4 ring-[#1652f0]/15'
-                    : 'border-border focus-within:border-[#1652f0]/60 focus-within:ring-4 focus-within:ring-[#1652f0]/10',
-                )}
-              >
-                {/* Reference image strip when Editing */}
-                {referenceImage && (
-                  <div className="flex items-center justify-between gap-3 border-b border-border/70 bg-[#f6f9ff] px-4 py-2.5 rounded-t-2xl">
-                    <div className="flex min-w-0 items-center gap-3">
-                      <img
-                        src={referenceImage}
-                        alt="Reference to edit"
-                        className="size-11 shrink-0 rounded-lg border border-border object-cover bg-white"
-                      />
-                      <div className="min-w-0">
-                        <span className="inline-flex items-center gap-1 rounded-full bg-[#eaf1ff] px-2 py-0.5 text-[11px] font-semibold text-[#0f3fc4]">
-                          <Pencil className="size-3" aria-hidden />
-                          Editing image
-                        </span>
-                        <p className="mt-0.5 truncate text-xs text-muted-foreground">
-                          Describe what you want to change, restyle, or refine.
-                        </p>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setReferenceImage(null)}
-                      aria-label="Remove reference image"
-                      className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-white text-muted-foreground hover:text-foreground"
-                    >
-                      <X className="size-4" aria-hidden />
-                    </button>
-                  </div>
-                )}
-
-                {/* Prompt textarea */}
-                <div className="px-4 pt-3.5 pb-2">
-                  <textarea
-                    rows={2}
-                    value={prompt}
-                    onChange={(e) => setPrompt(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-                        e.preventDefault()
-                        void handleGenerate()
-                      }
-                    }}
-                    placeholder={
-                      referenceImage
-                        ? 'Describe the edit — e.g. "Change lighting to warm golden hour, add cobalt rim glow…"'
-                        : selectedStyle
-                          ? `Describe your ${selectedStyle.name.toLowerCase()} — e.g. "${selectedStyle.samplePrompt}"`
-                          : 'Describe anything you want to create — logos, transparent stickers, portraits, products…'
-                    }
-                    aria-label="Image prompt"
-                    className="w-full resize-none bg-transparent text-[15px] leading-relaxed text-[#0b1f33] placeholder:text-[#56677e] focus:outline-none"
+          <div
+            ref={dockRef}
+            onDragOver={(e) => {
+              e.preventDefault()
+              setDragActive(true)
+            }}
+            onDragLeave={() => setDragActive(false)}
+            onDrop={(e) => {
+              e.preventDefault()
+              setDragActive(false)
+              handleFilePicked(e.dataTransfer.files?.[0])
+            }}
+            className={cn(
+              'rounded-[24px] border bg-card/95 p-3 shadow-[0_24px_60px_-28px_rgba(15,23,42,0.16)] backdrop-blur-2xl transition-all sm:p-4',
+              dragActive ? 'border-[#1652f0] ring-4 ring-[#1652f0]/15' : 'border-border/80',
+            )}
+          >
+            {referenceImage && (
+              <div className="mb-3 flex items-center justify-between gap-3 rounded-2xl border border-[#1652f0]/25 bg-[#1652f0]/[0.04] px-3 py-2">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <img
+                    src={referenceImage}
+                    alt="Reference image to edit"
+                    className="h-10 w-10 shrink-0 rounded-lg border border-border/60 object-cover"
                   />
-
-                  {/* Quick prompt chips */}
-                  <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                    {QUICK_PROMPTS.map((chip) => (
-                      <button
-                        key={chip.label}
-                        type="button"
-                        onClick={() => {
-                          setPrompt(chip.prompt)
-                          setSelectedStyleId(chip.styleId)
-                          setTransparent(chip.transparent)
-                          setAutoTransparentNotice(chip.transparent)
-                        }}
-                        className="rounded-full border border-border bg-[#f8fafc] px-2.5 py-1 text-[11px] font-medium text-[#334155] transition-colors hover:border-[#1652f0]/40 hover:bg-[#eaf1ff]/60 hover:text-[#0f3fc4]"
-                      >
-                        {chip.label}
-                      </button>
-                    ))}
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-foreground">Editing reference image</div>
+                    <div className="truncate text-[11px] text-muted-foreground">
+                      Describe what to change, restyle, or refine
+                    </div>
                   </div>
                 </div>
+                <button
+                  type="button"
+                  onClick={() => setReferenceImage(null)}
+                  className="rounded-full p-1.5 text-muted-foreground transition hover:bg-background hover:text-foreground"
+                  aria-label="Clear reference image"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
 
-                {/* Control Strip — wraps gracefully on 390px mobile */}
-                <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-border/70 px-3.5 py-3">
-                  <div className="flex flex-wrap items-center gap-2">
-                    {/* Upload reference image button */}
-                    <input
-                      ref={fileInputRef}
-                      type="file"
-                      accept="image/png,image/jpeg,image/webp"
-                      className="hidden"
-                      onChange={(e) => {
-                        handleFilePicked(e.target.files?.[0])
-                        e.target.value = ''
-                      }}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => fileInputRef.current?.click()}
-                      className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-[#f8fafc] px-2.5 text-xs font-medium text-[#0b1f33] transition-colors hover:border-[#1652f0]/40 hover:bg-[#eaf1ff]/50"
-                    >
-                      <Upload className="size-3.5 text-[#1652f0]" aria-hidden />
-                      <span>{referenceImage ? 'Replace image' : 'Edit image'}</span>
-                    </button>
-
-                    {/* Aspect Ratio Pills */}
-                    <div
-                      className="inline-flex items-center rounded-lg border border-border bg-[#f2f5fa] p-0.5"
-                      role="group"
-                      aria-label="Aspect ratio"
-                    >
-                      {ASPECT_RATIOS.map((ar) => (
-                        <button
-                          key={ar.id}
-                          type="button"
-                          onClick={() => setAspectRatio(ar.id)}
-                          className={cn(
-                            'rounded-md px-2 py-1 text-[11px] font-semibold transition-all',
-                            aspectRatio === ar.id
-                              ? 'bg-white text-[#0b1f33] shadow-xs'
-                              : 'text-muted-foreground hover:text-foreground',
-                          )}
-                        >
-                          {ar.label}
-                        </button>
-                      ))}
-                    </div>
-
-                    {/* Batch Count Pills */}
-                    <div
-                      className="inline-flex items-center rounded-lg border border-border bg-[#f2f5fa] p-0.5"
-                      role="group"
-                      aria-label="Image count"
-                    >
-                      {([1, 4, 8] as const).map((n) => (
-                        <button
-                          key={n}
-                          type="button"
-                          onClick={() => setCount(n)}
-                          className={cn(
-                            'rounded-md px-2.5 py-1 text-[11px] font-semibold transition-all',
-                            count === n
-                              ? 'bg-white text-[#0b1f33] shadow-xs'
-                              : 'text-muted-foreground hover:text-foreground',
-                          )}
-                        >
-                          {n}×
-                        </button>
-                      ))}
-                    </div>
-
-                    {/* Transparent PNG Toggle */}
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={transparent}
-                      onClick={handleToggleTransparent}
-                      className={cn(
-                        'inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-all',
-                        transparent
-                          ? 'border-[#1652f0]/40 bg-[#eaf1ff] text-[#0f3fc4] shadow-xs'
-                          : 'border-border bg-white text-muted-foreground hover:border-foreground/30 hover:text-foreground',
-                      )}
-                    >
-                      <CheckerIcon className="size-3.5 shrink-0" />
-                      <span>{transparent ? 'Transparent PNG on' : 'Transparent PNG'}</span>
-                      {transparent && autoTransparentNotice && (
-                        <span className="hidden rounded-full bg-white/80 px-1.5 py-0.2 text-[10px] font-semibold text-[#0f3fc4] sm:inline">
-                          Auto
-                        </span>
-                      )}
-                    </button>
-                  </div>
-
-                  {/* Primary Generate Button */}
-                  <button
-                    type="button"
-                    disabled={!prompt.trim() || generating}
-                    onClick={() => void handleGenerate()}
-                    className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-[#1652f0] px-5 text-sm font-semibold text-white shadow-xs transition-all hover:bg-[#0f3fc4] disabled:cursor-not-allowed disabled:bg-[#cbd5e1] sm:w-auto"
-                  >
-                    <Sparkles className="size-4" aria-hidden />
-                    <span>
-                      {generating
-                        ? 'Creating…'
-                        : referenceImage
-                          ? 'Edit Image'
-                          : count === 1
-                            ? 'Generate'
-                            : `Generate ${count}`}
-                    </span>
-                  </button>
-                </div>
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+              <div className="min-w-0 flex-1">
+                <textarea
+                  ref={textareaRef}
+                  value={prompt}
+                  onChange={(e) => setPrompt(e.target.value)}
+                  onKeyDown={(e) => {
+                    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !generating) {
+                      e.preventDefault()
+                      void handleGenerate()
+                    }
+                  }}
+                  rows={2}
+                  placeholder={
+                    selectedStyle
+                      ? 'Describe your ' + selectedStyle.name.toLowerCase() + '… e.g. "' + selectedStyle.samplePrompt + '"'
+                      : 'Describe the artwork, logo, portrait, or scene you want to create…'
+                  }
+                  className="w-full resize-none bg-transparent px-1.5 py-1 text-[15px] leading-relaxed text-foreground placeholder:text-muted-foreground/70 focus:outline-none"
+                />
               </div>
 
-              {/* Plain-Language In-Place Live Progress */}
-              {generating && (
-                <div
-                  role="status"
-                  aria-live="polite"
-                  className="rounded-2xl border border-[#1652f0]/20 bg-white px-5 py-4 shadow-xs"
-                >
-                  <div className="flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-2.5">
-                      <span className="inline-block size-2.5 animate-pulse rounded-full bg-[#1652f0]" />
-                      <span className="text-sm font-medium text-[#0b1f33]">{progressText}</span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => abortRef.current?.abort()}
-                      className="text-xs font-medium text-muted-foreground hover:text-foreground"
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                  <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-[#eef2f8]">
-                    <div
-                      className="h-full rounded-full transition-all duration-700 ease-out"
-                      style={{
-                        width: `${Math.max(8, progressPct)}%`,
-                        background: 'linear-gradient(90deg, #1652f0 0%, #38bdf8 60%, #2dd4bf 100%)',
-                      }}
-                    />
-                  </div>
-                </div>
-              )}
-
-              {/* Friendly Error Notice */}
-              {errorMsg && (
-                <div className="flex items-center justify-between gap-3 rounded-2xl border border-[#df1b41]/25 bg-[#df1b41]/5 px-4 py-3 text-sm text-[#0b1f33]">
-                  <span>{errorMsg}</span>
+              <div className="flex shrink-0 items-center justify-end gap-2">
+                {generating ? (
                   <button
                     type="button"
-                    onClick={() => setErrorMsg(null)}
-                    aria-label="Dismiss message"
-                    className="text-muted-foreground hover:text-foreground"
+                    onClick={() => abortRef.current?.abort()}
+                    className="inline-flex h-10 items-center gap-2 rounded-full border border-border bg-background px-4 text-xs font-semibold text-foreground transition hover:bg-muted"
                   >
-                    <X className="size-4" />
+                    <X className="h-3.5 w-3.5" />
+                    Cancel
                   </button>
-                </div>
-              )}
-
-              {/* Active Results Workspace */}
-              {activeResults.length > 0 && (
-                <section ref={resultsRef} aria-label="Generated results" className="space-y-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <h2 className="text-base font-semibold text-[#0b1f33]">
-                        Your {activeResults.length === 1 ? 'creation' : `${activeResults.length} creations`}
-                      </h2>
-                      {activeResults[0]?.transparent && (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-[#eaf1ff] px-2.5 py-0.5 text-[11px] font-semibold text-[#0f3fc4]">
-                          <CheckerIcon className="size-3" />
-                          Transparent PNG
-                        </span>
-                      )}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => void handleGenerate()}
-                      disabled={generating}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-white px-3 py-1.5 text-xs font-medium text-[#0b1f33] hover:bg-muted"
-                    >
-                      <RefreshCw className="size-3.5" aria-hidden />
-                      Regenerate
-                    </button>
-                  </div>
-
-                  <div
-                    className={cn(
-                      'grid gap-4',
-                      activeResults.length === 1
-                        ? 'grid-cols-1 max-w-xl'
-                        : activeResults.length <= 4
-                          ? 'grid-cols-1 sm:grid-cols-2'
-                          : 'grid-cols-2 lg:grid-cols-4',
-                    )}
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => void handleGenerate()}
+                    className="inline-flex h-10 items-center gap-2 rounded-full bg-[#1652f0] px-5 text-sm font-semibold text-white shadow-[0_10px_24px_-10px_rgba(22,82,240,0.75)] transition hover:bg-[#1245cc] active:scale-[0.99]"
                   >
-                    {activeResults.map((item) => (
-                      <CreationCard
-                        key={item.id}
-                        item={item}
-                        onOpen={() => {
-                          setLightboxItem(item)
-                          setLightboxChecker(true)
-                        }}
-                        onEdit={() => handleEditImage(item)}
-                        onVariations={() => handleMakeVariations(item)}
-                        onReuse={() => handleReusePrompt(item)}
-                      />
-                    ))}
-                  </div>
-                </section>
-              )}
+                    <Wand2 className="h-4 w-4" />
+                    <span>{referenceImage ? 'Apply Edit' : 'Create'}</span>
+                  </button>
+                )}
+              </div>
+            </div>
 
-              {/* Style Picker (4 Tabs: Featured | Logos & Brand | Photo & Cinema | Illustration & 3D) */}
-              <section aria-label="Style presets" className="space-y-4">
-                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                  <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Style categories">
-                    {STYLE_TABS.map((tab) => {
-                      const active = activeTab === tab.id
-                      return (
-                        <button
-                          key={tab.id}
-                          type="button"
-                          role="tab"
-                          aria-selected={active}
-                          onClick={() => setActiveTab(tab.id)}
-                          className={cn(
-                            'inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-all',
-                            active
-                              ? 'bg-[#0b1f33] text-white shadow-xs'
-                              : 'border border-border bg-white text-[#334155] hover:border-[#1652f0]/40 hover:text-[#0f3fc4]',
-                          )}
-                        >
-                          <span>{tab.label}</span>
-                          {tab.pill && (
-                            <span
-                              className={cn(
-                                'rounded-full px-1.5 py-0.2 text-[10px] font-semibold',
-                                active ? 'bg-white/20 text-white' : 'bg-[#eaf1ff] text-[#0f3fc4]',
-                              )}
-                            >
-                              {tab.pill}
-                            </span>
-                          )}
-                        </button>
-                      )
-                    })}
-                  </div>
-
+            <div className="mt-3 border-t border-border/60 pt-3">
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2 text-[11px] font-medium text-muted-foreground">
+                  <span className="uppercase tracking-[0.08em]">Custom LoRA Styles</span>
                   {selectedStyle && (
-                    <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                      <span>
-                        Style: <strong className="font-semibold text-[#0b1f33]">{selectedStyle.name}</strong>
-                      </span>
+                    <span className="inline-flex items-center gap-1 rounded-full bg-[#1652f0]/10 px-2 py-0.5 text-[11px] font-semibold text-[#1652f0]">
+                      {selectedStyle.name}
                       <button
                         type="button"
                         onClick={() => setSelectedStyleId(null)}
-                        className="rounded-md px-1.5 py-0.5 text-[11px] font-medium text-[#1652f0] hover:bg-[#eaf1ff]"
+                        aria-label="Clear selected style"
+                        className="ml-0.5 rounded-full hover:bg-[#1652f0]/15"
                       >
-                        Clear
+                        <X className="h-2.5 w-2.5" />
                       </button>
-                    </div>
+                    </span>
                   )}
                 </div>
 
-                {/* 2-col compact visual grid on 390px mobile, 4-col on desktop */}
-                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
-                  {visibleStyles.map((style) => {
-                    const isSelected = selectedStyleId === style.id
-                    return (
+                <button
+                  type="button"
+                  onClick={() => setStyleDrawerOpen((v) => !v)}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium text-muted-foreground transition hover:bg-muted hover:text-foreground"
+                >
+                  <SlidersHorizontal className="h-3 w-3" />
+                  <span>All Styles ({IMAGE_STYLES.length})</span>
+                  {styleDrawerOpen ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+                </button>
+              </div>
+
+              <div className="flex gap-2 overflow-x-auto pb-1 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                {LORA_STYLES.map((style) => {
+                  const active = selectedStyleId === style.id
+                  return (
+                    <button
+                      key={style.id}
+                      type="button"
+                      onClick={() => handleSelectStyle(style)}
+                      data-lora-style={style.id}
+                      className={cn(
+                        'group relative flex shrink-0 items-center gap-2 rounded-xl border p-1.5 pr-3 text-left transition-all',
+                        active
+                          ? 'border-[#1652f0] bg-[#1652f0]/[0.06] ring-1 ring-[#1652f0]/30'
+                          : 'border-border/70 bg-background/80 hover:border-border hover:bg-muted/40',
+                      )}
+                    >
+                      <div className="relative h-9 w-9 shrink-0 overflow-hidden rounded-lg border border-border/50 bg-muted">
+                        <img
+                          src={style.thumbnail}
+                          alt={style.name}
+                          className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                          loading="eager"
+                        />
+                        {active && (
+                          <span className="absolute right-0.5 bottom-0.5 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-[#1652f0] text-white shadow-xs">
+                            <Check className="h-2.5 w-2.5 stroke-[3]" />
+                          </span>
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="max-w-[126px] truncate text-xs font-semibold text-foreground">
+                          {style.name}
+                        </div>
+                        <div className="text-[10px] text-muted-foreground">
+                          {style.autoTransparent ? 'LoRA · PNG' : 'Custom LoRA'}
+                        </div>
+                      </div>
+                    </button>
+                  )
+                })}
+              </div>
+
+              {styleDrawerOpen && (
+                <div className="mt-3 rounded-2xl border border-border/70 bg-muted/25 p-3">
+                  <div className="mb-3 flex flex-wrap items-center gap-1.5">
+                    {STYLE_TABS.map((tab) => (
                       <button
-                        key={style.id}
+                        key={tab.id}
                         type="button"
-                        onClick={() => handleSelectStyle(style)}
+                        onClick={() => setActiveStyleTab(tab.id)}
                         className={cn(
-                          'group relative flex flex-col overflow-hidden rounded-2xl border bg-white text-left transition-all duration-200',
-                          isSelected
-                            ? 'border-[#1652f0] ring-2 ring-[#1652f0]/25 shadow-sm'
-                            : 'border-border hover:border-[#1652f0]/40 hover:shadow-xs',
+                          'inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition',
+                          activeStyleTab === tab.id
+                            ? 'bg-foreground text-background'
+                            : 'bg-background text-muted-foreground hover:text-foreground',
                         )}
                       >
-                        <div
-                          style={style.autoTransparent ? CHECKERBOARD_STYLE : undefined}
-                          className="relative aspect-[4/3] w-full overflow-hidden bg-[#f2f5fa]"
+                        <span>{tab.label}</span>
+                        {tab.pill && (
+                          <span
+                            className={cn(
+                              'rounded-full px-1.5 py-0.2 text-[10px]',
+                              activeStyleTab === tab.id
+                                ? 'bg-background/20 text-background'
+                                : 'bg-[#1652f0]/10 text-[#1652f0]',
+                            )}
+                          >
+                            {tab.pill}
+                          </span>
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4">
+                    {tabStyles.map((style) => {
+                      const active = selectedStyleId === style.id
+                      return (
+                        <button
+                          key={style.id}
+                          type="button"
+                          onClick={() => {
+                            handleSelectStyle(style)
+                            setStyleDrawerOpen(false)
+                          }}
+                          className={cn(
+                            'flex items-center gap-2 rounded-xl border p-1.5 text-left transition',
+                            active
+                              ? 'border-[#1652f0] bg-[#1652f0]/[0.07]'
+                              : 'border-border/70 bg-background hover:border-border',
+                          )}
                         >
                           <img
                             src={style.thumbnail}
                             alt={style.name}
+                            className="h-9 w-9 shrink-0 rounded-lg object-cover"
                             loading="lazy"
-                            className={cn(
-                              'size-full transition-transform duration-300 group-hover:scale-105',
-                              style.autoTransparent ? 'object-contain p-3' : 'object-cover',
-                            )}
                           />
-                          {style.autoTransparent && (
-                            <span className="absolute top-2 left-2 inline-flex items-center gap-1 rounded-full bg-white/90 px-2 py-0.5 text-[10px] font-semibold text-[#0f3fc4] shadow-xs backdrop-blur-xs">
-                              PNG
-                            </span>
-                          )}
-                          {isSelected && (
-                            <span className="absolute top-2 right-2 flex size-6 items-center justify-center rounded-full bg-[#1652f0] text-white shadow-xs">
-                              <Check className="size-3.5" aria-hidden />
-                            </span>
-                          )}
-                        </div>
-                        <div className="p-2.5 sm:p-3">
-                          <div className="truncate text-xs font-semibold text-[#0b1f33] sm:text-sm">{style.name}</div>
-                          <div className="mt-0.5 truncate text-[11px] text-muted-foreground">{style.shortDesc}</div>
-                        </div>
-                      </button>
-                    )
-                  })}
-                </div>
-              </section>
-
-              {/* Curated Showcase Grid — One-Click Remix */}
-              <section aria-label="Curated showcase" className="space-y-4 pt-2">
-                <div className="flex items-end justify-between gap-2">
-                  <div>
-                    <h2 className="text-lg font-semibold tracking-[-0.02em] text-[#0b1f33]">
-                      Made with Transovo Images
-                    </h2>
-                    <p className="text-xs text-muted-foreground sm:text-sm">
-                      Tap any piece to load its prompt, style, and transparency setting in one click.
-                    </p>
+                          <div className="min-w-0">
+                            <div className="truncate text-xs font-semibold text-foreground">{style.name}</div>
+                            <div className="truncate text-[10px] text-muted-foreground">{style.shortDesc}</div>
+                          </div>
+                        </button>
+                      )
+                    })}
                   </div>
                 </div>
+              )}
+            </div>
 
-                <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3">
-                  {SHOWCASE_ITEMS.map((item) => (
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-3">
+              <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Aspect ratio">
+                {ASPECT_RATIOS.map((ar) => {
+                  const active = aspectRatio === ar.id
+                  return (
                     <button
-                      key={item.id}
+                      key={ar.id}
                       type="button"
-                      onClick={() => handleRemixShowcase(item)}
-                      className="group relative flex flex-col overflow-hidden rounded-2xl border border-border bg-white text-left transition-all hover:border-[#1652f0]/40 hover:shadow-sm"
+                      onClick={() => setAspectRatio(ar.id)}
+                      title={ar.label + ' ' + ar.hint + ' (' + ar.width + '×' + ar.height + ')'}
+                      className={cn(
+                        'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition',
+                        active
+                          ? 'bg-foreground text-background shadow-2xs'
+                          : 'bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground',
+                      )}
                     >
-                      <div
-                        style={item.transparent ? CHECKERBOARD_STYLE : undefined}
-                        className="relative aspect-square w-full overflow-hidden bg-[#f2f5fa]"
-                      >
-                        <img
-                          src={item.imageUrl}
-                          alt={item.title}
-                          loading="lazy"
-                          className={cn(
-                            'size-full transition-transform duration-300 group-hover:scale-105',
-                            item.transparent ? 'object-contain p-4' : 'object-cover',
-                          )}
-                        />
-                        {item.transparent && (
-                          <span className="absolute top-2.5 left-2.5 inline-flex items-center gap-1 rounded-full bg-white/95 px-2 py-0.5 text-[10px] font-semibold text-[#0f3fc4] shadow-xs">
-                            <CheckerIcon className="size-3" />
-                            Transparent PNG
-                          </span>
-                        )}
-                      </div>
-                      <div className="p-3">
-                        <div className="truncate text-xs font-semibold text-[#0b1f33] sm:text-sm">{item.title}</div>
-                        <div className="mt-0.5 flex items-center justify-between gap-2">
-                          <span className="truncate text-[11px] text-muted-foreground">{item.styleLabel}</span>
-                          <span className="shrink-0 text-[11px] font-semibold text-[#1652f0]">Remix →</span>
-                        </div>
-                      </div>
+                      <RatioGlyph ratio={ar.id} />
+                      <span>{ar.label}</span>
+                    </button>
+                  )
+                })}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="inline-flex items-center rounded-full border border-border/70 bg-muted/40 p-0.5">
+                  {([1, 4, 8] as const).map((n) => (
+                    <button
+                      key={n}
+                      type="button"
+                      onClick={() => setCount(n)}
+                      className={cn(
+                        'rounded-full px-2.5 py-0.5 text-xs font-medium transition',
+                        count === n
+                          ? 'bg-background text-foreground shadow-2xs'
+                          : 'text-muted-foreground hover:text-foreground',
+                      )}
+                    >
+                      {n}×
                     </button>
                   ))}
                 </div>
-              </section>
+
+                <button
+                  type="button"
+                  onClick={() => setTransparent((v) => !v)}
+                  aria-pressed={transparent}
+                  className={cn(
+                    'inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition',
+                    transparent
+                      ? 'border-[#1652f0]/40 bg-[#1652f0]/10 text-[#1652f0]'
+                      : 'border-border/70 bg-background text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  <CheckerIcon className="h-3.5 w-3.5" />
+                  <span>Transparent PNG</span>
+                </button>
+              </div>
             </div>
-          )}
-        </div>
+
+            {generating && (
+              <div className="mt-3 rounded-2xl border border-[#1652f0]/20 bg-[#1652f0]/[0.04] px-3.5 py-2.5">
+                <div className="mb-1.5 flex items-center justify-between gap-2 text-xs">
+                  <span className="flex items-center gap-2 font-medium text-foreground">
+                    <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-[#1652f0]" />
+                    {progressText || 'Composing your artwork…'}
+                  </span>
+                  <span className="tabular-nums text-[11px] font-medium text-muted-foreground">
+                    {elapsedSec}s
+                  </span>
+                </div>
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#1652f0]/15">
+                  <div
+                    className="h-full rounded-full bg-[#1652f0] transition-all duration-500 ease-out"
+                    style={{ width: String(Math.max(10, Math.min(100, progressPct))) + '%' }}
+                  />
+                </div>
+              </div>
+            )}
+
+            {errorMsg && (
+              <div
+                role="alert"
+                className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700"
+              >
+                <span>{errorMsg}</span>
+                <button type="button" onClick={() => setErrorMsg(null)} aria-label="Dismiss error">
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
+          </div>
+        </section>
+
+        {activeResults.length > 0 && (
+          <section ref={resultsRef} aria-label="Latest creations" className="space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <span className="inline-block h-2 w-2 rounded-full bg-[#1652f0]" />
+                <h3 className="text-sm font-semibold tracking-[-0.01em] text-foreground">Just Created</h3>
+                <span className="text-xs text-muted-foreground">Saved to My Creations</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setViewMode('creations')}
+                className="text-xs font-medium text-[#1652f0] hover:underline"
+              >
+                View all ({creations.length})
+              </button>
+            </div>
+            <div className="columns-1 gap-4 sm:columns-2 lg:columns-3 xl:columns-4">
+              {activeResults.map((item) => (
+                <MasonryCreationCard
+                  key={item.id}
+                  item={item}
+                  onOpen={() => openCreationLightbox(item)}
+                  onUsePrompt={() =>
+                    handleUsePrompt({
+                      prompt: item.prompt,
+                      styleId: item.styleId,
+                      aspectRatio: inferAspectRatio(item.width, item.height),
+                      transparent: item.transparent,
+                    })
+                  }
+                  onRemix={() =>
+                    handleRemix({
+                      prompt: item.prompt,
+                      styleId: item.styleId,
+                      aspectRatio: inferAspectRatio(item.width, item.height),
+                      transparent: item.transparent,
+                    })
+                  }
+                  onEdit={() =>
+                    void handleEditSource({
+                      imageUrl: item.dataUrl,
+                      prompt: item.prompt,
+                      styleId: item.styleId,
+                      transparent: item.transparent,
+                    })
+                  }
+                  onDelete={() => void handleDeleteCreation(item.id)}
+                />
+              ))}
+            </div>
+          </section>
+        )}
+
+        {viewMode === 'explore' ? (
+          <section aria-label="Curated showcase masonry" className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-lg font-semibold tracking-[-0.02em] text-foreground">
+                  Editorial Showcase
+                </h3>
+                <p className="text-xs text-muted-foreground">
+                  Hover any artwork to use its prompt, remix instantly, or open in Edit mode.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {EXPLORE_FILTERS.map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setExploreFilter(f.id)}
+                    className={cn(
+                      'rounded-full px-3 py-1 text-xs font-medium transition',
+                      exploreFilter === f.id
+                        ? 'bg-foreground text-background'
+                        : 'border border-border/70 bg-background text-muted-foreground hover:text-foreground',
+                    )}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div
+              data-testid="masonry-showcase-grid"
+              className="columns-1 gap-4 sm:columns-2 lg:columns-3 xl:columns-4"
+            >
+              {filteredShowcase.map((item) => (
+                <MasonryShowcaseCard
+                  key={item.id}
+                  item={item}
+                  onOpen={() => openShowcaseLightbox(item)}
+                  onUsePrompt={() =>
+                    handleUsePrompt({
+                      prompt: item.prompt,
+                      styleId: item.styleId,
+                      aspectRatio: item.aspectRatio,
+                      transparent: item.transparent,
+                    })
+                  }
+                  onRemix={() =>
+                    handleRemix({
+                      prompt: item.prompt,
+                      styleId: item.styleId,
+                      aspectRatio: item.aspectRatio,
+                      transparent: item.transparent,
+                    })
+                  }
+                  onEdit={() =>
+                    void handleEditSource({
+                      imageUrl: item.imageUrl,
+                      prompt: item.prompt,
+                      styleId: item.styleId,
+                      transparent: item.transparent,
+                    })
+                  }
+                />
+              ))}
+            </div>
+          </section>
+        ) : (
+          <section aria-label="My Creations masonry" className="space-y-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-lg font-semibold tracking-[-0.02em] text-foreground">My Creations</h3>
+                <p className="text-xs text-muted-foreground">
+                  Private to your account on this device · Click any piece for full-resolution preview.
+                </p>
+              </div>
+            </div>
+
+            {creations.length === 0 ? (
+              <div className="flex flex-col items-center justify-center rounded-3xl border border-dashed border-border bg-muted/20 px-6 py-16 text-center">
+                <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-[#1652f0]/10 text-[#1652f0]">
+                  <ImagePlus className="h-6 w-6" />
+                </div>
+                <h4 className="text-base font-semibold text-foreground">Your studio gallery is ready</h4>
+                <p className="mt-1 max-w-sm text-xs text-muted-foreground">
+                  Pick one of the 7 custom LoRA styles above and describe your vision, or remix a piece from Explore.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setViewMode('explore')}
+                  className="mt-4 rounded-full bg-foreground px-4 py-2 text-xs font-semibold text-background transition hover:opacity-90"
+                >
+                  Browse Showcase
+                </button>
+              </div>
+            ) : (
+              <div
+                data-testid="masonry-creations-grid"
+                className="columns-1 gap-4 sm:columns-2 lg:columns-3 xl:columns-4"
+              >
+                {creations.map((item) => (
+                  <MasonryCreationCard
+                    key={item.id}
+                    item={item}
+                    onOpen={() => openCreationLightbox(item)}
+                    onUsePrompt={() =>
+                      handleUsePrompt({
+                        prompt: item.prompt,
+                        styleId: item.styleId,
+                        aspectRatio: inferAspectRatio(item.width, item.height),
+                        transparent: item.transparent,
+                      })
+                    }
+                    onRemix={() =>
+                      handleRemix({
+                        prompt: item.prompt,
+                        styleId: item.styleId,
+                        aspectRatio: inferAspectRatio(item.width, item.height),
+                        transparent: item.transparent,
+                      })
+                    }
+                    onEdit={() =>
+                      void handleEditSource({
+                        imageUrl: item.dataUrl,
+                        prompt: item.prompt,
+                        styleId: item.styleId,
+                        transparent: item.transparent,
+                      })
+                    }
+                    onDelete={() => void handleDeleteCreation(item.id)}
+                  />
+                ))}
+              </div>
+            )}
+          </section>
+        )}
       </main>
 
-      {/* Lightbox Modal (Full Resolution + Checkerboard Toggle + Before/After Slider) */}
       {lightboxItem && (
         <div
           role="dialog"
           aria-modal="true"
-          aria-label="Image preview"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#0b1f33]/65 p-3 backdrop-blur-sm sm:p-6"
+          aria-label="Artwork preview"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-3 backdrop-blur-md sm:p-6"
           onClick={() => setLightboxItem(null)}
         >
           <div
-            className="relative max-h-[92dvh] w-full max-w-3xl overflow-y-auto rounded-2xl border border-border bg-white p-4 shadow-2xl sm:p-6"
+            className="relative grid max-h-[92vh] w-full max-w-5xl grid-cols-1 overflow-hidden rounded-3xl border border-border/80 bg-card shadow-2xl md:grid-cols-[minmax(0,1.4fr)_340px]"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between gap-3 pb-3">
-              <div className="flex flex-wrap items-center gap-2">
-                {lightboxItem.styleId && (
-                  <span className="rounded-full bg-[#eaf1ff] px-2.5 py-0.5 text-xs font-semibold text-[#0f3fc4]">
-                    {getStyleById(lightboxItem.styleId)?.name ?? 'Custom'}
-                  </span>
-                )}
-                {lightboxItem.transparent && (
-                  <button
-                    type="button"
-                    onClick={() => setLightboxChecker((v) => !v)}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-border bg-[#f8fafc] px-2.5 py-0.5 text-xs font-medium text-[#0b1f33] hover:bg-muted"
-                  >
-                    <CheckerIcon className="size-3.5 text-[#1652f0]" />
-                    {lightboxChecker ? 'Checkerboard on' : 'Checkerboard off'}
-                  </button>
-                )}
-              </div>
-              <button
-                type="button"
-                onClick={() => setLightboxItem(null)}
-                aria-label="Close preview"
-                className="flex size-8 items-center justify-center rounded-lg border border-border text-muted-foreground hover:bg-muted hover:text-foreground"
-              >
-                <X className="size-4" />
-              </button>
+            <button
+              type="button"
+              onClick={() => setLightboxItem(null)}
+              aria-label="Close preview"
+              className="absolute top-3 right-3 z-20 flex h-8 w-8 items-center justify-center rounded-full bg-background/90 text-foreground shadow-sm backdrop-blur-md transition hover:bg-background"
+            >
+              <X className="h-4 w-4" />
+            </button>
+
+            <div
+              className={cn(
+                'relative flex min-h-[280px] items-center justify-center overflow-auto p-4 sm:p-6',
+                lightboxBackdrop === 'dark' && 'bg-slate-950',
+                lightboxBackdrop === 'light' && 'bg-slate-50',
+              )}
+              style={lightboxBackdrop === 'checker' ? CHECKERBOARD_STYLE : undefined}
+            >
+              <img
+                src={lightboxItem.imageUrl}
+                alt={lightboxItem.prompt}
+                className="max-h-[68vh] w-auto max-w-full rounded-xl object-contain shadow-lg"
+              />
+              {lightboxItem.transparent && (
+                <div className="absolute bottom-3 left-3 inline-flex items-center gap-1 rounded-full border border-border/80 bg-background/90 p-1 text-[11px] font-medium shadow-xs backdrop-blur-md">
+                  {(['checker', 'light', 'dark'] as const).map((bg) => (
+                    <button
+                      key={bg}
+                      type="button"
+                      onClick={() => setLightboxBackdrop(bg)}
+                      className={cn(
+                        'rounded-full px-2.5 py-0.5 capitalize transition',
+                        lightboxBackdrop === bg ? 'bg-foreground text-background' : 'text-muted-foreground',
+                      )}
+                    >
+                      {bg}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
-            {lightboxItem.isEdit && lightboxItem.referenceImageUrl ? (
-              <BeforeAfterSlider
-                beforeUrl={lightboxItem.referenceImageUrl}
-                afterUrl={lightboxItem.dataUrl}
-                transparent={lightboxItem.transparent}
-                showCheckerboard={lightboxChecker}
-              />
-            ) : (
-              <div
-                style={lightboxItem.transparent && lightboxChecker ? CHECKERBOARD_STYLE : undefined}
-                className="mx-auto flex max-h-[60dvh] w-full items-center justify-center overflow-hidden rounded-2xl border border-border bg-[#f8fafc]"
-              >
-                <img
-                  src={lightboxItem.dataUrl}
-                  alt={lightboxItem.prompt}
-                  className="max-h-[60dvh] w-auto object-contain"
-                />
+            <div className="flex flex-col justify-between gap-5 overflow-y-auto border-t border-border/70 p-5 md:border-t-0 md:border-l">
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center gap-1.5 pr-6">
+                  <span className="rounded-full bg-[#1652f0]/10 px-2.5 py-0.5 text-[11px] font-semibold text-[#1652f0]">
+                    {lightboxItem.styleLabel}
+                  </span>
+                  {lightboxItem.lora && (
+                    <span className="rounded-full border border-border px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
+                      Custom LoRA
+                    </span>
+                  )}
+                  {lightboxItem.transparent && (
+                    <span className="rounded-full border border-border px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
+                      Transparent PNG
+                    </span>
+                  )}
+                </div>
+
+                {lightboxItem.title && (
+                  <h4 className="text-base font-semibold tracking-[-0.02em] text-foreground">
+                    {lightboxItem.title}
+                  </h4>
+                )}
+
+                <div className="space-y-1">
+                  <div className="text-[11px] font-medium uppercase tracking-[0.08em] text-muted-foreground">
+                    Prompt
+                  </div>
+                  <p className="text-sm leading-relaxed text-foreground">{lightboxItem.prompt}</p>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2 rounded-2xl border border-border/70 bg-muted/30 p-3 text-xs">
+                  <div>
+                    <div className="text-[10px] text-muted-foreground">Aspect Ratio</div>
+                    <div className="font-semibold text-foreground">{lightboxItem.aspectRatio}</div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] text-muted-foreground">Resolution</div>
+                    <div className="font-semibold text-foreground">
+                      {lightboxItem.width} × {lightboxItem.height}
+                    </div>
+                  </div>
+                  {typeof lightboxItem.seed === 'number' && (
+                    <div>
+                      <div className="text-[10px] text-muted-foreground">Seed</div>
+                      <div className="font-mono text-[11px] text-foreground">{lightboxItem.seed}</div>
+                    </div>
+                  )}
+                  {typeof lightboxItem.elapsedMs === 'number' && lightboxItem.elapsedMs > 0 && (
+                    <div>
+                      <div className="text-[10px] text-muted-foreground">Render Time</div>
+                      <div className="font-semibold text-foreground">
+                        {(lightboxItem.elapsedMs / 1000).toFixed(1)}s
+                      </div>
+                    </div>
+                  )}
+                </div>
               </div>
-            )}
 
-            <p className="mt-4 text-sm leading-relaxed text-[#0b1f33]">{lightboxItem.prompt}</p>
-
-            <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-border pt-4">
-              <button
-                type="button"
-                onClick={() => triggerDownload(lightboxItem.dataUrl, `transovo-${lightboxItem.id}.png`)}
-                className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#1652f0] px-4 text-xs font-semibold text-white hover:bg-[#0f3fc4]"
-              >
-                <Download className="size-3.5" aria-hidden />
-                Download PNG
-              </button>
-              <button
-                type="button"
-                onClick={() => handleEditImage(lightboxItem)}
-                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-border bg-white px-3.5 text-xs font-medium text-[#0b1f33] hover:bg-muted"
-              >
-                <Pencil className="size-3.5" aria-hidden />
-                Edit
-              </button>
-              <button
-                type="button"
-                onClick={() => handleMakeVariations(lightboxItem)}
-                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-border bg-white px-3.5 text-xs font-medium text-[#0b1f33] hover:bg-muted"
-              >
-                <Layers className="size-3.5" aria-hidden />
-                Variations (4×)
-              </button>
-              <button
-                type="button"
-                onClick={() => handleReusePrompt(lightboxItem)}
-                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-border bg-white px-3.5 text-xs font-medium text-[#0b1f33] hover:bg-muted"
-              >
-                <RotateCcw className="size-3.5" aria-hidden />
-                Reuse prompt
-              </button>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleUsePrompt({
+                      prompt: lightboxItem.prompt,
+                      styleId: lightboxItem.styleId,
+                      aspectRatio: lightboxItem.aspectRatio,
+                      transparent: lightboxItem.transparent,
+                    })
+                  }
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-border bg-background px-3 py-2 text-xs font-semibold text-foreground transition hover:bg-muted"
+                >
+                  <Sparkles className="h-3.5 w-3.5 text-[#1652f0]" />
+                  Use prompt
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleRemix({
+                      prompt: lightboxItem.prompt,
+                      styleId: lightboxItem.styleId,
+                      aspectRatio: lightboxItem.aspectRatio,
+                      transparent: lightboxItem.transparent,
+                    })
+                  }
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#1652f0] px-3 py-2 text-xs font-semibold text-white transition hover:bg-[#1245cc]"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  Remix
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void handleEditSource({
+                      imageUrl: lightboxItem.imageUrl,
+                      prompt: lightboxItem.prompt,
+                      styleId: lightboxItem.styleId,
+                      transparent: lightboxItem.transparent,
+                    })
+                  }
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-border bg-background px-3 py-2 text-xs font-semibold text-foreground transition hover:bg-muted"
+                >
+                  <Pencil className="h-3.5 w-3.5" />
+                  Edit
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    triggerDownload(
+                      lightboxItem.imageUrl,
+                      'transovo-' + lightboxItem.id + '.' + (lightboxItem.transparent ? 'png' : 'webp'),
+                    )
+                  }
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-border bg-background px-3 py-2 text-xs font-semibold text-foreground transition hover:bg-muted"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  Download
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -1247,101 +1268,211 @@ export function ImagesStudioShell() {
   )
 }
 
-function CreationCard({
+function MasonryShowcaseCard({
   item,
   onOpen,
+  onUsePrompt,
+  onRemix,
   onEdit,
-  onVariations,
-  onReuse,
+}: {
+  item: ShowcaseItem
+  onOpen: () => void
+  onUsePrompt: () => void
+  onRemix: () => void
+  onEdit: () => void
+}) {
+  return (
+    <article
+      data-aspect={item.aspectRatio}
+      className="group relative mb-4 break-inside-avoid overflow-hidden rounded-2xl border border-border/75 bg-card shadow-[0_8px_30px_-18px_rgba(15,23,42,0.22)] transition-all duration-300 hover:-translate-y-0.5 hover:shadow-[0_22px_50px_-24px_rgba(15,23,42,0.3)]"
+    >
+      <div
+        role="button"
+        tabIndex={0}
+        onClick={onOpen}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault()
+            onOpen()
+          }
+        }}
+        style={item.transparent ? CHECKERBOARD_STYLE : undefined}
+        className="relative block w-full cursor-pointer overflow-hidden bg-muted/30"
+      >
+        <img
+          src={item.imageUrl}
+          alt={item.title}
+          width={item.width}
+          height={item.height}
+          loading="lazy"
+          className="block h-auto w-full transition-transform duration-500 ease-out group-hover:scale-[1.025]"
+        />
+
+        <div className="pointer-events-none absolute top-2.5 left-2.5 flex flex-wrap items-center gap-1.5">
+          <span className="rounded-full border border-white/25 bg-slate-950/60 px-2.5 py-0.5 text-[10px] font-semibold text-white backdrop-blur-md">
+            {item.styleLabel}
+          </span>
+          {item.transparent && (
+            <span className="rounded-full border border-white/25 bg-[#1652f0]/80 px-2 py-0.5 text-[10px] font-semibold text-white backdrop-blur-md">
+              PNG
+            </span>
+          )}
+        </div>
+
+        <div className="pointer-events-none absolute top-2.5 right-2.5 flex items-center gap-1 opacity-0 transition-opacity duration-200 group-hover:opacity-100">
+          <span className="rounded-full bg-slate-950/60 px-2 py-0.5 text-[10px] font-medium text-white backdrop-blur-md">
+            {item.aspectRatio}
+          </span>
+          <span className="flex h-6 w-6 items-center justify-center rounded-full bg-slate-950/60 text-white backdrop-blur-md">
+            <Expand className="h-3 w-3" />
+          </span>
+        </div>
+
+        <div className="absolute inset-x-0 bottom-0 flex flex-col justify-end bg-gradient-to-t from-slate-950/90 via-slate-950/55 to-transparent p-3 pt-12 opacity-0 transition-opacity duration-200 group-hover:opacity-100 focus-within:opacity-100">
+          <p className="mb-2.5 line-clamp-2 text-xs leading-snug text-white/95">{item.prompt}</p>
+          <div className="flex flex-wrap items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+            <button
+              type="button"
+              onClick={onUsePrompt}
+              className="inline-flex items-center gap-1 rounded-full bg-white/95 px-2.5 py-1 text-[11px] font-semibold text-slate-900 shadow-xs transition hover:bg-white"
+            >
+              <Sparkles className="h-3 w-3 text-[#1652f0]" />
+              Use prompt
+            </button>
+            <button
+              type="button"
+              onClick={onRemix}
+              className="inline-flex items-center gap-1 rounded-full bg-[#1652f0] px-2.5 py-1 text-[11px] font-semibold text-white shadow-xs transition hover:bg-[#1245cc]"
+            >
+              <RefreshCw className="h-3 w-3" />
+              Remix
+            </button>
+            <button
+              type="button"
+              onClick={onEdit}
+              title="Edit this image"
+              className="inline-flex h-6.5 w-6.5 items-center justify-center rounded-full border border-white/25 bg-white/15 text-white backdrop-blur-md transition hover:bg-white/25"
+            >
+              <Pencil className="h-3 w-3" />
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                triggerDownload(item.imageUrl, 'transovo-' + item.id + '.' + (item.transparent ? 'png' : 'webp'))
+              }
+              title="Download"
+              className="inline-flex h-6.5 w-6.5 items-center justify-center rounded-full border border-white/25 bg-white/15 text-white backdrop-blur-md transition hover:bg-white/25"
+            >
+              <Download className="h-3 w-3" />
+            </button>
+          </div>
+        </div>
+      </div>
+    </article>
+  )
+}
+
+function MasonryCreationCard({
+  item,
+  onOpen,
+  onUsePrompt,
+  onRemix,
+  onEdit,
   onDelete,
 }: {
   item: StoredCreation
   onOpen: () => void
+  onUsePrompt: () => void
+  onRemix: () => void
   onEdit: () => void
-  onVariations: () => void
-  onReuse: () => void
-  onDelete?: () => void
+  onDelete: () => void
 }) {
+  const style = getStyleById(item.styleId)
+  const ratio = inferAspectRatio(item.width, item.height)
+
   return (
-    <div className="group flex flex-col overflow-hidden rounded-2xl border border-border bg-white shadow-xs transition-all hover:border-[#1652f0]/35 hover:shadow-sm">
-      <button
-        type="button"
+    <article
+      data-aspect={ratio}
+      className="group relative mb-4 break-inside-avoid overflow-hidden rounded-2xl border border-border/75 bg-card shadow-[0_8px_30px_-18px_rgba(15,23,42,0.22)] transition-all duration-300 hover:-translate-y-0.5 hover:shadow-[0_22px_50px_-24px_rgba(15,23,42,0.3)]"
+    >
+      <div
+        role="button"
+        tabIndex={0}
         onClick={onOpen}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault()
+            onOpen()
+          }
+        }}
         style={item.transparent ? CHECKERBOARD_STYLE : undefined}
-        className="relative aspect-square w-full overflow-hidden bg-[#f8fafc] text-left"
+        className="relative block w-full cursor-pointer overflow-hidden bg-muted/30"
       >
         <img
           src={item.dataUrl}
           alt={item.prompt}
-          className={cn(
-            'size-full transition-transform duration-300 group-hover:scale-[1.02]',
-            item.transparent ? 'object-contain p-3' : 'object-cover',
-          )}
+          width={item.width || 1024}
+          height={item.height || 1024}
+          className="block h-auto w-full transition-transform duration-500 ease-out group-hover:scale-[1.025]"
         />
-        <div className="absolute top-2.5 left-2.5 flex flex-wrap gap-1.5">
-          {item.transparent && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-white/95 px-2 py-0.5 text-[10px] font-semibold text-[#0f3fc4] shadow-xs">
-              <CheckerIcon className="size-3" />
-              Transparent PNG
-            </span>
-          )}
-          {item.isEdit && (
-            <span className="rounded-full bg-[#0b1f33]/80 px-2 py-0.5 text-[10px] font-semibold text-white">
-              Edited
-            </span>
-          )}
-        </div>
-        <span className="absolute right-2.5 bottom-2.5 flex size-8 items-center justify-center rounded-lg bg-white/90 text-[#0b1f33] opacity-90 shadow-xs transition-opacity group-hover:opacity-100">
-          <Expand className="size-3.5" aria-hidden />
-        </span>
-      </button>
 
-      <div className="flex flex-wrap items-center justify-between gap-1.5 border-t border-border/70 px-3 py-2.5">
-        <div className="flex flex-wrap items-center gap-1">
-          <button
-            type="button"
-            onClick={() => triggerDownload(item.dataUrl, `transovo-${item.id}.png`)}
-            className="inline-flex h-7 items-center gap-1 rounded-lg bg-[#eaf1ff] px-2 text-[11px] font-semibold text-[#0f3fc4] hover:bg-[#dce8ff]"
-          >
-            <Download className="size-3" aria-hidden />
-            PNG
-          </button>
-          <button
-            type="button"
-            onClick={onEdit}
-            className="inline-flex h-7 items-center gap-1 rounded-lg border border-border bg-white px-2 text-[11px] font-medium text-[#0b1f33] hover:bg-muted"
-          >
-            <Pencil className="size-3" aria-hidden />
-            Edit
-          </button>
-          <button
-            type="button"
-            onClick={onVariations}
-            className="inline-flex h-7 items-center gap-1 rounded-lg border border-border bg-white px-2 text-[11px] font-medium text-[#0b1f33] hover:bg-muted"
-          >
-            <Layers className="size-3" aria-hidden />
-            4×
-          </button>
-          <button
-            type="button"
-            onClick={onReuse}
-            title="Reuse prompt"
-            className="inline-flex h-7 items-center gap-1 rounded-lg border border-border bg-white px-2 text-[11px] font-medium text-[#0b1f33] hover:bg-muted"
-          >
-            <RotateCcw className="size-3" aria-hidden />
-          </button>
+        <div className="pointer-events-none absolute top-2.5 left-2.5 flex flex-wrap items-center gap-1.5">
+          <span className="rounded-full border border-white/25 bg-slate-950/60 px-2.5 py-0.5 text-[10px] font-semibold text-white backdrop-blur-md">
+            {style?.name ?? 'Transovo Studio'}
+          </span>
+          {item.transparent && (
+            <span className="rounded-full border border-white/25 bg-[#1652f0]/80 px-2 py-0.5 text-[10px] font-semibold text-white backdrop-blur-md">
+              PNG
+            </span>
+          )}
         </div>
-        {onDelete && (
-          <button
-            type="button"
-            onClick={onDelete}
-            aria-label="Delete creation"
-            className="inline-flex size-7 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-[#df1b41]"
-          >
-            <Trash2 className="size-3.5" aria-hidden />
-          </button>
-        )}
+
+        <div className="absolute inset-x-0 bottom-0 flex flex-col justify-end bg-gradient-to-t from-slate-950/90 via-slate-950/55 to-transparent p-3 pt-12 opacity-0 transition-opacity duration-200 group-hover:opacity-100 focus-within:opacity-100">
+          <p className="mb-2.5 line-clamp-2 text-xs leading-snug text-white/95">{item.prompt}</p>
+          <div className="flex flex-wrap items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+            <button
+              type="button"
+              onClick={onUsePrompt}
+              className="inline-flex items-center gap-1 rounded-full bg-white/95 px-2.5 py-1 text-[11px] font-semibold text-slate-900 transition hover:bg-white"
+            >
+              <Sparkles className="h-3 w-3 text-[#1652f0]" />
+              Use prompt
+            </button>
+            <button
+              type="button"
+              onClick={onRemix}
+              className="inline-flex items-center gap-1 rounded-full bg-[#1652f0] px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-[#1245cc]"
+            >
+              <RefreshCw className="h-3 w-3" />
+              Remix
+            </button>
+            <button
+              type="button"
+              onClick={onEdit}
+              title="Edit"
+              className="inline-flex h-6.5 w-6.5 items-center justify-center rounded-full border border-white/25 bg-white/15 text-white backdrop-blur-md transition hover:bg-white/25"
+            >
+              <Pencil className="h-3 w-3" />
+            </button>
+            <button
+              type="button"
+              onClick={() => triggerDownload(item.dataUrl, 'transovo-' + item.id + '.png')}
+              title="Download"
+              className="inline-flex h-6.5 w-6.5 items-center justify-center rounded-full border border-white/25 bg-white/15 text-white backdrop-blur-md transition hover:bg-white/25"
+            >
+              <Download className="h-3 w-3" />
+            </button>
+            <button
+              type="button"
+              onClick={onDelete}
+              title="Delete"
+              className="ml-auto inline-flex h-6.5 w-6.5 items-center justify-center rounded-full border border-white/25 bg-red-500/75 text-white backdrop-blur-md transition hover:bg-red-500"
+            >
+              <Trash2 className="h-3 w-3" />
+            </button>
+          </div>
+        </div>
       </div>
-    </div>
+    </article>
   )
 }

@@ -1,19 +1,110 @@
 import { NextRequest, NextResponse } from 'next/server'
 import {
+  ALLOWED_MING_LORAS,
   ASPECT_RATIOS,
   buildEffectivePrompt,
   getStyleById,
   type AspectRatioId,
+  type MingLoraId,
 } from '@/lib/image-styles'
+import { getAuthenticatedUserId } from '@/lib/server/auth/session'
 
 export const runtime = 'nodejs'
 export const maxDuration = 300
 
 const DEFAULT_MING_ENDPOINT = 'https://qe40ds8nyz0yhh.api.runpod.ai'
+const MAX_PROMPT_CHARS = 2000
+const MAX_REFERENCE_B64_CHARS = 16 * 1024 * 1024 // ~12MB binary image cap
+const REQUEST_TIMEOUT_MS = 180_000
+
+// ── 100–1,000 Concurrent-User Hardening: Bounded Rate Limiter & In-Flight Guard ──
+const RATE_WINDOW_MS = 60_000
+const MAX_REQ_PER_WINDOW = 24
+const MAX_INFLIGHT_PER_USER = 3
+const MAX_TRACKED_KEYS = 2_000
+
+interface UserRateBucket {
+  timestamps: number[]
+  inflight: number
+  lastSeen: number
+}
+
+const rateBuckets = new Map<string, UserRateBucket>()
+
+function pruneRateBuckets(now: number) {
+  if (rateBuckets.size <= MAX_TRACKED_KEYS) return
+  for (const [k, b] of rateBuckets) {
+    if (b.inflight <= 0 && now - b.lastSeen > RATE_WINDOW_MS * 2) {
+      rateBuckets.delete(k)
+    }
+    if (rateBuckets.size <= MAX_TRACKED_KEYS) break
+  }
+  // Hard cap eviction (oldest first)
+  while (rateBuckets.size > MAX_TRACKED_KEYS) {
+    const oldestKey = rateBuckets.keys().next().value
+    if (!oldestKey) break
+    rateBuckets.delete(oldestKey)
+  }
+}
+
+function acquireUserSlot(key: string): { ok: true; release: () => void } | { ok: false; status: number; error: string } {
+  const now = Date.now()
+  pruneRateBuckets(now)
+
+  let bucket = rateBuckets.get(key)
+  if (!bucket) {
+    bucket = { timestamps: [], inflight: 0, lastSeen: now }
+    rateBuckets.set(key, bucket)
+  }
+
+  bucket.timestamps = bucket.timestamps.filter((t) => now - t < RATE_WINDOW_MS)
+  bucket.lastSeen = now
+
+  if (bucket.inflight >= MAX_INFLIGHT_PER_USER) {
+    return {
+      ok: false,
+      status: 429,
+      error: 'You already have several creations rendering — please wait a moment for one to finish.',
+    }
+  }
+  if (bucket.timestamps.length >= MAX_REQ_PER_WINDOW) {
+    return {
+      ok: false,
+      status: 429,
+      error: 'You are creating really fast! Please pause a few seconds and try again.',
+    }
+  }
+
+  bucket.timestamps.push(now)
+  bucket.inflight += 1
+
+  let released = false
+  return {
+    ok: true,
+    release: () => {
+      if (released) return
+      released = true
+      const current = rateBuckets.get(key)
+      if (current) {
+        current.inflight = Math.max(0, current.inflight - 1)
+        current.lastSeen = Date.now()
+      }
+    },
+  }
+}
+
+function resolveClientKey(req: NextRequest, userId: string | null): string {
+  if (userId) return `u:${userId}`
+  const fwd = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim()
+  const realIp = req.headers.get('x-real-ip')?.trim()
+  return `ip:${fwd || realIp || 'anon'}`
+}
 
 interface GenerateBody {
   prompt?: string
   styleId?: string | null
+  lora?: string | null
+  loraScale?: number | null
   aspectRatio?: AspectRatioId
   count?: number
   transparent?: boolean
@@ -34,6 +125,7 @@ interface MingResponseRaw {
   elapsed_s?: number
   width?: number
   height?: number
+  lora?: string | null
 }
 
 export interface GeneratedImageItem {
@@ -44,6 +136,7 @@ export interface GeneratedImageItem {
   transparent: boolean
   seed: number
   styleId: string | null
+  lora?: string | null
   prompt: string
   elapsedMs: number
   createdAt: string
@@ -60,6 +153,15 @@ function stripDataUrlPrefix(b64: string): string {
   return idx !== -1 ? b64.slice(idx + 1) : b64
 }
 
+function resolveAllowedLora(requested?: string | null): MingLoraId | null {
+  if (!requested) return null
+  const trimmed = requested.trim()
+  if ((ALLOWED_MING_LORAS as readonly string[]).includes(trimmed)) {
+    return trimmed as MingLoraId
+  }
+  return null
+}
+
 async function callMingBatch(params: {
   endpoint: string
   apiKey: string
@@ -68,10 +170,12 @@ async function callMingBatch(params: {
   height: number
   count: number
   transparent: boolean
+  lora?: MingLoraId | null
+  loraScale?: number | null
   referenceImageBase64?: string | null
   seed?: number | null
   signal?: AbortSignal
-}): Promise<{ images: MingImageRaw[]; elapsedMs: number }> {
+}): Promise<{ images: MingImageRaw[]; elapsedMs: number; lora: string | null }> {
   const isEdit = Boolean(params.referenceImageBase64)
   const route = isEdit ? '/edit' : '/generate'
   const url = `${params.endpoint.replace(/\/$/, '')}${route}`
@@ -82,6 +186,13 @@ async function callMingBatch(params: {
     steps: 12,
     transparent: Boolean(params.transparent),
     format: 'png',
+  }
+
+  if (params.lora) {
+    payload.lora = params.lora
+    if (typeof params.loraScale === 'number' && Number.isFinite(params.loraScale)) {
+      payload.lora_scale = Math.max(0.1, Math.min(1.3, params.loraScale))
+    }
   }
 
   if (isEdit && params.referenceImageBase64) {
@@ -96,7 +207,7 @@ async function callMingBatch(params: {
   }
 
   const controller = new AbortController()
-  const timeout = setTimeout(() => controller.abort(), 180_000)
+  const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
   const onParentAbort = () => controller.abort()
   params.signal?.addEventListener('abort', onParentAbort, { once: true })
 
@@ -127,6 +238,7 @@ async function callMingBatch(params: {
     return {
       images: imgs,
       elapsedMs: typeof data.elapsed_s === 'number' ? Math.round(data.elapsed_s * 1000) : Date.now() - startedAt,
+      lora: data.lora ?? params.lora ?? null,
     }
   } catch (err) {
     if (err instanceof Error && err.name === 'AbortError') {
@@ -144,6 +256,7 @@ function mapImages(
   meta: {
     transparent: boolean
     styleId: string | null
+    lora: string | null
     prompt: string
     elapsedMs: number
     isEdit: boolean
@@ -158,6 +271,7 @@ function mapImages(
     transparent: meta.transparent,
     seed: img.seed,
     styleId: meta.styleId,
+    lora: meta.lora,
     prompt: meta.prompt,
     elapsedMs: meta.elapsedMs,
     createdAt: now,
@@ -177,8 +291,11 @@ export async function POST(req: NextRequest) {
   if (!prompt) {
     return NextResponse.json({ error: 'Please describe the image you want to create.' }, { status: 400 })
   }
-  if (prompt.length > 2000) {
+  if (prompt.length > MAX_PROMPT_CHARS) {
     return NextResponse.json({ error: 'Please keep your description under 2,000 characters.' }, { status: 400 })
+  }
+  if (body.referenceImageBase64 && body.referenceImageBase64.length > MAX_REFERENCE_B64_CHARS) {
+    return NextResponse.json({ error: 'Reference image is too large — please keep it under 12 MB.' }, { status: 413 })
   }
 
   const apiKey = process.env.RUNPOD_API_KEY_SERVERLESS || ''
@@ -189,8 +306,19 @@ export async function POST(req: NextRequest) {
     )
   }
 
+  const userId = await getAuthenticatedUserId(req).catch(() => null)
+  const slot = acquireUserSlot(resolveClientKey(req, userId))
+  if (!slot.ok) {
+    return NextResponse.json({ error: slot.error }, { status: slot.status })
+  }
+
   const endpoint = process.env.MING_ENDPOINT_URL || DEFAULT_MING_ENDPOINT
   const style = getStyleById(body.styleId)
+  const activeLora = resolveAllowedLora(body.lora ?? style?.lora ?? null)
+  const loraScale =
+    typeof body.loraScale === 'number' && Number.isFinite(body.loraScale)
+      ? body.loraScale
+      : (style?.loraScale ?? 0.85)
   const transparent = Boolean(body.transparent)
   const isEdit = Boolean(body.referenceImageBase64)
   const requestedCount = body.count === 8 ? 8 : body.count === 4 ? 4 : 1
@@ -220,6 +348,8 @@ export async function POST(req: NextRequest) {
           height,
           count: batches[b],
           transparent,
+          lora: activeLora,
+          loraScale,
           referenceImageBase64: body.referenceImageBase64,
           seed: baseSeed + b * 17,
           signal: req.signal,
@@ -229,6 +359,7 @@ export async function POST(req: NextRequest) {
           ...mapImages(res.images, {
             transparent,
             styleId: style?.id ?? null,
+            lora: res.lora,
             prompt,
             elapsedMs: res.elapsedMs,
             isEdit,
@@ -241,15 +372,19 @@ export async function POST(req: NextRequest) {
         elapsedMs: totalElapsed,
         transparent,
         styleId: style?.id ?? null,
+        lora: activeLora,
       })
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to create your image right now.'
       return NextResponse.json({ error: msg }, { status: 502 })
+    } finally {
+      slot.release()
     }
   }
 
-  // SSE streaming response with smooth plain-language progress narration
+  // SSE streaming response with smooth plain-language progress narration (zero polling)
   const encoder = new TextEncoder()
+  let ticker: ReturnType<typeof setInterval> | null = null
   const stream = new ReadableStream({
     async start(controller) {
       const send = (event: string, data: unknown) => {
@@ -270,13 +405,13 @@ export async function POST(req: NextRequest) {
           ]
         : requestedCount === 1
           ? [
-              { progress: 14, message: 'Setting up your studio…' },
+              { progress: 14, message: activeLora ? `Loading ${style?.name ?? 'custom'} style model…` : 'Setting up your studio…' },
               { progress: 45, message: style ? `Composing your ${style.name} concept…` : 'Composing your concept…' },
               { progress: 76, message: transparent ? 'Refining crisp details & transparency…' : 'Refining crisp details & lighting…' },
               { progress: 90, message: 'Polishing your artwork…' },
             ]
           : [
-              { progress: 12, message: 'Setting up your studio…' },
+              { progress: 12, message: activeLora ? `Loading ${style?.name ?? 'custom'} style model…` : 'Setting up your studio…' },
               { progress: 38, message: `Composing ${requestedCount} concepts…` },
               { progress: 68, message: transparent ? 'Refining crisp details & transparency…' : 'Refining lighting, color & crisp detail…' },
               { progress: 88, message: 'Preparing your gallery…' },
@@ -285,7 +420,7 @@ export async function POST(req: NextRequest) {
       let stageIdx = 0
       send('progress', { stage: 'setup', progress: stages[0].progress, message: stages[0].message })
 
-      const ticker = setInterval(() => {
+      ticker = setInterval(() => {
         stageIdx = Math.min(stageIdx + 1, stages.length - 1)
         const s = stages[stageIdx]
         send('progress', { stage: 'working', progress: s.progress, message: s.message })
@@ -312,6 +447,8 @@ export async function POST(req: NextRequest) {
             height,
             count: batches[b],
             transparent,
+            lora: activeLora,
+            loraScale,
             referenceImageBase64: body.referenceImageBase64,
             seed: baseSeed + b * 17,
             signal: req.signal,
@@ -320,6 +457,7 @@ export async function POST(req: NextRequest) {
           const mapped = mapImages(batchRes.images, {
             transparent,
             styleId: style?.id ?? null,
+            lora: batchRes.lora,
             prompt,
             elapsedMs: batchRes.elapsedMs,
             isEdit,
@@ -331,25 +469,32 @@ export async function POST(req: NextRequest) {
           }
         }
 
-        clearInterval(ticker)
+        if (ticker) clearInterval(ticker)
         send('progress', { stage: 'saving', progress: 98, message: 'Saving to your gallery…' })
         send('done', {
           images: allImages,
           elapsedMs: Date.now() - startedAt,
           transparent,
           styleId: style?.id ?? null,
+          lora: activeLora,
         })
       } catch (err) {
-        clearInterval(ticker)
+        if (ticker) clearInterval(ticker)
         const msg = err instanceof Error ? err.message : 'Unable to create your image right now.'
         send('error', { error: msg })
       } finally {
+        if (ticker) clearInterval(ticker)
+        slot.release()
         try {
           controller.close()
         } catch {
           /* already closed */
         }
       }
+    },
+    cancel() {
+      if (ticker) clearInterval(ticker)
+      slot.release()
     },
   })
 

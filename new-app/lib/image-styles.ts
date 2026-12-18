@@ -1,6 +1,18 @@
-export type ImageStyleTab = 'featured' | 'logos' | 'photo' | 'illustration'
+export type ImageStyleTab = 'loras' | 'featured' | 'logos' | 'photo' | 'illustration'
 
 export type AspectRatioId = '1:1' | '16:9' | '9:16' | '4:3' | '3:4'
+
+export const ALLOWED_MING_LORAS = [
+  'transovo-3d-character',
+  'anime-manga-hero',
+  'die-cut-stickers',
+  'claymation-toy-figure',
+  'cyberpunk-neon-cinematic',
+  'vintage-comic-popart',
+  'studio-executive-portrait',
+] as const
+
+export type MingLoraId = (typeof ALLOWED_MING_LORAS)[number]
 
 export interface AspectRatioSpec {
   id: AspectRatioId
@@ -13,16 +25,16 @@ export interface AspectRatioSpec {
 export const ASPECT_RATIOS: AspectRatioSpec[] = [
   { id: '1:1', label: '1:1', width: 1024, height: 1024, hint: 'Square' },
   { id: '16:9', label: '16:9', width: 1280, height: 720, hint: 'Wide' },
-  { id: '9:16', label: '9:16', width: 720, height: 1280, hint: 'Story' },
-  { id: '4:3', label: '4:3', width: 1152, height: 864, hint: 'Landscape' },
+  { id: '9:16', label: '9:16', width: 720, height: 1280, hint: 'Tall' },
   { id: '3:4', label: '3:4', width: 864, height: 1152, hint: 'Portrait' },
+  { id: '4:3', label: '4:3', width: 1152, height: 864, hint: 'Classic' },
 ]
 
 export interface ImageStylePreset {
   id: string
   name: string
   shortDesc: string
-  category: Exclude<ImageStyleTab, 'featured'>
+  category: Exclude<ImageStyleTab, 'featured' | 'loras'>
   featured?: boolean
   autoTransparent?: boolean
   thumbnail: string
@@ -30,19 +42,132 @@ export interface ImageStylePreset {
   promptSuffix: string
   samplePrompt: string
   badge?: string
-  /** Optional trained LoRA adapter ID (plugs straight in from COS-154) */
-  lora?: string
+  /** Trained custom Ming LoRA adapter ID (shipped in transovo-ming-int8 v6) */
+  lora?: MingLoraId
+  /** Recommended LoRA weight scale */
+  loraScale?: number
+  /** Trigger token trained with this LoRA */
+  trigger?: string
 }
 
 export const STYLE_TABS: { id: ImageStyleTab; label: string; pill?: string }[] = [
+  { id: 'loras', label: 'Custom Styles', pill: '7' },
   { id: 'featured', label: 'Featured' },
-  { id: 'logos', label: 'Logos & Brand', pill: 'PNG' },
+  { id: 'logos', label: 'Logos & PNG', pill: 'Alpha' },
   { id: 'photo', label: 'Photo & Cinema' },
   { id: 'illustration', label: 'Illustration & 3D' },
 ]
 
 export const IMAGE_STYLES: ImageStylePreset[] = [
-  // ── Logos & Brand (5 styles, all autoTransparent: true) ────────────────
+  // ── 7 Winning Custom Ming LoRA Styles (Serverless v6) ──────────────────
+  {
+    id: 'transovo-3d-character',
+    name: 'Transovo 3D Character',
+    shortDesc: 'Tactile stylized 3D character render',
+    category: 'illustration',
+    featured: true,
+    badge: 'Custom LoRA',
+    lora: 'transovo-3d-character',
+    loraScale: 0.85,
+    trigger: 'trsv3d',
+    thumbnail: '/images/showcase/thumb-transovo-3d-character.webp',
+    promptPrefix: 'trsv3d, ',
+    promptSuffix: ', warm cinematic studio lighting, tactile matte materials, expressive stylized 3D character design',
+    samplePrompt: 'A confident young astronaut holding a glowing star lantern, warm cinematic studio lighting',
+  },
+  {
+    id: 'anime-manga-hero',
+    name: 'Anime Manga Hero',
+    shortDesc: 'Theatrical anime key visual',
+    category: 'illustration',
+    featured: true,
+    badge: 'Custom LoRA',
+    lora: 'anime-manga-hero',
+    loraScale: 0.85,
+    trigger: 'trsvanime',
+    thumbnail: '/images/showcase/thumb-anime-manga-hero.webp',
+    promptPrefix: 'trsvanime, ',
+    promptSuffix: ', dramatic golden hour sky, crisp cel shading, luminous cinematic anime key visual',
+    samplePrompt: 'A determined young hero with a glowing blade standing on a windy rooftop at golden hour',
+  },
+  {
+    id: 'die-cut-stickers',
+    name: 'Die-Cut Stickers',
+    shortDesc: 'Glossy vinyl cutout with crisp border',
+    category: 'logos',
+    featured: true,
+    autoTransparent: true,
+    badge: 'Custom LoRA · PNG',
+    lora: 'die-cut-stickers',
+    loraScale: 0.85,
+    trigger: 'trsvsticker',
+    thumbnail: '/images/showcase/thumb-die-cut-stickers.webp',
+    promptPrefix: 'trsvsticker, ',
+    promptSuffix: ', thick crisp white die-cut sticker border, glossy vinyl finish, isolated on transparent background',
+    samplePrompt: 'An adorable corgi wearing sunglasses riding a skateboard',
+  },
+  {
+    id: 'claymation-toy-figure',
+    name: 'Claymation Toy Figure',
+    shortDesc: 'Hand-sculpted stop-motion charm',
+    category: 'illustration',
+    featured: true,
+    badge: 'Custom LoRA',
+    lora: 'claymation-toy-figure',
+    loraScale: 0.85,
+    trigger: 'trsvclay',
+    thumbnail: '/images/showcase/thumb-claymation-toy-figure.webp',
+    promptPrefix: 'trsvclay, ',
+    promptSuffix: ', handcrafted polymer clay texture, miniature studio lighting, tactile stop-motion figure',
+    samplePrompt: 'A friendly little chef panda holding a steaming bowl of ramen',
+  },
+  {
+    id: 'cyberpunk-neon-cinematic',
+    name: 'Cyberpunk Neon Cinema',
+    shortDesc: 'Rain-slick nocturnal neo-Tokyo cinema',
+    category: 'photo',
+    featured: true,
+    badge: 'Custom LoRA',
+    lora: 'cyberpunk-neon-cinematic',
+    loraScale: 0.85,
+    trigger: 'trsvcyber',
+    thumbnail: '/images/showcase/thumb-cyberpunk-neon-cinematic.webp',
+    promptPrefix: 'trsvcyber, ',
+    promptSuffix: ', rain-slicked neon reflections, electric cyan and magenta rim light, cinematic anamorphic frame',
+    samplePrompt: 'A stylish cybernetic courier in a glowing visor jacket standing on a rain-slicked Tokyo street at night',
+  },
+  {
+    id: 'vintage-comic-popart',
+    name: 'Vintage Comic Pop-Art',
+    shortDesc: 'Halftone ink & retro color plates',
+    category: 'illustration',
+    featured: true,
+    badge: 'Custom LoRA',
+    lora: 'vintage-comic-popart',
+    loraScale: 0.85,
+    trigger: 'trsvcomic',
+    thumbnail: '/images/showcase/thumb-vintage-comic-popart.webp',
+    promptPrefix: 'trsvcomic, ',
+    promptSuffix: ', bold retro ink linework, halftone dots, dynamic vintage comic book pop-art',
+    samplePrompt: 'A glamorous retro superhero leaping across a dramatic starburst sky',
+  },
+  {
+    id: 'studio-executive-portrait',
+    name: 'Studio Executive Portrait',
+    shortDesc: 'Editorial founder & campaign portrait',
+    category: 'photo',
+    featured: true,
+    badge: 'Custom LoRA',
+    lora: 'studio-executive-portrait',
+    loraScale: 0.85,
+    trigger: 'trsvportrait',
+    thumbnail: '/images/showcase/thumb-studio-executive-portrait.webp',
+    promptPrefix: 'trsvportrait, ',
+    promptSuffix: ', soft diffused studio key light, tailored editorial photography, crisp natural catchlights',
+    samplePrompt: 'A charismatic creative director in a tailored dark jacket, soft editorial studio lighting',
+  },
+
+  // ── Logos & Brand (Transparent PNG native Ming) ────────────────────────
   {
     id: 'minimalist-vector-logo',
     name: 'Minimalist Vector Logo',
@@ -97,22 +222,8 @@ export const IMAGE_STYLES: ImageStylePreset[] = [
       ', confident bold outlines, cohesive two-tone palette, memorable esports and creator brand badge, isolated cutout on a transparent background',
     samplePrompt: 'Friendly cobalt-blue fox mascot emblem wearing minimal headphones',
   },
-  {
-    id: 'die-cut-sticker',
-    name: 'Die-Cut Sticker',
-    shortDesc: 'Glossy vinyl cutout with border',
-    category: 'logos',
-    featured: true,
-    autoTransparent: true,
-    badge: 'Transparent PNG',
-    thumbnail: '/images/studio/style-sticker.png',
-    promptPrefix: 'Cute glossy die-cut vinyl sticker of ',
-    promptSuffix:
-      ', thick crisp white sticker border, vibrant clean vector illustration, playful charm, isolated cutout on a transparent background',
-    samplePrompt: 'Tiny astronaut cat holding a glowing golden star, glossy die-cut sticker',
-  },
 
-  // ── Photo & Cinema (7 styles) ──────────────────────────────────────────
+  // ── Photo & Cinema (Native Ming) ───────────────────────────────────────
   {
     id: 'editorial-product',
     name: 'Editorial Product Studio',
@@ -130,7 +241,6 @@ export const IMAGE_STYLES: ImageStylePreset[] = [
     name: 'Golden Hour Portrait',
     shortDesc: 'Warm natural 85mm editorial',
     category: 'photo',
-    featured: true,
     thumbnail: '/images/studio/style-portrait.webp',
     promptPrefix: 'Editorial golden hour portrait photography of ',
     promptSuffix:
@@ -148,28 +258,6 @@ export const IMAGE_STYLES: ImageStylePreset[] = [
     promptSuffix:
       ', warm natural daylight, honest materials, travertine and oak, balanced rectilinear composition, serene magazine-grade clarity',
     samplePrompt: 'Minimalist coastal modern living room overlooking calm blue sea at sunrise',
-  },
-  {
-    id: 'studio-headshot',
-    name: 'Executive Headshot',
-    shortDesc: 'Clean founder & LinkedIn portrait',
-    category: 'photo',
-    thumbnail: '/images/studio/style-portrait.webp',
-    promptPrefix: 'Polished executive studio headshot of ',
-    promptSuffix:
-      ', soft diffused key light, crisp catchlights, neutral architectural backdrop, sharp natural detail, editorial business portrait',
-    samplePrompt: 'Approachable tech founder in tailored charcoal blazer, clean bright studio backdrop',
-  },
-  {
-    id: 'cyberpunk-neon',
-    name: 'Cyberpunk Neon',
-    shortDesc: 'Rain-slick nocturnal cinema',
-    category: 'photo',
-    thumbnail: '/images/studio/showcase-edit-after.webp',
-    promptPrefix: 'Cinematic nocturnal neon photography of ',
-    promptSuffix:
-      ', rain-slicked reflections, electric cobalt and magenta rim lighting, atmospheric mist, anamorphic lens flare, high-contrast film still',
-    samplePrompt: 'Futuristic electric coupe parked in a rain-lit Tokyo alleyway at midnight',
   },
   {
     id: 'film-analog-35mm',
@@ -194,31 +282,7 @@ export const IMAGE_STYLES: ImageStylePreset[] = [
     samplePrompt: 'Artisan sourdough tartine with burrata, roasted figs, and drizzled honey on stoneware',
   },
 
-  // ── Illustration & 3D (8 styles) ───────────────────────────────────────
-  {
-    id: '3d-character-toy',
-    name: '3D Character Toy',
-    shortDesc: 'Matte vinyl designer collectible',
-    category: 'illustration',
-    featured: true,
-    thumbnail: '/images/studio/style-3d-toy.webp',
-    promptPrefix: 'Adorable matte vinyl 3D designer toy figure of ',
-    promptSuffix:
-      ', soft rounded geometry, tactile ceramic and satin materials, gentle studio rim lighting, clean minimalist pedestal render',
-    samplePrompt: 'Friendly cobalt-blue and ceramic-white companion robot with glowing cyan eyes',
-  },
-  {
-    id: 'anime-hero',
-    name: 'Anime Hero',
-    shortDesc: 'Luminous theatrical key visual',
-    category: 'illustration',
-    featured: true,
-    thumbnail: '/images/studio/style-anime.webp',
-    promptPrefix: 'Vibrant modern theatrical anime key visual illustration of ',
-    promptSuffix:
-      ', crisp cel shading, luminous golden clouds, rich atmospheric depth, expressive cinematic framing',
-    samplePrompt: 'Young traveler overlooking a floating harbor city at golden sunset',
-  },
+  // ── Illustration & 3D (Native Ming) ────────────────────────────────────
   {
     id: 'typography-poster',
     name: 'Bold Typography Poster',
@@ -229,28 +293,6 @@ export const IMAGE_STYLES: ImageStylePreset[] = [
     promptSuffix:
       ', razor-sharp legible typography, grid-aligned hierarchy, striking color blocking, museum-grade print aesthetic',
     samplePrompt: 'Design conference poster reading "FUTURE CRAFT 2026" in bold cobalt and alabaster',
-  },
-  {
-    id: 'vintage-comic',
-    name: 'Vintage Comic Pop-Art',
-    shortDesc: 'Halftone ink & retro color plates',
-    category: 'illustration',
-    thumbnail: '/images/studio/style-anime.webp',
-    promptPrefix: 'Retro 1960s comic book pop-art illustration of ',
-    promptSuffix:
-      ', expressive ink linework, subtle Ben-Day halftone dots, vibrant primary color plates, dynamic graphic composition',
-    samplePrompt: 'Retro space explorer discovering a glowing crystal planet, bold comic panel art',
-  },
-  {
-    id: 'claymation-figure',
-    name: 'Claymation Figure',
-    shortDesc: 'Hand-sculpted stop-motion charm',
-    category: 'illustration',
-    thumbnail: '/images/studio/style-3d-toy.webp',
-    promptPrefix: 'Handcrafted stop-motion claymation diorama of ',
-    promptSuffix:
-      ', subtle fingerprint clay texture, warm miniature studio lighting, charming tactile proportions, shallow tilt-shift focus',
-    samplePrompt: 'Cozy miniature bakery chef pulling a warm croissant tray from a tiny oven',
   },
   {
     id: 'isometric-diorama',
@@ -274,27 +316,30 @@ export const IMAGE_STYLES: ImageStylePreset[] = [
       ', delicate pigment washes, textured cold-press cotton paper, airy negative space, refined storybook elegance',
     samplePrompt: 'Coastal lighthouse framed by wildflowers and drifting sailboats at dawn',
   },
-  {
-    id: 'chibi-badge',
-    name: 'Chibi Character Badge',
-    shortDesc: 'Playful transparent avatar cutout',
-    category: 'illustration',
-    autoTransparent: true,
-    badge: 'Transparent PNG',
-    thumbnail: '/images/studio/style-sticker.png',
-    promptPrefix: 'Cute polished chibi character badge illustration of ',
-    promptSuffix:
-      ', clean cel highlights, expressive eyes, crisp outline, isolated cutout on a transparent background',
-    samplePrompt: 'Cheerful coffee barista shiba inu holding an iced latte, crisp chibi badge',
-  },
 ]
+
+const LEGACY_STYLE_ALIASES: Record<string, string> = {
+  'die-cut-sticker': 'die-cut-stickers',
+  '3d-character-toy': 'transovo-3d-character',
+  'anime-hero': 'anime-manga-hero',
+  'vintage-comic': 'vintage-comic-popart',
+  'claymation-figure': 'claymation-toy-figure',
+  'cyberpunk-neon': 'cyberpunk-neon-cinematic',
+  'studio-headshot': 'studio-executive-portrait',
+}
+
+export const LORA_STYLES: ImageStylePreset[] = IMAGE_STYLES.filter((s) => Boolean(s.lora))
 
 export function getStyleById(id?: string | null): ImageStylePreset | undefined {
   if (!id) return undefined
-  return IMAGE_STYLES.find((s) => s.id === id)
+  const resolvedId = LEGACY_STYLE_ALIASES[id] ?? id
+  return IMAGE_STYLES.find((s) => s.id === resolvedId)
 }
 
 export function getStylesForTab(tab: ImageStyleTab): ImageStylePreset[] {
+  if (tab === 'loras') {
+    return LORA_STYLES
+  }
   if (tab === 'featured') {
     return IMAGE_STYLES.filter((s) => s.featured)
   }
@@ -309,7 +354,12 @@ export function buildEffectivePrompt(
   const clean = userPrompt.trim()
   let combined = clean
   if (style) {
-    combined = `${style.promptPrefix}${clean}${style.promptSuffix}`
+    if (style.lora && style.trigger) {
+      const hasTrigger = clean.toLowerCase().includes(style.trigger.toLowerCase())
+      combined = hasTrigger ? clean : `${style.trigger}, ${clean}`
+    } else {
+      combined = `${style.promptPrefix}${clean}${style.promptSuffix}`
+    }
   }
   if (transparent) {
     const lower = combined.toLowerCase()
@@ -327,13 +377,132 @@ export interface ShowcaseItem {
   title: string
   styleId: string
   styleLabel: string
+  lora?: MingLoraId
   prompt: string
   imageUrl: string
+  width: number
+  height: number
   transparent?: boolean
   aspectRatio: AspectRatioId
+  category: 'loras' | 'logos' | 'photo' | 'illustration'
 }
 
 export const SHOWCASE_ITEMS: ShowcaseItem[] = [
+  {
+    id: 'sc-tall-atrium',
+    title: 'Travertine Atrium Editorial',
+    styleId: 'golden-hour-portrait',
+    styleLabel: 'Golden Hour Portrait',
+    prompt: 'Editorial high-fashion portrait in a sunlit minimalist travertine atrium, crisp architectural shadows, warm morning light',
+    imageUrl: '/images/showcase/showcase-tall-9x16.webp',
+    width: 720,
+    height: 1280,
+    aspectRatio: '9:16',
+    category: 'photo',
+  },
+  {
+    id: 'sc-lora-cyberpunk',
+    title: 'Neo-Tokyo Rain Courier',
+    styleId: 'cyberpunk-neon-cinematic',
+    styleLabel: 'Cyberpunk Neon Cinema',
+    lora: 'cyberpunk-neon-cinematic',
+    prompt: 'A stylish cybernetic courier in a glowing visor jacket standing on a rain-slicked Tokyo street at night',
+    imageUrl: '/images/showcase/lora-cyberpunk-neon-cinematic.webp',
+    width: 1024,
+    height: 1024,
+    aspectRatio: '1:1',
+    category: 'loras',
+  },
+  {
+    id: 'sc-wide-neon',
+    title: 'Midnight Neon Boulevard',
+    styleId: 'cyberpunk-neon-cinematic',
+    styleLabel: 'Cyberpunk Neon Cinema',
+    lora: 'cyberpunk-neon-cinematic',
+    prompt: 'Cinematic nocturnal cyberpunk Tokyo avenue after rain, glowing cobalt and magenta neon reflections on wet asphalt, futuristic electric coupe',
+    imageUrl: '/images/showcase/showcase-wide-16x9.webp',
+    width: 1280,
+    height: 720,
+    aspectRatio: '16:9',
+    category: 'loras',
+  },
+  {
+    id: 'sc-portrait-perfume',
+    title: 'Sculptural Cobalt Glass',
+    styleId: 'editorial-product',
+    styleLabel: 'Editorial Product Studio',
+    prompt: 'Sculptural frosted cobalt glass perfume bottle resting on warm travertine stone plinth, soft morning sunlight shadows',
+    imageUrl: '/images/showcase/showcase-portrait-3x4.webp',
+    width: 864,
+    height: 1152,
+    aspectRatio: '3:4',
+    category: 'photo',
+  },
+  {
+    id: 'sc-lora-3d-astro',
+    title: 'Star Lantern Astronaut',
+    styleId: 'transovo-3d-character',
+    styleLabel: 'Transovo 3D Character',
+    lora: 'transovo-3d-character',
+    prompt: 'A confident young astronaut holding a glowing star lantern, warm cinematic studio lighting',
+    imageUrl: '/images/showcase/lora-transovo-3d-character.webp',
+    width: 1024,
+    height: 1024,
+    aspectRatio: '1:1',
+    category: 'loras',
+  },
+  {
+    id: 'sc-lora-sticker',
+    title: 'Skateboard Corgi Die-Cut',
+    styleId: 'die-cut-stickers',
+    styleLabel: 'Die-Cut Stickers',
+    lora: 'die-cut-stickers',
+    prompt: 'An adorable corgi wearing sunglasses riding a skateboard, glossy die-cut vinyl sticker',
+    imageUrl: '/images/showcase/lora-die-cut-stickers.webp',
+    width: 1024,
+    height: 1024,
+    transparent: true,
+    aspectRatio: '1:1',
+    category: 'loras',
+  },
+  {
+    id: 'sc-landscape-pavilion',
+    title: 'Cliffside Coastal Pavilion',
+    styleId: 'architectural-digest',
+    styleLabel: 'Architectural Digest',
+    prompt: 'Serene modernist coastal pavilion overlooking a calm blue sea at golden sunrise, warm oak and limestone',
+    imageUrl: '/images/showcase/showcase-landscape-4x3.webp',
+    width: 1152,
+    height: 864,
+    aspectRatio: '4:3',
+    category: 'photo',
+  },
+  {
+    id: 'sc-lora-portrait',
+    title: 'Editorial Creative Director',
+    styleId: 'studio-executive-portrait',
+    styleLabel: 'Studio Executive Portrait',
+    lora: 'studio-executive-portrait',
+    prompt: 'A charismatic creative director in a tailored dark jacket, soft editorial studio lighting',
+    imageUrl: '/images/showcase/lora-studio-executive-portrait.webp',
+    width: 1024,
+    height: 1024,
+    aspectRatio: '1:1',
+    category: 'loras',
+  },
+  {
+    id: 'sc-lora-anime',
+    title: 'Golden Hour Rooftop Blade',
+    styleId: 'anime-manga-hero',
+    styleLabel: 'Anime Manga Hero',
+    lora: 'anime-manga-hero',
+    prompt: 'A determined young hero with a glowing blade standing on a windy rooftop at golden hour',
+    imageUrl: '/images/showcase/lora-anime-manga-hero.webp',
+    width: 1024,
+    height: 1024,
+    aspectRatio: '1:1',
+    category: 'loras',
+  },
   {
     id: 'sc-falcon-logo',
     title: 'Apex Falcon Brand Mark',
@@ -341,53 +510,61 @@ export const SHOWCASE_ITEMS: ShowcaseItem[] = [
     styleLabel: 'Minimalist Vector Logo',
     prompt: 'Minimalist geometric falcon emblem for Apex Cloud, cobalt blue and deep navy',
     imageUrl: '/images/studio/style-logo-vector.png',
+    width: 1024,
+    height: 1024,
     transparent: true,
     aspectRatio: '1:1',
+    category: 'logos',
   },
   {
-    id: 'sc-astro-sticker',
-    title: 'Astronaut Cat Die-Cut',
-    styleId: 'die-cut-sticker',
-    styleLabel: 'Die-Cut Sticker',
-    prompt: 'Tiny astronaut cat holding a glowing golden star, glossy die-cut sticker',
-    imageUrl: '/images/studio/style-sticker.png',
+    id: 'sc-lora-clay',
+    title: 'Ramen Chef Panda',
+    styleId: 'claymation-toy-figure',
+    styleLabel: 'Claymation Toy Figure',
+    lora: 'claymation-toy-figure',
+    prompt: 'A friendly little chef panda holding a steaming bowl of ramen, handcrafted stop-motion clay figure',
+    imageUrl: '/images/showcase/lora-claymation-toy-figure.webp',
+    width: 1024,
+    height: 1024,
+    aspectRatio: '1:1',
+    category: 'loras',
+  },
+  {
+    id: 'sc-lora-comic',
+    title: 'Starburst Retro Hero',
+    styleId: 'vintage-comic-popart',
+    styleLabel: 'Vintage Comic Pop-Art',
+    lora: 'vintage-comic-popart',
+    prompt: 'A glamorous retro superhero leaping across a dramatic starburst sky, vintage comic pop-art',
+    imageUrl: '/images/showcase/lora-vintage-comic-popart.webp',
+    width: 1024,
+    height: 1024,
+    aspectRatio: '1:1',
+    category: 'loras',
+  },
+  {
+    id: 'sc-glass-icon',
+    title: 'Sapphire Compass App Icon',
+    styleId: 'app-icon-glass',
+    styleLabel: 'App Icon / Glass Squircle',
+    prompt: 'Frosted cobalt glass compass app icon with soft glowing rim',
+    imageUrl: '/images/studio/showcase-glass-icon.png',
+    width: 1024,
+    height: 1024,
     transparent: true,
     aspectRatio: '1:1',
+    category: 'logos',
   },
   {
-    id: 'sc-3d-bot',
-    title: 'Harbor Companion Toy',
-    styleId: '3d-character-toy',
-    styleLabel: '3D Character Toy',
-    prompt: 'Friendly cobalt-blue and ceramic-white companion robot with glowing cyan eyes',
-    imageUrl: '/images/studio/style-3d-toy.webp',
+    id: 'sc-poster',
+    title: 'Swiss Craft Conference Poster',
+    styleId: 'typography-poster',
+    styleLabel: 'Bold Typography Poster',
+    prompt: 'Design conference poster reading "FUTURE CRAFT 2026" in bold cobalt and alabaster',
+    imageUrl: '/images/studio/showcase-poster.webp',
+    width: 1024,
+    height: 1024,
     aspectRatio: '1:1',
-  },
-  {
-    id: 'sc-coastal-villa',
-    title: 'Sunlit Coastal Villa',
-    styleId: 'architectural-digest',
-    styleLabel: 'Architectural Digest',
-    prompt: 'Minimalist coastal modern living room overlooking calm blue sea at sunrise',
-    imageUrl: '/images/studio/style-arch.webp',
-    aspectRatio: '1:1',
-  },
-  {
-    id: 'sc-loft-portrait',
-    title: 'Golden Hour Loft Portrait',
-    styleId: 'golden-hour-portrait',
-    styleLabel: 'Golden Hour Portrait',
-    prompt: 'Confident creative director in a sunlit minimalist loft, warm afternoon light',
-    imageUrl: '/images/studio/style-portrait.webp',
-    aspectRatio: '1:1',
-  },
-  {
-    id: 'sc-anime-harbor',
-    title: 'Floating Harbor Sunset',
-    styleId: 'anime-hero',
-    styleLabel: 'Anime Hero',
-    prompt: 'Young traveler overlooking a floating harbor city at golden sunset',
-    imageUrl: '/images/studio/style-anime.webp',
-    aspectRatio: '1:1',
+    category: 'illustration',
   },
 ]

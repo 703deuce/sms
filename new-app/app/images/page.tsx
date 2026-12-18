@@ -1,10 +1,11 @@
 import type { Metadata } from 'next'
 import { ImagesStudioShell } from '@/components/images-studio/images-studio-shell'
 import { siteOrigin } from '@/components/marketing/links'
+import { getAuthenticatedUserId } from '@/lib/server/auth/session'
 
 const title = 'Transovo Images Studio — Create Logos, Transparent PNGs & Visuals'
 const description =
-  'Create crisp transparent PNG logos, product photography, editorial portraits, stickers, and 3D concepts in seconds on Transovo AI.'
+  'Create crisp transparent PNG logos, custom LoRA styles, editorial photography, stickers, and 3D art in seconds on Transovo AI.'
 
 export const metadata: Metadata = {
   title,
@@ -18,6 +19,7 @@ export const metadata: Metadata = {
   },
 }
 
-export default function ImagesStudioPage() {
-  return <ImagesStudioShell />
+export default async function ImagesStudioPage() {
+  const userId = await getAuthenticatedUserId().catch(() => null)
+  return <ImagesStudioShell userScope={userId ?? 'guest'} />
 }

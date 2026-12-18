@@ -6,6 +6,7 @@ export interface StoredCreation {
   transparent: boolean
   seed: number
   styleId: string | null
+  lora?: string | null
   prompt: string
   elapsedMs: number
   createdAt: string
@@ -13,9 +14,9 @@ export interface StoredCreation {
   referenceImageUrl?: string | null
 }
 
-const DB_NAME = 'transovo-images-studio-v1'
+const DB_PREFIX = 'transovo-images-studio-v2-'
 const STORE_NAME = 'creations'
-const FALLBACK_KEY = 'transovo-images-creations-fallback'
+const FALLBACK_PREFIX = 'transovo-images-creations-fallback-v2-'
 const HANDOFF_KEY = 'transovo-images-handoff'
 const MAX_ITEMS = 60
 
@@ -24,6 +25,12 @@ export interface StudioHandoffPayload {
   imageUrl?: string
   transparent?: boolean
   styleId?: string | null
+}
+
+function sanitizeScope(userScope?: string | null): string {
+  const raw = (userScope ?? 'guest').trim()
+  const safe = raw.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64)
+  return safe || 'guest'
 }
 
 export function saveStudioHandoff(payload: StudioHandoffPayload): void {
@@ -45,13 +52,14 @@ export function consumeStudioHandoff(): StudioHandoffPayload | null {
   }
 }
 
-function openDb(): Promise<IDBDatabase> {
+function openDb(userScope?: string | null): Promise<IDBDatabase> {
+  const dbName = `${DB_PREFIX}${sanitizeScope(userScope)}`
   return new Promise((resolve, reject) => {
     if (typeof indexedDB === 'undefined') {
       reject(new Error('IndexedDB unavailable'))
       return
     }
-    const req = indexedDB.open(DB_NAME, 1)
+    const req = indexedDB.open(dbName, 1)
     req.onupgradeneeded = () => {
       const db = req.result
       if (!db.objectStoreNames.contains(STORE_NAME)) {
@@ -63,9 +71,10 @@ function openDb(): Promise<IDBDatabase> {
   })
 }
 
-export async function loadCreations(): Promise<StoredCreation[]> {
+export async function loadCreations(userScope?: string | null): Promise<StoredCreation[]> {
+  const scope = sanitizeScope(userScope)
   try {
-    const db = await openDb()
+    const db = await openDb(scope)
     const items = await new Promise<StoredCreation[]>((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, 'readonly')
       const store = tx.objectStore(STORE_NAME)
@@ -77,7 +86,7 @@ export async function loadCreations(): Promise<StoredCreation[]> {
     return items.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))
   } catch {
     try {
-      const raw = localStorage.getItem(FALLBACK_KEY)
+      const raw = localStorage.getItem(`${FALLBACK_PREFIX}${scope}`)
       return raw ? (JSON.parse(raw) as StoredCreation[]) : []
     } catch {
       return []
@@ -85,10 +94,14 @@ export async function loadCreations(): Promise<StoredCreation[]> {
   }
 }
 
-export async function saveCreations(newItems: StoredCreation[]): Promise<StoredCreation[]> {
-  if (newItems.length === 0) return loadCreations()
+export async function saveCreations(
+  newItems: StoredCreation[],
+  userScope?: string | null,
+): Promise<StoredCreation[]> {
+  const scope = sanitizeScope(userScope)
+  if (newItems.length === 0) return loadCreations(scope)
   try {
-    const db = await openDb()
+    const db = await openDb(scope)
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, 'readwrite')
       const store = tx.objectStore(STORE_NAME)
@@ -121,9 +134,9 @@ export async function saveCreations(newItems: StoredCreation[]): Promise<StoredC
     return sorted.slice(0, MAX_ITEMS)
   } catch {
     try {
-      const existing = await loadCreations()
+      const existing = await loadCreations(scope)
       const merged = [...newItems, ...existing].slice(0, 12)
-      localStorage.setItem(FALLBACK_KEY, JSON.stringify(merged))
+      localStorage.setItem(`${FALLBACK_PREFIX}${scope}`, JSON.stringify(merged))
       return merged
     } catch {
       return newItems
@@ -131,9 +144,13 @@ export async function saveCreations(newItems: StoredCreation[]): Promise<StoredC
   }
 }
 
-export async function deleteCreation(id: string): Promise<StoredCreation[]> {
+export async function deleteCreation(
+  id: string,
+  userScope?: string | null,
+): Promise<StoredCreation[]> {
+  const scope = sanitizeScope(userScope)
   try {
-    const db = await openDb()
+    const db = await openDb(scope)
     await new Promise<void>((resolve) => {
       const tx = db.transaction(STORE_NAME, 'readwrite')
       tx.objectStore(STORE_NAME).delete(id)
@@ -143,14 +160,14 @@ export async function deleteCreation(id: string): Promise<StoredCreation[]> {
     db.close()
   } catch {
     try {
-      const raw = localStorage.getItem(FALLBACK_KEY)
+      const raw = localStorage.getItem(`${FALLBACK_PREFIX}${scope}`)
       if (raw) {
         const list = (JSON.parse(raw) as StoredCreation[]).filter((x) => x.id !== id)
-        localStorage.setItem(FALLBACK_KEY, JSON.stringify(list))
+        localStorage.setItem(`${FALLBACK_PREFIX}${scope}`, JSON.stringify(list))
       }
     } catch {
       /* ignore */
     }
   }
-  return loadCreations()
+  return loadCreations(scope)
 }
