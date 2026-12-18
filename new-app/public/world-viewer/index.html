@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Transovo World — Live 3D Village</title>
+  <link rel="stylesheet" href="./styles.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./assets/vendor/three.module.min.js",
+        "three/addons/": "./assets/vendor/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="app">
+    <canvas id="world-canvas" aria-label="Transovo World 3D Village"></canvas>
+    <svg id="connectors-layer" class="connectors-layer" aria-hidden="true"></svg>
+    <div id="labels-layer" aria-hidden="true"></div>
+
+    <!-- Frosted Harbor Top Bar -->
+    <header class="topbar" role="banner">
+      <div class="topbar-left">
+        <div class="brand">
+          <span class="brand-cube" aria-hidden="true">
+            <svg viewBox="0 0 28 28" width="22" height="22" fill="none">
+              <rect x="2" y="2" width="24" height="24" rx="7" fill="url(#tovoGrad)" />
+              <rect x="6" y="8" width="16" height="10" rx="4" fill="#0F172A" />
+              <circle cx="11" cy="13" r="2" fill="#38BDF8" />
+              <circle cx="17" cy="13" r="2" fill="#38BDF8" />
+              <defs>
+                <linearGradient id="tovoGrad" x1="2" y1="2" x2="26" y2="26" gradientUnits="userSpaceOnUse">
+                  <stop stop-color="#3B82F6" />
+                  <stop offset="1" stop-color="#6366F1" />
+                </linearGradient>
+              </defs>
+            </svg>
+          </span>
+          <span class="brand-title">Transovo World</span>
+        </div>
+
+        <div class="status-pills">
+          <span id="sse-pill" class="pill pill-live" title="Real-time SSE event stream">
+            <span class="dot"></span>
+            <span id="sse-label">Live</span>
+          </span>
+          <span id="time-pill" class="pill pill-muted">Loading time…</span>
+          <button id="goal-pill" class="pill pill-goal" type="button" title="Shared Village Goal">
+            <span class="goal-icon">★</span>
+            <span id="goal-label">Goal …</span>
+          </button>
+        </div>
+      </div>
+
+      <nav class="topbar-tabs" aria-label="World drawers">
+        <button class="tab-btn" data-drawer="feed" type="button">Live Feed</button>
+        <button class="tab-btn" data-drawer="chronicle" type="button">Chronicle</button>
+        <button class="tab-btn" data-drawer="board" type="button">Board &amp; Ledger</button>
+      </nav>
+    </header>
+
+    <!-- Floating Camera Focus Strip -->
+    <div class="camera-strip" role="group" aria-label="Camera presets">
+      <button class="cam-btn active" data-cam="overview" type="button">Overview</button>
+      <button class="cam-btn" data-cam="town_square" type="button">Town Square</button>
+      <button class="cam-btn" data-cam="park" type="button">Willow Park</button>
+      <button class="cam-btn" data-cam="workshop" type="button">Workshop</button>
+      <button class="cam-btn" data-cam="library" type="button">Library</button>
+    </div>
+
+    <!-- Mobile Floating Live Feed Pill -->
+    <button id="mobile-feed-fab" class="mobile-feed-fab" type="button" aria-label="Open Live Feed">
+      <span class="fab-dot"></span>
+      <span>Live Feed</span>
+    </button>
+
+    <!-- Bottom Inhabitant Switcher Bar -->
+    <div id="dock-wrap" class="dock-wrap">
+      <div id="inhabitant-dock" class="inhabitant-dock" role="toolbar" aria-label="Village inhabitants"></div>
+    </div>
+
+    <!-- Right-Side Persistent Drawer (Desktop) / Bottom Sheet (Mobile) -->
+    <aside id="drawer" class="drawer hidden" aria-label="World details">
+      <div class="drawer-header">
+        <div id="drawer-title-wrap" class="drawer-title-wrap">
+          <button id="drawer-back" class="drawer-back hidden" type="button">← Live Feed</button>
+          <h2 id="drawer-title">Live Feed</h2>
+          <p id="drawer-subtitle" class="drawer-subtitle"></p>
+        </div>
+        <button id="drawer-close" class="icon-btn" type="button" aria-label="Close drawer">✕</button>
+      </div>
+      <div id="drawer-tabs" class="drawer-tabs" role="tablist" aria-label="Panel views">
+        <button class="dtab-btn" data-drawer="feed" type="button" role="tab">Live Feed</button>
+        <button class="dtab-btn" data-drawer="chronicle" type="button" role="tab">Chronicle</button>
+        <button class="dtab-btn" data-drawer="board" type="button" role="tab">Board</button>
+      </div>
+      <div id="drawer-switcher" class="drawer-switcher hidden" aria-label="Switch inhabitant"></div>
+      <div id="drawer-body" class="drawer-body"></div>
+    </aside>
+
+    <!-- Subtle loading badge while initial GLBs stream in -->
+    <div id="loading-toast" class="loading-toast">Assembling 3D village…</div>
+  </div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

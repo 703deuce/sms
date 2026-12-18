@@ -11,7 +11,7 @@ export type SidebarNavGroup =
   | 'top' | 'agentSub' | 'communication' | 'customers' | 'business' | 'build'
 export type SidebarNavIcon =
   | 'home' | 'clips' | 'streamer' | 'editor' | 'youtubeVideo' | 'captions' | 'record' | 'aiVideo'
-  | 'studio' | 'motionStudio' | 'media' | 'brand' | 'templates' | 'exports' | 'learn' | 'settings' | 'agentLab' | 'freeChat' | 'imagesStudio'
+  | 'studio' | 'motionStudio' | 'media' | 'brand' | 'templates' | 'exports' | 'learn' | 'settings' | 'agentLab' | 'freeChat' | 'imagesStudio' | 'world'
   | 'agentChat' | 'agentNeeds' | 'agentResponsibilities' | 'agentActivity' | 'agentCalendar' | 'callTracking'
   | 'agentAssignments' | 'agentPermissions' | 'agentConnections' | 'agentComputer' | 'agentFiles' | 'agentHome' | 'agentMemory'
   | 'agentGoals' | 'agentTeam' | 'agentBrain' | 'agentVault' | 'agentSkills' | 'agentRules' | 'agentImprovements' | 'agentBuilder'
@@ -131,6 +131,7 @@ export const PLATFORM_NAV: SidebarNavItem[] = [
   AGENT_PARENT,
   { id: 'images', label: 'Images', href: '/images', icon: 'imagesStudio', group: 'top' },
   { id: 'agent-builder', label: 'Builder', href: '/app/agent-lab/builder', icon: 'agentBuilder', group: 'top' },
+  { id: 'world', label: 'World', href: '/world', icon: 'world', group: 'top' },
 ]
 
 /** Every primary menu item in display order. */
@@ -149,6 +150,7 @@ export function activeAgentNavId(pathname: string): string | null {
   const p = pathname.replace(/\/+$/, '') || '/'
   if (p === '/chat' || p.startsWith('/chat/')) return 'free-chat'
   if (p === '/images' || p.startsWith('/images/')) return 'images'
+  if (p === '/world' || p.startsWith('/world/')) return 'world'
   if (p === '/app/agent-lab/builder' || p.startsWith('/app/agent-lab/builder/')) return 'agent-builder'
   if (p === '/app/agent-lab/security' || p.startsWith('/app/agent-lab/security/')) return 'security'
   if (p === '/app/settings' || p.startsWith('/app/settings/')) return 'settings'
@@ -218,4 +220,9 @@ export function isFreeChatRoute(pathname: string): boolean {
 export function isImagesStudioRoute(pathname: string): boolean {
   const p = pathname.replace(/\/+$/, '') || '/'
   return p === '/images' || p.startsWith('/images/')
+}
+
+export function isWorldRoute(pathname: string): boolean {
+  const p = pathname.replace(/\/+$/, '') || '/'
+  return p === '/world' || p.startsWith('/world/')
 }
