@@ -16,6 +16,8 @@ export const hrefs = {
   communication: '/#communication',
   payments: '/#payments',
   agent: '/#agent',
+  builder: '/#builder',
+  security: '/#security',
 } as const
 
 export const siteOrigin = 'https://transovo.ai'

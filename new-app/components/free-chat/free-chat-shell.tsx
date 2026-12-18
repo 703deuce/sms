@@ -522,13 +522,10 @@ export function FreeChatShell() {
               else list.push(step)
               return { ...m, activities: list }
             })
-          } else if (eventName === 'source') {
-            const src = payload as SourceItem
-            patchAssistant((m) => {
-              const cur = m.sources ?? []
-              if (cur.some((s) => s.url === src.url)) return m
-              return { ...m, sources: [...cur, src] }
-            })
+          } else if (eventName === 'sources' || eventName === 'source') {
+            // Server sends the full ranked, deduped, capped (<= 8) snapshot each time sources change.
+            const list: SourceItem[] = Array.isArray(payload.sources) ? payload.sources : [payload as SourceItem]
+            patchAssistant((m) => ({ ...m, sources: list.slice(0, 8) }))
           } else if (eventName === 'delta') {
             if (typeof payload.text === 'string') {
               patchAssistant((m) => ({ ...m, text: payload.text }))
@@ -541,7 +538,7 @@ export function FreeChatShell() {
             patchAssistant((m) => ({
               ...m,
               text: typeof payload.text === 'string' && payload.text ? payload.text : m.text,
-              sources: Array.isArray(payload.sources) && payload.sources.length ? payload.sources : m.sources,
+              sources: Array.isArray(payload.sources) && payload.sources.length ? payload.sources.slice(0, 8) : m.sources,
               elapsedMs: typeof payload.elapsedMs === 'number' ? payload.elapsedMs : m.elapsedMs,
               streaming: false,
             }))
@@ -665,7 +662,7 @@ export function FreeChatShell() {
               : 'Ask anything — compare products, research live facts, draft, or plan…'
           }
           aria-label="Ask Transovo AI"
-          className="w-full resize-none bg-transparent text-[15px] leading-relaxed text-[#0b1f33] placeholder:text-[#7d8ba4] focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+          className="w-full resize-none bg-transparent text-[15px] leading-relaxed text-[#0b1f33] placeholder:text-[#56677e] focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
         />
       </div>
 

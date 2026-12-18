@@ -97,7 +97,7 @@ export async function POST(request: NextRequest) {
         message: raw,
         signal: request.signal,
         onActivity: (activity) => send('activity', activity),
-        onSource: (source) => send('source', source),
+        onSources: (sources) => send('sources', { sources }),
         onDelta: (fullText) => {
           pendingDelta = fullText
           if (!deltaTimer) deltaTimer = setTimeout(flushDelta, 45)

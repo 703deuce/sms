@@ -4,12 +4,12 @@ import { MarketingLogo } from './logo'
 
 const cols = [
   {
-    title: 'Platform',
+    title: 'Products',
     links: [
-      { href: hrefs.platform, label: 'Everything included' },
-      { href: hrefs.communication, label: 'Phone, SMS and receptionist' },
-      { href: hrefs.agent, label: 'Your agent' },
-      { href: hrefs.payments, label: 'Estimates, invoices, payments' },
+      { href: hrefs.chat, label: 'Free Chat' },
+      { href: hrefs.agent, label: 'The Agent' },
+      { href: hrefs.builder, label: 'The Builder' },
+      { href: hrefs.security, label: 'Security' },
     ],
   },
   {
@@ -30,7 +30,7 @@ export function MarketingFooter() {
         <div>
           <MarketingLogo />
           <p className="mt-4 max-w-xs text-sm leading-relaxed text-muted-foreground">
-            Phone, texting, an AI receptionist, CRM, calendar, invoices and payments in one place, run by your own AI agent.
+            Autonomous AI that researches, builds and executes inside its own isolated computer.
           </p>
         </div>
         {cols.map((col) => (
@@ -56,7 +56,7 @@ export function MarketingFooter() {
       <div className="border-t border-border">
         <div className="mx-auto flex max-w-6xl flex-col gap-2 px-5 py-5 text-xs text-muted-foreground sm:flex-row sm:items-center sm:justify-between sm:px-8">
           <p>© 2026 Transovo</p>
-          <p>Built for service businesses</p>
+          <p>Agent · Builder · Security</p>
         </div>
       </div>
     </footer>

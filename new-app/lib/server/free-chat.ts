@@ -161,6 +161,63 @@ export function setSessionCookie(res: NextResponse | Response, session: FreeChat
   res.headers.append('Set-Cookie', cookie)
 }
 
+export const FREE_CHAT_MAX_SOURCES = 8
+
+/** Dedupe key: lower-case host without www, no hash, no tracking params, no trailing slash. */
+export function normalizeSourceUrl(rawUrl: string): string {
+  try {
+    const u = new URL(rawUrl)
+    u.hash = ''
+    u.hostname = u.hostname.toLowerCase().replace(/^www\./, '')
+    u.protocol = 'https:'
+    for (const k of [...u.searchParams.keys()]) {
+      const lk = k.toLowerCase()
+      if (lk.startsWith('utm_') || lk === 'fbclid' || lk === 'gclid' || lk === 'ref') u.searchParams.delete(k)
+    }
+    let out = u.toString()
+    if (out.endsWith('?')) out = out.slice(0, -1)
+    if (u.pathname.length > 1 && out.endsWith('/')) out = out.slice(0, -1)
+    if (u.pathname === '/' && !u.search && out.endsWith('/')) out = out.slice(0, -1)
+    return out
+  } catch {
+    return rawUrl.trim()
+  }
+}
+
+const PRIMARY_DOMAINS = [
+  'stripe.com', 'adyen.com', 'paypal.com', 'squareup.com', 'shopify.com', 'nist.gov', 'github.com',
+  'openai.com', 'anthropic.com', 'google.com', 'microsoft.com', 'apple.com', 'amazon.com', 'aws.amazon.com',
+  'cloudflare.com', 'mozilla.org', 'wikipedia.org', 'twilio.com', 'telnyx.com', 'vercel.com', 'europa.eu',
+]
+const MAJOR_NEWS_DOMAINS = [
+  'reuters.com', 'apnews.com', 'bloomberg.com', 'nytimes.com', 'wsj.com', 'ft.com', 'bbc.com', 'bbc.co.uk',
+  'theverge.com', 'techcrunch.com', 'wired.com', 'arstechnica.com', 'cnbc.com', 'economist.com', 'nature.com',
+]
+const LOW_TRUST_HINTS = ['calculator', 'randomtools', 'xerobit', 'payable.at', 'feecalculator', 'tools.']
+
+function hostMatches(domain: string, base: string): boolean {
+  return domain === base || domain.endsWith('.' + base)
+}
+
+/** Higher is more authoritative. Stable within a tier, so search order is kept among equals. */
+export function sourceAuthority(domain: string, url = ''): number {
+  const d = domain.toLowerCase().replace(/^www\./, '')
+  if (!d) return 0
+  if (LOW_TRUST_HINTS.some((h) => d.includes(h))) return -2
+  if (PRIMARY_DOMAINS.some((b) => hostMatches(d, b))) return 3
+  if (d.endsWith('.gov') || d.endsWith('.edu') || d.endsWith('.mil') || d.includes('.gov.') || d.includes('.edu.')) return 3
+  if (d.startsWith('docs.') || d.startsWith('developer.') || url.includes('/docs')) return 2
+  if (MAJOR_NEWS_DOMAINS.some((b) => hostMatches(d, b))) return 2
+  return 0
+}
+
+export function rankSources<T extends { domain: string; url: string }>(list: T[]): T[] {
+  return list
+    .map((s, i) => ({ s, i, score: sourceAuthority(s.domain, s.url) }))
+    .sort((a, b) => b.score - a.score || a.i - b.i)
+    .map((x) => x.s)
+}
+
 export function domainOf(rawUrl: string): string {
   try {
     return new URL(rawUrl).hostname.replace(/^www\./, '')
@@ -175,10 +232,11 @@ export function extractSourcesFromText(text: string): FreeChatSource[] {
   const add = (url: string, title?: string) => {
     const cleanUrl = url.replace(/[),.;\]]+$/, '').trim()
     if (!/^https?:\/\//i.test(cleanUrl)) return
-    if (seen.has(cleanUrl)) return
+    const key = normalizeSourceUrl(cleanUrl)
+    if (seen.has(key)) return
     const domain = domainOf(cleanUrl)
     if (!domain || domain === '127.0.0.1' || domain === 'localhost') return
-    seen.add(cleanUrl)
+    seen.add(key)
     const cleanTitle = (title || '').replace(/\s+/g, ' ').trim().slice(0, 120) || domain
     found.push({ title: cleanTitle, url: cleanUrl, domain })
   }
@@ -205,7 +263,7 @@ export function extractSourcesFromText(text: string): FreeChatSource[] {
     add(m[0])
   }
 
-  return found.slice(0, 12)
+  return found
 }
 
 function contentBlocksText(content: unknown): string {
@@ -222,7 +280,7 @@ export async function streamFreeChatTurn(opts: {
   message: string
   signal: AbortSignal
   onActivity: (a: FreeChatActivity) => void
-  onSource: (s: FreeChatSource) => void
+  onSources: (s: FreeChatSource[]) => void
   onDelta: (fullText: string) => void
 }): Promise<{ text: string; sources: FreeChatSource[]; elapsedMs: number }> {
   const startedAt = Date.now()
@@ -244,13 +302,28 @@ export async function streamFreeChatTurn(opts: {
   }, HARD_TURN_TIMEOUT_MS)
 
   const sourcesByUrl = new Map<string, FreeChatSource>()
+  let lastSnapshot = ''
+  const rankedSources = () => rankSources([...sourcesByUrl.values()]).slice(0, FREE_CHAT_MAX_SOURCES)
   const addSources = (list: FreeChatSource[]) => {
+    let changed = false
     for (const s of list) {
-      if (!sourcesByUrl.has(s.url)) {
-        sourcesByUrl.set(s.url, s)
-        opts.onSource(s)
+      const key = normalizeSourceUrl(s.url)
+      const prev = sourcesByUrl.get(key)
+      if (!prev) {
+        sourcesByUrl.set(key, s)
+        changed = true
+      } else if (prev.title === prev.domain && s.title !== s.domain) {
+        sourcesByUrl.set(key, { ...prev, title: s.title })
+        changed = true
       }
     }
+    if (!changed) return
+    // Emit the full ranked, capped list so the displayed count never exceeds the final cap.
+    const snap = rankedSources()
+    const sig = JSON.stringify(snap)
+    if (sig === lastSnapshot) return
+    lastSnapshot = sig
+    opts.onSources(snap)
   }
 
   const activeTools = new Map<string, FreeChatActivity>()
@@ -258,6 +331,20 @@ export async function streamFreeChatTurn(opts: {
   let finalText = ''
   let writingSignaled = false
   let sawTurnStart = false
+  let sawToolCall = false
+  let pendingWritingText = false
+
+  const toolsRunning = () => {
+    for (const a of activeTools.values()) if (!a.done) return true
+    return false
+  }
+  const signalWriting = () => {
+    if (writingSignaled) return
+    writingSignaled = true
+    pendingWritingText = false
+    opts.onActivity({ id: 'think', kind: 'thinking', label: 'Thinking…', done: true })
+    opts.onActivity({ id: 'synth', kind: 'writing', label: 'Writing answer…', done: false })
+  }
 
   opts.onActivity({ id: 'think', kind: 'thinking', label: 'Thinking…', done: false })
 
@@ -291,10 +378,11 @@ export async function streamFreeChatTurn(opts: {
         } else if (fr.type === 'chunk' && fr.chunk?.type === 'text-delta') {
           const piece = String(fr.chunk.text ?? '')
           if (piece) {
-            if (!writingSignaled) {
-              writingSignaled = true
-              opts.onActivity({ id: 'think', kind: 'thinking', label: 'Thinking…', done: true })
-              opts.onActivity({ id: 'synth', kind: 'writing', label: 'Writing answer…', done: false })
+            // Only call it "Writing answer…" for real answer text once every search/fetch has finished.
+            // Before any tool call we cannot tell a preamble from a direct answer, so keep "Thinking…".
+            if (piece.trim() && sawToolCall) {
+              if (toolsRunning()) pendingWritingText = true
+              else signalWriting()
             }
             liveDraft += piece
             opts.onDelta(redactSecrets(liveDraft))
@@ -317,6 +405,12 @@ export async function streamFreeChatTurn(opts: {
         const text = contentBlocksText(blocks).trim()
         const calls = blocks.filter((b: any) => b?.type === 'tool-call')
         if (calls.length > 0) {
+          sawToolCall = true
+          if (writingSignaled) {
+            // A tool started after some text streamed: that text was a preamble, so retract "Writing answer…".
+            writingSignaled = false
+            opts.onActivity({ id: 'synth', kind: 'writing', label: 'Writing answer…', done: true })
+          }
           opts.onActivity({ id: 'think', kind: 'thinking', label: 'Thinking…', done: true })
           for (const b of calls) {
             const callId = String(b.id ?? crypto.randomUUID())
@@ -378,6 +472,7 @@ export async function streamFreeChatTurn(opts: {
         if (raw) {
           addSources(extractSourcesFromText(raw))
         }
+        if (pendingWritingText && !toolsRunning()) signalWriting()
         continue
       }
 
@@ -404,7 +499,7 @@ export async function streamFreeChatTurn(opts: {
 
   return {
     text: answer || 'I ran into a brief hiccup finishing that answer. Please try asking again.',
-    sources: [...sourcesByUrl.values()].slice(0, 8),
+    sources: rankedSources(),
     elapsedMs: Date.now() - startedAt,
   }
 }

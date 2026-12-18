@@ -7,11 +7,9 @@ import { cn } from '../../lib/utils'
 
 const links = [
   { href: hrefs.chat, label: 'Free Chat' },
-  { href: hrefs.platform, label: 'Platform' },
-  { href: hrefs.communication, label: 'Phone & SMS' },
-  { href: hrefs.agent, label: 'Your agent' },
-  { href: hrefs.payments, label: 'Get paid' },
-  { href: hrefs.clipsHome, label: 'Clips' },
+  { href: hrefs.agent, label: 'Agent' },
+  { href: hrefs.builder, label: 'Builder' },
+  { href: hrefs.security, label: 'Security' },
 ] as const
 
 export function MarketingNav({ current }: { current?: 'home' | 'ai-clipper' | 'video-editor' }) {

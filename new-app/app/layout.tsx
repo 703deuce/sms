@@ -20,7 +20,7 @@ const geistMono = Geist_Mono({ subsets: ['latin'], variable: '--font-geist-mono'
 
 export const metadata: Metadata = {
   title: { default: 'Transovo', template: '%s · Transovo' },
-  description: 'The business platform your AI agent runs: phone, SMS, AI receptionist, inbox, CRM, calendar, invoices and payments.',
+  description: 'Autonomous AI that researches, builds and executes inside its own isolated computer: The Agent, The Builder and Security, with Free Chat as the front door.',
   icons: { icon: [{ url: '/icon.svg', type: 'image/svg+xml' }] },
   appleWebApp: { capable: true, title: 'Transovo', statusBarStyle: 'default' },
 }

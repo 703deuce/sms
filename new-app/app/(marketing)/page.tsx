@@ -1,20 +1,18 @@
 import type { Metadata } from 'next'
+import Link from 'next/link'
 import {
   ArrowRight,
   Bot,
-  CalendarDays,
   Check,
-  CircleDollarSign,
-  ClipboardList,
-  FileText,
-  Globe,
-  Inbox,
-  MessageSquareText,
-  PhoneCall,
-  Phone,
-  Plug,
+  FileCheck2,
+  Hammer,
+  KeyRound,
+  Layers,
+  Lock,
+  Monitor,
+  Search,
   ShieldCheck,
-  Star,
+  Terminal,
   Users,
   Workflow,
   type LucideIcon,
@@ -23,20 +21,26 @@ import { PrimaryCta, SecondaryCta } from '../../components/marketing/cta'
 import { FaqList, faqJsonLd, type FaqItem } from '../../components/marketing/faq'
 import { hrefs, siteOrigin } from '../../components/marketing/links'
 import { MarketingNav } from '../../components/marketing/nav'
-import { AutomationsMock, InboxMock, ReceptionistMock } from '../../components/marketing/platform/mocks'
+import {
+  AgentComputerMock,
+  AgentRunMock,
+  BuilderMock,
+  FreeChatMock,
+  SecurityMock,
+} from '../../components/marketing/platform/mocks'
 import { Reveal } from '../../components/marketing/platform/reveal'
 import { HeroRibbon } from '../../components/marketing/platform/ribbon'
 
 /*
- * transovo.ai home, light redesign (Dec 5 2026, GB-154). Look and motion come from the Stripe study
- * (shared-tools/reference-sites/sites/stripe-com-4920be93): white ground, navy ink, one violet accent, light-weight
- * large headlines, product UI as the picture, one moving colour ribbon, one dark band mid-page, quiet scroll reveals.
- * Words, layout and artwork are our own. The previous Clips home lives at /clips.
+ * transovo.ai home, rebranded Dec 18 2026 to the real Transovo lineup: Free Chat, The Agent, The Builder, Security.
+ * Look and motion stay the Harbor light Stripe-inspired design from Dec 5 2026 (GB-154): white ground, navy ink,
+ * one blue accent, light-weight large headlines, product UI as the picture, one drifting diagonal colour ribbon,
+ * one dark band mid-page, quiet scroll reveals.
  */
 
-const title = 'Transovo — the business platform your AI agent runs'
+const title = 'Transovo AI — autonomous AI that researches, builds and executes'
 const description =
-  'Phone numbers, texting, an AI receptionist, inbox, CRM, calendar, reviews, estimates, invoices and payments in one place. Tell your agent what you need and it sets it up and keeps it running.'
+  'Transovo AI gives autonomous AI its own isolated computer to research, build and execute real work. Start free with search-backed chat and cited sources, then hand the work to The Agent or The Builder.'
 
 export const metadata: Metadata = {
   title: { absolute: title },
@@ -45,102 +49,94 @@ export const metadata: Metadata = {
   openGraph: { title, description, url: siteOrigin, siteName: 'Transovo', type: 'website' },
 }
 
-type Feature = { icon: LucideIcon; name: string; body: string }
+type Point = { icon: LucideIcon; text: string }
 
-const GROUPS: { id: string; title: string; lead: string; items: Feature[] }[] = [
-  {
-    id: 'communication',
-    title: 'Communication',
-    lead: 'Every way customers reach you, answered.',
-    items: [
-      { icon: Inbox, name: 'Inbox', body: 'Texts, calls and email from every customer in one thread.' },
-      { icon: MessageSquareText, name: 'SMS', body: 'Two-way texting and campaigns on A2P-registered numbers.' },
-      { icon: PhoneCall, name: 'AI Receptionist', body: 'Answers every call, books the job, texts you the summary.' },
-      { icon: Phone, name: 'Phone numbers', body: 'Local and toll-free numbers, set up for you.' },
-    ],
-  },
-  {
-    id: 'customers',
-    title: 'Customers',
-    lead: 'Know everyone, and keep them coming back.',
-    items: [
-      { icon: Users, name: 'Contacts', body: 'A CRM that fills itself from calls, texts and payments.' },
-      { icon: CalendarDays, name: 'Calendar', body: 'Online booking, reminders and reschedules by text.' },
-      { icon: Star, name: 'Reviews', body: 'Ask happy customers for a review at the right moment.' },
-    ],
-  },
-  {
-    id: 'business',
-    title: 'Business',
-    lead: 'Quote it, bill it, get paid.',
-    items: [
-      { icon: ClipboardList, name: 'Estimates', body: 'Send a quote the customer approves from their phone.' },
-      { icon: FileText, name: 'Invoices', body: 'An approved estimate becomes an invoice in one step.' },
-      { icon: CircleDollarSign, name: 'Payments', body: 'Card and bank payments, with receipts sent for you.' },
-      { icon: Workflow, name: 'Automations', body: 'Reminders and follow-ups your agent schedules and runs.' },
-    ],
-  },
-  {
-    id: 'build',
-    title: 'Build',
-    lead: 'Your presence online, handled.',
-    items: [
-      { icon: Globe, name: 'Websites', body: 'A fast, compliant website your agent builds and updates.' },
-      { icon: Plug, name: 'Connections', body: 'Plug in the tools you already use when you need them.' },
-    ],
-  },
+const AGENT_POINTS: Point[] = [
+  { icon: Terminal, text: 'Its own Linux computer with a terminal, files and a real browser' },
+  { icon: Workflow, text: 'Independent parts of a job run in parallel, then merge into one result' },
+  { icon: FileCheck2, text: 'Delivers finished files, code and reports, not just text' },
 ]
 
-const STEPS: { icon: LucideIcon; title: string; body: string }[] = [
-  { icon: ClipboardList, title: 'Estimate', body: 'Your agent drafts it from the call notes. The customer approves it by text.' },
-  { icon: FileText, title: 'Invoice', body: 'Approval turns it into an invoice, sent with a pay link.' },
-  { icon: CircleDollarSign, title: 'Paid', body: 'Card or bank. The receipt, the review request and the books follow.' },
+const BUILDER_POINTS: Point[] = [
+  { icon: Layers, text: 'Design-first: studies reference craft, then renders clean, responsive pages' },
+  { icon: Monitor, text: 'Web apps and SaaS apps get a real application shell with a sidebar menu' },
+  { icon: Bot, text: 'Hand off to The Agent for forms, databases, APIs and automations when you approve the design' },
+]
+
+const SECURITY_POINTS: Point[] = [
+  { icon: Lock, text: 'Per-customer Linux sandboxes, each under its own dedicated system user' },
+  { icon: Users, text: 'Zero shared workspace state between customers' },
+  { icon: KeyRound, text: 'Strict egress and secrets isolation, with execution you can audit' },
+]
+
+const PILLARS: { id: string; icon: LucideIcon; name: string; body: string }[] = [
+  {
+    id: 'agent',
+    icon: Bot,
+    name: 'The Agent',
+    body: 'An autonomous agent with its own computer that researches, codes and runs real workflows end to end.',
+  },
+  {
+    id: 'builder',
+    icon: Hammer,
+    name: 'The Builder',
+    body: 'High-craft websites and SaaS applications designed and rendered cleanly from a prompt.',
+  },
+  {
+    id: 'security',
+    icon: ShieldCheck,
+    name: 'Security',
+    body: 'Real isolation by default: every customer works inside a separate, locked-down sandbox.',
+  },
 ]
 
 const faqs: FaqItem[] = [
   {
-    question: 'What is Transovo?',
+    question: 'What is Transovo AI?',
     answer:
-      'One platform for running a service business: phone numbers, texting, an AI receptionist, a shared inbox, contacts, calendar, reviews, estimates, invoices, payments and a website. Your own AI agent sets it up and keeps it running.',
+      'Transovo AI is autonomous AI that researches, builds and executes inside its own isolated computer. It comes as three pillars: The Agent for real work, The Builder for websites and apps, and Security, which keeps every customer isolated. Free Chat is the free front door.',
   },
   {
-    question: 'Do I have to build automations?',
+    question: 'Is Free Chat really free?',
     answer:
-      'No. There is no workflow builder to learn. Tell your agent what should happen, like “text tomorrow’s customers a reminder at 6pm”, and it adds, changes or removes the job for you.',
+      'Yes. Free Chat at transovo.ai/chat needs no sign-up. It searches the live web, answers in seconds and cites its sources with clickable links.',
   },
   {
-    question: 'Is texting compliant?',
+    question: 'How is The Agent different from a chatbot?',
     answer:
-      'Yes. Numbers are registered for business texting (A2P 10DLC or toll-free verification) as part of setup, and the websites your agent builds include the pages carriers ask for.',
+      'A chatbot returns text. The Agent has its own Linux computer, terminal and browser, so it can research across sources, write and run code, operate real workflows and hand you finished files.',
   },
   {
-    question: 'Can I keep the tools I already use?',
+    question: 'What does The Builder make?',
     answer:
-      'Yes. Connections let your agent work with the apps you already rely on, and it can use its own computer for anything that has no integration.',
+      'Websites and SaaS applications designed from a prompt, with clean layouts and working navigation. Once you approve the design, The Agent can wire up forms, databases, APIs and automations.',
+  },
+  {
+    question: 'How is my work kept separate from other customers?',
+    answer:
+      'Each customer runs in a per-customer Linux sandbox under a dedicated system user, with no shared workspace state and strict egress and secrets isolation. Every action is recorded so execution can be audited.',
   },
 ]
 
-function GroupList({ group }: { group: (typeof GROUPS)[number] }) {
+function PointList({ points }: { points: Point[] }) {
   return (
-    <div id={group.id} className="scroll-mt-24 grid gap-6 border-t border-border py-10 md:grid-cols-[14rem_1fr] md:gap-12">
-      <div>
-        <h3 className="text-sm font-semibold text-primary">{group.title}</h3>
-        <p className="mt-1.5 text-lg font-light leading-snug text-foreground">{group.lead}</p>
-      </div>
-      <ul className="grid gap-x-10 gap-y-6 sm:grid-cols-2">
-        {group.items.map((f) => (
-          <li key={f.name} className="flex gap-3.5">
-            <span className="mt-0.5 grid size-9 shrink-0 place-items-center rounded-lg bg-accent text-accent-foreground">
-              <f.icon className="size-[1.1rem]" aria-hidden />
-            </span>
-            <div>
-              <p className="font-medium text-foreground">{f.name}</p>
-              <p className="mt-0.5 text-[0.95rem] leading-relaxed text-muted-foreground">{f.body}</p>
-            </div>
-          </li>
-        ))}
-      </ul>
-    </div>
+    <ul className="mt-8 divide-y divide-border border-y border-border">
+      {points.map(({ icon: Icon, text }) => (
+        <li key={text} className="flex items-start gap-3 py-3.5 text-[0.95rem]">
+          <Icon className="mt-0.5 size-[1.1rem] shrink-0 text-primary" aria-hidden />
+          <span>{text}</span>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+function PillarLabel({ icon: Icon, children }: { icon: LucideIcon; children: string }) {
+  return (
+    <p className="inline-flex items-center gap-2 text-sm font-semibold text-primary">
+      <Icon className="size-4" aria-hidden />
+      {children}
+    </p>
   )
 }
 
@@ -158,24 +154,24 @@ export default function HomePage() {
             <div>
               <p className="inline-flex items-center gap-2 rounded-full border border-border bg-background/80 py-1 pr-3 pl-1 text-xs font-medium text-foreground/80 shadow-xs backdrop-blur">
                 <span className="rounded-full bg-primary px-2 py-0.5 text-[11px] text-primary-foreground">New</span>
-                Your AI agent runs the front office
+                Free AI Chat with live sources is here
               </p>
               <h1 className="mt-6 text-balance text-[2.75rem] font-light leading-[1.04] tracking-[-0.035em] text-foreground sm:text-6xl lg:text-[4.25rem]">
-                The business platform your AI agent runs for you.
+                Autonomous AI that researches, builds and executes.
               </h1>
               <p className="mt-6 max-w-xl text-pretty text-lg leading-relaxed text-muted-foreground">
-                Phone numbers, texting, an AI receptionist, inbox, CRM, calendar, reviews, estimates, invoices and payments
-                in one place. Tell your agent what you need. It sets it up and keeps it running.
+                Transovo AI gives AI its own isolated computer, with a terminal, a browser and room to work in parallel.
+                Ask a question in Free Chat, or hand real work to The Agent and The Builder and get finished results back.
               </p>
               <div className="mt-9 flex flex-wrap items-center gap-3">
-                <PrimaryCta href={hrefs.app}>
-                  Get started
+                <PrimaryCta href={hrefs.chat}>
+                  Try Free AI Chat
                   <ArrowRight className="size-4 transition-transform duration-300 group-hover:translate-x-0.5" aria-hidden />
                 </PrimaryCta>
-                <SecondaryCta href={hrefs.chat}>Try Free AI Chat</SecondaryCta>
+                <SecondaryCta href={hrefs.app}>Get started</SecondaryCta>
               </div>
               <ul className="mt-9 flex flex-wrap gap-x-6 gap-y-2 text-sm text-muted-foreground">
-                {['A2P-registered texting', 'Answers calls 24/7', 'No workflow builder to learn'].map((t) => (
+                {['Its own Linux computer', 'Parallel execution', 'Isolated per customer'].map((t) => (
                   <li key={t} className="flex items-center gap-1.5">
                     <Check className="size-4 text-primary" aria-hidden />
                     {t}
@@ -185,128 +181,148 @@ export default function HomePage() {
             </div>
             <div className="relative mx-auto w-full max-w-lg lg:max-w-none">
               <Reveal>
-                <InboxMock />
+                <AgentRunMock />
               </Reveal>
-              <Reveal delay={250} className="absolute -bottom-12 -left-6 hidden sm:block lg:-left-14">
-                <ReceptionistMock />
+              <Reveal delay={250} className="absolute -bottom-14 -left-6 hidden sm:block lg:-left-14">
+                <AgentComputerMock />
               </Reveal>
             </div>
           </div>
         </section>
 
-        {/* Everything included: lists with dividers, not stacked cards */}
-        <section id="platform" className="scroll-mt-20 px-5 py-20 sm:px-8 lg:py-28">
+        {/* Three pillars overview */}
+        <section id="platform" className="scroll-mt-20 px-5 pt-24 pb-8 sm:px-8 lg:pt-32">
           <div className="mx-auto max-w-6xl">
             <div className="max-w-3xl">
-                                <h2 className="text-balance text-4xl font-light leading-[1.1] tracking-[-0.025em] sm:text-5xl">
-                  One login for the whole front office.
-                </h2>
-                <p className="mt-5 max-w-2xl text-lg leading-relaxed text-muted-foreground">
-                  Stop paying for six tools that don’t talk to each other. Every message, booking and payment lands in the
-                  same customer record, so your agent always has the full picture.
-                </p>
+              <h2 className="text-balance text-4xl font-light leading-[1.1] tracking-[-0.025em] sm:text-5xl">
+                One platform. Three pillars.
+              </h2>
+              <p className="mt-5 max-w-2xl text-lg leading-relaxed text-muted-foreground">
+                The Agent does the work, The Builder designs what you ship, and Security keeps every customer’s work
+                sealed off from everyone else’s.
+              </p>
             </div>
-            <div className="mt-14">
-              {GROUPS.map((g) => (
-                <GroupList key={g.id} group={g} />
+            <div className="mt-12 grid gap-px overflow-hidden rounded-xl border border-border bg-border md:grid-cols-3">
+              {PILLARS.map((p) => (
+                <Link
+                  key={p.id}
+                  href={'/#' + p.id}
+                  className="group bg-card p-7 outline-none transition-colors hover:bg-muted/60 focus-visible:ring-3 focus-visible:ring-ring/50"
+                >
+                  <span className="grid size-10 place-items-center rounded-lg bg-accent text-accent-foreground">
+                    <p.icon className="size-5" aria-hidden />
+                  </span>
+                  <p className="mt-5 flex items-center gap-1.5 text-lg font-medium text-foreground">
+                    {p.name}
+                    <ArrowRight
+                      className="size-4 text-primary opacity-0 transition-all duration-300 group-hover:translate-x-0.5 group-hover:opacity-100"
+                      aria-hidden
+                    />
+                  </p>
+                  <p className="mt-2 text-[0.95rem] leading-relaxed text-muted-foreground">{p.body}</p>
+                </Link>
               ))}
             </div>
           </div>
         </section>
 
-        {/* Agent: sticky copy left, product table right */}
-        <section id="agent" className="scroll-mt-20 bg-muted px-5 py-20 sm:px-8 lg:py-28">
-          <div className="mx-auto grid max-w-6xl items-start gap-12 lg:grid-cols-[0.9fr_1.1fr]">
-            <div className="lg:sticky lg:top-28">
-                            <h2 className="text-balance text-4xl font-light leading-[1.1] tracking-[-0.025em] sm:text-5xl">
-                Tell it once. It keeps running.
+        {/* The Agent */}
+        <section id="agent" className="scroll-mt-20 px-5 py-20 sm:px-8 lg:py-28">
+          <div className="mx-auto grid max-w-6xl items-center gap-12 lg:grid-cols-[0.9fr_1.1fr]">
+            <div>
+              <PillarLabel icon={Bot}>The Agent</PillarLabel>
+              <h2 className="mt-4 text-balance text-4xl font-light leading-[1.1] tracking-[-0.025em] sm:text-5xl">
+                Give it the job. Get back the finished work.
               </h2>
               <p className="mt-5 text-lg leading-relaxed text-muted-foreground">
-                Ask in plain words. Your agent adds the reminder, changes the follow-up or turns a job off, and the
-                platform runs it on schedule, every time.
+                The Agent is an autonomous AI agent with its own Linux computer, terminal and browser. It researches,
+                writes and runs code, carries out real workflows, and delivers finished results, not just text.
               </p>
-              <ul className="mt-8 divide-y divide-border border-y border-border">
-                {[
-                  { icon: Bot, t: 'Sets up your numbers, website and payments' },
-                  { icon: Workflow, t: 'Schedules reminders and follow-ups' },
-                  { icon: ShieldCheck, t: 'Asks before anything that costs money' },
-                ].map(({ icon: Icon, t }) => (
-                  <li key={t} className="flex items-center gap-3 py-3.5 text-[0.95rem]">
-                    <Icon className="size-[1.1rem] text-primary" aria-hidden />
-                    {t}
+              <PointList points={AGENT_POINTS} />
+            </div>
+            <Reveal>
+              <AgentRunMock />
+            </Reveal>
+          </div>
+        </section>
+
+        {/* The Builder */}
+        <section id="builder" className="scroll-mt-20 bg-muted px-5 py-20 sm:px-8 lg:py-28">
+          <div className="mx-auto grid max-w-6xl items-center gap-12 lg:grid-cols-[1.15fr_0.85fr]">
+            <Reveal className="lg:order-1">
+              <BuilderMock />
+            </Reveal>
+            <div className="lg:order-2">
+              <PillarLabel icon={Hammer}>The Builder</PillarLabel>
+              <h2 className="mt-4 text-balance text-4xl font-light leading-[1.1] tracking-[-0.025em] sm:text-5xl">
+                Websites and apps with real craft, from a prompt.
+              </h2>
+              <p className="mt-5 text-lg leading-relaxed text-muted-foreground">
+                Describe what you want and The Builder designs and renders fast, high-craft websites and SaaS
+                applications. Review the design first; when you are ready, hand it to The Agent for backend wiring.
+              </p>
+              <PointList points={BUILDER_POINTS} />
+            </div>
+          </div>
+        </section>
+
+        {/* The one dark band (Stripe rhythm break): Security */}
+        <section id="security" className="relative scroll-mt-20 overflow-hidden bg-[#071a33] px-5 py-20 text-white sm:px-8 lg:py-24">
+          <div
+            aria-hidden
+            className="pointer-events-none absolute -top-40 right-0 h-96 w-[48rem] rounded-full bg-[radial-gradient(closest-side,#1652f0,transparent)] opacity-40 blur-3xl"
+          />
+          <div className="relative mx-auto grid max-w-6xl items-center gap-12 lg:grid-cols-[0.9fr_1.1fr]">
+            <div>
+              <p className="inline-flex items-center gap-2 text-sm font-semibold text-[#7fb0ff]">
+                <ShieldCheck className="size-4" aria-hidden />
+                Security
+              </p>
+              <h2 className="mt-4 max-w-2xl text-balance text-4xl font-light leading-[1.1] tracking-[-0.025em] sm:text-5xl">
+                Real isolation, by default.
+              </h2>
+              <p className="mt-5 text-lg leading-relaxed text-white/70">
+                Every customer’s agent runs in its own per-customer Linux sandbox under a dedicated system user. No
+                shared workspace state, strict egress and secrets isolation, and execution you can audit.
+              </p>
+              <ul className="mt-8 divide-y divide-white/10 border-y border-white/10">
+                {SECURITY_POINTS.map(({ icon: Icon, text }) => (
+                  <li key={text} className="flex items-start gap-3 py-3.5 text-[0.95rem] text-white/85">
+                    <Icon className="mt-0.5 size-[1.1rem] shrink-0 text-[#7fb0ff]" aria-hidden />
+                    <span>{text}</span>
                   </li>
                 ))}
               </ul>
             </div>
             <Reveal>
-              <div className="rounded-xl border border-border bg-card p-4 shadow-sm">
-                <div className="flex items-start gap-3">
-                  <span className="grid size-8 shrink-0 place-items-center rounded-full bg-muted text-xs font-medium">You</span>
-                  <p className="rounded-lg bg-muted px-3 py-2 text-sm">
-                    Text everyone booked for tomorrow a reminder at 6pm, and ask for a review after each paid job.
-                  </p>
-                </div>
-                <div className="mt-3 flex items-start gap-3">
-                  <span className="grid size-8 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground">
-                    <Bot className="size-4" aria-hidden />
-                  </span>
-                  <p className="rounded-lg border border-border px-3 py-2 text-sm">
-                    Done. Both are live. Reminders go out at 6:00 PM, and review requests two hours after payment.
-                  </p>
-                </div>
-              </div>
-              <AutomationsMock className="mt-4" />
+              <SecurityMock />
             </Reveal>
           </div>
         </section>
 
-        {/* The one dark band (Stripe rhythm break) */}
-        <section className="relative overflow-hidden bg-[#071a33] px-5 py-20 text-white sm:px-8 lg:py-24">
-          <div
-            aria-hidden
-            className="pointer-events-none absolute -top-40 right-0 h-96 w-[48rem] rounded-full bg-[radial-gradient(closest-side,#1652f0,transparent)] opacity-40 blur-3xl"
-          />
-          <div className="relative mx-auto max-w-6xl">
-            <h2 className="max-w-2xl text-balance text-4xl font-light leading-[1.1] tracking-[-0.025em] sm:text-5xl">
-                Built for the businesses that pick up the phone.
+        {/* Free Chat front door */}
+        <section id="free-chat" className="scroll-mt-20 px-5 py-20 sm:px-8 lg:py-28">
+          <div className="mx-auto grid max-w-6xl items-center gap-12 lg:grid-cols-[0.9fr_1.1fr]">
+            <div>
+              <PillarLabel icon={Search}>Free Chat</PillarLabel>
+              <h2 className="mt-4 text-balance text-4xl font-light leading-[1.1] tracking-[-0.025em] sm:text-5xl">
+                Answers with sources, in seconds. Free.
               </h2>
-            <dl className="mt-14 grid gap-px overflow-hidden rounded-xl border border-white/10 bg-white/10 sm:grid-cols-3">
-              {[
-                { k: '24/7', v: 'Calls answered by your AI receptionist, nights and weekends included' },
-                { k: '1 inbox', v: 'Every text, call and email from a customer in one thread' },
-                { k: '0 builders', v: 'No workflow editor. You say it, your agent schedules it' },
-              ].map((s) => (
-                <div key={s.k} className="bg-[#071a33] p-7">
-                  <dt className="text-4xl font-light tracking-[-0.02em] text-white">{s.k}</dt>
-                  <dd className="mt-2 text-sm leading-relaxed text-white/65">{s.v}</dd>
-                </div>
-              ))}
-            </dl>
-          </div>
-        </section>
-
-        {/* Get paid: three compact steps */}
-        <section id="payments" className="scroll-mt-20 px-5 py-20 sm:px-8 lg:py-28">
-          <div className="mx-auto max-w-6xl">
-            <div className="max-w-3xl">
-                                <h2 className="text-balance text-4xl font-light leading-[1.1] tracking-[-0.025em] sm:text-5xl">
-                  From quote to paid without chasing anyone.
-                </h2>
+              <p className="mt-5 text-lg leading-relaxed text-muted-foreground">
+                transovo.ai/chat searches the live web and answers with clickable, Perplexity-style citations, so you can
+                check where every fact came from. No sign-up required. When you want AI to do the work, The Agent and
+                The Builder are one click away.
+              </p>
+              <div className="mt-8 flex flex-wrap gap-3">
+                <PrimaryCta href={hrefs.chat}>
+                  Try Free AI Chat
+                  <ArrowRight className="size-4 transition-transform duration-300 group-hover:translate-x-0.5" aria-hidden />
+                </PrimaryCta>
               </div>
-            <div role="list" className="mt-12 grid gap-3 md:grid-cols-3">
-              {STEPS.map((s, i) => (
-                  <div key={s.title} role="listitem" className="flex h-full items-start gap-4 rounded-xl border border-border bg-card p-5 shadow-xs ">
-                    <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-accent text-accent-foreground">
-                      <s.icon className="size-5" aria-hidden />
-                    </span>
-                    <div>
-                      <p className="text-xs font-medium text-muted-foreground tabular-nums">Step {i + 1}</p>
-                      <p className="mt-0.5 font-medium">{s.title}</p>
-                      <p className="mt-1 text-sm leading-relaxed text-muted-foreground">{s.body}</p>
-                    </div>
-                  </div>
-              ))}
             </div>
+            <Reveal>
+              <FreeChatMock />
+            </Reveal>
           </div>
         </section>
 
@@ -314,7 +330,7 @@ export default function HomePage() {
         <section className="border-t border-border px-5 py-20 sm:px-8 lg:py-24">
           <div className="mx-auto grid max-w-6xl gap-10 lg:grid-cols-[0.8fr_1.2fr]">
             <div>
-                            <h2 className="text-4xl font-light leading-[1.1] tracking-[-0.025em]">Good to know</h2>
+              <h2 className="text-4xl font-light leading-[1.1] tracking-[-0.025em]">Good to know</h2>
             </div>
             <FaqList items={faqs} className="mx-0 w-full max-w-none rounded-xl shadow-xs" />
           </div>
@@ -329,15 +345,17 @@ export default function HomePage() {
             />
             <div className="relative max-w-2xl">
               <h2 className="text-balance text-4xl font-light leading-[1.1] tracking-[-0.025em] sm:text-5xl">
-                Let your agent take the front office.
+                Start with a question. Hand off the work.
               </h2>
-              <p className="mt-4 text-lg text-muted-foreground">Start with your number and your website. Add the rest as you go.</p>
+              <p className="mt-4 text-lg text-muted-foreground">
+                Try Free Chat with no sign-up, then put The Agent and The Builder to work.
+              </p>
               <div className="mt-8 flex flex-wrap gap-3">
-                <PrimaryCta href={hrefs.app}>
-                  Get started
+                <PrimaryCta href={hrefs.chat}>
+                  Try Free AI Chat
                   <ArrowRight className="size-4 transition-transform duration-300 group-hover:translate-x-0.5" aria-hidden />
                 </PrimaryCta>
-                <SecondaryCta href={hrefs.app}>Log in</SecondaryCta>
+                <SecondaryCta href={hrefs.app}>Get started</SecondaryCta>
               </div>
             </div>
           </div>
