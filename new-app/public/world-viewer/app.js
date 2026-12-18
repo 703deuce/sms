@@ -28,6 +28,7 @@ const state = {
   labelEls: new Map(),
   zoneEls: new Map(),
 };
+v3InitState();
 
 const els = {
   canvas: document.getElementById("world-canvas"),
@@ -394,6 +395,7 @@ function derivePublicMotivation(inh, detail) {
 }
 
 async function openInhabitantProfile(id, focusCamera = false) {
+  if (state.selectedId !== id || state.activeDrawer !== "profile") state.v3ProfileTab = "overview";
   state.selectedId = id;
   state.activeDrawer = "profile";
   setActiveTabButtons(null);
@@ -445,7 +447,13 @@ function renderProfileDrawer() {
     ? `Sleeping at home until ${fmtShortTime(inh.sleep_until)} (0 tokens burned)`
     : `Awake ${v.hours_awake ?? 0}h / 18h cap · Slept ${v.sleep_hours_last_24h ?? 0}h in last 24h (6–8h required)`;
 
-  els.drawerBody.innerHTML = `
+  if (state.v3ProfileTab === "mind" || state.v3ProfileTab === "growth") {
+    els.drawerBody.innerHTML = v3ProfileTabsHtml() + (state.v3ProfileTab === "mind" ? v3MindHtml(inh) : v3GrowthHtml(inh));
+    v3BindProfileTabs(inh.id);
+    return;
+  }
+
+  els.drawerBody.innerHTML = v3ProfileTabsHtml() + `
     <section class="chasing-card">
       <div class="chasing-kicker">Chasing Right Now (Public)</div>
       <p class="chasing-text">${esc(chasing)}</p>
@@ -502,6 +510,7 @@ function renderProfileDrawer() {
       ${journals.length ? `<div class="card-title" style="margin-top:12px"><span>Recent Journal Entries</span></div><div class="item-list">${journals.slice(0, 3).map((j) => `<div class="list-item"><div class="list-item-head"><span>${esc(j.title)}</span><span class="list-item-time">${fmtShortTime(j.created_at)}</span></div><p>${esc((j.excerpt || "").slice(0, 180))}</p></div>`).join("")}</div>` : ""}
     </section>
   `;
+  v3BindProfileTabs(inh.id);
 }
 
 // Deterministic "Story So Far" extractor ($0 LLM calls)
@@ -712,6 +721,7 @@ function buildUnifiedFeed() {
     });
   }
   for (const mv of state.liveMoves) items.push(mv);
+  for (const t of state.v3Thoughts || []) if (t && t.thought) items.push(v3ThoughtItem(t));
 
   items.sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
   return items.slice(0, 60);
@@ -721,8 +731,15 @@ function renderFeedDrawer() {
   els.drawerTitle.textContent = "Live Village Feed";
   els.drawerSubtitle.textContent = "Story so far, dialogue quotes & real-time events · click any name";
 
-  const items = buildUnifiedFeed();
+  const filter = state.v3FeedFilter || "all";
+  const items = buildUnifiedFeed().filter((it) => {
+    if (filter === "dialogue") return it.kind === "dialogue" || it.kind === "channel";
+    if (filter === "thoughts") return it.kind === "thought";
+    if (filter === "chronicle") return it.category === "Chronicle" || it.category === "Journal" || it.category === "Reflection";
+    return true;
+  });
   const feedHtml = items.length ? items.map((it) => {
+    if (it.kind === "thought") return v3ThoughtCardHtml(it);
     const exact = fmtShortTime(it.createdAt);
     const rel = fmtRelativeAge(it.createdAt);
     const timeStr = exact && rel ? `${exact} · ${rel}` : (exact || rel);
@@ -750,9 +767,11 @@ function renderFeedDrawer() {
         ${isLong ? `<button class="feed-expand" data-expand="${esc(it.key)}" type="button">${expanded ? "Show less" : "Read full message"}</button>` : ""}
       </article>
     `;
-  }).join("") : `<section class="card"><p class="feed-summary">Waiting for village activity…</p></section>`;
+  }).join("") : `<section class="card"><p class="feed-summary">${filter === "thoughts" ? "No inner thoughts recorded yet." : "Waiting for village activity…"}</p></section>`;
 
-  els.drawerBody.innerHTML = renderStorySoFarHtml() + renderFirstsStripHtml() + renderCatchupHtml() + feedHtml;
+  const storyHtml = filter === "all" ? renderStorySoFarHtml() + renderFirstsStripHtml() + renderCatchupHtml() : "";
+  els.drawerBody.innerHTML = v3FeedFiltersHtml() + storyHtml + feedHtml;
+  v3BindFeedFilters();
 
   const catchupBtn = els.drawerBody.querySelector("#catchup-toggle");
   if (catchupBtn) {
@@ -849,6 +868,7 @@ function openDrawer(name, forceOpen = false) {
   if (name === "feed") renderFeedDrawer();
   else if (name === "chronicle") renderChronicleDrawer();
   else if (name === "board") renderBoardDrawer();
+  else if (name === "intel") { renderIntelDrawer(); v3LoadIntel(v3IntelKey()); }
 }
 
 for (const btn of document.querySelectorAll(".tab-btn")) {
@@ -942,6 +962,8 @@ function connectSSE() {
     } catch {}
   });
 
+  v3ConnectSSE(es);
+
   es.addEventListener("newspaper_published", (e) => {
     try {
       const d = JSON.parse(e.data);
@@ -981,6 +1003,8 @@ async function bootstrap() {
   updateTopBar();
   renderDock();
   initZoneLabels();
+  v3WireDom();
+  v3Bootstrap();
 
   if (isDesktop()) openDrawer("feed", true);
   else syncLayoutChrome();
@@ -998,3 +1022,634 @@ bootstrap().catch((err) => {
   console.error("Transovo World bootstrap error:", err);
   els.loadingToast.textContent = "Failed to load village state.";
 });
+
+/* Transovo World v3 UI — Season & Rhythm strip, Mind / Growth profile tabs,
+   Live Feed filters, and the Village Intelligence drawer.
+   Data: one-shot fetches on load, on tab click, or on SSE push. ZERO polling. */
+
+const V3_FEED_FILTERS = [
+  ["all", "All"],
+  ["dialogue", "Dialogue"],
+  ["thoughts", "Inner Thoughts"],
+  ["chronicle", "Chronicle"],
+];
+
+const V3_INTEL_TABS = [
+  ["relationships", "Relationships"],
+  ["social", "Social Events"],
+  ["knowledge", "Knowledge"],
+];
+
+const V3_KNOWLEDGE_TABS = [
+  ["playbook", "Failure Playbook"],
+  ["negative", "Negative Results"],
+  ["lessons", "Lessons"],
+  ["reviews", "Sealed Reviews"],
+  ["audit", "Weekly Audit"],
+];
+
+const V3_PROFILE_TABS = [
+  ["overview", "Overview"],
+  ["mind", "Inner Thoughts"],
+  ["growth", "Growth"],
+];
+
+const V3_AXIS_LABELS = {
+  assertiveness: "Assertiveness",
+  collaboration: "Collaboration",
+  curiosity_breadth: "Curiosity breadth",
+  rigor_vs_speed: "Rigor vs. speed",
+  risk_appetite: "Risk appetite",
+  skepticism: "Skepticism",
+};
+
+const V3_CONTEXT_LABELS = {
+  work_turn: "Working",
+  social_turn: "Social",
+  reflection: "Reflecting",
+  fallback_tick_thought: "Thinking",
+  sleep: "Resting",
+  journal: "Journaling",
+};
+
+function v3InitState() {
+  Object.assign(state, {
+    v3Season: null,
+    v3Rhythm: null,
+    v3Seasons: [],
+    v3Thoughts: [],
+    v3FeedFilter: "all",
+    v3ProfileTab: "overview",
+    v3Mind: new Map(),
+    v3Personality: new Map(),
+    v3IntelTab: "relationships",
+    v3KnowledgeTab: "playbook",
+    v3Intel: { relationships: null, social: null, playbook: null, negative: null, lessons: null, reviews: null, audit: null },
+    v3IntelLoading: new Set(),
+    v3SeasonLoadedAt: 0,
+  });
+}
+
+async function v3GetJson(path) {
+  try {
+    const res = await fetch(API_BASE + path, { headers: { Accept: "application/json" }, cache: "no-store" });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+function v3Name(id) {
+  return getInhabitant(id)?.name || (id ? String(id).charAt(0).toUpperCase() + String(id).slice(1) : "Village");
+}
+
+function v3Color(id) {
+  return getInhabitant(id)?.accent_color || "#64748B";
+}
+
+function v3FmtDayTime(iso) {
+  if (!iso) return "";
+  try {
+    return new Date(iso).toLocaleString("en-US", {
+      timeZone: "America/New_York", weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
+    }) + " ET";
+  } catch { return ""; }
+}
+
+function v3Num(n, fallback = 0) {
+  const x = Number(n);
+  return Number.isFinite(x) ? x : fallback;
+}
+
+function v3Clamp(n) { return Math.max(0, Math.min(100, v3Num(n))); }
+
+function v3TitleCase(s) {
+  return String(s || "").replace(/[_-]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+function v3Empty(title, body) {
+  return `<div class="v3-empty"><div class="v3-empty-title">${esc(title)}</div><p>${esc(body)}</p></div>`;
+}
+
+function v3Loading(label) {
+  return `<div class="v3-empty"><div class="v3-shimmer"></div><p>${esc(label)}</p></div>`;
+}
+
+/* ---------------- Season & Rhythm strip ---------------- */
+
+function v3CountdownText(endsAt) {
+  const end = new Date(endsAt || 0).getTime();
+  if (!end) return "";
+  const diff = end - Date.now();
+  if (diff <= 0) return "Ended";
+  const s = Math.floor(diff / 1000);
+  const d = Math.floor(s / 86400);
+  const h = Math.floor((s % 86400) / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = s % 60;
+  const pad = (n) => String(n).padStart(2, "0");
+  return d > 0 ? `${d}d ${pad(h)}h ${pad(m)}m ${pad(sec)}s` : `${pad(h)}h ${pad(m)}m ${pad(sec)}s`;
+}
+
+function v3TickCountdown() {
+  const el = document.getElementById("v3-countdown");
+  if (!el) return;
+  const endsAt = state.v3Season?.ends_at;
+  el.textContent = endsAt ? v3CountdownText(endsAt) : "—";
+}
+
+function v3RenderSeasonStrip() {
+  const strip = document.getElementById("v3-season-strip");
+  if (!strip) return;
+  const season = state.v3Season;
+  const rhythm = state.v3Rhythm;
+  if (!season && !rhythm) { strip.classList.add("hidden"); return; }
+  strip.classList.remove("hidden");
+
+  const seasonHtml = season ? `
+    <span class="v3-season-main" title="${esc(season.description || "")}">
+      <span class="v3-season-kicker">Season #${esc(season.season_number ?? "")}</span>
+      <span class="v3-season-domain">${esc(season.domain_tag || "")}</span>
+      <span class="v3-season-sep">—</span>
+      <span class="v3-season-title">${esc(season.title || "")}</span>
+    </span>
+    <span class="v3-season-meta" title="Time left in this season">
+      <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><circle cx="8" cy="8.5" r="6" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 5.2v3.5l2.2 1.4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+      <span id="v3-countdown" class="v3-countdown">—</span>
+    </span>
+    <span class="v3-season-meta v3-prize" title="Season prize pool">🏆 ${esc(v3Num(season.prize_pool_credits))} cr</span>
+    <span class="v3-season-progress" title="Season progress">
+      <span class="v3-progress-track"><span class="v3-progress-fill" style="width:${v3Clamp(season.pct)}%"></span></span>
+      <span class="v3-progress-label">${esc(v3Num(season.current_count))}/${esc(v3Num(season.target_count))}</span>
+    </span>` : "";
+
+  const rhythmHtml = rhythm ? `
+    <span class="v3-rhythm" title="${esc(rhythm.bonus || "")}">
+      <span class="v3-live-dot" aria-hidden="true"></span>
+      <span class="v3-rhythm-label">${esc(rhythm.label || "Village rhythm")}</span>
+      <span class="v3-rhythm-window">${esc(rhythm.window_et || "")}</span>
+    </span>` : "";
+
+  strip.innerHTML = seasonHtml + rhythmHtml;
+  v3TickCountdown();
+}
+
+async function v3LoadSeason() {
+  const data = await v3GetJson("/seasons");
+  state.v3SeasonLoadedAt = Date.now();
+  if (data) {
+    state.v3Season = data.active || null;
+    state.v3Rhythm = data.rhythm_window || null;
+    state.v3Seasons = Array.isArray(data.seasons) ? data.seasons : [];
+  }
+  v3RenderSeasonStrip();
+}
+
+/* ---------------- Inner thoughts (feed) ---------------- */
+
+function v3ThoughtItem(t) {
+  return {
+    key: `th-${t.id}`,
+    kind: "thought",
+    category: "Inner Thought",
+    catClass: "cat-thought",
+    fromId: t.inhabitant_id,
+    toId: null,
+    quote: "",
+    thought: t.thought || "",
+    contextType: t.context_type || "",
+    publicAction: t.public_action || "",
+    title: "",
+    summary: "",
+    createdAt: t.created_at,
+  };
+}
+
+async function v3LoadThoughts() {
+  const ids = state.inhabitants.map((x) => x.id).filter(Boolean);
+  const results = await Promise.all(ids.map((id) => v3GetJson(`/inhabitants/${encodeURIComponent(id)}/mind?limit=12`)));
+  const byId = new Map(state.v3Thoughts.map((t) => [String(t.id), t]));
+  results.forEach((r) => {
+    if (r && Array.isArray(r.thoughts)) for (const t of r.thoughts) if (t && t.id != null) byId.set(String(t.id), t);
+  });
+  state.v3Thoughts = [...byId.values()];
+}
+
+function v3FeedFiltersHtml() {
+  return `<div class="v3-feed-filters" role="tablist" aria-label="Live Feed filters">
+    ${V3_FEED_FILTERS.map(([k, label]) => `<button class="v3-filter-pill ${state.v3FeedFilter === k ? "active" : ""}" data-v3-feed-filter="${k}" type="button" role="tab" aria-selected="${state.v3FeedFilter === k}">${esc(label)}</button>`).join("")}
+  </div>`;
+}
+
+function v3ThoughtCardHtml(it) {
+  const exact = fmtShortTime(it.createdAt);
+  const rel = fmtRelativeAge(it.createdAt);
+  const timeStr = exact && rel ? `${exact} · ${rel}` : (exact || rel);
+  const mode = it.contextType ? (V3_CONTEXT_LABELS[it.contextType] || v3TitleCase(it.contextType)) : "";
+  const raw = it.thought || "";
+  const isLong = raw.length > 280;
+  const expanded = state.expandedFeedIds.has(it.key);
+  const shown = isLong && !expanded ? raw.slice(0, 278).trimEnd() + "…" : raw;
+  return `
+    <article class="feed-card v3-thought-card" style="--v3-accent:${esc(v3Color(it.fromId))}">
+      <div class="feed-meta">
+        <div class="feed-actors">
+          ${actorChipHtml(it.fromId)}
+          <span class="v3-thought-tag">💭 Inner thought</span>
+        </div>
+        <div class="feed-right">
+          ${mode ? `<span class="feed-cat cat-thought">${esc(mode)}</span>` : ""}
+          <span class="feed-time">${esc(timeStr)}</span>
+        </div>
+      </div>
+      <blockquote class="v3-thought-text">“${esc(shown)}”</blockquote>
+      ${it.publicAction ? `<div class="v3-thought-foot">Then did: <span>${esc(v3TitleCase(it.publicAction))}</span></div>` : ""}
+      ${isLong ? `<button class="feed-expand" data-expand="${esc(it.key)}" type="button">${expanded ? "Show less" : "Read full thought"}</button>` : ""}
+    </article>`;
+}
+
+function v3BindFeedFilters() {
+  for (const btn of els.drawerBody.querySelectorAll("[data-v3-feed-filter]")) {
+    btn.addEventListener("click", async () => {
+      state.v3FeedFilter = btn.dataset.v3FeedFilter;
+      renderFeedDrawer();
+      if (state.v3FeedFilter === "thoughts" || state.v3FeedFilter === "all") {
+        await v3LoadThoughts();
+        if (state.activeDrawer === "feed") renderFeedDrawer();
+      }
+    });
+  }
+}
+
+/* ---------------- Profile: Mind & Growth tabs ---------------- */
+
+function v3ProfileTabsHtml() {
+  return `<div class="v3-profile-tabs" role="tablist" aria-label="Inhabitant profile views">
+    ${V3_PROFILE_TABS.map(([k, label]) => `<button class="v3-ptab ${state.v3ProfileTab === k ? "active" : ""}" data-v3-ptab="${k}" type="button" role="tab" aria-selected="${state.v3ProfileTab === k}">${esc(label)}</button>`).join("")}
+  </div>`;
+}
+
+function v3BindProfileTabs(id) {
+  for (const btn of els.drawerBody.querySelectorAll("[data-v3-ptab]")) {
+    btn.addEventListener("click", () => v3SelectProfileTab(id, btn.dataset.v3Ptab));
+  }
+  for (const btn of els.drawerBody.querySelectorAll("[data-open-profile]")) {
+    const pid = btn.dataset.openProfile;
+    if (pid && getInhabitant(pid)) btn.addEventListener("click", () => openInhabitantProfile(pid, true));
+  }
+}
+
+async function v3SelectProfileTab(id, tab) {
+  state.v3ProfileTab = tab;
+  renderProfileDrawer();
+  if (tab === "mind") {
+    const data = await v3GetJson(`/inhabitants/${encodeURIComponent(id)}/mind?limit=40`);
+    if (data) state.v3Mind.set(id, data);
+    else if (!state.v3Mind.has(id)) state.v3Mind.set(id, { thoughts: [], unavailable: true });
+  } else if (tab === "growth") {
+    const data = await v3GetJson(`/inhabitants/${encodeURIComponent(id)}/personality`);
+    if (data) state.v3Personality.set(id, data);
+    else if (!state.v3Personality.has(id)) state.v3Personality.set(id, { unavailable: true });
+  }
+  if (state.activeDrawer === "profile" && state.selectedId === id && state.v3ProfileTab === tab) renderProfileDrawer();
+}
+
+function v3MindHtml(inh) {
+  const data = state.v3Mind.get(inh.id);
+  const detail = state.inhabitantDetails.get(inh.id);
+  const thoughts = (data?.thoughts && data.thoughts.length ? data.thoughts : detail?.latest_thoughts) || [];
+  const head = `<section class="v3-section-head">
+      <div>
+        <div class="v3-kicker">Private inner monologue</div>
+        <h3 class="v3-h3">How ${esc(inh.name)} is thinking</h3>
+      </div>
+      <span class="chip">${esc(data?.total ?? thoughts.length)} thoughts</span>
+    </section>`;
+  if (!data && !thoughts.length) return head + v3Loading(`Reading ${inh.name}'s recent thoughts…`);
+  if (!thoughts.length) return head + v3Empty("No inner thoughts yet", `${inh.name}'s private thoughts will appear here as they work, talk, and reflect.`);
+  const cards = thoughts.map((t) => {
+    const mode = t.context_type ? (V3_CONTEXT_LABELS[t.context_type] || v3TitleCase(t.context_type)) : "";
+    const quote = t.public_quote || t.private_vs_public?.public_quote || "";
+    return `<article class="v3-mind-card" style="--v3-accent:${esc(inh.accent_color || "#6366F1")}">
+      <div class="v3-mind-meta">
+        <span class="v3-mind-time">${esc(v3FmtDayTime(t.created_at))}</span>
+        <span class="v3-mind-pills">
+          ${mode ? `<span class="chip chip-accent">${esc(mode)}</span>` : ""}
+          ${t.activity_id != null ? `<span class="chip">Tick #${esc(t.activity_id)}</span>` : ""}
+        </span>
+      </div>
+      <blockquote class="v3-thought-text">“${esc(t.thought || "")}”</blockquote>
+      ${t.public_action ? `<div class="v3-thought-foot">Public action: <span>${esc(v3TitleCase(t.public_action))}</span></div>` : ""}
+      ${quote ? `<div class="v3-thought-foot">Said aloud: <span>“${esc(quote)}”</span></div>` : ""}
+    </article>`;
+  }).join("");
+  return head + `<p class="v3-note">Newest first · private thoughts, shown so you can see whether ${esc(inh.name)}'s thinking is shifting.</p><div class="v3-mind-list">${cards}</div>`;
+}
+
+function v3SeedInfo(seed, cast) {
+  const first = String(seed || "").split("\n").find((l) => l.trim().startsWith("#")) || "";
+  const m = first.match(/\(([A-Z]{4})\s*[—-]\s*([^)]+)\)/);
+  return { mbti: m?.[1] || cast?.mbti || "MBTI", archetype: (m?.[2] || cast?.mbti_archetype || "").trim() };
+}
+
+function v3GrowthHtml(inh) {
+  const p = state.v3Personality.get(inh.id);
+  const detail = state.inhabitantDetails.get(inh.id);
+  const profile = p && !p.unavailable ? p : detail?.personality;
+  const cast = inh.casting || {};
+  if (!profile) {
+    if (p?.unavailable) return v3Empty("Personality unavailable", "Couldn't load this inhabitant's growth profile right now.");
+    return v3Loading(`Loading ${inh.name}'s growth & personality…`);
+  }
+  const seed = v3SeedInfo(profile.layer1_immutable_seed, cast);
+  const traits = Array.isArray(profile.layer2_traits) ? profile.layer2_traits : [];
+  const turning = Array.isArray(profile.turning_points) ? profile.turning_points : [];
+  const cred = Array.isArray(detail?.domain_credibility) ? detail.domain_credibility : [];
+  const curiosity = Array.isArray(detail?.curiosity_items) ? detail.curiosity_items : [];
+
+  const seedHtml = `<section class="v3-seed-card">
+      <div class="v3-seed-badge">${esc(seed.mbti)}</div>
+      <div class="v3-seed-body">
+        <div class="v3-kicker">Starting Temperament · pinned seed</div>
+        <div class="v3-seed-title">${esc(seed.mbti)}${seed.archetype ? " · " + esc(seed.archetype) : ""}</div>
+        <div class="chip-row">${(cast.temperament_traits || []).map((t) => `<span class="chip">${esc(t)}</span>`).join("")}</div>
+      </div>
+    </section>`;
+
+  const traitsHtml = `<section class="card">
+      <div class="card-title"><span>Evolving Trait Axes</span><span class="chip">0–100 · change from seed</span></div>
+      ${traits.length ? traits.map((t) => {
+        const cur = v3Clamp(t.current);
+        const base = v3Clamp(t.baseline);
+        const delta = Number((v3Num(t.net_shift, v3Num(t.current) - v3Num(t.baseline))).toFixed(1));
+        const dCls = delta > 0 ? "up" : delta < 0 ? "down" : "flat";
+        const dTxt = delta > 0 ? `+${delta}` : delta < 0 ? `${delta}` : "±0";
+        return `<div class="v3-trait">
+          <div class="v3-trait-head"><span>${esc(V3_AXIS_LABELS[t.axis] || v3TitleCase(t.axis))}</span><span class="v3-trait-vals"><strong>${Math.round(cur)}</strong><span class="v3-delta ${dCls}">${esc(dTxt)}</span></span></div>
+          <div class="v3-trait-track"><div class="v3-trait-fill" style="width:${cur}%"></div><div class="v3-trait-seed" style="left:${base}%" title="Seed baseline ${Math.round(base)}"></div></div>
+        </div>`;
+      }).join("") : `<p class="v3-note">Trait axes not recorded yet.</p>`}
+      <p class="v3-note">The thin marker shows each trait's starting seed value.</p>
+    </section>`;
+
+  const turningHtml = `<section class="card">
+      <div class="card-title"><span>Turning Points</span><span class="chip">${turning.length}</span></div>
+      ${turning.length ? `<ol class="v3-timeline">${turning.map((tp) => {
+        const d = v3Num(tp.delta);
+        return `<li class="v3-tl-item">
+          <span class="v3-tl-dot"></span>
+          <div class="v3-tl-body">
+            <div class="v3-tl-head"><span>${esc(V3_AXIS_LABELS[tp.axis] || v3TitleCase(tp.axis))}</span><span class="v3-delta ${d > 0 ? "up" : d < 0 ? "down" : "flat"}">${d > 0 ? "+" : ""}${esc(d)}</span></div>
+            <p>${esc(tp.summary || "")}</p>
+            <span class="v3-tl-time">${esc(v3FmtDayTime(tp.created_at))}${tp.old_value != null && tp.new_value != null ? ` · ${esc(Math.round(v3Num(tp.old_value)))} → ${esc(Math.round(v3Num(tp.new_value)))}` : ""}</span>
+          </div>
+        </li>`;
+      }).join("")}</ol>` : v3Empty("No turning points yet", "Lived experiences that nudge a trait will be logged here, append-only.")}
+    </section>`;
+
+  const credHtml = `<section class="card">
+      <div class="card-title"><span>Domain Credibility</span></div>
+      ${cred.length ? `<div class="v3-cred-grid">${cred.map((c) => `<div class="v3-cred" title="${esc(c.last_evidence || "")}">
+          <div class="v3-cred-top"><span>${esc(v3TitleCase(c.domain))}</span><strong>${Math.round(v3Num(c.score))}</strong></div>
+          <div class="v3-trait-track"><div class="v3-trait-fill v3-cred-fill" style="width:${v3Clamp(c.score)}%"></div></div>
+          <span class="v3-cred-sub">${esc(v3Num(c.evidence_count))} evidence</span>
+        </div>`).join("")}</div>` : `<p class="v3-note">No domain credibility recorded yet.</p>`}
+    </section>`;
+
+  const curHtml = `<section class="card">
+      <div class="card-title"><span>Curiosity Queue</span><span class="chip">${curiosity.length}</span></div>
+      ${curiosity.length ? `<div class="item-list">${curiosity.map((c) => `<div class="list-item v3-curio">
+          <div class="list-item-head"><span>${esc(c.title)}</span><span class="chip">${esc(v3TitleCase(c.kind || "hobby"))}</span></div>
+          ${c.note ? `<p>${esc(c.note)}</p>` : ""}
+          <span class="v3-curio-status">${esc(v3TitleCase(c.status || "queued"))}</span>
+        </div>`).join("")}</div>` : `<p class="v3-note">Nothing in the curiosity queue yet.</p>`}
+    </section>`;
+
+  return seedHtml + traitsHtml + turningHtml + credHtml + curHtml;
+}
+
+/* ---------------- Village Intelligence drawer ---------------- */
+
+function v3IntelTabsHtml() {
+  return `<div class="v3-intel-tabs" role="tablist" aria-label="Village intelligence views">
+    ${V3_INTEL_TABS.map(([k, label]) => `<button class="v3-itab ${state.v3IntelTab === k ? "active" : ""}" data-v3-itab="${k}" type="button" role="tab">${esc(label)}</button>`).join("")}
+  </div>`;
+}
+
+function v3RelMetric(label, value, cls) {
+  return `<div class="v3-rel-metric"><span>${esc(label)}</span><div class="v3-trait-track"><div class="v3-trait-fill ${cls}" style="width:${v3Clamp(value)}%"></div></div><strong>${Math.round(v3Num(value))}</strong></div>`;
+}
+
+function v3RelationshipsHtml() {
+  const data = state.v3Intel.relationships;
+  if (!data) return v3Loading("Loading village relationships…");
+  const rels = Array.isArray(data.relationships) ? data.relationships : [];
+  if (!rels.length) return v3Empty("No relationships yet", "Directional trust, respect, and familiarity between inhabitants will appear here.");
+  const ids = state.inhabitants.map((x) => x.id);
+  const groups = ids.length ? ids : [...new Set(rels.map((r) => r.from_id))];
+  return `<p class="v3-note">${rels.length} directional relationships · how each inhabitant sees each neighbor. Warmth reflects familiarity; tension counts disagreements.</p>` + groups.map((gid) => {
+    const rows = rels.filter((r) => r.from_id === gid);
+    if (!rows.length) return "";
+    return `<section class="card v3-rel-group">
+      <div class="card-title"><span><span class="actor-dot" style="background:${esc(v3Color(gid))}"></span> ${esc(v3Name(gid))}'s view</span></div>
+      <div class="v3-rel-list">${rows.map((r) => {
+        const tension = Math.min(100, v3Num(r.disagreements) * 20);
+        return `<div class="v3-rel-card">
+          <div class="v3-rel-head">
+            <span class="v3-rel-pair">${actorChipHtml(r.from_id)}<span class="actor-arrow">→</span>${actorChipHtml(r.to_id)}</span>
+            <span class="chip chip-accent">${esc(r.label || "")}</span>
+          </div>
+          <div class="v3-rel-metrics">
+            ${v3RelMetric("Trust", r.trust, "v3-fill-trust")}
+            ${v3RelMetric("Respect", r.respect, "v3-fill-respect")}
+            ${v3RelMetric("Warmth", r.familiarity, "v3-fill-warmth")}
+            <div class="v3-rel-metric"><span>Tension</span><div class="v3-trait-track"><div class="v3-trait-fill v3-fill-tension" style="width:${tension}%"></div></div><strong>${esc(v3Num(r.disagreements))}</strong></div>
+          </div>
+          ${r.last_interaction_note ? `<p class="v3-rel-note">${esc(r.last_interaction_note)}</p>` : ""}
+          <div class="v3-rel-foot">${esc(v3Num(r.collaborations))} collaborations · ${esc(v3Num(r.disagreements))} disagreements</div>
+        </div>`;
+      }).join("")}</div>
+    </section>`;
+  }).join("");
+}
+
+function v3SocialHtml() {
+  const data = state.v3Intel.social;
+  if (!data) return v3Loading("Loading social events…");
+  const events = Array.isArray(data.events) ? data.events : [];
+  if (!events.length) return v3Empty("No social events yet", "Town halls, debates, showcases, and collaborations will show up here once inhabitants host them.");
+  return `<div class="item-list">${events.map((e) => `<div class="list-item v3-social">
+      <div class="list-item-head"><span>${esc(e.title || "Social event")}</span><span class="chip chip-accent">${esc(v3TitleCase(e.kind || "event"))}</span></div>
+      ${e.description ? `<p>${esc(e.description)}</p>` : ""}
+      <div class="v3-social-foot">${actorChipHtml(e.host_id)}<span>${esc(v3TitleCase(e.zone || ""))}</span><span>${esc(v3FmtDayTime(e.scheduled_for || e.created_at))}</span><span class="chip">${esc(v3TitleCase(e.status || ""))}</span></div>
+      ${Array.isArray(e.rsvps) && e.rsvps.length ? `<div class="chip-row">${e.rsvps.map((x) => `<span class="chip">${esc(v3Name(x.inhabitant_id))} · ${esc(x.status || "")}</span>`).join("")}</div>` : ""}
+    </div>`).join("")}</div>`;
+}
+
+function v3KnowledgeHtml() {
+  const sub = state.v3KnowledgeTab;
+  const tabs = `<div class="v3-subtabs" role="tablist" aria-label="Village knowledge">${V3_KNOWLEDGE_TABS.map(([k, l]) => `<button class="v3-subtab ${sub === k ? "active" : ""}" data-v3-ktab="${k}" type="button" role="tab">${esc(l)}</button>`).join("")}</div>`;
+  const d = state.v3Intel[sub];
+  let body = "";
+  const pct = (x) => Math.round(v3Num(x) * (v3Num(x) <= 1 ? 100 : 1));
+  if (!d) body = v3Loading("Loading village knowledge…");
+  else if (sub === "playbook") {
+    const rows = d.entries || [];
+    body = rows.length ? `<div class="item-list">${rows.map((e) => `<div class="list-item v3-know">
+        <div class="list-item-head">${actorChipHtml(e.inhabitant_id)}<span class="chip">${esc(e.domain_tag || "general")}</span></div>
+        <p><strong>When</strong> ${esc(e.when_condition)}</p>
+        <p><strong>Do</strong> ${esc(e.do_action)}</p>
+        <p><strong>Because</strong> ${esc(e.because_failure)}</p>
+        <span class="v3-tl-time">${e.retest_passed ? "✓ Retest passed" : "Retest pending"} · ${esc(v3FmtDayTime(e.created_at))}</span>
+      </div>`).join("")}</div>` : v3Empty("Playbook is empty", "Contrastive rules learned from verified failures (when → do → because) will be appended here.");
+  } else if (sub === "negative") {
+    const rows = d.entries || [];
+    body = rows.length ? `<div class="item-list">${rows.map((e) => `<div class="list-item v3-know">
+        <div class="list-item-head">${actorChipHtml(e.inhabitant_id)}<span class="chip">${esc(e.domain_tag || "general")}</span></div>
+        <p><strong>Hypothesis</strong> ${esc(e.hypothesis)}</p>
+        <p><strong>Approach</strong> ${esc(e.approach)}</p>
+        <p><strong>What failed</strong> ${esc(e.failure_summary)}</p>
+        <span class="v3-tl-time">${esc(v3FmtDayTime(e.created_at))}</span>
+      </div>`).join("")}</div>` : v3Empty("No negative results yet", "Approaches that were tried and didn't work are archived here so nobody repeats them.");
+  } else if (sub === "lessons") {
+    const rows = d.lessons || [];
+    body = rows.length ? `<div class="item-list">${rows.map((e) => `<div class="list-item v3-know">
+        <div class="list-item-head">${actorChipHtml(e.author_id)}<span class="chip">${esc(e.skill_slug || e.domain_tag || "")}</span></div>
+        <p><strong>What failed first</strong> ${esc(e.what_failed_first)}</p>
+        <p><strong>The trick</strong> ${esc(e.the_trick)}</p>
+        <p><strong>When not to use</strong> ${esc(e.when_not_to_use)}</p>
+        <span class="v3-tl-time">${esc(v3Num(e.teach_back_count))} teach-backs · ${esc(v3FmtDayTime(e.created_at))}</span>
+      </div>`).join("")}</div>` : v3Empty("No lessons yet", "Lessons and teach-backs written by inhabitants will appear here.");
+  } else if (sub === "reviews") {
+    const rows = d.reviews || [];
+    const m = d.metrics || {};
+    const metrics = `<div class="stat-grid v3-review-metrics">
+        <div class="stat-box"><div class="stat-label">Reviews</div><div class="stat-val">${esc(v3Num(m.total_reviews))}</div></div>
+        <div class="stat-box"><div class="stat-label">Unsealed</div><div class="stat-val">${esc(v3Num(m.unsealed_count))}</div></div>
+        <div class="stat-box"><div class="stat-label">Dissent rate</div><div class="stat-val">${pct(m.dissent_rate)}%</div></div>
+        <div class="stat-box"><div class="stat-label">Private vs public gap</div><div class="stat-val">${esc(v3Num(m.private_vs_public_gap))}</div></div>
+      </div>`;
+    body = metrics + (rows.length ? `<div class="item-list">${rows.map((e) => `<div class="list-item v3-know">
+        <div class="list-item-head"><span>${actorChipHtml(e.reviewer_id)} <span class="actor-arrow">reviewed</span> ${actorChipHtml(e.author_id)}</span><span class="chip ${e.sealed ? "" : "chip-green"}">${e.sealed ? "🔒 Sealed" : esc(v3TitleCase(e.post_unseal_verdict || e.verdict || "Unsealed"))}</span></div>
+        <p><strong>Target</strong> ${esc(v3TitleCase(e.target_type))} · ${esc(e.target_id)}</p>
+        ${e.sealed ? `<p class="v3-note">Verdict and strongest objection stay sealed until the review is unsealed.</p>` : `<p><strong>Verdict</strong> ${esc(v3TitleCase(e.verdict))}</p><p><strong>Strongest objection</strong> ${esc(e.strongest_objection)}</p>${e.post_unseal_note ? `<p>${esc(e.post_unseal_note)}</p>` : ""}`}</div>`).join("")}</div>` : v3Empty("No sealed reviews yet", "Sealed-first dissent reviews will appear here; contents stay hidden until unsealed."));
+  } else if (sub === "audit") {
+    const a = d.latest;
+    if (!a) body = v3Empty("No weekly audit yet", "The Weekly Growth Audit will appear here after its first run.");
+    else {
+      const m = a.metrics || {};
+      const interviews = Array.isArray(a.interviews) ? a.interviews : [];
+      const micro = Array.isArray(a.microtasks) ? a.microtasks : [];
+      body = `<section class="card">
+          <div class="card-title"><span>Weekly Growth Audit · ${esc(a.week_key || "")}</span><span class="chip">${esc(v3FmtDayTime(a.created_at))}</span></div>
+          <p class="v3-audit-summary">${esc(a.summary || "")}</p>
+          <div class="stat-grid">
+            <div class="stat-box"><div class="stat-label">Micro-tasks passed</div><div class="stat-val">${esc(v3Num(m.microtask_passed))} / ${esc(v3Num(m.microtask_total))}</div></div>
+            <div class="stat-box"><div class="stat-label">Skill domains</div><div class="stat-val">${esc(v3Num(m.skill_domain_diversity?.distinct_domains))}</div></div>
+            <div class="stat-box"><div class="stat-label">Turning points</div><div class="stat-val">${esc(v3Num(m.personality_drift_summary?.total_turning_points))}</div></div>
+            <div class="stat-box"><div class="stat-label">Review dissent</div><div class="stat-val">${pct(m.review_dissent_rate)}%</div></div>
+          </div>
+        </section>
+        ${micro.length ? `<section class="card"><div class="card-title"><span>Held-out Micro-tasks</span></div><div class="item-list">${micro.map((t) => `<div class="list-item"><div class="list-item-head"><span>${actorChipHtml(t.inhabitant_id)} ${esc(v3TitleCase(t.task_id))}</span><span class="chip ${t.passed ? "chip-green" : ""}">${t.passed ? "Passed" : "Not passed"}</span></div>${t.note ? `<p>${esc(t.note)}</p>` : ""}</div>`).join("")}</div></section>` : ""}
+        ${interviews.length ? `<section class="card"><div class="card-title"><span>Growth Interviews</span></div><div class="item-list">${interviews.map((iv) => `<div class="list-item"><div class="list-item-head">${actorChipHtml(iv.inhabitant_id, iv.name)}</div>${(iv.answers || []).map((qa) => `<p><strong>${esc(qa.question || "")}</strong><br>${esc(qa.answer || "")}</p>`).join("")}</div>`).join("")}</div></section>` : ""}`;
+    }
+  }
+  return tabs + body;
+}
+
+const V3_INTEL_PATHS = {
+  relationships: "/relationships",
+  social: "/social-events",
+  playbook: "/playbook",
+  negative: "/negative-results",
+  lessons: "/lessons",
+  reviews: "/reviews",
+  audit: "/audit/weekly",
+};
+
+function v3IntelKey() {
+  return state.v3IntelTab === "relationships" ? "relationships" : state.v3IntelTab === "social" ? "social" : state.v3KnowledgeTab;
+}
+
+async function v3LoadIntel(key) {
+  if (state.v3IntelLoading.has(key)) return;
+  state.v3IntelLoading.add(key);
+  const data = await v3GetJson(V3_INTEL_PATHS[key]);
+  state.v3IntelLoading.delete(key);
+  state.v3Intel[key] = data || (key === "reviews" ? { reviews: [], metrics: {} } : {});
+  if (state.activeDrawer === "intel" && v3IntelKey() === key) renderIntelDrawer();
+}
+
+function renderIntelDrawer() {
+  els.drawerTitle.textContent = "Village Intelligence";
+  els.drawerSubtitle.textContent = "Relationships, social events & what the village has learned";
+  let body = "";
+  if (state.v3IntelTab === "relationships") body = v3RelationshipsHtml();
+  else if (state.v3IntelTab === "social") body = v3SocialHtml();
+  else body = v3KnowledgeHtml();
+  els.drawerBody.innerHTML = v3IntelTabsHtml() + body;
+  for (const b of els.drawerBody.querySelectorAll("[data-v3-itab]")) {
+    b.addEventListener("click", () => { state.v3IntelTab = b.dataset.v3Itab; renderIntelDrawer(); v3LoadIntel(v3IntelKey()); });
+  }
+  for (const b of els.drawerBody.querySelectorAll("[data-v3-ktab]")) {
+    b.addEventListener("click", () => { state.v3KnowledgeTab = b.dataset.v3Ktab; renderIntelDrawer(); v3LoadIntel(v3IntelKey()); });
+  }
+  for (const btn of els.drawerBody.querySelectorAll("[data-open-profile]")) {
+    const pid = btn.dataset.openProfile;
+    if (pid && getInhabitant(pid)) btn.addEventListener("click", () => openInhabitantProfile(pid, true));
+  }
+}
+
+function v3OpenIntel(tab) {
+  if (tab) state.v3IntelTab = tab;
+  openDrawer("intel", true);
+}
+
+/* ---------------- Wiring ---------------- */
+
+function v3WireDom() {
+  const strip = document.getElementById("v3-season-strip");
+  if (strip) {
+    strip.addEventListener("click", () => v3OpenIntel("knowledge"));
+    strip.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); v3OpenIntel("knowledge"); } });
+  }
+  // Purely local countdown tick on the stored deadline timestamp — no network requests.
+  setInterval(v3TickCountdown, 1000);
+}
+
+async function v3Bootstrap() {
+  await Promise.all([v3LoadSeason(), v3LoadThoughts()]);
+  if (state.activeDrawer === "feed") renderFeedDrawer();
+}
+
+function v3ConnectSSE(es) {
+  es.addEventListener("inner_thought", (e) => {
+    try {
+      const d = JSON.parse(e.data);
+      if (!d || d.id == null) return;
+      state.v3Thoughts = [d, ...state.v3Thoughts.filter((t) => String(t.id) !== String(d.id))].slice(0, 200);
+      if (state.activeDrawer === "feed") renderFeedDrawer();
+      if (state.activeDrawer === "profile" && state.v3ProfileTab === "mind" && state.selectedId === d.inhabitant_id) {
+        const m = state.v3Mind.get(d.inhabitant_id);
+        if (m && Array.isArray(m.thoughts)) {
+          m.thoughts = [d, ...m.thoughts.filter((t) => String(t.id) !== String(d.id))];
+          m.total = (m.total || 0) + 1;
+        }
+        renderProfileDrawer();
+      }
+    } catch {}
+  });
+  for (const ev of ["season_started", "tick_completed"]) {
+    es.addEventListener(ev, () => {
+      // Push-driven refresh, throttled to at most once per 60s; never a timer loop.
+      if (Date.now() - state.v3SeasonLoadedAt > 60000) v3LoadSeason();
+    });
+  }
+  const intelEvents = { social_event: "social", social_event_rsvp: "social", playbook_verified: "playbook", negative_result_logged: "negative", teach_back_verified: "lessons", sealed_review: "reviews", weekly_audit_completed: "audit", personality_shift: "relationships" };
+  for (const [ev, key] of Object.entries(intelEvents)) {
+    es.addEventListener(ev, () => {
+      if (state.activeDrawer === "intel") v3LoadIntel(key);
+    });
+  }
+}

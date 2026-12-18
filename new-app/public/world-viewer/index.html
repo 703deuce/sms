@@ -59,6 +59,7 @@
         <button class="tab-btn" data-drawer="feed" type="button">Live Feed</button>
         <button class="tab-btn" data-drawer="chronicle" type="button">Chronicle</button>
         <button class="tab-btn" data-drawer="board" type="button">Board &amp; Ledger</button>
+        <button class="tab-btn" data-drawer="intel" type="button">Village Intel</button>
       </nav>
     </header>
 
@@ -79,6 +80,8 @@
 
     <!-- Always-On-Screen Cast Strip + Integrated Village Goal Bar -->
     <div id="dock-wrap" class="dock-wrap">
+      <!-- World v3: active Season + live ET rhythm window (above the Village Goal bar) -->
+      <div id="v3-season-strip" class="v3-season-strip hidden" role="button" tabindex="0" aria-label="Active season and village rhythm, open Village Intelligence"></div>
       <div class="dock-shell">
         <div id="inhabitant-dock" class="inhabitant-dock" role="toolbar" aria-label="Village cast scoreboard"></div>
         <button id="dock-goal-bar" class="dock-goal-bar" type="button" title="Open Village Board & Goal">
@@ -107,6 +110,7 @@
         <button class="dtab-btn" data-drawer="feed" type="button" role="tab">Live Feed</button>
         <button class="dtab-btn" data-drawer="chronicle" type="button" role="tab">Chronicle</button>
         <button class="dtab-btn" data-drawer="board" type="button" role="tab">Board</button>
+        <button class="dtab-btn" data-drawer="intel" type="button" role="tab">Village</button>
       </div>
       <div id="drawer-switcher" class="drawer-switcher hidden" aria-label="Switch inhabitant"></div>
       <div id="drawer-body" class="drawer-body"></div>

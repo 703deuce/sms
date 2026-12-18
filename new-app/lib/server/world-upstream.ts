@@ -44,3 +44,43 @@ export async function proxyWorldJson(upstreamPath: string, timeoutMs = 12_000): 
     )
   }
 }
+
+/**
+ * World v3 read proxy with a graceful empty fallback: if the village backend is briefly
+ * unavailable or returns a non-JSON body, spectators get the endpoint's empty shape
+ * (HTTP 200, `unavailable: true`) instead of an error, so /world keeps rendering.
+ */
+export async function proxyWorldJsonWithFallback(
+  upstreamPath: string,
+  fallback: Record<string, unknown>,
+  timeoutMs = 10_000,
+): Promise<NextResponse> {
+  const empty = () =>
+    NextResponse.json({ ...fallback, unavailable: true }, { status: 200, headers: { 'Cache-Control': 'no-store' } })
+  try {
+    const res = await fetch(`${worldUpstreamBase()}${upstreamPath}`, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      cache: 'no-store',
+      signal: AbortSignal.timeout(timeoutMs),
+    })
+    if (!res.ok) return empty()
+    const text = await res.text()
+    try {
+      JSON.parse(text)
+    } catch {
+      return empty()
+    }
+    return new NextResponse(text, {
+      status: 200,
+      headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
+    })
+  } catch {
+    return empty()
+  }
+}
+
+/** Validate an inhabitant id from the URL (same rule as /api/world/inhabitants/[id]). */
+export function isValidInhabitantId(id: string | undefined | null): id is string {
+  return Boolean(id && /^[a-z0-9_-]{1,40}$/i.test(id))
+}
