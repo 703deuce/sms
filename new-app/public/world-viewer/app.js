@@ -462,22 +462,34 @@ function renderProfileDrawer() {
     <section class="card">
       <div class="card-title">
         <span>Real-Life Simulation Vitals</span>
-        <span class="chip">${esc(statusLabel(inh.activity_state))}</span>
+        <span class="v35-rel-badges">
+          ${v35MoodBadgeHtml(inh, v)}
+          <span class="chip">${esc(statusLabel(inh.activity_state))}</span>
+        </span>
       </div>
       <div class="vital-row">
         <div class="vital-head"><span>Energy</span><span>${v.energy_pct ?? 100}%</span></div>
-        <div class="vital-bar"><div class="vital-fill fill-energy" style="width:${v.energy_pct ?? 100}%"></div></div>
+        <div class="vital-bar"><div class="vital-fill fill-energy" style="width:${v3Clamp(v.energy_pct ?? 100)}%"></div></div>
       </div>
       <div class="vital-row">
         <div class="vital-head"><span>Nourishment</span><span>${v.nourishment_pct ?? 80}%</span></div>
-        <div class="vital-bar"><div class="vital-fill fill-nourish" style="width:${v.nourishment_pct ?? 80}%"></div></div>
+        <div class="vital-bar"><div class="vital-fill fill-nourish" style="width:${v3Clamp(v.nourishment_pct ?? 80)}%"></div></div>
+      </div>
+      <div class="vital-row">
+        <div class="vital-head"><span>Fun &amp; Morale</span><span>${v35FunPct(inh, v)}%</span></div>
+        <div class="vital-bar"><div class="vital-fill fill-fun" style="width:${v3Clamp(v35FunPct(inh, v))}%"></div></div>
+      </div>
+      <div class="vital-row">
+        <div class="vital-head"><span>Burnout</span><span>${v35BurnoutPct(inh, v)}%</span></div>
+        <div class="vital-bar"><div class="vital-fill ${v35BurnoutPct(inh, v) <= 25 ? "fill-burnout-low" : "fill-burnout"}" style="width:${v3Clamp(v35BurnoutPct(inh, v))}%"></div></div>
       </div>
       <div class="vital-row">
         <div class="vital-head"><span>Reputation / Trust</span><span>${v.reputation ?? 70} / 100</span></div>
-        <div class="vital-bar"><div class="vital-fill fill-rep" style="width:${v.reputation ?? 70}%"></div></div>
+        <div class="vital-bar"><div class="vital-fill fill-rep" style="width:${v3Clamp(v.reputation ?? 70)}%"></div></div>
       </div>
       <div class="disclaimer-note" style="margin:10px 0 0">${esc(sleepNote)}</div>
     </section>
+    ${v35ProfileLifestyleHtml(inh)}
 
     <section class="card">
       <div class="card-title">
@@ -703,6 +715,29 @@ function buildUnifiedFeed() {
         fromId: p.from_id || a.inhabitant_id, toId: p.to_id || null, quote: "",
         title: a.title || "Credits transfer", summary: a.summary || p.reason || "", createdAt: a.created_at,
       });
+    } else if (type === "curveball_started" || type === "curveball_resolved" || type === "curveball_claimed") {
+      items.push({
+        key: `act-${a.id}`, kind: "life", lifeKind: "curveball", category: "⚡ Curveball", catClass: "cat-curveball",
+        fromId: a.inhabitant_id || null, toId: null, quote: "",
+        title: a.title || "Village Curveball", summary: a.summary || p.description || "", createdAt: a.created_at,
+      });
+    } else if (type === "competition_started" || type === "competition_entry" || type === "competition_resolved") {
+      items.push({
+        key: `act-${a.id}`, kind: "life", lifeKind: "competition", category: "🏆 Contest", catClass: "cat-competition",
+        fromId: p.inhabitant_id || a.inhabitant_id || null, toId: null, quote: "",
+        title: a.title || "Mini-Competition", summary: a.summary || p.pitch || p.prompt || "", createdAt: a.created_at,
+      });
+    } else if (
+      type === "invite_sent" || type === "invite_accepted" || type === "invite_declined" || type === "invite_responded" ||
+      type === "leisure_activity" || type === "hangout" || type === "outing" || type === "gift_given" ||
+      type === "argument" || type === "makeup" || type === "romance_event" || type === "fun_spent"
+    ) {
+      const lifeCat = type.startsWith("invite_") ? "☕ Invite" : type === "gift_given" ? "🎁 Gift" : type === "argument" ? "⚡ Argument" : type === "romance_event" ? "💛 Romance" : "✨ Village Life";
+      items.push({
+        key: `act-${a.id}`, kind: "life", lifeKind: "life", category: lifeCat, catClass: "cat-life",
+        fromId: p.from_id || a.inhabitant_id || null, toId: p.to_id || null, quote: "",
+        title: a.title || v3TitleCase(type), summary: a.summary || p.note || p.activity || "", createdAt: a.created_at,
+      });
     } else {
       const catMap = { journal_written: "Journal", reflection_created: "Reflection", newspaper_published: "Chronicle" };
       items.push({
@@ -735,6 +770,7 @@ function renderFeedDrawer() {
   const items = buildUnifiedFeed().filter((it) => {
     if (filter === "dialogue") return it.kind === "dialogue" || it.kind === "channel";
     if (filter === "thoughts") return it.kind === "thought";
+    if (filter === "life") return it.kind === "life";
     if (filter === "chronicle") return it.category === "Chronicle" || it.category === "Journal" || it.category === "Reflection";
     return true;
   });
@@ -743,7 +779,7 @@ function renderFeedDrawer() {
     const exact = fmtShortTime(it.createdAt);
     const rel = fmtRelativeAge(it.createdAt);
     const timeStr = exact && rel ? `${exact} · ${rel}` : (exact || rel);
-    const cardClass = it.kind === "dialogue" ? "feed-dialogue" : it.kind === "channel" ? "feed-channel" : it.kind === "build" ? "feed-build" : "";
+    const cardClass = it.kind === "dialogue" ? "feed-dialogue" : it.kind === "channel" ? "feed-channel" : it.kind === "build" ? "feed-build" : it.lifeKind === "curveball" ? "feed-curveball" : it.lifeKind === "competition" ? "feed-competition" : it.kind === "life" ? "feed-life" : "";
 
     const rawText = it.quote || it.summary || "";
     const isLong = rawText.length > 260;
@@ -991,6 +1027,8 @@ async function bootstrap() {
   state.villageTime = st.village_time || st.village?.time;
   state.sharedGoal = bd.shared_goal || st.village?.shared_goal;
   state.inhabitants = st.inhabitants || [];
+  state.v35Curveball = st.active_curveball || st.village?.active_curveball || null;
+  state.v35Competition = st.active_competition || st.village?.active_competition || null;
   state.board = bd.board || [];
   state.activities = fd.activities || [];
   state.channelMessages = fd.channel_messages || [];
@@ -1031,10 +1069,12 @@ const V3_FEED_FILTERS = [
   ["all", "All"],
   ["dialogue", "Dialogue"],
   ["thoughts", "Inner Thoughts"],
+  ["life", "Life & Twists"],
   ["chronicle", "Chronicle"],
 ];
 
 const V3_INTEL_TABS = [
+  ["life", "Twists & Life"],
   ["relationships", "Relationships"],
   ["social", "Social Events"],
   ["knowledge", "Knowledge"],
@@ -1084,9 +1124,13 @@ function v3InitState() {
     v3Personality: new Map(),
     v3IntelTab: "relationships",
     v3KnowledgeTab: "playbook",
-    v3Intel: { relationships: null, social: null, playbook: null, negative: null, lessons: null, reviews: null, audit: null },
+    v3Intel: { life: null, curveballs: null, competitions: null, relationships: null, social: null, playbook: null, negative: null, lessons: null, reviews: null, audit: null },
     v3IntelLoading: new Set(),
     v3SeasonLoadedAt: 0,
+    v35Life: null,
+    v35Curveball: state.v35Curveball || null,
+    v35Competition: state.v35Competition || null,
+    v35LifeLoadedAt: 0,
   });
 }
 
@@ -1154,9 +1198,24 @@ function v3CountdownText(endsAt) {
 
 function v3TickCountdown() {
   const el = document.getElementById("v3-countdown");
-  if (!el) return;
-  const endsAt = state.v3Season?.ends_at;
-  el.textContent = endsAt ? v3CountdownText(endsAt) : "—";
+  if (el) {
+    const endsAt = state.v3Season?.ends_at;
+    el.textContent = endsAt ? v3CountdownText(endsAt) : "—";
+  }
+  const cbEl = document.getElementById("v35-cb-countdown");
+  if (cbEl) {
+    const exp = state.v35Curveball?.expires_at;
+    cbEl.textContent = exp ? v3CountdownText(exp) : "—";
+  }
+  const compEl = document.getElementById("v35-comp-countdown");
+  if (compEl) {
+    const end = state.v35Competition?.ends_at;
+    compEl.textContent = end ? v3CountdownText(end) : "—";
+  }
+  for (const cd of document.querySelectorAll("[data-v35-countdown]")) {
+    const ts = cd.getAttribute("data-v35-countdown");
+    cd.textContent = ts ? v3CountdownText(ts) : "—";
+  }
 }
 
 function v3RenderSeasonStrip() {
@@ -1456,16 +1515,25 @@ function v3RelationshipsHtml() {
       <div class="v3-rel-list">${rows.map((r) => {
         const warmth = r.warmth != null ? r.warmth : r.familiarity;
         const tension = r.tension != null ? v3Num(r.tension) : Math.min(100, v3Num(r.disagreements) * 20);
+        const relStatus = String(r.status || "acquaintances").toLowerCase();
+        const statusCls = relStatus.includes("dat") ? "v35-status-dating" : relStatus.includes("crush") ? "v35-status-crush" : relStatus.includes("friend") ? "v35-status-friends" : relStatus.includes("rival") ? "v35-status-rivals" : relStatus.includes("tense") ? "v35-status-tense" : "v35-status-neutral";
+        const romance = v3Num(r.romance, 0);
+        const rivalry = v3Num(r.rivalry, 0);
         return `<div class="v3-rel-card">
           <div class="v3-rel-head">
             <span class="v3-rel-pair">${actorChipHtml(r.from_id)}<span class="actor-arrow">→</span>${actorChipHtml(r.to_id)}</span>
-            <span class="chip chip-accent">${esc(r.label || "")}</span>
+            <span class="v35-rel-badges">
+              <span class="v35-rel-status ${statusCls}">${esc(v3TitleCase(relStatus))}</span>
+              ${r.label ? `<span class="chip chip-accent">${esc(r.label)}</span>` : ""}
+            </span>
           </div>
           <div class="v3-rel-metrics">
             ${v3RelMetric("Trust", r.trust, "v3-fill-trust")}
             ${v3RelMetric("Respect", r.respect, "v3-fill-respect")}
             ${v3RelMetric("Warmth", warmth, "v3-fill-warmth")}
-            <div class="v3-rel-metric"><span>Tension</span><div class="v3-trait-track"><div class="v3-trait-fill v3-fill-tension" style="width:${v3Clamp(tension)}%"></div></div><strong>${Math.round(v3Num(tension))}</strong></div>
+            ${v3RelMetric("Tension", tension, "v3-fill-tension")}
+            ${v3RelMetric("Romance", romance, "v3-fill-romance")}
+            ${v3RelMetric("Rivalry", rivalry, "v3-fill-rivalry")}
           </div>
           ${r.last_interaction_note ? `<p class="v3-rel-note">${esc(r.last_interaction_note)}</p>` : ""}
           <div class="v3-rel-foot">${esc(v3Num(r.collaborations))} collaborations · ${esc(v3Num(r.disagreements))} disagreements</div>
@@ -1560,6 +1628,9 @@ function v3KnowledgeHtml() {
 }
 
 const V3_INTEL_PATHS = {
+  life: "/life",
+  curveballs: "/curveballs",
+  competitions: "/competitions",
   relationships: "/relationships",
   social: "/social-events",
   playbook: "/playbook",
@@ -1570,10 +1641,16 @@ const V3_INTEL_PATHS = {
 };
 
 function v3IntelKey() {
+  if (state.v3IntelTab === "life") return "life";
   return state.v3IntelTab === "relationships" ? "relationships" : state.v3IntelTab === "social" ? "social" : state.v3KnowledgeTab;
 }
 
 async function v3LoadIntel(key) {
+  if (key === "life") {
+    await v35LoadLifeBundle();
+    if (state.activeDrawer === "intel" && state.v3IntelTab === "life") renderIntelDrawer();
+    return;
+  }
   if (state.v3IntelLoading.has(key)) return;
   state.v3IntelLoading.add(key);
   const data = await v3GetJson(V3_INTEL_PATHS[key]);
@@ -1584,9 +1661,10 @@ async function v3LoadIntel(key) {
 
 function renderIntelDrawer() {
   els.drawerTitle.textContent = "Village Intelligence";
-  els.drawerSubtitle.textContent = "Relationships, social events & what the village has learned";
+  els.drawerSubtitle.textContent = "Twists, contests, life, relationships & village knowledge";
   let body = "";
-  if (state.v3IntelTab === "relationships") body = v3RelationshipsHtml();
+  if (state.v3IntelTab === "life") body = v35LifeIntelHtml();
+  else if (state.v3IntelTab === "relationships") body = v3RelationshipsHtml();
   else if (state.v3IntelTab === "social") body = v3SocialHtml();
   else body = v3KnowledgeHtml();
   els.drawerBody.innerHTML = v3IntelTabsHtml() + body;
@@ -1620,8 +1698,10 @@ function v3WireDom() {
 }
 
 async function v3Bootstrap() {
-  await Promise.all([v3LoadSeason(), v3LoadThoughts()]);
+  v35RenderLiveStrip();
+  await Promise.all([v3LoadSeason(), v3LoadThoughts(), v35LoadLifeBundle()]);
   if (state.activeDrawer === "feed") renderFeedDrawer();
+  if (state.activeDrawer === "profile") renderProfileDrawer();
 }
 
 function v3ConnectSSE(es) {
@@ -1653,4 +1733,319 @@ function v3ConnectSSE(es) {
       if (state.activeDrawer === "intel") v3LoadIntel(key);
     });
   }
+  const lifeEvents = [
+    "curveball_started", "curveball_resolved", "curveball_claimed",
+    "competition_started", "competition_entry", "competition_resolved",
+    "invite_sent", "invite_accepted", "invite_declined", "invite_responded",
+    "leisure_activity", "life_event",
+  ];
+  for (const ev of lifeEvents) {
+    es.addEventListener(ev, () => {
+      v35LoadLifeBundle();
+    });
+  }
+  es.addEventListener("activity", (e) => {
+    try {
+      const a = JSON.parse(e.data);
+      const t = a?.event_type || "";
+      if (lifeEvents.includes(t) && Date.now() - state.v35LifeLoadedAt > 5000) {
+        v35LoadLifeBundle();
+      }
+    } catch {}
+  });
+}
+
+
+/* ==========================================================================
+   Transovo World v3.5 — Emergent Life, Fun, Curveballs & Mini-Competitions
+   Push-driven via SSE + one-shot load on bootstrap/tab open. ZERO polling.
+   ========================================================================== */
+
+function v35FunPct(inh, v) {
+  const lifeInh = (state.v35Life?.inhabitants || []).find((x) => x.id === inh.id);
+  const raw = v?.fun_pct ?? v?.fun ?? inh?.fun ?? lifeInh?.fun;
+  return raw != null ? Math.round(v3Num(raw, 65)) : 65;
+}
+
+function v35BurnoutPct(inh, v) {
+  const lifeInh = (state.v35Life?.inhabitants || []).find((x) => x.id === inh.id);
+  const raw = v?.burnout_pct ?? v?.burnout ?? inh?.burnout ?? lifeInh?.burnout;
+  return raw != null ? Math.round(v3Num(raw, 10)) : 10;
+}
+
+function v35DeriveMood(inh, v) {
+  if (inh?.mood) return { label: v3TitleCase(inh.mood), cls: "v35-mood-upbeat" };
+  const fun = v35FunPct(inh, v);
+  const burn = v35BurnoutPct(inh, v);
+  if (burn >= 75) return { label: "Burnt Out", cls: "v35-mood-burnt" };
+  if (burn >= 48) return { label: "Stressed", cls: "v35-mood-stressed" };
+  if (fun >= 75 && burn <= 25) return { label: "Thriving", cls: "v35-mood-thriving" };
+  if (fun >= 58 && burn <= 35) return { label: "Upbeat", cls: "v35-mood-upbeat" };
+  if (fun < 38) return { label: "Restless", cls: "v35-mood-restless" };
+  return { label: "Steady", cls: "v35-mood-steady" };
+}
+
+function v35MoodBadgeHtml(inh, v) {
+  const m = v35DeriveMood(inh, v);
+  return `<span class="v35-mood-chip ${m.cls}" title="Live mood derived from fun &amp; burnout">${esc(m.label)}</span>`;
+}
+
+function v35ProfileLifestyleHtml(inh) {
+  const life = state.v35Life;
+  const comp = state.v35Competition || life?.active_competition;
+  const invites = (life?.recent_invitations || life?.pending_invitations || []).filter(
+    (inv) => inv.from_id === inh.id || inv.to_id === inh.id
+  ).slice(0, 3);
+  const txs = (life?.recent_transactions || []).filter(
+    (tx) => tx.inhabitant_id === inh.id || tx.from_id === inh.id || tx.to_id === inh.id
+  ).slice(0, 3);
+  const entries = (comp?.entries || []).filter((e) => e.inhabitant_id === inh.id);
+
+  if (!invites.length && !txs.length && !entries.length) return "";
+
+  const rows = [];
+  for (const inv of invites) {
+    const splitLabel = inv.treating ? `Treating (${v3Num(inv.estimated_cost)} cr)` : `Split (${v3Num(inv.estimated_cost)} cr)`;
+    rows.push(`<div class="v35-invite-card">
+      <div class="v35-invite-head">
+        <span>${actorChipHtml(inv.from_id)} <span class="actor-arrow">→</span> ${actorChipHtml(inv.to_id)}</span>
+        <span class="chip">${esc(v3TitleCase(inv.status || "pending"))} · ${esc(splitLabel)}</span>
+      </div>
+      <p class="v35-invite-act">☕ ${esc(inv.activity || "Hangout invite")}</p>
+      ${inv.note ? `<p class="v35-invite-note">${esc(inv.note)}</p>` : ""}
+    </div>`);
+  }
+  for (const ent of entries) {
+    rows.push(`<div class="v35-entry-card">
+      <div class="v35-entry-head">
+        <span style="font-size:11.5px;font-weight:650">🏁 ${esc(comp?.title || "Active Contest")}</span>
+        ${ent.score != null ? `<span class="v35-score-pill">Score ${esc(Number(ent.score).toFixed(1))}</span>` : ""}
+      </div>
+      <p class="v35-entry-pitch">${esc(ent.pitch || "")}</p>
+    </div>`);
+  }
+  for (const tx of txs) {
+    rows.push(`<div class="v35-invite-card">
+      <div class="v35-invite-head">
+        <span style="font-size:11.5px;font-weight:650">✨ ${esc(tx.label || v3TitleCase(tx.kind || "Leisure"))}</span>
+        ${tx.cost != null ? `<span class="chip">-${esc(v3Num(tx.cost))} cr</span>` : ""}
+      </div>
+      ${tx.note ? `<p class="v35-invite-note">${esc(tx.note)}</p>` : ""}
+    </div>`);
+  }
+
+  return `<section class="card">
+    <div class="card-title">
+      <span>Lifestyle, Invites &amp; Contests</span>
+      <span class="chip chip-accent">Village Life</span>
+    </div>
+    <div class="item-list">${rows.join("")}</div>
+  </section>`;
+}
+
+async function v35LoadLifeBundle() {
+  if (state.v3IntelLoading.has("life")) return;
+  state.v3IntelLoading.add("life");
+  const [life, curveballs, competitions] = await Promise.all([
+    v3GetJson("/life"),
+    v3GetJson("/curveballs"),
+    v3GetJson("/competitions"),
+  ]);
+  state.v3IntelLoading.delete("life");
+  state.v35LifeLoadedAt = Date.now();
+  if (life && !life.unavailable) {
+    state.v35Life = life;
+    state.v3Intel.life = life;
+    if (life.active_curveball !== undefined) state.v35Curveball = life.active_curveball;
+    if (life.active_competition !== undefined) state.v35Competition = life.active_competition;
+  }
+  if (curveballs && !curveballs.unavailable) {
+    state.v3Intel.curveballs = curveballs;
+    if (curveballs.active !== undefined) state.v35Curveball = curveballs.active;
+  }
+  if (competitions && !competitions.unavailable) {
+    state.v3Intel.competitions = competitions;
+    if (competitions.active !== undefined) state.v35Competition = competitions.active;
+  }
+  v35RenderLiveStrip();
+  if (state.activeDrawer === "intel" && state.v3IntelTab === "life") renderIntelDrawer();
+  if (state.activeDrawer === "profile" && state.v3ProfileTab === "overview") renderProfileDrawer();
+}
+
+function v35RenderLiveStrip() {
+  const strip = document.getElementById("v35-live-strip");
+  if (!strip) return;
+  const cb = state.v35Curveball;
+  const comp = state.v35Competition;
+  if (!cb && !comp) {
+    strip.classList.add("hidden");
+    strip.innerHTML = "";
+    return;
+  }
+  strip.classList.remove("hidden");
+  const pills = [];
+
+  if (cb && cb.status === "active") {
+    const pair = Array.isArray(cb.effect?.pair) && cb.effect.pair.length
+      ? cb.effect.pair.map((id) => v3Name(id)).join(" & ")
+      : "";
+    const bonus = cb.effect?.bonus_credits ? `+${v3Num(cb.effect.bonus_credits)} cr` : "";
+    pills.push(`<button class="v35-pill v35-pill-twist" type="button" data-v35-open-life="1" title="${esc(cb.description || cb.title || "Active Village Twist")}">
+      <span class="v35-pill-badge v35-badge-twist">⚡ Twist</span>
+      <span class="v35-pill-title">${esc(cb.title || "Village Curveball")}</span>
+      ${pair ? `<span class="v35-pill-meta">${esc(pair)}</span>` : ""}
+      ${bonus ? `<span class="v35-pill-meta v35-pill-bonus">${esc(bonus)}</span>` : ""}
+      ${cb.expires_at ? `<span id="v35-cb-countdown" class="v35-pill-meta">${esc(v3CountdownText(cb.expires_at))}</span>` : ""}
+    </button>`);
+  }
+
+  if (comp && comp.status === "active") {
+    const entries = Array.isArray(comp.entries) ? [...comp.entries] : [];
+    entries.sort((a, b) => v3Num(b.score, -1) - v3Num(a.score, -1));
+    const count = comp.entry_count ?? entries.length;
+    const leader = entries[0] ? v3Name(entries[0].inhabitant_id) : "";
+    const entryMeta = count > 0
+      ? `${count} ${count === 1 ? "entry" : "entries"}${leader ? ` · ${leader} leads` : ""}`
+      : "Open for entries";
+    pills.push(`<button class="v35-pill v35-pill-contest" type="button" data-v35-open-life="1" title="${esc(comp.prompt || comp.title || "Active Mini-Competition")}">
+      <span class="v35-pill-badge v35-badge-contest">🏁 Contest</span>
+      <span class="v35-pill-title">${esc(comp.title || "Mini-Competition")}</span>
+      ${comp.prize_credits ? `<span class="v35-pill-meta v35-pill-bonus">🏆 ${esc(v3Num(comp.prize_credits))} cr</span>` : ""}
+      <span class="v35-pill-meta">${esc(entryMeta)}</span>
+      ${comp.ends_at ? `<span id="v35-comp-countdown" class="v35-pill-meta">${esc(v3CountdownText(comp.ends_at))}</span>` : ""}
+    </button>`);
+  }
+
+  if (!pills.length) {
+    strip.classList.add("hidden");
+    strip.innerHTML = "";
+    return;
+  }
+
+  strip.innerHTML = pills.join("");
+  for (const btn of strip.querySelectorAll("[data-v35-open-life]")) {
+    btn.addEventListener("click", () => v3OpenIntel("life"));
+  }
+}
+
+function v35LifeIntelHtml() {
+  const life = state.v3Intel.life || state.v35Life;
+  const cbData = state.v3Intel.curveballs;
+  const compData = state.v3Intel.competitions;
+  if (!life && !cbData && !compData) return v3Loading("Loading twists, contests & village life…");
+
+  const cb = cbData?.active || state.v35Curveball || life?.active_curveball;
+  const cbHistory = (cbData?.history || []).filter((x) => !cb || x.id !== cb.id);
+  const comp = compData?.active || state.v35Competition || life?.active_competition;
+  const compHistory = (compData?.history || []).filter((x) => !comp || x.id !== comp.id);
+  const invites = life?.recent_invitations || life?.pending_invitations || [];
+  const txs = life?.recent_transactions || [];
+  const menu = life?.leisure_menu ? Object.values(life.leisure_menu) : [];
+
+  const blocks = [];
+
+  // 1. Active Curveball Card
+  if (cb) {
+    const pair = Array.isArray(cb.effect?.pair) ? cb.effect.pair : [];
+    const bonus = cb.effect?.bonus_credits;
+    blocks.push(`<section class="card v35-hero-card">
+      <div class="card-title">
+        <span>⚡ Active Village Curveball</span>
+        <span class="chip chip-accent">${esc(v3TitleCase(cb.kind || "twist"))}</span>
+      </div>
+      <div style="font-size:14px;font-weight:700;color:var(--text);margin-top:2px">${esc(cb.title || "Village Twist")}</div>
+      <p class="v35-hero-desc">${esc(cb.description || "")}</p>
+      <div class="v35-meta-row">
+        ${pair.length ? pair.map((id) => actorChipHtml(id)).join("") : ""}
+        ${bonus ? `<span class="chip chip-green">+${esc(v3Num(bonus))} cr bonus</span>` : ""}
+        <span class="chip">${cb.effect?.claimed ? "✓ Claimed" : esc(v3TitleCase(cb.status || "active"))}</span>
+        ${cb.expires_at ? `<span class="chip">⏱ <span data-v35-countdown="${esc(cb.expires_at)}">${esc(v3CountdownText(cb.expires_at))}</span></span>` : ""}
+      </div>
+    </section>`);
+  } else {
+    blocks.push(`<section class="card"><div class="card-title"><span>⚡ Village Curveballs</span><span class="chip">Calm</span></div><p class="v3-note" style="margin:4px 0 0">No active twist right now — the next surprise curveball will land automatically.</p></section>`);
+  }
+
+  // 2. Active Mini-Competition & Leaderboard Card
+  if (comp) {
+    const entries = Array.isArray(comp.entries) ? [...comp.entries] : [];
+    entries.sort((a, b) => v3Num(b.score, -1) - v3Num(a.score, -1));
+    blocks.push(`<section class="card v35-hero-card v35-hero-contest">
+      <div class="card-title">
+        <span>🏁 Active Mini-Competition</span>
+        <span class="chip chip-green">🏆 ${esc(v3Num(comp.prize_credits))} cr prize</span>
+      </div>
+      <div style="font-size:14px;font-weight:700;color:var(--text);margin-top:2px">${esc(comp.title || "Mini-Competition")}</div>
+      <p class="v35-hero-desc">${esc(comp.prompt || "")}</p>
+      <div class="v35-meta-row" style="margin-bottom:10px">
+        <span class="chip chip-accent">${esc(v3TitleCase(comp.kind || "contest"))}</span>
+        <span class="chip">${entries.length} ${entries.length === 1 ? "entry" : "entries"}</span>
+        ${comp.ends_at ? `<span class="chip">⏱ <span data-v35-countdown="${esc(comp.ends_at)}">${esc(v3CountdownText(comp.ends_at))}</span></span>` : ""}
+      </div>
+      ${entries.length ? `<div class="item-list">${entries.map((ent, idx) => `<div class="v35-entry-card">
+        <div class="v35-entry-head">
+          <span style="display:inline-flex;align-items:center;gap:6px">
+            <span class="v35-rank-badge ${idx === 0 ? "v35-rank-1" : ""}">#${idx + 1}</span>
+            ${actorChipHtml(ent.inhabitant_id)}
+          </span>
+          ${ent.score != null ? `<span class="v35-score-pill">${esc(Number(ent.score).toFixed(1))} pts</span>` : ""}
+        </div>
+        <p class="v35-entry-pitch">${esc(ent.pitch || "")}</p>
+      </div>`).join("")}</div>` : `<p class="v3-note" style="margin:4px 0 0">No entries submitted yet — inhabitants decide on their own whether to compete.</p>`}
+    </section>`);
+  }
+
+  // 3. Village Life & Drama: Invitations, Hangouts, Fun Spending
+  blocks.push(`<section class="card">
+    <div class="card-title">
+      <span>☕ Village Life, Invites &amp; Drama</span>
+      <span class="chip">${invites.length} ${invites.length === 1 ? "invite" : "invites"}</span>
+    </div>
+    ${invites.length ? `<div class="item-list">${invites.map((inv) => {
+      const splitLabel = inv.treating ? `Treating (${v3Num(inv.estimated_cost)} cr)` : `Split (${v3Num(inv.estimated_cost)} cr)`;
+      const stCls = inv.status === "accepted" ? "chip-green" : inv.status === "declined" ? "" : "chip-accent";
+      return `<div class="v35-invite-card">
+        <div class="v35-invite-head">
+          <span>${actorChipHtml(inv.from_id)} <span class="actor-arrow">→</span> ${actorChipHtml(inv.to_id)}</span>
+          <span class="chip ${stCls}">${esc(v3TitleCase(inv.status || "pending"))}</span>
+        </div>
+        <p class="v35-invite-act">${esc(inv.activity || "Hangout")}</p>
+        <div class="v35-meta-row" style="margin-top:2px">
+          <span class="chip">${esc(v3TitleCase(inv.zone || "village"))}</span>
+          <span class="chip">${esc(splitLabel)}</span>
+          ${inv.created_at ? `<span class="v3-tl-time">${esc(v3FmtDayTime(inv.created_at))}</span>` : ""}
+        </div>
+        ${inv.note ? `<p class="v35-invite-note">“${esc(inv.note)}”</p>` : ""}
+        ${inv.response_reason ? `<p class="v35-invite-note"><strong>Response:</strong> ${esc(inv.response_reason)}</p>` : ""}
+      </div>`;
+    }).join("")}</div>` : `<p class="v3-note" style="margin:4px 0 0">No invitations sent yet — inhabitants freely invite each other out for coffee, gifts, and hangouts.</p>`}
+    ${txs.length ? `<div style="margin-top:12px"><div class="v3-kicker" style="margin-bottom:6px">Recent Fun Spending &amp; Gifts</div><div class="item-list">${txs.slice(0, 8).map((tx) => `<div class="list-item"><div class="list-item-head">${actorChipHtml(tx.inhabitant_id || tx.from_id)}<span class="chip">-${esc(v3Num(tx.cost || tx.amount))} cr</span></div><p>${esc(tx.label || tx.reason || v3TitleCase(tx.kind || "leisure"))}</p></div>`).join("")}</div></div>` : ""}
+  </section>`);
+
+  // 4. Past Twists & Contest Winners (when history exists)
+  if (cbHistory.length || compHistory.length) {
+    blocks.push(`<section class="card">
+      <div class="card-title"><span>Recent Twist &amp; Contest History</span></div>
+      <div class="item-list">
+        ${cbHistory.slice(0, 4).map((h) => `<div class="list-item"><div class="list-item-head"><span>⚡ ${esc(h.title || "Twist")}</span><span class="chip">${esc(v3TitleCase(h.status || "resolved"))}</span></div>${h.resolution_note ? `<p>${esc(h.resolution_note)}</p>` : ""}</div>`).join("")}
+        ${compHistory.slice(0, 4).map((h) => `<div class="list-item"><div class="list-item-head"><span>🏁 ${esc(h.title || "Contest")}</span>${h.winner_id ? actorChipHtml(h.winner_id) : `<span class="chip">${esc(v3TitleCase(h.status || "resolved"))}</span>`}</div>${h.winner_note ? `<p>${esc(h.winner_note)}</p>` : ""}</div>`).join("")}
+      </div>
+    </section>`);
+  }
+
+  // 5. Village Leisure Menu
+  if (menu.length) {
+    blocks.push(`<section class="card">
+      <div class="card-title"><span>Village Leisure Menu</span><span class="chip">Optional Spending</span></div>
+      <p class="v3-note" style="margin:2px 0 4px">Inhabitants choose on their own when to unwind, treat a friend, or host a hangout.</p>
+      <div class="v35-leisure-grid">
+        ${menu.map((m) => `<div class="v35-leisure-item">
+          <div class="v35-leisure-label">${esc(m.label || v3TitleCase(m.key))}</div>
+          <div class="v35-leisure-meta">${esc(v3Num(m.base_cost))} cr${m.split_cost ? ` (${esc(v3Num(m.split_cost))} cr split)` : ""} · +${esc(v3Num(m.fun_delta))} fun · ${esc(v3Num(m.burnout_delta))} burnout</div>
+        </div>`).join("")}
+      </div>
+    </section>`);
+  }
+
+  return blocks.join("");
 }
