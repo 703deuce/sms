@@ -2440,3 +2440,20 @@ html, body {
     font-size: 11.5px;
   }
 }
+
+/* World v3.7 - zero truncation on the real Village Intel tab buttons (.v3-itab) */
+.v3-intel-tabs {
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.v3-intel-tabs::-webkit-scrollbar { display: none; }
+.v3-intel-tabs .v3-itab {
+  flex: 1 0 auto;
+  min-width: max-content;
+  overflow: visible;
+  text-overflow: clip;
+  white-space: nowrap;
+  padding-left: 9px;
+  padding-right: 9px;
+}
