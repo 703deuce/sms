@@ -15,6 +15,7 @@ import { Agent, fetch as tlsFetch } from 'undici'
 import WebSocket from 'ws'
 import { AgentLabError, plainLabelOr, redactSecrets, runnerJson } from '@/lib/server/agent-lab'
 import { stepFromHarnessTool } from '@/lib/agent-lab/progress'
+import { cleanThreadTitle, stripAgentIdentity } from '@/lib/agent-lab/strip-agent-identity'
 import { fileLink, friendlyFileTitle } from '@/lib/server/agent-lab-files'
 import { HostFileError, listChatFiles, readChatFileBytes, streamChatFile } from '@/lib/server/agent-lab-host-files'
 import { watchSocketLiveness } from '@/lib/server/agent-lab-socket-liveness'
@@ -523,7 +524,9 @@ export function harnessItems(events: WireEvent[], limit?: OurLimit, rejectedSeqs
     const id = `h-${e.seq}`
     if (e.type === 'user/message' && isCustomerMessage(e.data?.source)) {
       const text = textOf(e.data.content)
-      if (text) out.push({ id, ts, type: 'message', role: 'user', text: toPagePaths(text) })
+      // The internal per-agent identity block is never the customer's words: strip it before the bubble is rendered.
+      const shown = text ? stripAgentIdentity(text) : ''
+      if (shown) out.push({ id, ts, type: 'message', role: 'user', text: toPagePaths(shown) })
     } else if (e.type === 'assistant/message') {
       const blocks = e.data?.message?.content ?? []
       const text = textOf(blocks)
@@ -694,7 +697,7 @@ export async function harnessHistory(id: string, opts: { limit?: number; beforeS
     const title = [...events].reverse().find((e) => e.type === 'session/title')?.data?.title
     return {
       status,
-      title: title as string | undefined,
+      title: typeof title === 'string' ? cleanThreadTitle(title) : (title as string | undefined),
       items: harnessItems(events, chat?.limit as OurLimit),
       lastTs: log.last ? new Date(log.last.time).toISOString() : null,
       queued: queuedOf(state),

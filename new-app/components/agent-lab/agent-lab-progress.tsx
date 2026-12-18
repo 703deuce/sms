@@ -8,6 +8,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Check, ChevronRight, Circle, Loader2, Sparkles, Terminal } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { deriveProgress, fmtClock, narrationLine, parseEventTime, type PlanStep, type ProgressItem } from '@/lib/agent-lab/progress'
+import { AgentAvatar } from '@/components/agent-lab/team/agent-avatar'
 
 const ADMIN_KEY = 'agentlab.admin'
 
@@ -49,6 +50,31 @@ export function useNow(active: boolean): number {
     return () => clearInterval(t)
   }, [active])
   return now
+}
+
+/** Short elapsed time beside the live status words: "12s", "2m", "1h 5m". */
+export function fmtElapsedShort(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000))
+  if (s < 60) return `${s}s`
+  const m = Math.floor(s / 60)
+  if (m < 60) return `${m}m`
+  return `${Math.floor(m / 60)}h ${m % 60}m`
+}
+
+/**
+ * Top-header working subtitle (John, Dec 18 2026): a compact 2-3 word live phrase, e.g. "Searching the web".
+ * Generic openers ("Getting started…", "Working on it") read as plain "is working".
+ */
+export function shortWorkingSubtitle(line: string | null | undefined): string {
+  const raw = (line ?? '').split('…').join(' ').trim()
+  if (!raw) return 'is working'
+  const words = raw.split(' ').filter(Boolean)
+  const first = (words[0] ?? '').toLowerCase()
+  if (first === 'getting' || first === 'starting' || first === 'working' || first === 'thinking') return 'is working'
+  const take = words.slice(0, 3).map((w, i, arr) => (i === arr.length - 1 ? w.replace(/[,.;:]+$/, '') : w))
+  // drop a dangling connector at the end ("Searching the web for" -> "Searching the web")
+  while (take.length > 1 && ['for', 'the', 'a', 'an', 'to', 'of', 'on', 'in', 'at', 'and', 'with', 'your'].includes(take[take.length - 1].toLowerCase())) take.pop()
+  return take.join(' ') || 'is working'
 }
 
 const PLAN_ROWS = 5
@@ -124,6 +150,7 @@ export function ProgressDock({
   stats = false,
   line: lineOverride = null,
   freshSince = null,
+  agent = null,
 }: {
   items: ProgressItem[]
   live: boolean
@@ -140,6 +167,8 @@ export function ProgressDock({
    * still belongs to the previous turn. Show a clean opener timed from the send instead of the old turn's line and clock.
    */
   freshSince?: number | null
+  /** The active agent, so the status line shows its own Tovo Cube colorway. */
+  agent?: { id?: string | null; name?: string | null; avatar?: string | null; color?: string | null; is_default?: boolean } | null
 }) {
   const derived = useMemo(() => deriveProgress(items, live, { needsYou }), [items, live, needsYou])
   const awaitingNewTurn = useMemo(() => {
@@ -162,85 +191,96 @@ export function ProgressDock({
   const [historyOpen, setHistoryOpen] = useState(false)
   const history = useMemo(() => (historyOpen && !awaitingNewTurn ? activityHistory(items) : []), [items, historyOpen, awaitingNewTurn])
   if (!live && !backgroundActive) return null
-  const line = lineOverride || p.line || (backgroundActive ? 'Working in the background' : 'Getting started on your request')
-  const secs = p.startedAt ? Math.max(0, now - p.startedAt) : 0
+  const line = lineOverride || p.line || (backgroundActive ? 'Working in the background' : 'Getting started')
+  const shownLine = awaitingNewTurn && !lineOverride ? 'Getting started' : line
+  const clockFrom = p.startedAt ?? freshSince ?? null
+  const secs = clockFrom ? Math.max(0, now - clockFrom) : 0
   const win = planWindow(p.plan)
   return (
-    <div className="shrink-0 bg-background px-2 pt-2 sm:px-4" data-testid="progress-dock" aria-live="polite">
-      <div className="mx-auto flex w-full max-w-5xl flex-col gap-1.5 rounded-2xl border border-[#dbe4ef] bg-gradient-to-b from-[#f7faff] to-card px-2 py-2 shadow-[0_1px_2px_rgba(11,31,51,0.03),0_8px_24px_-18px_rgba(15,63,196,0.35)] dark:border-border dark:from-card">
-        {p.plan.length ? (
-          <div className="flex flex-col gap-0.5">
-            <div className="flex items-baseline justify-between px-2 text-[11px] font-medium text-muted-foreground">
-              <span>Plan</span>
-              <span data-testid="plan-count">
-                {p.plan.filter((s) => s.status === 'done').length}/{p.plan.length} done
-                {p.planStep ? <> · Step {p.planStep} of {p.plan.length}</> : null}
-              </span>
-            </div>
-            <ul className="flex flex-col">
-              {win.before ? <li className="px-2 py-0.5 text-[11px] text-muted-foreground">{win.before} earlier step{win.before === 1 ? '' : 's'} done</li> : null}
-              {win.rows.map((s, i) => <PlanRow key={`${win.before + i}-${s.text}`} step={s} />)}
-              {win.after ? <li className="px-2 py-0.5 text-[11px] text-muted-foreground">+{win.after} more</li> : null}
-            </ul>
-          </div>
-        ) : null}
-        <div className="flex items-center gap-2.5 px-2 text-sm text-foreground" data-testid="status-line">
+    <div className="shrink-0 bg-background px-2 pt-1.5 sm:px-4" data-testid="progress-dock" aria-live="polite">
+      <div className="mx-auto flex w-full max-w-5xl flex-col">
+        {/* Grok-Bot-style single status line (John, Dec 18 2026): animated mini Tovo Cube + plain words with a live shimmer + elapsed timer. */}
+        <div className="flex min-w-0 items-center gap-2 px-1.5 py-1 text-[13px] leading-5 text-muted-foreground md:ml-9" data-testid="status-line">
           {p.waiting ? (
-            <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-warning/15"><Circle className="size-3 text-warning" /></span>
+            <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-warning/15"><Circle className="size-2.5 text-warning" /></span>
+          ) : agent ? (
+            <AgentAvatar avatar={agent.avatar} name={agent.name ?? 'Agent'} color={agent.color} agentId={agent.id} isDefault={agent.is_default} working className="size-5" />
           ) : (
-            <span className="relative flex size-6 shrink-0 items-center justify-center rounded-full bg-primary/10">
-              <span aria-hidden className="absolute inset-0 animate-ping rounded-full bg-primary/10" />
-              <Loader2 className="relative size-3.5 animate-spin text-primary" />
-            </span>
+            <AgentAvatar name="Agent" working className="size-5" />
           )}
-          {/* key = the words, so each new line fades in over the old one: one line that overwrites itself */}
-          <span key={line} className="min-w-0 flex-1 truncate font-medium tracking-[-0.005em] animate-in fade-in duration-300">{line}…</span>
+          <span className="flex min-w-0 items-baseline gap-1.5">
+            {/* key = the words, so each new line fades in over the old one: one line that overwrites itself */}
+            <span
+              key={shownLine}
+              className={cn('min-w-0 truncate font-medium tracking-[-0.005em] animate-in fade-in duration-300', !p.waiting && 'live-status-shimmer')}
+              data-testid="status-text"
+            >
+              {shownLine}
+            </span>
+            {live && clockFrom ? (
+              <span className="shrink-0 text-xs tabular-nums text-muted-foreground/80" data-testid="elapsed">
+                · {fmtElapsedShort(secs)}
+              </span>
+            ) : null}
+          </span>
           <button
             type="button"
-            className="inline-flex size-7 shrink-0 items-center justify-center rounded-full text-muted-foreground transition hover:bg-primary/10 hover:text-foreground"
+            className="ml-auto inline-flex size-7 shrink-0 items-center justify-center rounded-full text-muted-foreground/70 transition hover:bg-primary/10 hover:text-foreground max-md:size-9"
             aria-expanded={historyOpen}
             aria-label={historyOpen ? 'Hide activity history' : 'Show activity history'}
             title={historyOpen ? 'Hide activity history' : 'Show activity history'}
             data-testid="progress-history-toggle"
             onClick={() => setHistoryOpen((v) => !v)}
           >
-            <ChevronRight className={cn('size-4 transition-transform', historyOpen && 'rotate-90')} />
+            <ChevronRight className={cn('size-3.5 transition-transform', historyOpen && 'rotate-90')} />
           </button>
-          {/* The running clock: the step count and how long this turn has been going — "6 steps · 3:12", from the turn's first message.
-              Always shown while live (even at 0 steps, while the agent is still getting ready), so the count never silently vanishes. */}
-          {live && p.startedAt ? (
-            <span className="shrink-0 text-xs tabular-nums text-muted-foreground" data-testid="elapsed">
-              {p.steps} step{p.steps === 1 ? '' : 's'} · {fmtClock(secs)}
-            </span>
-          ) : null}
         </div>
         {historyOpen ? (
-          <ol className="mx-2 flex max-h-40 flex-col gap-1 overflow-y-auto rounded-xl border border-[#e1e8f0] bg-card/80 px-3 py-2 text-xs text-muted-foreground dark:border-border" data-testid="progress-history" aria-live="off">
-            {history.length ? history.map((h, i) => (
-              <li key={`${i}-${h}`} className="flex items-start gap-2">
-                {i === history.length - 1 && !p.waiting ? <Loader2 className="mt-[3px] size-3 shrink-0 animate-spin text-primary" /> : <Check className="mt-[3px] size-3 shrink-0 text-primary/70" />}
-                <span className="min-w-0">{h}</span>
-              </li>
-            )) : <li>Getting started…</li>}
-          </ol>
-        ) : null}
-        {needsYou && need ? <p className="px-2 text-xs leading-snug text-muted-foreground">{need}</p> : null}
-        <p className="px-2 text-[11px] text-muted-foreground">
-          You can add to this while it works. To cancel, just type <span className="font-medium">stop</span>.
-        </p>
-        {stats ? (
-          <p className="px-2 font-mono text-[10px] text-muted-foreground" data-testid="admin-stats">
-            Admin · {p.steps} step{p.steps === 1 ? '' : 's'}
-            {p.failed ? ` (${p.failed} failed)` : ''}
-            {Object.entries(p.byKind).map(([k, n]) => ` · ${k} ${n}`).join('')}
-          </p>
+          <div className="mx-1.5 mb-1.5 flex flex-col gap-1.5 rounded-2xl border border-[#dbe4ef] bg-gradient-to-b from-[#f7faff] to-card px-2 py-2 shadow-[0_1px_2px_rgba(11,31,51,0.03),0_8px_24px_-18px_rgba(15,63,196,0.35)] md:ml-9 dark:border-border dark:from-card" data-testid="progress-history-panel">
+            {p.plan.length ? (
+              <div className="flex flex-col gap-0.5">
+                <div className="flex items-baseline justify-between px-2 text-[11px] font-medium text-muted-foreground">
+                  <span>Plan</span>
+                  <span data-testid="plan-count">
+                    {p.plan.filter((s) => s.status === 'done').length}/{p.plan.length} done
+                    {p.planStep ? <> · Step {p.planStep} of {p.plan.length}</> : null}
+                  </span>
+                </div>
+                <ul className="flex flex-col">
+                  {win.before ? <li className="px-2 py-0.5 text-[11px] text-muted-foreground">{win.before} earlier step{win.before === 1 ? '' : 's'} done</li> : null}
+                  {win.rows.map((s, i) => <PlanRow key={`${win.before + i}-${s.text}`} step={s} />)}
+                  {win.after ? <li className="px-2 py-0.5 text-[11px] text-muted-foreground">+{win.after} more</li> : null}
+                </ul>
+              </div>
+            ) : null}
+            <ol className="mx-2 flex max-h-40 flex-col gap-1 overflow-y-auto rounded-xl border border-[#e1e8f0] bg-card/80 px-3 py-2 text-xs text-muted-foreground dark:border-border" data-testid="progress-history" aria-live="off">
+              {history.length ? history.map((h, i) => (
+                <li key={`${i}-${h}`} className="flex items-start gap-2">
+                  {i === history.length - 1 && !p.waiting ? <Loader2 className="mt-[3px] size-3 shrink-0 animate-spin text-primary" /> : <Check className="mt-[3px] size-3 shrink-0 text-primary/70" />}
+                  <span className="min-w-0">{h}</span>
+                </li>
+              )) : <li>Getting started…</li>}
+            </ol>
+            {needsYou && need ? <p className="px-2 text-xs leading-snug text-muted-foreground">{need}</p> : null}
+            <p className="px-2 text-[11px] text-muted-foreground">
+              You can add to this while it works. To cancel, just type <span className="font-medium">stop</span>.
+            </p>
+            {stats ? (
+              <p className="px-2 font-mono text-[10px] text-muted-foreground" data-testid="admin-stats">
+                Admin · {p.steps} step{p.steps === 1 ? '' : 's'}
+                {p.failed ? ` (${p.failed} failed)` : ''}
+                {Object.entries(p.byKind).map(([k, n]) => ` · ${k} ${n}`).join('')}
+              </p>
+            ) : null}
+          </div>
+        ) : needsYou && need ? (
+          <p className="px-1.5 pb-1 text-xs leading-snug text-muted-foreground md:ml-9">{need}</p>
         ) : null}
       </div>
     </div>
   )
 }
 
-/** "What I did": a short plain-English summary under a finished answer. Closed by default. */
 export function TurnSummary({ lines, onMakeReusable }: { lines: string[]; onMakeReusable?: () => void }) {
   const [open, setOpen] = useState(false)
   if (!lines.length) return null

@@ -1,5 +1,6 @@
 import { harnessChats, harnessPrompt, harnessUploadFile, promptImages, reasonStatus } from '@/lib/server/agent-lab-harness'
 import { buildIsolatedAgentPrefix } from '@/lib/server/agent-lab-agents'
+import { cleanThreadTitle } from '@/lib/agent-lab/strip-agent-identity'
 import { agentLabErrorResponse, agentLabJson, attachmentNote, readMessageRequest, redactSecrets, runnerJson, saveAttachments } from '@/lib/server/agent-lab'
 export const dynamic = 'force-dynamic'
 
@@ -27,7 +28,7 @@ function startingChats(known: Set<string>, runs: { items: QueuedRun[] } | null) 
     .filter((r) => !known.has(String(r.conversation_id).replace(/-/g, '').toLowerCase()))
     .map((r) => ({
       id: String(r.conversation_id),
-      title: redactSecrets(r.title || 'New conversation'),
+      title: redactSecrets(cleanThreadTitle(r.title)),
       status: 'running',
       createdAt: r.created_at ?? null,
       updatedAt: r.created_at ?? null,
@@ -51,7 +52,7 @@ export async function GET() {
       .filter((c) => String(c.tags?.source ?? '') !== 'runner-helper')
       .map((c) => ({
         id: c.id,
-        title: redactSecrets(c.title || 'New conversation'),
+        title: redactSecrets(cleanThreadTitle(c.title)),
         status: c.execution_status ?? 'idle',
         createdAt: c.created_at ?? null,
         updatedAt: c.updated_at ?? null,
@@ -62,7 +63,7 @@ export async function GET() {
       // Builder projects (chats started on the Builder page, with a profile) are listed on the Builder page, not in this chat history.
       .filter((c) => !c.profile)
       // Titles and state come from each chat's own session log (the harness's own title events), read by the launcher.
-      .map((c) => ({ id: c.id, title: redactSecrets(c.title || 'New conversation'), status: reasonStatus(c.turn), createdAt: c.createdAt ?? null, updatedAt: c.updatedAt ?? c.createdAt ?? null }))
+      .map((c) => ({ id: c.id, title: redactSecrets(cleanThreadTitle(c.title)), status: reasonStatus(c.turn), createdAt: c.createdAt ?? null, updatedAt: c.updatedAt ?? c.createdAt ?? null }))
       .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
     // No truncation here: the chat page derives each agent's thread count from this list, so a cap
     // silently drops the oldest conversations and the counts stop matching the lists they label.

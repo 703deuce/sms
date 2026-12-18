@@ -17,6 +17,11 @@ import { gbPost } from '@/components/agent-lab/ops/gb14'
 import { AGENT_THREADS_CHANGED_EVENT } from '@/components/shell/sidebar-recent-threads'
 import { cn } from '@/lib/utils'
 
+/** Mobile Agents sheet asks the (always-mounted) switcher to open the same + New Agent modal. */
+export const NEW_AGENT_OPEN_EVENT = 'agentlab:new-agent-open'
+/** Desktop hero header badge asks the switcher to open its dropdown. */
+export const AGENT_SWITCHER_OPEN_EVENT = 'agentlab:agent-switcher-open'
+
 export function AgentSwitcher({
   agents,
   currentAgent,
@@ -51,11 +56,28 @@ export function AgentSwitcher({
   useEffect(() => {
     if (!open) return
     const onDoc = (e: MouseEvent) => {
+      // The desktop hero header badge opens this dropdown on click; don't treat its mousedown as an outside click.
+      if ((e.target as HTMLElement | null)?.closest?.('[data-testid="desktop-agent-header"]')) return
       if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false)
     }
     document.addEventListener('mousedown', onDoc)
     return () => document.removeEventListener('mousedown', onDoc)
   }, [open])
+
+  useEffect(() => {
+    const onOpen = () => {
+      setOpen(false)
+      setCreateOpen(true)
+    }
+    window.addEventListener(NEW_AGENT_OPEN_EVENT, onOpen)
+    return () => window.removeEventListener(NEW_AGENT_OPEN_EVENT, onOpen)
+  }, [])
+
+  useEffect(() => {
+    const onOpenSwitcher = () => setOpen(true)
+    window.addEventListener(AGENT_SWITCHER_OPEN_EVENT, onOpenSwitcher)
+    return () => window.removeEventListener(AGENT_SWITCHER_OPEN_EVENT, onOpenSwitcher)
+  }, [])
 
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault()

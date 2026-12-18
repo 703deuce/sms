@@ -25,6 +25,7 @@ import {
 } from '@/components/agent-lab/agent-lab-extras'
 import { displayName, formatWhen } from '@/lib/agent-lab/ops'
 import { FILES_ONLY_TEXT, duplicateAgentReplyReason, messageKey, withAttachmentLine } from '@/lib/agent-lab/repeat'
+import { cleanThreadTitle, stripAgentIdentity } from '@/lib/agent-lab/strip-agent-identity'
 import { Badge } from '@/components/ui/badge'
 import { GradientIcon } from '@/components/agent-lab/ops/agent-hero'
 import { Button } from '@/components/ui/button'
@@ -32,7 +33,7 @@ import { TakeoverViewer, useTakeover } from '@/components/agent-lab/takeover-vie
 import { Textarea } from '@/components/ui/textarea'
 import { cn } from '@/lib/utils'
 import { AgentAvatar } from '@/components/agent-lab/team/agent-avatar'
-import { AgentSwitcher } from '@/components/agent-lab/agent-switcher'
+import { AGENT_SWITCHER_OPEN_EVENT, AgentSwitcher, NEW_AGENT_OPEN_EVENT } from '@/components/agent-lab/agent-switcher'
 import { AgentSettingsDrawer, type AgentSettingsTab } from '@/components/agent-lab/agent-settings-drawer'
 import { AGENT_THREADS_CHANGED_EVENT } from '@/components/shell/sidebar-recent-threads'
 import { AgentList, markAgentSeen } from '@/components/agent-lab/team/agent-list'
@@ -42,7 +43,8 @@ import { gbUrl } from '@/components/agent-lab/ops/gb14'
 import { LIVE_ACTIVITY } from '@/components/agent-lab/ops/use-ops-data'
 import { parseHandoff, parseRelayMessage, type Handoff, type TeamAgent } from '@/lib/agent-lab/team'
 import { conversationBelongsTo, resolveChatAddress, type OwnerContext } from '@/lib/agent-lab/conversation-owner'
-import { DetailToggle, ProgressDock, TurnSummary, useAdminDetail, useNow } from '@/components/agent-lab/agent-lab-progress'
+import { DetailToggle, ProgressDock, TurnSummary, shortWorkingSubtitle, useAdminDetail, useNow } from '@/components/agent-lab/agent-lab-progress'
+import { deriveProgress } from '@/lib/agent-lab/progress'
 import { fmtClock, parseEventTime, splitTurns, summarizeTurn, turnEndedWithoutAnswer, visibleAgentMessageIds, type StepInfo } from '@/lib/agent-lab/progress'
 import { rejectedItemIds, seqOfItemId } from '@/lib/agent-lab/delivery'
 
@@ -185,6 +187,20 @@ function fmtTime(ts: string) {
   return Number.isNaN(d.getTime()) ? '' : d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
 }
 
+/** Drop the internal per-agent identity block from customer messages (and any title carried on an item). */
+function cleanIdentityItems(list: Item[]): Item[] {
+  if (!Array.isArray(list)) return list
+  const out: Item[] = []
+  for (const i of list) {
+    if (i && i.type === 'message' && i.role === 'user' && typeof i.text === 'string' && i.text.includes('[AGENT IDENTITY & ISOLATED CONTEXT')) {
+      const text = stripAgentIdentity(i.text)
+      if (!text) continue
+      out.push({ ...i, text })
+    } else out.push(i)
+  }
+  return out
+}
+
 /** Saved items and new ones in server order, with messages still going out always last: they were sent after everything shown. */
 function withPendingLast(list: Item[]): Item[] {
   if (!list.some((i) => i.pending)) return list
@@ -290,15 +306,15 @@ const ChatMessage = memo(function ChatMessage({ item, waiting = false, sources }
   return (
     <div className={cn('group flex items-end gap-2', mine ? 'justify-end' : 'justify-start')} data-role={mine ? 'user' : 'agent'}>
       {mine ? null : (
-        <AgentAvatar avatar={agent?.avatar} name={agent?.name ?? 'Agent'} color={agent?.color} agentId={agent?.id} isDefault={agent?.is_default} className="mb-5 size-7 max-md:size-6" />
+        <AgentAvatar avatar={agent?.avatar} name={agent?.name ?? 'Agent'} color={agent?.color} agentId={agent?.id} isDefault={agent?.is_default} className="mb-5 size-7" />
       )}
-      <div className={cn('flex min-w-0 flex-col', mine ? 'max-w-[85%] items-end md:max-w-[78%]' : 'w-full max-w-full items-start md:w-auto md:max-w-[80%]')}>
+      <div className={cn('flex min-w-0 flex-col', mine ? 'max-w-[85%] items-end md:max-w-[78%]' : 'w-fit min-w-0 max-w-[85%] items-start sm:max-w-[78%]')}>
         <div
           className={cn(
             'relative min-w-0 max-w-full break-words px-4 py-2.5 text-[15px] leading-relaxed shadow-sm [-webkit-touch-callout:none] md:text-sm md:leading-normal',
             mine
               ? 'agent-bubble-user whitespace-pre-wrap rounded-[1.25rem] rounded-br-md bg-primary text-primary-foreground shadow-[0_1px_2px_rgba(15,63,196,0.18),0_6px_16px_-8px_rgba(15,63,196,0.35)]'
-              : 'agent-bubble-agent rounded-2xl rounded-bl-md border border-[#e1e8f0] bg-card px-4 py-3 text-foreground shadow-[0_1px_2px_rgba(11,31,51,0.04),0_8px_24px_-16px_rgba(11,31,51,0.18)] md:text-[15px] md:leading-[1.65] max-md:w-full max-md:rounded-none max-md:border-0 max-md:bg-transparent max-md:px-1 max-md:py-0.5 max-md:shadow-none',
+              : 'agent-bubble-agent w-fit rounded-2xl rounded-bl-md border border-slate-200/80 bg-[#F3F5F9] px-4 py-3 text-foreground shadow-[0_1px_2px_rgba(11,31,51,0.04)] md:text-[15px] md:leading-[1.65] dark:border-slate-700/70 dark:bg-slate-800/85',
           )}
           onPointerDown={(e) => {
             if (e.pointerType !== 'touch' && e.pointerType !== 'pen') return
@@ -322,7 +338,7 @@ const ChatMessage = memo(function ChatMessage({ item, waiting = false, sources }
             }
           }}
         >
-          {mine ? item.text : <AgentMarkdown text={item.text} sources={sources} />}
+          {mine ? stripAgentIdentity(item.text) : <AgentMarkdown text={item.text} sources={sources} />}
           {pressCopied ? (
             <span className="absolute -top-7 left-1/2 z-10 -translate-x-1/2 rounded-full bg-foreground px-2 py-0.5 text-[10px] font-medium whitespace-nowrap text-background shadow">Copied</span>
           ) : null}
@@ -1222,7 +1238,8 @@ export function AgentLabChat() {
   const loadConversations = useCallback(async () => {
     try {
       const data = await api<{ conversations: Conversation[] }>('/api/agent-lab/conversations')
-      setConversations((prev) => (JSON.stringify(prev) === JSON.stringify(data.conversations) ? prev : data.conversations))
+      const cleaned = (data.conversations ?? []).map((c) => ({ ...c, title: cleanThreadTitle(c.title) }))
+      setConversations((prev) => (JSON.stringify(prev) === JSON.stringify(cleaned) ? prev : cleaned))
     } catch {
       // chattest-batch: the chat list is refreshed again shortly; a single slow answer (the agent server pauses up to
       // ~45 s while it condenses a long chat) is not an outage, so it no longer raises the "unreachable" banner.
@@ -1291,7 +1308,9 @@ export function AgentLabChat() {
   }, [])
 
   /** Add items from the history load (reset) or the live stream; ids already shown and same-turn repeated replies are skipped. */
-  const mergeItems = useCallback((incoming: Item[], reset = false) => {
+  const mergeItems = useCallback((rawIncoming: Item[], reset = false) => {
+    // Belt and braces with the server: the internal agent identity block never reaches a customer bubble.
+    const incoming = cleanIdentityItems(rawIncoming)
     setItems((prev) => {
       const base = reset ? prev.filter((i) => i.pending) : prev
       const seen = new Set(base.map((i) => i.id))
@@ -1318,7 +1337,8 @@ export function AgentLabChat() {
   }, [])
 
   /** Prepend an older page of items above the current thread, deduplicating by id. */
-  const prependItems = useCallback((older: Item[]) => {
+  const prependItems = useCallback((rawOlder: Item[]) => {
+    const older = cleanIdentityItems(rawOlder)
     if (!older.length) return
     setItems((prev) => {
       const seen = new Set(prev.map((i) => i.id))
@@ -1964,6 +1984,10 @@ export function AgentLabChat() {
     return active.length ? active.map((j) => jobStripLine(j)).join(' · ') : 'Paused — nothing else running'
   }, [jobs])
   const agentName = currentAgent?.name ?? 'your agent'
+  // Top header live state (John, Dec 18 2026): busy from the millisecond Send is pressed until the reply finishes.
+  const headerBusy = running || backgroundActive || sending
+  const headerLine = useMemo(() => (headerBusy ? deriveProgress(items, true, { needsYou: handoffWaiting || !!takeoverToken }).line : ''), [items, headerBusy, handoffWaiting, takeoverToken])
+  const headerSubtitle = handoffWaiting || takeoverToken ? 'Needs you' : headerBusy ? shortWorkingSubtitle(headerLine) : null
   const isMainChat = Boolean(activeId && currentAgent?.conversation_id === activeId)
   const activeTitle = !activeId || isMainChat
     ? agentName
@@ -2227,8 +2251,24 @@ export function AgentLabChat() {
       </BottomSheet>
 
       <BottomSheet open={mobileAgents && isMobile} onClose={() => setMobileAgents(false)} title="Switch agent" subtitle="Each agent keeps a main chat plus threads for topics" testId="agents">
-        <div className="min-h-[40dvh]" onClick={(e) => { if ((e.target as HTMLElement).closest('a[data-agent-row]')) setMobileAgents(false) }}>
-          <AgentList currentId={currentAgent?.id} className="w-full" />
+        <div className="flex min-h-[40dvh] flex-col">
+          <div className="min-h-0 flex-1" onClick={(e) => { if ((e.target as HTMLElement).closest('a[data-agent-row]')) setMobileAgents(false) }}>
+            <AgentList currentId={currentAgent?.id} className="w-full" />
+          </div>
+          <div className="sticky bottom-0 border-t border-border/70 bg-background px-3 pt-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+            <button
+              type="button"
+              data-testid="mobile-new-agent-button"
+              onClick={() => {
+                setMobileAgents(false)
+                window.dispatchEvent(new CustomEvent(NEW_AGENT_OPEN_EVENT))
+              }}
+              className="flex h-11 w-full items-center justify-center gap-1.5 rounded-xl bg-primary px-3 text-sm font-semibold text-primary-foreground shadow-sm transition active:bg-primary/90"
+            >
+              <Plus className="size-4" />
+              <span>New Agent</span>
+            </button>
+          </div>
         </div>
       </BottomSheet>
       <BottomSheet open={mobileList && isMobile} onClose={() => setMobileList(false)} title={`${agentName} · Threads`} testId="threads">
@@ -2319,21 +2359,34 @@ export function AgentLabChat() {
       <div className="flex min-h-0 flex-1">
         <section className="relative flex min-h-0 min-w-0 flex-1 flex-col">
           {/* Phone: one compact bar (menu · agent + status · new chat · more). It slides away while reading or typing. */}
-          <div className={cn('shrink-0 overflow-hidden transition-[max-height,opacity] duration-200 ease-out md:hidden', isMobile && (barHidden || composerFocused) ? 'max-h-0 opacity-0' : 'max-h-24 opacity-100')} data-testid="agent-mobile-bar">
-            <div className="flex items-center gap-0.5 border-b border-border bg-background/95 px-1 pt-[env(safe-area-inset-top)] backdrop-blur supports-[backdrop-filter]:bg-background/80">
+          <div className={cn('shrink-0 overflow-hidden transition-[max-height,opacity] duration-200 ease-out md:hidden', isMobile && (barHidden || composerFocused) ? 'max-h-0 opacity-0' : 'max-h-36 opacity-100')} data-testid="agent-mobile-bar">
+            <div className="relative flex min-h-[7.25rem] items-start gap-0.5 border-b border-border bg-background/95 px-1 pt-[env(safe-area-inset-top)] backdrop-blur supports-[backdrop-filter]:bg-background/80">
               <Button size="icon" variant="ghost" className="size-11 shrink-0" aria-label="Open menu" onClick={() => sidebar.setOpenMobile(true)}>
                 <Menu className="size-5" />
               </Button>
-              <button type="button" className="flex h-14 min-w-0 flex-1 items-center gap-2.5 rounded-xl px-1.5 text-left transition-colors active:bg-muted" aria-label="Switch agent" onClick={() => setMobileAgents(true)}>
-                {currentAgent ? <AgentAvatar avatar={currentAgent.avatar} name={currentAgent.name} color={currentAgent.color} agentId={currentAgent.id} isDefault={currentAgent.is_default} size="sm" working={running || backgroundActive} running={currentAgent.running} /> : null}
-                <span className="min-w-0 flex-1">
-                  <span className="flex items-center gap-1 text-[15px] leading-tight font-semibold tracking-[-0.01em]">
+              <span className="min-w-0 flex-1" aria-hidden />
+              {/* Hero top-center active bot (John, Dec 18 2026): ~54px Tovo Cube stacked over a frosted name pill + live status. */}
+              <button
+                type="button"
+                className="absolute left-1/2 top-[calc(env(safe-area-inset-top)+0.375rem)] flex max-w-[12.5rem] -translate-x-1/2 flex-col items-center rounded-2xl px-1 transition-transform active:scale-[0.98]"
+                aria-label={`Switch agent (currently ${agentName})`}
+                aria-haspopup="dialog"
+                data-testid="mobile-agent-header"
+                onClick={() => setMobileAgents(true)}
+              >
+                {currentAgent ? <AgentAvatar avatar={currentAgent.avatar} name={currentAgent.name} color={currentAgent.color} agentId={currentAgent.id} isDefault={currentAgent.is_default} size="lg" working={headerBusy} running={currentAgent.running} className="size-[54px]" /> : <span className="size-[54px]" />}
+                <span className="-mt-1.5 flex max-w-full flex-col items-center rounded-2xl border border-white/80 bg-white/75 px-3 py-0.5 shadow-[0_1px_2px_rgba(11,31,51,0.06),0_6px_18px_-10px_rgba(15,63,196,0.35)] backdrop-blur-md">
+                  <span className="flex max-w-full items-center gap-0.5 text-[13px] leading-tight font-semibold tracking-[-0.01em] text-foreground">
                     <span className="truncate">{agentName}</span>
-                    <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
+                    <ChevronDown className="size-3 shrink-0 text-muted-foreground" />
                   </span>
-                  <span className="mt-0.5 flex items-center gap-1.5 text-xs leading-tight text-muted-foreground">
-                    <span className={cn('inline-block size-2 shrink-0 rounded-full', handoffWaiting || takeoverToken ? 'bg-amber-500' : running || backgroundActive ? 'animate-pulse bg-emerald-500' : 'bg-emerald-500/60')} aria-hidden />
-                    <span className="truncate">{handoffWaiting || takeoverToken ? 'Needs you' : running || backgroundActive ? 'Working…' : activeId && !isMainChat ? activeTitle : 'Ready'}</span>
+                  <span
+                    className={cn('flex max-w-full items-center gap-1 text-[10.5px] leading-tight font-medium', headerSubtitle ? (headerSubtitle === 'Needs you' ? 'text-amber-600' : 'live-status-shimmer') : 'text-emerald-600')}
+                    data-testid="mobile-agent-header-status"
+                    aria-live="polite"
+                  >
+                    {headerSubtitle ? null : <span className="inline-block size-1.5 shrink-0 rounded-full bg-emerald-500" aria-hidden />}
+                    <span className="truncate">{headerSubtitle ?? 'Ready'}</span>
                   </span>
                 </span>
               </button>
@@ -2359,7 +2412,7 @@ export function AgentLabChat() {
               </Button>
             </div>
           </div>
-          <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border/80 bg-background/90 px-2 py-2 backdrop-blur max-md:hidden md:px-4">
+          <div className="relative flex min-h-[4.75rem] shrink-0 flex-wrap items-center gap-1.5 border-b border-border/80 bg-background/90 px-2 py-2 backdrop-blur max-md:hidden md:px-4">
             <Button size="icon" variant="ghost" className="size-11 shrink-0 md:hidden" aria-label="Agents" onClick={() => setMobileAgents(true)}>
               <Menu className="size-5" />
             </Button>
@@ -2372,15 +2425,35 @@ export function AgentLabChat() {
                   agentsQ.reload()
                   switchToAgent(created)
                 }}
-                working={running || backgroundActive}
-                statusLine={running || backgroundActive ? 'Working on your request' : null}
+                working={running || backgroundActive || sending}
+                statusLine={running || backgroundActive || sending ? `${agentName} is working` : null}
               />
-              {activeId && !isMainChat ? (
-                <span className="hidden min-w-0 truncate text-xs text-muted-foreground lg:inline">
-                  · {displayName(conversations.find((c) => c.id === activeId)?.title) || 'Thread'}
-                </span>
-              ) : null}
             </div>
+            {/* Hero top-center active bot (John, Dec 18 2026): ~52px Tovo Cube + agent name + live status; click opens the agent switcher. */}
+            <button
+              type="button"
+              className="absolute left-1/2 top-1/2 flex max-w-[20rem] -translate-x-1/2 -translate-y-1/2 items-center gap-3 rounded-2xl px-2 py-0.5 text-left transition-colors hover:bg-muted/50 max-lg:max-w-[14rem]"
+              aria-label={`Switch agent (currently ${agentName})`}
+              aria-haspopup="menu"
+              data-testid="desktop-agent-header"
+              onClick={() => window.dispatchEvent(new CustomEvent(AGENT_SWITCHER_OPEN_EVENT))}
+            >
+              {currentAgent ? <AgentAvatar avatar={currentAgent.avatar} name={currentAgent.name} color={currentAgent.color} agentId={currentAgent.id} isDefault={currentAgent.is_default} size="lg" working={headerBusy} running={currentAgent.running} className="size-[52px]" /> : null}
+              <span className="flex min-w-0 flex-col">
+                <span className="flex min-w-0 items-center gap-1 text-[18px] leading-tight font-semibold tracking-[-0.015em] text-foreground">
+                  <span className="truncate">{agentName}</span>
+                  <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
+                </span>
+                <span
+                  className={cn('flex min-w-0 items-center gap-1.5 text-xs leading-tight font-medium', headerSubtitle ? (headerSubtitle === 'Needs you' ? 'text-amber-600' : 'live-status-shimmer') : 'text-emerald-600')}
+                  data-testid="desktop-agent-header-status"
+                  aria-live="polite"
+                >
+                  {headerSubtitle ? null : <span className="inline-block size-1.5 shrink-0 rounded-full bg-emerald-500" aria-hidden />}
+                  <span className="truncate">{headerSubtitle ?? (activeId && !isMainChat ? displayName(conversations.find((c) => c.id === activeId)?.title) || 'Thread' : 'Ready')}</span>
+                </span>
+              </span>
+            </button>
             <Button
               size="xs"
               variant="outline"
@@ -2542,8 +2615,9 @@ export function AgentLabChat() {
                 </>
               )}
               {running && streamText.trim() ? (
-                <div className="max-w-full px-1 text-[15px] leading-relaxed md:ml-9 md:max-w-[92%] md:px-0 md:text-sm md:leading-normal" aria-live="polite" data-role="agent" data-draft="true">
+                <div className="ml-9 flex w-fit min-w-0 max-w-[85%] flex-col items-start sm:max-w-[78%] max-md:ml-8" aria-live="polite" data-role="agent" data-draft="true"><div className="agent-bubble-agent w-fit min-w-0 max-w-full break-words rounded-2xl rounded-bl-md border border-slate-200/80 bg-[#F3F5F9] px-4 py-3 text-[15px] leading-relaxed text-foreground shadow-[0_1px_2px_rgba(11,31,51,0.04)] md:text-sm md:leading-normal dark:border-slate-700/70 dark:bg-slate-800/85">
                   <AgentMarkdown text={streamText} />
+                  </div>
                 </div>
               ) : null}
               {activeId ? approvals.filter((a) => a.chat === activeId).map((a) => <ApprovalCard key={a.key} chatId={activeId} pending={a} />) : null}
@@ -2588,7 +2662,7 @@ export function AgentLabChat() {
           {showTakeover && takeoverToken ? (
             <TakeoverViewer token={takeoverToken} reason={takeover.info?.reason} agentName={agentName} onClose={() => setShowTakeover(false)} onDone={finishTakeover} />
           ) : null}
-          <ProgressDock items={items} live={running} backgroundActive={backgroundActive} needsYou={handoffWaiting || !!takeoverToken} need={handoffWaiting ? (desk.status?.message ?? null) : takeoverToken ? (takeover.info?.reason || 'Finish the step in the live browser') : null} stats={showDetail} freshSince={sentAt} />
+          <ProgressDock items={items} live={running || sending} backgroundActive={backgroundActive} needsYou={handoffWaiting || !!takeoverToken} need={handoffWaiting ? (desk.status?.message ?? null) : takeoverToken ? (takeover.info?.reason || 'Finish the step in the live browser') : null} stats={showDetail} freshSince={sentAt} agent={currentAgent} />
           {attachments.length ? (
             <div className="flex shrink-0 flex-wrap gap-1.5 border-t border-border px-3 pt-2">
               {attachments.map((f, i) => (

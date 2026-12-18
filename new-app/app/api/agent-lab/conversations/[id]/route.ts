@@ -1,4 +1,5 @@
 import { harnessHistory, isHarnessChat } from '@/lib/server/agent-lab-harness'
+import { cleanThreadTitle } from '@/lib/agent-lab/strip-agent-identity'
 import { AgentLabError, agentLabErrorResponse, agentLabJson, listConversationEvents, redactSecrets, runnerJson, toAgentLabItems } from '@/lib/server/agent-lab'
 import { conversationModel } from '@/lib/server/agent-lab-models'
 import { linkifyAgentFiles } from '@/lib/server/agent-lab-files'
@@ -46,7 +47,7 @@ export async function GET(request: Request, ctx: { params: Promise<{ id: string 
       // Files the agent made arrive as `files` items from its own `present` calls (see harnessItems); reply text is not rewritten.
       return Response.json({
         id,
-        title: redactSecrets(h.title || 'New conversation'),
+        title: redactSecrets(cleanThreadTitle(h.title)),
         status: h.status,
         model: 'muse-ember-1.1',
         lastTs: h.lastTs,
@@ -83,7 +84,7 @@ export async function GET(request: Request, ctx: { params: Promise<{ id: string 
     }
     return Response.json({
       id,
-      title: redactSecrets(info.title || 'New conversation'),
+      title: redactSecrets(cleanThreadTitle(info.title)),
       status: info.execution_status ?? 'idle',
       model: conversationModel(info),
       lastTs,

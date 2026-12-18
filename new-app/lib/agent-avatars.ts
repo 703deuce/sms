@@ -16,16 +16,16 @@ export type TovoCubeColorway = { id: TovoCubeColorwayId; label: string; hex: str
 
 export const TOVO_CUBE_COLORWAYS: readonly TovoCubeColorway[] = [
   { id: 'cobalt', label: 'Harbor Cobalt', hex: '#1D4ED8', glow: 'rgba(29,78,216,0.38)' },
-  { id: 'coral', label: 'Warm Coral', hex: '#F06449', glow: 'rgba(240,100,73,0.40)' },
+  { id: 'coral', label: 'Vibrant Tangerine', hex: '#F97316', glow: 'rgba(249,115,22,0.40)' },
   { id: 'emerald', label: 'Forest Emerald', hex: '#10B981', glow: 'rgba(16,185,129,0.40)' },
-  { id: 'amber', label: 'Amber Gold', hex: '#F59E0B', glow: 'rgba(245,158,11,0.42)' },
+  { id: 'amber', label: 'Sunburst Gold', hex: '#EAB308', glow: 'rgba(234,179,8,0.42)' },
   { id: 'violet', label: 'Deep Violet', hex: '#7C3AED', glow: 'rgba(124,58,237,0.38)' },
   { id: 'teal', label: 'Ocean Teal', hex: '#0D9488', glow: 'rgba(13,148,136,0.40)' },
   { id: 'crimson', label: 'Studio Crimson', hex: '#DC2626', glow: 'rgba(220,38,38,0.38)' },
-  { id: 'indigo', label: 'Midnight Indigo', hex: '#4338CA', glow: 'rgba(67,56,202,0.38)' },
-  { id: 'rose', label: 'Berry Rose', hex: '#E11D48', glow: 'rgba(225,29,72,0.38)' },
-  { id: 'sage', label: 'Botanical Sage', hex: '#65A30D', glow: 'rgba(101,163,13,0.40)' },
-  { id: 'terracotta', label: 'Warm Terracotta', hex: '#C2410C', glow: 'rgba(194,65,12,0.38)' },
+  { id: 'indigo', label: 'Electric Sky', hex: '#0EA5E9', glow: 'rgba(14,165,233,0.40)' },
+  { id: 'rose', label: 'Hot Rose', hex: '#EC4899', glow: 'rgba(236,72,153,0.40)' },
+  { id: 'sage', label: 'Botanical Lime', hex: '#65A30D', glow: 'rgba(101,163,13,0.40)' },
+  { id: 'terracotta', label: 'Electric Orchid', hex: '#D946EF', glow: 'rgba(217,70,239,0.40)' },
   { id: 'charcoal', label: 'Graphite Slate', hex: '#334155', glow: 'rgba(100,116,139,0.42)' },
 ] as const
 
