@@ -14,8 +14,9 @@ import { createPortal } from 'react-dom'
 import { ExternalLink, Globe, Quote, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import {
-  buildTextFragmentUrl,
+  claimFromRenderedBlock,
   domainOfUrl,
+  evidenceForRenderedClaim,
   normalizeEvidenceUrl,
   type SourceEvidenceItem,
 } from '@/lib/source-evidence'
@@ -94,7 +95,8 @@ function SourceEvidencePopover({
   onMouseEnter?: () => void
   onMouseLeave?: () => void
 }) {
-  const openUrl = source.fragmentUrl || buildTextFragmentUrl(source.url, source.highlight)
+  const verified = Boolean(source.verified && source.highlight)
+  const openUrl = verified && source.fragmentUrl ? source.fragmentUrl : source.url.split('#')[0]
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -142,9 +144,9 @@ function SourceEvidencePopover({
           <div className="space-y-1.5">
             <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-[#64748b]">
               <Quote className="size-3 text-[#1652f0]" aria-hidden />
-              <span>Source passage</span>
+              <span>{verified ? 'Source passage' : 'Page preview'}</span>
             </div>
-            <HighlightedExcerpt excerpt={source.excerpt} highlight={source.highlight} />
+            <HighlightedExcerpt excerpt={source.excerpt} highlight={verified ? source.highlight : undefined} />
           </div>
         ) : (
           <p className="text-xs leading-relaxed text-[#64748b]">
@@ -155,7 +157,7 @@ function SourceEvidencePopover({
 
       <div className="flex items-center justify-between gap-2 border-t border-[#edf2f7] bg-[#f8fafd]/70 px-3.5 py-2">
         <span className="truncate text-[11px] text-[#64748b]">
-          {source.highlight ? 'Jumps directly to highlighted text' : 'Opens source in a new tab'}
+          {verified ? 'Jumps directly to highlighted text' : 'Opens source in a new tab'}
         </span>
         <a
           href={openUrl}
@@ -289,6 +291,38 @@ export function InlineCitationLink({
 
   const { open, mobile, anchor, triggerRef, openFromEl, scheduleClose, closeNow, clearTimer } =
     useEvidenceTrigger(resolvedSource)
+  const [citationSource, setCitationSource] = useState<SourceEvidenceItem | null>(null)
+
+  /** Resolve evidence for THIS citation occurrence from the sentence right beside it. */
+  const resolveForCitation = (el: HTMLElement | null): SourceEvidenceItem | null => {
+    if (!resolvedSource || !el) return resolvedSource
+    const block =
+      (el.closest('p, li, td, th, blockquote, h1, h2, h3, h4, h5, h6, dd, dt') as HTMLElement | null) ?? el.parentElement
+    if (!block) return resolvedSource
+    let offset = -1
+    const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT)
+    let acc = 0
+    let node: Node | null
+    while ((node = walker.nextNode())) {
+      if (el.contains(node)) {
+        offset = acc
+        break
+      }
+      acc += node.textContent?.length ?? 0
+    }
+    if (offset < 0) return resolvedSource
+    const blockText = block.textContent ?? ''
+    const label = el.textContent ?? ''
+    const claim = claimFromRenderedBlock(blockText, offset, offset + label.length)
+    const ev = evidenceForRenderedClaim(resolvedSource, claim)
+    return {
+      ...resolvedSource,
+      excerpt: ev.excerpt,
+      highlight: ev.verified ? ev.highlight : undefined,
+      fragmentUrl: ev.verified ? ev.fragmentUrl : resolvedSource.url.split('#')[0],
+      verified: ev.verified,
+    }
+  }
 
   if (!isHttp || !href || !resolvedSource) {
     return (
@@ -298,7 +332,8 @@ export function InlineCitationLink({
     )
   }
 
-  const openUrl = resolvedSource.fragmentUrl || buildTextFragmentUrl(resolvedSource.url, resolvedSource.highlight)
+  const shown = citationSource ?? resolvedSource
+  const openUrl = shown.verified && shown.fragmentUrl ? shown.fragmentUrl : resolvedSource.url.split('#')[0]
 
   return (
     <>
@@ -312,18 +347,23 @@ export function InlineCitationLink({
         data-citation-link="true"
         onMouseEnter={(e) => {
           if (typeof window !== 'undefined' && window.innerWidth >= 640) {
+            setCitationSource(resolveForCitation(e.currentTarget))
             openFromEl(e.currentTarget, false)
           }
         }}
         onMouseLeave={() => {
           if (!mobile) scheduleClose()
         }}
-        onFocus={(e) => openFromEl(e.currentTarget, false)}
+        onFocus={(e) => {
+          setCitationSource(resolveForCitation(e.currentTarget))
+          openFromEl(e.currentTarget, false)
+        }}
         onClick={(e) => {
           const isSmall = typeof window !== 'undefined' && window.innerWidth < 640
           const isCoarse = typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches
           if ((isSmall || isCoarse) && !open) {
             e.preventDefault()
+            setCitationSource(resolveForCitation(e.currentTarget))
             openFromEl(e.currentTarget, true)
           }
         }}
@@ -337,7 +377,7 @@ export function InlineCitationLink({
       </a>
       {open && (
         <SourceEvidencePopover
-          source={resolvedSource}
+          source={shown}
           anchor={anchor}
           mobile={mobile}
           onClose={closeNow}

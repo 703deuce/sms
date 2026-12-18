@@ -1,18 +1,34 @@
 /**
  * Shared Source Evidence types & pure matching utilities for both Free Chat (/chat)
  * and Regular Agent (/app). Safe for server and client bundles (zero Node-only imports).
+ *
+ * fix2 (Dec 18 2026): strict per-URL passage isolation, clean markdown stripping,
+ * claim = the sentence right before each inline citation, and a strict highlight gate:
+ * a yellow highlight / #:~:text= jump is only produced when the citing claim's key facts
+ * (percentages, money, years/dates, numbers) actually appear in THAT URL's own text.
  */
 
 export type SourceEvidenceItem = {
   title: string
   url: string
   domain: string
-  /** Verbatim surrounding context (typically 1 sentence before + matched sentence + 1 sentence after). */
+  /** Verbatim surrounding context (1 sentence before + matched sentence + 1 sentence after), or a neutral page preview. */
   excerpt?: string
-  /** Exact verbatim matched sentence inside excerpt to highlight visually. */
+  /** Exact verbatim matched sentence inside excerpt to highlight visually. Only set on a verified match. */
   highlight?: string
-  /** Browser Text Fragment URL (url#:~:text=...) that auto-scrolls & highlights on Chrome/Safari. */
+  /** Browser Text Fragment URL (url#:~:text=...) — only when highlight is a verified match. */
   fragmentUrl?: string
+  /** true when highlight is a verified match for the citing claim. */
+  verified?: boolean
+  /** Per citing-sentence evidence (keyed by claimKey) for inline citations. */
+  claims?: Record<string, ClaimEvidence>
+}
+
+export type ClaimEvidence = {
+  excerpt?: string
+  highlight?: string
+  fragmentUrl?: string
+  verified: boolean
 }
 
 export function domainOfUrl(rawUrl: string): string {
@@ -23,6 +39,7 @@ export function domainOfUrl(rawUrl: string): string {
   }
 }
 
+/** Dedupe key: lower-case host without www, no hash, no tracking params, no trailing slash. */
 export function normalizeEvidenceUrl(rawUrl: string): string {
   try {
     const u = new URL(rawUrl)
@@ -45,23 +62,70 @@ export function normalizeEvidenceUrl(rawUrl: string): string {
   }
 }
 
+function decodeEntities(s: string): string {
+  return s
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&mdash;/gi, '—')
+    .replace(/&ndash;/gi, '–')
+    .replace(/&#(\d+);/g, (_, n) => {
+      const code = Number(n)
+      return code > 31 && code < 0x10ffff ? String.fromCodePoint(code) : ' '
+    })
+}
+
+/**
+ * Clean raw markdown / HTML text into readable verbatim prose while preserving exact
+ * wording, numbers, and punctuation. Line breaks become sentence boundaries (" . ")
+ * so headings/list items never merge into neighbouring sentences.
+ */
 export function cleanPassageText(raw: string): string {
   if (!raw) return ''
-  let s = raw
+  let s = decodeEntities(raw)
+  s = s
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
     .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
-    .replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '$1')
+    // [label](anything) -> label (absolute, relative, anchors)
+    .replace(/\[([^\]\n]*)\]\([^)\n]*\)/g, '$1')
+    // reference-style [label][id] -> label
+    .replace(/\[([^\]\n]+)\]\[[^\]\n]*\]/g, '$1')
     .replace(/https?:\/\/\S+/g, ' ')
     .replace(/<[^>]+>/g, ' ')
-    .replace(/^\s*#{1,6}\s+/gm, '')
-    .replace(/[*_`~]+/g, '')
-    .replace(/\s*\|\s*/g, '. ')
-    .replace(/[\r\n]+/g, ' ')
+    // code fences / inline code ticks
+    .replace(/\x60{1,3}/g, '')
+    // heading markers anywhere (snippets flatten newlines, so "##" can sit mid-line)
+    .replace(/(^|\s)#{1,6}(?=\s|$)/g, '$1 ')
+    .replace(/(^|\s)#{1,6}(?=[A-Z0-9])/g, '$1 ')
+    // blockquote markers
+    .replace(/(^|\s)>{1,3}(?=\s)/g, '$1 ')
+    // list bullets at line starts
+    .replace(/^\s*[-*+•]\s+/gm, '')
+    // table separator rows
+    .replace(/\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?/g, ' ')
+    .replace(/[*_~]+/g, '')
+    .replace(/\s*\|\s*/g, ' . ')
+    // search-snippet ellipsis breaks
+    .replace(/\s*(\.\.\.|…)\s*/g, ' . ')
+    // line breaks -> sentence boundaries
+    .replace(/[ \t]*[\r\n]+[ \t]*/g, ' . ')
     .replace(/\s+/g, ' ')
+    .replace(/(\s\.\s*){2,}/g, ' . ')
+    .replace(/^(\s*\.\s*)+/, '')
+    .replace(/(\s*\.\s*)+$/, '')
     .trim()
-  s = s.replace(/^(\.\.\.|…)\s*/, '').trim()
+  // leftover empty brackets from stripped links
+  s = s.replace(/\[\s*\]/g, ' ').replace(/\(\s*\)/g, ' ').replace(/\s+/g, ' ').trim()
   return s
 }
 
+const ABBREV = new Set(['u.s', 'e.g', 'i.e', 'mr', 'mrs', 'ms', 'dr', 'inc', 'ltd', 'st', 'vs', 'no', 'etc', 'jr', 'sr', 'approx', 'fig', 'jan', 'feb', 'mar', 'apr', 'jun', 'jul', 'aug', 'sep', 'sept', 'oct', 'nov', 'dec'])
+
+/** Split cleaned prose into sentences. */
 export function splitIntoSentences(text: string): string[] {
   const cleaned = cleanPassageText(text)
   if (!cleaned) return []
@@ -69,25 +133,38 @@ export function splitIntoSentences(text: string): string[] {
   let start = 0
   for (let i = 0; i < cleaned.length; i++) {
     const ch = cleaned[i]
-    if ((ch === '.' || ch === '!' || ch === '?') && (i + 1 === cleaned.length || cleaned[i + 1] === ' ')) {
-      const prev = i > 0 ? cleaned[i - 1] : ''
-      const next = i + 2 < cleaned.length ? cleaned[i + 2] : ''
-      if (ch === '.' && /\d/.test(prev) && /\d/.test(cleaned[i + 1] ?? '')) continue
-      if (ch === '.' && prev.length === 1 && /[A-Z]/.test(prev) && (i < 2 || cleaned[i - 2] === ' ' || cleaned[i - 2] === '.')) continue
-      const candidate = cleaned.slice(start, i + 1).trim()
-      if (candidate.length >= 16 || i + 1 === cleaned.length) {
-        if (candidate.length >= 10) parts.push(candidate)
-        start = i + 1
-      } else if (next && /[A-Z]/.test(next)) {
-        if (candidate.length >= 8) parts.push(candidate)
-        start = i + 1
-      }
+    if (ch !== '.' && ch !== '!' && ch !== '?') continue
+    const nextCh = cleaned[i + 1]
+    if (!(i + 1 === cleaned.length || nextCh === ' ')) continue
+    const prev = i > 0 ? cleaned[i - 1] : ''
+    if (ch === '.' && /\d/.test(prev) && /\d/.test(nextCh ?? '')) continue
+    if (ch === '.') {
+      const wordMatch = cleaned.slice(Math.max(0, i - 6), i).match(/([A-Za-z.]+)$/)
+      const word = (wordMatch?.[1] ?? '').toLowerCase()
+      if (word.length === 1 && /[a-z]/.test(word)) continue
+      if (ABBREV.has(word)) continue
     }
+    const candidate = cleaned.slice(start, i + 1).trim()
+    if (candidate) parts.push(candidate)
+    start = i + 1
   }
   const tail = cleaned.slice(start).trim()
-  if (tail.length >= 12) parts.push(tail)
-  if (parts.length === 0 && cleaned.length >= 10) return [cleaned]
+  if (tail) parts.push(tail)
   return parts
+    .map((p) => p.replace(/^[\s.]+/, '').replace(/[\s]+$/, '').trim())
+    .filter((p) => p.length >= 3 && !/^[.\s]*$/.test(p))
+}
+
+// ---------------------------------------------------------------------------
+// Key facts
+// ---------------------------------------------------------------------------
+
+type Facts = {
+  percents: Set<string>
+  money: Set<string>
+  years: Set<string>
+  numbers: Set<string>
+  words: Set<string>
 }
 
 const STOPWORDS = new Set([
@@ -97,66 +174,80 @@ const STOPWORDS = new Set([
   'than', 'then', 'when', 'where', 'what', 'which', 'who', 'how', 'why', 'all', 'any', 'each',
   'some', 'such', 'only', 'just', 'very', 'been', 'being', 'does', 'did', 'done', 'per', 'use',
   'using', 'used', 'its', 'via', 'may', 'might', 'here', 'there', 'these', 'those', 'other',
+  'according', 'official', 'officially', 'source', 'sources', 'cite', 'cited',
 ])
 
-function tokenizeForMatch(text: string): { words: Set<string>; numbers: Set<string> } {
-  const words = new Set<string>()
-  const numbers = new Set<string>()
-  const lower = text.toLowerCase()
-  const tokens = lower.match(/[a-z0-9][a-z0-9.%$¢€£+-]*/g) ?? []
-  for (const tok of tokens) {
-    const clean = tok.replace(/^[.,;:!?()\[\]]+|[.,;:!?()\[\]]+$/g, '')
-    if (!clean) continue
-    if (/\d/.test(clean)) {
-      numbers.add(clean)
-      const digits = clean.replace(/[^0-9.]/g, '')
-      if (digits) numbers.add(digits)
-    } else if (clean.length >= 3 && !STOPWORDS.has(clean)) {
-      words.add(clean)
-    }
-  }
-  return { words, numbers }
+function normNum(raw: string): string {
+  let n = raw.replace(/,/g, '')
+  if (n.includes('.')) n = n.replace(/0+$/, '').replace(/\.$/, '')
+  return n
 }
 
-export function matchEvidenceForClaim(
-  claimText: string,
-  sourceText: string,
-  maxExcerptChars = 650,
-): { excerpt: string; highlight: string } | null {
-  const sentences = splitIntoSentences(sourceText)
-  if (sentences.length === 0) return null
+function extractFacts(text: string): Facts {
+  const f: Facts = { percents: new Set(), money: new Set(), years: new Set(), numbers: new Set(), words: new Set() }
+  const t = text.replace(/[\u2018\u2019]/g, "'")
+  const consumed: Array<[number, number]> = []
+  const mark = (a: number, b: number) => consumed.push([a, b])
+  const isConsumed = (i: number) => consumed.some(([a, b]) => i >= a && i < b)
 
-  const claim = tokenizeForMatch(claimText)
-  let bestIdx = 0
-  let bestScore = -1
-
-  for (let i = 0; i < sentences.length; i++) {
-    const s = sentences[i]
-    if (s.length < 24 && sentences.length > 1) continue
-    const tok = tokenizeForMatch(s)
-    let score = 0
-    for (const n of claim.numbers) {
-      if (tok.numbers.has(n)) score += 4
-    }
-    for (const w of claim.words) {
-      if (tok.words.has(w)) score += 1.5
-    }
-    if (s.length >= 40 && s.length <= 280) score += 0.35
-    if (score > bestScore) {
-      bestScore = score
-      bestIdx = i
-    }
+  // percentages: 2.9%, 2.9 percent, 2.9 per cent
+  for (const m of t.matchAll(/(\d[\d,]*(?:\.\d+)?)\s*(?:%|percent\b|per cent\b)/gi)) {
+    f.percents.add(normNum(m[1]))
+    mark(m.index ?? 0, (m.index ?? 0) + m[0].length)
   }
-
-  if (bestScore <= 0.5) {
-    const firstGood = sentences.findIndex((s) => s.length >= 36)
-    bestIdx = firstGood >= 0 ? firstGood : 0
+  // money: $0.30, US$20, €0.25, £5, 30¢, 30 cents, 0.30 USD
+  for (const m of t.matchAll(/(?:US|CA|AU)?\$\s*(\d[\d,]*(?:\.\d+)?)/g)) {
+    f.money.add('$' + normNum(m[1]))
+    mark(m.index ?? 0, (m.index ?? 0) + m[0].length)
   }
+  for (const m of t.matchAll(/€\s*(\d[\d,]*(?:\.\d+)?)|(\d[\d,]*(?:\.\d+)?)\s*(?:€|euros?\b)/gi)) {
+    f.money.add('€' + normNum(m[1] ?? m[2]))
+    mark(m.index ?? 0, (m.index ?? 0) + m[0].length)
+  }
+  for (const m of t.matchAll(/£\s*(\d[\d,]*(?:\.\d+)?)|(\d[\d,]*(?:\.\d+)?)\s*(?:£|pounds?\b)/gi)) {
+    f.money.add('£' + normNum(m[1] ?? m[2]))
+    mark(m.index ?? 0, (m.index ?? 0) + m[0].length)
+  }
+  for (const m of t.matchAll(/(\d[\d,]*(?:\.\d+)?)\s*(?:¢|cents?\b)/gi)) {
+    f.money.add('$' + normNum(String(Number(m[1].replace(/,/g, '')) / 100)))
+    mark(m.index ?? 0, (m.index ?? 0) + m[0].length)
+  }
+  for (const m of t.matchAll(/(\d[\d,]*(?:\.\d+)?)\s*(USD|EUR|GBP)\b/gi)) {
+    const cur = m[2].toUpperCase()
+    f.money.add((cur === 'USD' ? '$' : cur === 'EUR' ? '€' : '£') + normNum(m[1]))
+    mark(m.index ?? 0, (m.index ?? 0) + m[0].length)
+  }
+  // remaining bare numbers
+  for (const m of t.matchAll(/\d[\d,]*(?:\.\d+)?/g)) {
+    const i = m.index ?? 0
+    if (isConsumed(i)) continue
+    const n = normNum(m[0])
+    if (/^(19|20)\d{2}$/.test(n)) f.years.add(n)
+    else f.numbers.add(n)
+  }
+  for (const m of t.toLowerCase().matchAll(/[a-z][a-z'-]{1,}/g)) {
+    const w = m[0].replace(/^['-]+|['-]+$/g, '')
+    if (w.length >= 3 && !STOPWORDS.has(w)) f.words.add(w)
+  }
+  return f
+}
 
-  const highlight = sentences[bestIdx].slice(0, 340).trim()
-  const prev = bestIdx > 0 ? sentences[bestIdx - 1] : ''
-  const next = bestIdx + 1 < sentences.length ? sentences[bestIdx + 1] : ''
+function countIn<T>(a: Set<T>, b: Set<T>): number {
+  let n = 0
+  for (const x of a) if (b.has(x)) n++
+  return n
+}
 
+export type EvidenceMatch = {
+  excerpt: string
+  highlight?: string
+  verified: boolean
+}
+
+function buildExcerpt(sentences: string[], idx: number, maxExcerptChars: number): string {
+  const highlight = sentences[idx]
+  const prev = idx > 0 ? sentences[idx - 1] : ''
+  const next = idx + 1 < sentences.length ? sentences[idx + 1] : ''
   let excerpt = [prev, highlight, next].filter(Boolean).join(' ')
   if (excerpt.length > maxExcerptChars) {
     const budget = Math.max(0, maxExcerptChars - highlight.length - 6)
@@ -165,33 +256,187 @@ export function matchEvidenceForClaim(
     const trimNext = next ? (next.length > half ? next.slice(0, half).trimEnd() + '…' : next) : ''
     excerpt = [trimPrev, highlight, trimNext].filter(Boolean).join(' ')
   }
-
-  return { excerpt, highlight }
+  return excerpt
 }
 
-export function extractCitationContextFromAnswer(answerText: string, url: string): string {
-  if (!answerText || !url) return ''
-  const targetNorm = normalizeEvidenceUrl(url)
-  const lines = answerText.split(/\n+/)
-  for (const line of lines) {
-    if (line.includes(url)) return cleanPassageText(line)
-    const links = line.match(/https?:\/\/[^\s)\]>]+/g)
-    if (links?.some((l) => normalizeEvidenceUrl(l) === targetNorm)) {
-      return cleanPassageText(line)
+function neutralPreview(passages: string[], maxChars = 420): string | undefined {
+  for (const p of passages) {
+    const sentences = splitIntoSentences(p).filter((s) => s.length >= 30 && /[a-z]{3}/.test(s))
+    if (!sentences.length) continue
+    let out = ''
+    for (const s of sentences) {
+      if (out && (out + ' ' + s).length > maxChars) break
+      out = out ? out + ' ' + s : s
+    }
+    if (out) return out.length > maxChars ? out.slice(0, maxChars).trimEnd() + '…' : out
+  }
+  return undefined
+}
+
+/**
+ * Match the citing claim against passages that ALL belong to the same URL.
+ * Returns a verified highlight only when the claim's key facts are present in the candidate sentence.
+ * Otherwise returns an unverified neutral preview (no highlight).
+ */
+export function matchEvidenceForClaim(
+  claimText: string,
+  sourceText: string | string[],
+  maxExcerptChars = 650,
+): EvidenceMatch | null {
+  const passages = (Array.isArray(sourceText) ? sourceText : [sourceText]).filter((p) => p && p.trim())
+  if (!passages.length) return null
+
+  const claim = extractFacts(cleanPassageText(claimText))
+  const claimHasHardFacts = claim.percents.size + claim.money.size + claim.years.size + claim.numbers.size > 0
+
+  let best: { sentences: string[]; idx: number; score: number; ok: boolean } | null = null
+
+  for (const passage of passages) {
+    const sentences = splitIntoSentences(passage)
+    for (let i = 0; i < sentences.length; i++) {
+      const s = sentences[i]
+      if (s.length < 12 && sentences.length > 1) continue
+      const f = extractFacts(s)
+      const pHit = countIn(claim.percents, f.percents)
+      const mHit = countIn(claim.money, f.money)
+      const yHit = countIn(claim.years, f.years)
+      const nHit = countIn(claim.numbers, f.numbers)
+      const wHit = countIn(claim.words, f.words)
+
+      let ok = false
+      if (claimHasHardFacts) {
+        // Every kind of key fact present in the claim must be represented in the candidate sentence,
+        // and (when the claim has 2+ hard facts) at least two hard facts must match.
+        const kinds: Array<[number, number]> = [
+          [claim.percents.size, pHit],
+          [claim.money.size, mHit],
+          [claim.years.size, yHit],
+          [claim.numbers.size, nHit],
+        ]
+        const hardTotal = claim.percents.size + claim.money.size + claim.years.size + claim.numbers.size
+        const hardHit = pHit + mHit + yHit + nHit
+        const kindsOk = kinds.every(([c, h]) => c === 0 || h > 0)
+        ok = kindsOk && hardHit >= Math.min(2, hardTotal)
+        // A claim whose only hard fact is a single bare number also needs real wording overlap.
+        if (ok && hardTotal === 1 && claim.numbers.size === 1 && wHit < 2) ok = false
+      } else {
+        const denom = Math.max(1, Math.min(claim.words.size, 8))
+        ok = wHit >= 3 && wHit / denom >= 0.5
+      }
+
+      const score = pHit * 6 + mHit * 6 + yHit * 4 + nHit * 3 + wHit * 1 + (s.length >= 30 && s.length <= 320 ? 0.3 : 0)
+      if (!best || (ok && !best.ok) || (ok === best.ok && score > best.score)) {
+        best = { sentences, idx: i, score, ok }
+      }
     }
   }
-  return cleanPassageText(answerText.slice(0, 500))
+
+  if (best && best.ok) {
+    const highlight = best.sentences[best.idx].slice(0, 340).trim()
+    const sentences = best.sentences[best.idx].length > 340
+      ? best.sentences.map((x, j) => (j === best!.idx ? highlight : x))
+      : best.sentences
+    return { excerpt: buildExcerpt(sentences, best.idx, maxExcerptChars), highlight, verified: true }
+  }
+  const preview = neutralPreview(passages)
+  return { excerpt: preview ?? '', verified: false }
 }
 
+// ---------------------------------------------------------------------------
+// Citing claim extraction
+// ---------------------------------------------------------------------------
+
+const CITE_LINK = /\[([^\]\n]{1,160})\]\((https?:\/\/[^\s)]+)\)/g
+
+function stripCitations(s: string): string {
+  return s.replace(CITE_LINK, ' ')
+}
+
+/** Stable key for a citing sentence (used to look up per-citation evidence on the client). */
+export function claimKey(claim: string): string {
+  return cleanPassageText(stripCitations(claim)).toLowerCase().replace(/[^a-z0-9%$.¢€£]+/g, ' ').trim().slice(0, 240)
+}
+
+function segmentClaimBefore(text: string, linkStart: number): string {
+  // Walk back from the citation to the previous sentence terminator or line break.
+  let i = linkStart - 1
+  while (i >= 0 && /[\s"'\u201d\u2019)\]*_`]/.test(text[i])) i--
+  // The citing sentence's own terminator sits right before the citation: step over it.
+  if (i >= 0 && /[.!?]/.test(text[i]) && !(text[i] === '.' && /\d/.test(text[i - 1] ?? '') && /\d/.test(text[i + 1] ?? ''))) i--
+  const end = i + 1
+  let start = 0
+  for (let j = i; j >= 0; j--) {
+    const ch = text[j]
+    if (ch === '\n') {
+      start = j + 1
+      break
+    }
+    if ((ch === '.' || ch === '!' || ch === '?') && (j + 1 >= text.length || /[\s"'\u201d\u2019)\]]/.test(text[j + 1] ?? ''))) {
+      // don't split decimals
+      if (ch === '.' && /\d/.test(text[j - 1] ?? '') && /\d/.test(text[j + 1] ?? '')) continue
+      // sentence end — but if the citation directly follows it, this terminator closes the citing sentence
+      start = j + 1
+      break
+    }
+  }
+  let seg = text.slice(start, end)
+  // If the citation sits at the start of a sentence/line (nothing meaningful before it), use the following sentence instead.
+  if (cleanPassageText(stripCitations(seg)).replace(/[^a-z0-9]/gi, '').length < 3) {
+    const after = text.slice(linkStart).replace(CITE_LINK, ' ')
+    seg = after.split(/\n/)[0]
+  }
+  // Never include an earlier citation (and its URL) in this claim.
+  let lastEnd = -1
+  for (const pm of seg.matchAll(CITE_LINK)) lastEnd = (pm.index ?? 0) + pm[0].length
+  if (lastEnd >= 0) seg = seg.slice(lastEnd)
+  // Drop list markers / table pipes
+  seg = seg.replace(/^\s*(?:[-*+]|\d+[.)])\s+/, '')
+  return seg
+}
+
+/**
+ * All citing sentences in the answer that cite the given URL (one per inline citation occurrence).
+ */
+export function extractCitationClaims(answerText: string, url: string): string[] {
+  if (!answerText || !url) return []
+  const target = normalizeEvidenceUrl(url)
+  const claims: string[] = []
+  for (const m of answerText.matchAll(CITE_LINK)) {
+    const linkUrl = m[2].replace(/[),.;\]]+$/, '')
+    if (normalizeEvidenceUrl(linkUrl) !== target) continue
+    const seg = segmentClaimBefore(answerText, m.index ?? 0)
+    const cleaned = cleanPassageText(stripCitations(seg))
+    if (cleaned) claims.push(cleaned)
+  }
+  return claims
+}
+
+/** Back-compat: first citing sentence (or the start of the answer). */
+export function extractCitationContextFromAnswer(answerText: string, url: string): string {
+  const claims = extractCitationClaims(answerText, url)
+  if (claims.length) return claims[0]
+  return cleanPassageText(stripCitations(answerText.slice(0, 500)))
+}
+
+/**
+ * Build a valid W3C Text Fragment URL (url#:~:text=...) so Chrome/Safari auto-scroll
+ * and highlight the exact matched phrase on the target page.
+ */
 export function buildTextFragmentUrl(url: string, highlight?: string): string {
   if (!url || !/^https?:\/\//i.test(url)) return url
-  if (!highlight) return url
-  const clean = highlight
-    .replace(/…|\.\.\./g, ' ')
-    .replace(/[\r\n]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-  if (clean.length < 12) return url
+  if (!highlight) return url.split('#')[0]
+  let clean = cleanPassageText(highlight).replace(/…/g, ' ').replace(/\s+/g, ' ').trim()
+  if (clean.length < 12) return url.split('#')[0]
+  clean = clean.replace(/^[.,;:!?()\[\]"']+/, '').trim()
+  // Very long flattened blocks: start the phrase at the first key fact so the jump lands on the claim.
+  if (clean.length > 110) {
+    const fm = clean.match(/\d[\d,]*(?:\.\d+)?\s*%|[$€£]\s*\d|\b(?:19|20)\d{2}\b/)
+    if (fm && (fm.index ?? 0) > 0) {
+      const before = clean.slice(0, fm.index).trimEnd()
+      const lead = before.split(' ').slice(-3).join(' ')
+      clean = (lead ? lead + ' ' : '') + clean.slice(fm.index)
+    }
+  }
 
   const words = clean.split(' ').filter(Boolean)
   let phrase = ''
@@ -202,12 +447,16 @@ export function buildTextFragmentUrl(url: string, highlight?: string): string {
     if (phrase.split(' ').length >= 11 && phrase.length >= 45) break
   }
   phrase = phrase.replace(/^[.,;:!?()\[\]"']+|[.,;:!?()\[\]"']+$/g, '').trim()
-  if (phrase.length < 12) return url
+  if (phrase.length < 12) return url.split('#')[0]
 
   const base = url.split('#')[0]
   const encoded = encodeURIComponent(phrase).replace(/-/g, '%2D')
   return base + '#:~:text=' + encoded
 }
+
+// ---------------------------------------------------------------------------
+// Per-URL passage extraction (strict isolation)
+// ---------------------------------------------------------------------------
 
 export type ExtractedSourceSnippet = {
   url: string
@@ -215,6 +464,25 @@ export type ExtractedSourceSnippet = {
   passage?: string
 }
 
+const RESULT_LINE = /^\s*(?:[-*•]|\d+[.)])?\s*\[([^\]\n]{1,200})\]\((https?:\/\/[^\s)]+)\)\s*(?:[—–-]{1,2}|:)?\s*(.*)$/
+const FETCHED_HEAD = /^\s*Fetched\s+(https?:\/\/\S+?)(?:\s|\(|$)/im
+
+function isResultStart(line: string): boolean {
+  return /^\s*(?:[-*•]\s+|\d+[.)]\s+)\[([^\]\n]{1,200})\]\(https?:\/\//.test(line) || /^\s*(?:[-*•]\s+|\d+[.)]\s+)https?:\/\//.test(line)
+}
+
+function isBoundaryLine(line: string): boolean {
+  const t = line.trim()
+  return /^#{1,6}\s/.test(t) || /^(sources|results|citations|references)\s*:?\s*$/i.test(t) || /^query\s*:/i.test(t) || /^-{3,}$/.test(t)
+}
+
+/**
+ * Extract URLs with their OWN verbatim text from web_search / web_fetch tool results.
+ * Search results: each result block runs from its own "- [Title](url)" line until the next result
+ * line (or a heading/blank separator), so text from Result B can never land in Result A.
+ * Fetch results: the whole body belongs only to the fetched URL; links inside the page never
+ * create passages for other URLs.
+ */
 export function extractSourcesWithSnippets(rawText: string, fetchedUrl?: string): ExtractedSourceSnippet[] {
   const results: ExtractedSourceSnippet[] = []
   const byNorm = new Map<string, ExtractedSourceSnippet>()
@@ -225,29 +493,38 @@ export function extractSourcesWithSnippets(rawText: string, fetchedUrl?: string)
     const dom = domainOfUrl(cleanUrl)
     if (!dom || dom === '127.0.0.1' || dom === 'localhost') return
     const key = normalizeEvidenceUrl(cleanUrl)
+    const cleanPass = passage && passage.trim() ? passage.trim().slice(0, 60000) : undefined
     const existing = byNorm.get(key)
-    const cleanPass = passage ? cleanPassageText(passage).slice(0, 4000) : undefined
     if (!existing) {
       const entry: ExtractedSourceSnippet = {
         url: cleanUrl,
-        title: title?.replace(/\s+/g, ' ').trim().slice(0, 120),
+        title: title?.replace(/\s+/g, ' ').trim().slice(0, 160),
         passage: cleanPass,
       }
       byNorm.set(key, entry)
       results.push(entry)
     } else {
-      if (!existing.title && title) existing.title = title.replace(/\s+/g, ' ').trim().slice(0, 120)
-      if (cleanPass && (!existing.passage || cleanPass.length > existing.passage.length)) {
-        existing.passage = cleanPass
-      }
+      if (!existing.title && title) existing.title = title.replace(/\s+/g, ' ').trim().slice(0, 160)
+      if (cleanPass && cleanPass.length > (existing.passage?.length ?? 0)) existing.passage = cleanPass
     }
   }
 
-  if (fetchedUrl && /^https?:\/\//i.test(fetchedUrl)) {
-    const titleMatch = rawText.match(/^#\s+(.{3,120})$/m) || rawText.match(/^Title:\s*(.{3,120})$/im)
-    upsert(fetchedUrl, titleMatch?.[1], rawText)
+  const headFetch = rawText.match(FETCHED_HEAD)
+  const fetchTarget = fetchedUrl && /^https?:\/\//i.test(fetchedUrl) ? fetchedUrl : headFetch?.[1]
+  if (fetchTarget) {
+    const titleMatch = rawText.match(/^\s*#\s+(.{3,160})$/m) || rawText.match(/^\s*Title:\s*(.{3,160})$/im)
+    let body = rawText
+    const marker = body.indexOf('External web content follows')
+    if (marker >= 0) {
+      const nl = body.indexOf('\n', marker)
+      body = nl >= 0 ? body.slice(nl + 1) : body
+    }
+    upsert(fetchTarget, titleMatch?.[1], body)
+    return results
   }
 
+  // 1. JSON structure
+  let parsedJson = false
   try {
     const parsed = JSON.parse(rawText)
     const arr = Array.isArray(parsed)
@@ -257,6 +534,7 @@ export function extractSourcesWithSnippets(rawText: string, fetchedUrl?: string)
         : Array.isArray(parsed?.items)
           ? parsed.items
           : []
+    if (arr.length) parsedJson = true
     for (const r of arr) {
       if (typeof r?.url === 'string') {
         const snippet =
@@ -272,56 +550,132 @@ export function extractSourcesWithSnippets(rawText: string, fetchedUrl?: string)
   } catch {
     // not pure JSON
   }
+  if (parsedJson) return results
 
+  // 2. Line blocks: one block per result, ending at the next result / boundary.
   const lines = rawText.split(/\r?\n/)
-  for (let i = 0; i < lines.length; i++) {
+  let i = 0
+  while (i < lines.length) {
     const line = lines[i]
-    const mdMatch = line.match(/\[([^\]]{2,140})\]\((https?:\/\/[^\s)]+)\)/)
-    if (mdMatch) {
-      const label = mdMatch[1].trim()
-      const url = mdMatch[2]
-      const nextSnippet = [
-        line.slice((mdMatch.index ?? 0) + mdMatch[0].length).trim(),
-        lines[i + 1]?.trim() ?? '',
-        lines[i + 2]?.trim() ?? '',
-      ]
-        .filter((l) => l && !/^https?:\/\//.test(l) && !/^\d+\.\s*\[/.test(l))
-        .join(' ')
-      upsert(url, /^\d+$/.test(label) ? undefined : label, nextSnippet || undefined)
+    if (isResultStart(line)) {
+      const m = line.match(RESULT_LINE)
+      const block: string[] = []
+      let url = ''
+      let title: string | undefined
+      if (m) {
+        url = m[2]
+        title = /^\d+$/.test(m[1].trim()) ? undefined : m[1].trim()
+        if (m[3]) block.push(m[3])
+      } else {
+        const bare = line.match(/https?:\/\/[^\s<>"'\])]+/)
+        url = bare ? bare[0] : ''
+      }
+      let j = i + 1
+      while (j < lines.length && !isResultStart(lines[j]) && !isBoundaryLine(lines[j])) {
+        // stop at a blank line that is followed by a non-continuation
+        if (!lines[j].trim() && j + 1 < lines.length && (isResultStart(lines[j + 1]) || isBoundaryLine(lines[j + 1]) || !lines[j + 1].trim())) break
+        block.push(lines[j])
+        j++
+      }
+      if (url) upsert(url, title, block.join('\n'))
+      i = j
       continue
     }
-    const bareMatch = line.match(/https?:\/\/[^\s<>"'\])]+/)
-    if (bareMatch) {
-      const url = bareMatch[0]
-      const prevTitle =
-        i > 0 &&
-        lines[i - 1].trim().length > 4 &&
-        lines[i - 1].trim().length < 120 &&
-        !lines[i - 1].includes('http')
-          ? lines[i - 1].replace(/^[-*#\d.\s]+/, '').trim()
-          : undefined
-      const nextSnippet = [lines[i + 1]?.trim() ?? '', lines[i + 2]?.trim() ?? '']
-        .filter((l) => l && !/^https?:\/\//.test(l))
-        .join(' ')
-      upsert(url, prevTitle, nextSnippet || undefined)
+    i++
+  }
+
+  // 3. Fallback for non-list formats: "Title\nURL: https://...\nsnippet" — block ends at next URL/boundary.
+  if (results.length === 0) {
+    for (let k = 0; k < lines.length; k++) {
+      const bare = lines[k].match(/https?:\/\/[^\s<>"'\])]+/)
+      if (!bare) continue
+      const block: string[] = []
+      let j = k + 1
+      while (j < lines.length && !/https?:\/\//.test(lines[j]) && !isBoundaryLine(lines[j]) && lines[j].trim()) {
+        block.push(lines[j])
+        j++
+      }
+      const prev = k > 0 ? lines[k - 1].trim() : ''
+      const title = prev && prev.length < 140 && !/https?:\/\//.test(prev) ? prev.replace(/^[-*#\d.\s]+/, '') : undefined
+      upsert(bare[0], title, block.join('\n'))
     }
   }
 
   return results
 }
 
+/** Merge a new passage into a per-URL list of passages (dedupe; never mixes URLs). */
+export function addPassage(map: Map<string, string[]>, key: string, passage?: string) {
+  if (!passage || passage.trim().length < 12) return
+  const list = map.get(key) ?? []
+  const p = passage.trim()
+  if (!list.includes(p)) list.push(p)
+  map.set(key, list)
+}
+
+/**
+ * Build the evidence for one source: default (source card) evidence chosen from the citing
+ * claims in the answer, plus per-claim evidence for each inline citation occurrence.
+ */
+export function buildSourceEvidence(
+  url: string,
+  passages: string[],
+  answerText: string,
+  fallbackClaim?: string,
+): { excerpt?: string; highlight?: string; fragmentUrl?: string; verified: boolean; claims?: Record<string, ClaimEvidence> } {
+  const plain = url.split('#')[0]
+  if (!passages.length) return { verified: false, fragmentUrl: plain }
+  const claims = extractCitationClaims(answerText, url)
+  const perClaim: Record<string, ClaimEvidence> = {}
+  let bestVerified: EvidenceMatch | null = null
+  for (const claim of claims) {
+    const m = matchEvidenceForClaim(claim, passages)
+    const key = claimKey(claim)
+    if (m?.verified && m.highlight) {
+      perClaim[key] = { excerpt: m.excerpt, highlight: m.highlight, fragmentUrl: buildTextFragmentUrl(url, m.highlight), verified: true }
+      if (!bestVerified) bestVerified = m
+    } else {
+      perClaim[key] = { excerpt: m?.excerpt || undefined, verified: false, fragmentUrl: plain }
+    }
+  }
+  let chosen: EvidenceMatch | null = bestVerified
+  if (!chosen && claims.length === 0 && fallbackClaim) {
+    const m = matchEvidenceForClaim(fallbackClaim, passages)
+    if (m?.verified) chosen = m
+  }
+  if (chosen?.verified && chosen.highlight) {
+    return {
+      excerpt: chosen.excerpt,
+      highlight: chosen.highlight,
+      fragmentUrl: buildTextFragmentUrl(url, chosen.highlight),
+      verified: true,
+      claims: Object.keys(perClaim).length ? perClaim : undefined,
+    }
+  }
+  return {
+    excerpt: neutralPreview(passages),
+    verified: false,
+    fragmentUrl: plain,
+    claims: Object.keys(perClaim).length ? perClaim : undefined,
+  }
+}
+
+/**
+ * Extract SourceEvidenceItem[] for a Regular Agent (/app) turn by scanning its
+ * observation/action items and matching against the agent's answer text.
+ */
 export function extractTurnEvidence(
   turnItems: Array<{ type: string; tool?: string; title?: string; text: string }>,
   answerText: string,
   maxSources = 8,
 ): SourceEvidenceItem[] {
-  const passagesByNorm = new Map<string, { url: string; title: string; domain: string; passage: string }>()
+  const byNorm = new Map<string, { url: string; title: string; domain: string; passages: string[] }>()
   let lastFetchedUrl: string | undefined
 
   for (const item of turnItems) {
     if (item.type === 'action') {
       const urlMatch = item.text.match(/https?:\/\/[^\s<>"'\])]+/)
-      if (urlMatch && /fetch|read|browse|open|web|curl/i.test((item.tool ?? '') + ' ' + (item.title ?? ''))) {
+      if (urlMatch && /fetch|read|browse|open|web|curl/i.test((item.tool ?? '') + ' ' + (item.title ?? '') + ' ' + item.text.slice(0, 200))) {
         lastFetchedUrl = urlMatch[0].replace(/[),.;\]]+$/, '')
       } else {
         lastFetchedUrl = undefined
@@ -329,67 +683,109 @@ export function extractTurnEvidence(
       continue
     }
     if (item.type === 'observation' && item.text) {
-      const extracted = extractSourcesWithSnippets(item.text, lastFetchedUrl)
+      const headFetch = item.text.match(FETCHED_HEAD)
+      const extracted = extractSourcesWithSnippets(item.text, headFetch ? undefined : lastFetchedUrl)
       lastFetchedUrl = undefined
       for (const s of extracted) {
         const key = normalizeEvidenceUrl(s.url)
         const domain = domainOfUrl(s.url)
         if (!domain) continue
-        const prev = passagesByNorm.get(key)
+        const prev = byNorm.get(key)
         if (!prev) {
-          passagesByNorm.set(key, {
-            url: s.url,
-            title: s.title || domain,
-            domain,
-            passage: s.passage || '',
-          })
-        } else {
-          if (prev.title === prev.domain && s.title) prev.title = s.title
-          if (s.passage && s.passage.length > prev.passage.length) prev.passage = s.passage
+          byNorm.set(key, { url: s.url, title: s.title || domain, domain, passages: [] })
+        } else if (prev.title === prev.domain && s.title) {
+          prev.title = s.title
         }
+        const entry = byNorm.get(key)!
+        if (s.passage && s.passage.trim().length >= 12 && !entry.passages.includes(s.passage.trim())) entry.passages.push(s.passage.trim())
       }
     }
   }
 
   const citedNorms = new Set<string>()
-  for (const m of answerText.matchAll(/\[([^\]]{1,140})\]\((https?:\/\/[^\s)]+)\)/g)) {
+  for (const m of answerText.matchAll(CITE_LINK)) {
     const label = m[1].trim()
     const url = m[2].replace(/[),.;\]]+$/, '')
     const domain = domainOfUrl(url)
     if (!domain || domain === '127.0.0.1' || domain === 'localhost') continue
     const key = normalizeEvidenceUrl(url)
     citedNorms.add(key)
-    if (!passagesByNorm.has(key)) {
-      passagesByNorm.set(key, {
-        url,
-        title: /^\d+$/.test(label) ? domain : label,
-        domain,
-        passage: '',
-      })
-    }
+    if (!byNorm.has(key)) byNorm.set(key, { url, title: /^\d+$/.test(label) ? domain : label, domain, passages: [] })
   }
 
-  const entries = [...passagesByNorm.entries()]
-    .filter(([key, val]) => citedNorms.has(key) || val.passage.length >= 40)
-    .sort((a, b) => {
-      const aCited = citedNorms.has(a[0]) ? 1 : 0
-      const bCited = citedNorms.has(b[0]) ? 1 : 0
-      if (aCited !== bCited) return bCited - aCited
-      return (b[1].passage.length > 0 ? 1 : 0) - (a[1].passage.length > 0 ? 1 : 0)
-    })
+  const entries = [...byNorm.entries()]
+    .filter(([key, val]) => citedNorms.has(key) || val.passages.some((p) => p.length >= 40))
+    .sort((a, b) => (citedNorms.has(b[0]) ? 1 : 0) - (citedNorms.has(a[0]) ? 1 : 0))
     .slice(0, maxSources)
 
   return entries.map(([, entry]) => {
-    const claim = extractCitationContextFromAnswer(answerText, entry.url)
-    const matched = entry.passage ? matchEvidenceForClaim(claim, entry.passage) : null
-    const highlight = matched?.highlight
+    const ev = buildSourceEvidence(entry.url, entry.passages, answerText)
     return {
       title: entry.title,
       url: entry.url,
       domain: entry.domain,
-      excerpt: matched?.excerpt,
-      highlight,
-      fragmentUrl: buildTextFragmentUrl(entry.url, highlight),
+      excerpt: ev.excerpt,
+      highlight: ev.highlight,
+      fragmentUrl: ev.fragmentUrl,
+      verified: ev.verified,
+      claims: ev.claims,
     }
   })
+}
+
+// ---------------------------------------------------------------------------
+// Client-side: citing claim for one rendered inline citation
+// ---------------------------------------------------------------------------
+
+/**
+ * Given the rendered text of the block (paragraph / list item / table row) that contains an inline
+ * citation, and the citation's position in that text, return the citing claim — the sentence right
+ * before the citation, or the sentence right after it when the citation opens the sentence.
+ */
+export function claimFromRenderedBlock(blockText: string, citeStart: number, citeEnd: number): string {
+  const text = blockText
+  let i = citeStart - 1
+  while (i >= 0 && /[\s"'\u201d\u2019)\]*_]/.test(text[i])) i--
+  if (i >= 0 && /[.!?]/.test(text[i]) && !(text[i] === '.' && /\d/.test(text[i - 1] ?? '') && /\d/.test(text[i + 1] ?? ''))) i--
+  const end = i + 1
+  let start = 0
+  for (let j = i; j >= 0; j--) {
+    const ch = text[j]
+    if (ch === '\n') {
+      start = j + 1
+      break
+    }
+    if ((ch === '.' || ch === '!' || ch === '?') && (j + 1 >= text.length || /[\s"'\u201d\u2019)\]]/.test(text[j + 1] ?? ''))) {
+      if (ch === '.' && /\d/.test(text[j - 1] ?? '') && /\d/.test(text[j + 1] ?? '')) continue
+      start = j + 1
+      break
+    }
+  }
+  let seg = text.slice(start, end)
+  if (seg.replace(/[^a-z0-9]/gi, '').length < 3) {
+    seg = text.slice(citeEnd).split('\n')[0]
+  }
+  return cleanPassageText(seg)
+}
+
+/** Find the per-citation evidence for a rendered claim; falls back to the source default only if it is verified for this claim. */
+export function evidenceForRenderedClaim(source: SourceEvidenceItem, claim: string): ClaimEvidence {
+  const plain = source.url.split('#')[0]
+  const key = claimKey(claim)
+  if (source.claims && key && source.claims[key]) return source.claims[key]
+  if (source.claims && key) {
+    // Loose lookup: the rendered claim may differ slightly (e.g. list numbering); accept a containment match.
+    for (const [k, v] of Object.entries(source.claims)) {
+      if (k.length >= 12 && (k.includes(key) || key.includes(k))) return v
+    }
+  }
+  if (source.verified && source.highlight) {
+    // Only reuse the source-level highlight if this claim's key facts are in it.
+    const check = matchEvidenceForClaim(claim, source.highlight)
+    if (check?.verified) {
+      return { excerpt: source.excerpt, highlight: source.highlight, fragmentUrl: source.fragmentUrl, verified: true }
+    }
+    return { excerpt: source.excerpt, verified: false, fragmentUrl: plain }
+  }
+  return { excerpt: source.excerpt, verified: false, fragmentUrl: plain }
 }

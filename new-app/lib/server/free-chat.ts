@@ -2,12 +2,7 @@ import crypto from 'node:crypto'
 import type { NextRequest, NextResponse } from 'next/server'
 import { harness } from '@/lib/server/agent-lab-harness'
 import { redactSecrets } from '@/lib/server/agent-lab'
-import {
-  buildTextFragmentUrl,
-  extractCitationContextFromAnswer,
-  extractSourcesWithSnippets,
-  matchEvidenceForClaim,
-} from '@/lib/source-evidence'
+import { addPassage, buildSourceEvidence, extractSourcesWithSnippets } from '@/lib/source-evidence'
 
 export const FREE_CHAT_DAILY_LIMIT = 5
 export const FREE_CHAT_MAX_CHARS = 2000
@@ -31,6 +26,8 @@ export type FreeChatSource = {
   excerpt?: string
   highlight?: string
   fragmentUrl?: string
+  verified?: boolean
+  claims?: Record<string, import('@/lib/source-evidence').ClaimEvidence>
 }
 
 export type FreeChatActivity = {
@@ -362,7 +359,8 @@ export async function streamFreeChatTurn(opts: {
   }, HARD_TURN_TIMEOUT_MS)
 
   const sourcesByUrl = new Map<string, FreeChatSource>()
-  const rawPassagesByUrl = new Map<string, string>()
+  // Every captured passage per URL (search snippet AND fetched body), never mixed across URLs.
+  const rawPassagesByUrl = new Map<string, string[]>()
   const toolCallUrls = new Map<string, string>()
   let lastSnapshot = ''
   const rankedSources = () =>
@@ -413,23 +411,9 @@ export async function streamFreeChatTurn(opts: {
       const domain = domainOf(item.url)
       if (!domain) continue
       const key = normalizeSourceUrl(item.url)
-      if (item.passage && item.passage.length >= 20) {
-        const prevPass = rawPassagesByUrl.get(key)
-        if (!prevPass || item.passage.length > prevPass.length) {
-          rawPassagesByUrl.set(key, item.passage)
-        }
-      }
-      const passage = rawPassagesByUrl.get(key)
-      const initialMatch = passage ? matchEvidenceForClaim(opts.message, passage) : null
-      const title = normalizeSourceTitle(item.title || domain, item.url, domain)
-      enriched.push({
-        title,
-        url: item.url,
-        domain,
-        excerpt: initialMatch?.excerpt,
-        highlight: initialMatch?.highlight,
-        fragmentUrl: buildTextFragmentUrl(item.url, initialMatch?.highlight),
-      })
+      addPassage(rawPassagesByUrl, key, item.passage)
+      // No highlight until the final answer exists: a highlight must be verified against the citing claim.
+      enriched.push({ title: normalizeSourceTitle(item.title || domain, item.url, domain), url: item.url, domain })
     }
     if (enriched.length > 0) addSources(enriched)
   }
@@ -625,23 +609,19 @@ export async function streamFreeChatTurn(opts: {
   if (answer) {
     addSources(extractSourcesFromText(answer))
   }
-  const finalSources = rankedSources().map((s) => {
-    const key = normalizeSourceUrl(s.url)
-    const passage = rawPassagesByUrl.get(key)
-    if (!passage) {
-      return {
-        ...s,
-        fragmentUrl: s.fragmentUrl || buildTextFragmentUrl(s.url, s.highlight),
-      }
-    }
-    const claim = answer ? extractCitationContextFromAnswer(answer, s.url) : opts.message
-    const matched = matchEvidenceForClaim(claim || opts.message, passage)
-    const highlight = matched?.highlight ?? s.highlight
+  const finalSources: FreeChatSource[] = rankedSources().map((src) => {
+    const key = normalizeSourceUrl(src.url)
+    const passages = rawPassagesByUrl.get(key) ?? []
+    const ev = buildSourceEvidence(src.url, passages, answer)
     return {
-      ...s,
-      excerpt: matched?.excerpt ?? s.excerpt,
-      highlight,
-      fragmentUrl: buildTextFragmentUrl(s.url, highlight),
+      title: src.title,
+      url: src.url,
+      domain: src.domain,
+      excerpt: ev.excerpt,
+      highlight: ev.highlight,
+      fragmentUrl: ev.fragmentUrl,
+      verified: ev.verified,
+      claims: ev.claims,
     }
   })
   opts.onActivity({ id: 'think', kind: 'thinking', label: 'Thinking…', done: true })
