@@ -335,6 +335,23 @@ export function matchEvidenceForClaim(
         ok = wHit >= 3 && wHit / denom >= 0.5
       }
 
+      // A quoted phrase in the claim must actually appear in the highlighted sentence.
+      if (ok) {
+        const quotes = [...cleanPassageText(claimText).matchAll(/[“"]([^”"]{12,240})[”"]/g)].map((q) => q[1])
+        if (quotes.length) {
+          const norm = (x: string) => x.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+          const ns = ' ' + norm(s) + ' '
+          const quoteOk = quotes.some((q) => {
+            const nq = norm(q)
+            if (ns.includes(' ' + nq + ' ')) return true
+            const qw = nq.split(' ').filter((w) => w.length >= 3 && !STOPWORDS.has(w))
+            if (qw.length < 3) return false
+            const sw = new Set(norm(s).split(' '))
+            return qw.filter((w) => sw.has(w)).length / qw.length >= 0.8
+          })
+          if (!quoteOk) ok = false
+        }
+      }
       const score = pHit * 6 + mHit * 6 + yHit * 4 + nHit * 3 + wHit * 1 + (s.length >= 30 && s.length <= 320 ? 0.3 : 0)
       if (!best || (ok && !best.ok) || (ok === best.ok && score > best.score)) {
         best = { sentences, idx: i, score, ok }
