@@ -265,7 +265,7 @@ function SourcesStrip({ sources }: { sources: SourceItem[] }) {
 
 function MarkdownAnswer({ text }: { text: string }) {
   return (
-    <div className="prose prose-sm max-w-none text-[15px] leading-[1.68] text-[#0b1f33] prose-headings:font-medium prose-headings:tracking-[-0.02em] prose-headings:text-[#0b1f33] prose-p:my-2.5 prose-ul:my-2.5 prose-ol:my-2.5 prose-li:my-1 prose-strong:font-semibold prose-strong:text-[#0b1f33] prose-code:rounded prose-code:bg-[#f2f5fa] prose-code:px-1.5 prose-code:py-0.5 prose-code:text-[13px] prose-code:font-normal prose-code:text-[#0b1f33] prose-code:before:content-none prose-code:after:content-none prose-pre:rounded-xl prose-pre:border prose-pre:border-border prose-pre:bg-[#0b1f33] prose-pre:text-[#f8fafd] prose-table:my-3 prose-table:w-full prose-table:border-collapse prose-th:border prose-th:border-border prose-th:bg-[#f6f9fc] prose-th:px-3 prose-th:py-2 prose-th:text-left prose-th:text-xs prose-th:font-semibold prose-td:border prose-td:border-border prose-td:px-3 prose-td:py-2 prose-td:text-xs">
+    <div className="fc-md min-w-0 max-w-full text-[15px] leading-[1.68] text-[#0b1f33]">
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         components={{
@@ -278,6 +278,11 @@ function MarkdownAnswer({ text }: { text: string }) {
             >
               {children}
             </a>
+          ),
+          table: ({ children }) => (
+            <div className="fc-md-table">
+              <table>{children}</table>
+            </div>
           ),
         }}
       >
@@ -589,13 +594,13 @@ export function FreeChatShell() {
   const composer = (
     <div className="w-full rounded-2xl border border-[#d5dfea] bg-white shadow-[0_14px_40px_-18px_rgba(11,31,51,0.16)] transition-shadow duration-200 focus-within:border-[#1652f0]/50 focus-within:shadow-[0_16px_44px_-16px_rgba(22,82,240,0.22)]">
       {/* Mode switcher bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 px-3.5 py-2.5">
-        <div className="inline-flex items-center gap-1 rounded-xl bg-[#f2f5fa] p-1" role="tablist" aria-label="Transovo modes">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 px-2.5 py-2.5 sm:px-3.5">
+        <div className="inline-flex min-w-0 max-w-full items-center gap-0.5 rounded-xl bg-[#f2f5fa] p-1 sm:gap-1" role="tablist" aria-label="Transovo modes">
           <button
             type="button"
             role="tab"
             aria-selected="true"
-            className="inline-flex items-center gap-1.5 rounded-lg bg-white px-3 py-1.5 text-xs font-semibold text-[#0b1f33] shadow-xs"
+            className="inline-flex items-center gap-1 rounded-lg bg-white px-2 py-1.5 text-xs font-semibold text-[#0b1f33] shadow-xs sm:gap-1.5 sm:px-3"
           >
             <Sparkles className="size-3.5 text-[#1652f0]" aria-hidden />
             <span>Chat</span>
@@ -606,11 +611,11 @@ export function FreeChatShell() {
             role="tab"
             aria-selected="false"
             onClick={() => setProModal('agent')}
-            className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-white/70 hover:text-foreground"
+            className="inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-white/70 hover:text-foreground sm:gap-1.5 sm:px-3"
           >
             <Bot className="size-3.5" aria-hidden />
             <span>Agent</span>
-            <span className="inline-flex items-center gap-0.5 rounded-full border border-border bg-white/80 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+            <span className="hidden items-center gap-0.5 rounded-full border border-border bg-white/80 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground min-[380px]:inline-flex">
               <Lock className="size-2.5" aria-hidden />
               Pro
             </span>
@@ -620,11 +625,11 @@ export function FreeChatShell() {
             role="tab"
             aria-selected="false"
             onClick={() => setProModal('builder')}
-            className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-white/70 hover:text-foreground"
+            className="inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-white/70 hover:text-foreground sm:gap-1.5 sm:px-3"
           >
             <Hammer className="size-3.5" aria-hidden />
             <span>Builder</span>
-            <span className="inline-flex items-center gap-0.5 rounded-full border border-border bg-white/80 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+            <span className="hidden items-center gap-0.5 rounded-full border border-border bg-white/80 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground min-[380px]:inline-flex">
               <Lock className="size-2.5" aria-hidden />
               Pro
             </span>
@@ -777,7 +782,7 @@ export function FreeChatShell() {
 
         {!hasMessages ? (
           /* Empty State Hero */
-          <div className="relative mx-auto flex w-full max-w-4xl flex-1 flex-col items-center justify-center px-5 pt-14 pb-20 sm:px-8 sm:pt-20">
+          <div className="relative mx-auto flex w-full max-w-[1024px] flex-1 flex-col items-center justify-center px-4 pt-14 pb-20 sm:px-8 sm:pt-20">
             <div className="inline-flex items-center gap-2 rounded-full border border-border bg-white/85 py-1 pr-3.5 pl-1.5 text-xs font-medium text-foreground/85 shadow-xs backdrop-blur">
               <span className="rounded-full bg-[#1652f0] px-2 py-0.5 text-[11px] font-semibold text-white">Free</span>
               Live search-backed answers · No sign-up required
@@ -795,10 +800,10 @@ export function FreeChatShell() {
             </p>
 
             {/* Centered Flagship Composer */}
-            <div className="mt-9 w-full max-w-3xl">{composer}</div>
+            <div className="mt-9 w-full max-w-[960px]">{composer}</div>
 
             {/* Starter Prompt Chips */}
-            <div className="mt-6 grid w-full max-w-3xl grid-cols-1 gap-2.5 sm:grid-cols-2">
+            <div className="mt-6 grid w-full max-w-[960px] grid-cols-1 gap-2.5 sm:grid-cols-2">
               {STARTER_PROMPTS.map((item) => (
                 <button
                   key={item.title}
@@ -820,7 +825,7 @@ export function FreeChatShell() {
             </div>
 
             {/* 3-Pillar Strip (Stripe-style hairline dividers) */}
-            <div className="mt-16 grid w-full max-w-4xl grid-cols-1 gap-6 border-t border-border pt-10 sm:grid-cols-3">
+            <div className="mt-16 grid w-full max-w-[960px] grid-cols-1 gap-6 border-t border-border pt-10 sm:grid-cols-3">
               {[
                 {
                   key: 'agent' as const,
@@ -862,7 +867,7 @@ export function FreeChatShell() {
         ) : (
           /* Active Conversation Layout */
           <>
-            <div className="mx-auto w-full max-w-3xl flex-1 px-5 pt-8 pb-44 sm:px-8">
+            <div className="mx-auto w-full max-w-[960px] flex-1 px-4 pt-8 pb-44 sm:px-8">
               <div className="space-y-8">
                 {messages.map((msg) => (
                   <div key={msg.id}>
@@ -953,7 +958,7 @@ export function FreeChatShell() {
 
             {/* Sticky Bottom Composer */}
             <div className="fixed inset-x-0 bottom-0 z-30 bg-gradient-to-t from-background via-background/95 to-transparent pt-6 pb-4">
-              <div className="mx-auto w-full max-w-3xl px-5 sm:px-8">{composer}</div>
+              <div className="mx-auto w-full max-w-[960px] px-4 sm:px-8">{composer}</div>
             </div>
           </>
         )}

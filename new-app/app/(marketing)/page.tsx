@@ -150,7 +150,7 @@ export default function HomePage() {
         {/* Hero */}
         <section className="relative px-5 pt-16 pb-20 sm:px-8 sm:pt-24 lg:pb-28">
           <HeroRibbon />
-          <div className="relative mx-auto grid max-w-6xl items-center gap-14 lg:grid-cols-[1.05fr_1fr]">
+          <div className="relative mx-auto grid max-w-6xl grid-cols-1 items-center gap-14 lg:grid-cols-[1.05fr_1fr]">
             <div>
               <p className="inline-flex items-center gap-2 rounded-full border border-border bg-background/80 py-1 pr-3 pl-1 text-xs font-medium text-foreground/80 shadow-xs backdrop-blur">
                 <span className="rounded-full bg-primary px-2 py-0.5 text-[11px] text-primary-foreground">New</span>
@@ -202,7 +202,7 @@ export default function HomePage() {
                 sealed off from everyone else’s.
               </p>
             </div>
-            <div className="mt-12 grid gap-px overflow-hidden rounded-xl border border-border bg-border md:grid-cols-3">
+            <div className="mt-12 grid grid-cols-1 gap-px overflow-hidden rounded-xl border border-border bg-border md:grid-cols-3">
               {PILLARS.map((p) => (
                 <Link
                   key={p.id}
@@ -228,7 +228,7 @@ export default function HomePage() {
 
         {/* The Agent */}
         <section id="agent" className="scroll-mt-20 px-5 py-20 sm:px-8 lg:py-28">
-          <div className="mx-auto grid max-w-6xl items-center gap-12 lg:grid-cols-[0.9fr_1.1fr]">
+          <div className="mx-auto grid max-w-6xl grid-cols-1 items-center gap-12 lg:grid-cols-[0.9fr_1.1fr]">
             <div>
               <PillarLabel icon={Bot}>The Agent</PillarLabel>
               <h2 className="mt-4 text-balance text-4xl font-light leading-[1.1] tracking-[-0.025em] sm:text-5xl">
@@ -248,7 +248,7 @@ export default function HomePage() {
 
         {/* The Builder */}
         <section id="builder" className="scroll-mt-20 bg-muted px-5 py-20 sm:px-8 lg:py-28">
-          <div className="mx-auto grid max-w-6xl items-center gap-12 lg:grid-cols-[1.15fr_0.85fr]">
+          <div className="mx-auto grid max-w-6xl grid-cols-1 items-center gap-12 lg:grid-cols-[1.15fr_0.85fr]">
             <Reveal className="lg:order-1">
               <BuilderMock />
             </Reveal>
@@ -272,7 +272,7 @@ export default function HomePage() {
             aria-hidden
             className="pointer-events-none absolute -top-40 right-0 h-96 w-[48rem] rounded-full bg-[radial-gradient(closest-side,#1652f0,transparent)] opacity-40 blur-3xl"
           />
-          <div className="relative mx-auto grid max-w-6xl items-center gap-12 lg:grid-cols-[0.9fr_1.1fr]">
+          <div className="relative mx-auto grid max-w-6xl grid-cols-1 items-center gap-12 lg:grid-cols-[0.9fr_1.1fr]">
             <div>
               <p className="inline-flex items-center gap-2 text-sm font-semibold text-[#7fb0ff]">
                 <ShieldCheck className="size-4" aria-hidden />
@@ -302,7 +302,7 @@ export default function HomePage() {
 
         {/* Free Chat front door */}
         <section id="free-chat" className="scroll-mt-20 px-5 py-20 sm:px-8 lg:py-28">
-          <div className="mx-auto grid max-w-6xl items-center gap-12 lg:grid-cols-[0.9fr_1.1fr]">
+          <div className="mx-auto grid max-w-6xl grid-cols-1 items-center gap-12 lg:grid-cols-[0.9fr_1.1fr]">
             <div>
               <PillarLabel icon={Search}>Free Chat</PillarLabel>
               <h2 className="mt-4 text-balance text-4xl font-light leading-[1.1] tracking-[-0.025em] sm:text-5xl">
@@ -328,7 +328,7 @@ export default function HomePage() {
 
         {/* FAQ */}
         <section className="border-t border-border px-5 py-20 sm:px-8 lg:py-24">
-          <div className="mx-auto grid max-w-6xl gap-10 lg:grid-cols-[0.8fr_1.2fr]">
+          <div className="mx-auto grid max-w-6xl grid-cols-1 gap-10 lg:grid-cols-[0.8fr_1.2fr]">
             <div>
               <h2 className="text-4xl font-light leading-[1.1] tracking-[-0.025em]">Good to know</h2>
             </div>

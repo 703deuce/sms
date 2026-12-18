@@ -226,6 +226,57 @@ export function domainOf(rawUrl: string): string {
   }
 }
 
+// Source-card titles (Dec 18 2026): search results often carry page-chrome titles ("Sign in", "Start now", "Docs",
+// "README.md", "LICENSE"). Swap those for a readable "domain · Page" label built from the URL path.
+const GENERIC_SOURCE_TITLES = new Set([
+  'sign in', 'signin', 'log in', 'login', 'start now', 'get started', 'docs', 'documentation', 'home', 'index',
+  'license', 'readme', 'readme.md', 'learn more', 'welcome',
+])
+
+function isGenericSourceTitle(title: string, domain: string): boolean {
+  const t = title.trim().toLowerCase()
+  return t.length < 4 || t === domain.toLowerCase() || GENERIC_SOURCE_TITLES.has(t)
+}
+
+function humanizeSegment(seg: string): string {
+  let s = seg
+  try {
+    s = decodeURIComponent(seg)
+  } catch {
+    // keep raw segment
+  }
+  const dot = s.lastIndexOf('.')
+  if (dot > 0 && s.length - dot <= 5) s = s.slice(0, dot)
+  return s
+    .split(/[-_+]+/)
+    .filter(Boolean)
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+    .join(' ')
+}
+
+export function sourceLabelFromUrl(url: string, domain: string): string {
+  let segments: string[] = []
+  try {
+    segments = new URL(url).pathname.split('/').filter(Boolean)
+  } catch {
+    return domain
+  }
+  const host = domain.toLowerCase()
+  if ((host === 'github.com' || host === 'gitlab.com') && segments.length >= 2) {
+    // Repo name is the meaningful label (github.com/QwenLM/Qwen-Image -> github.com · Qwen-Image)
+    return `${domain} · ${segments[1]}`
+  }
+  const pick = [...segments].reverse().find((seg) => {
+    const label = humanizeSegment(seg).trim()
+    return label.length >= 3 && !GENERIC_SOURCE_TITLES.has(label.toLowerCase()) && !/^\d+$/.test(label)
+  })
+  return pick ? `${domain} · ${humanizeSegment(pick)}` : domain
+}
+
+export function normalizeSourceTitle(title: string, url: string, domain: string): string {
+  return isGenericSourceTitle(title, domain) ? sourceLabelFromUrl(url, domain) : title
+}
+
 export function extractSourcesFromText(text: string): FreeChatSource[] {
   const found: FreeChatSource[] = []
   const seen = new Set<string>()
@@ -238,7 +289,7 @@ export function extractSourcesFromText(text: string): FreeChatSource[] {
     if (!domain || domain === '127.0.0.1' || domain === 'localhost') return
     seen.add(key)
     const cleanTitle = (title || '').replace(/\s+/g, ' ').trim().slice(0, 120) || domain
-    found.push({ title: cleanTitle, url: cleanUrl, domain })
+    found.push({ title: normalizeSourceTitle(cleanTitle, cleanUrl, domain), url: cleanUrl, domain })
   }
 
   // 1. Try JSON structure (SearXNG / search CLI JSON output)
@@ -303,7 +354,10 @@ export async function streamFreeChatTurn(opts: {
 
   const sourcesByUrl = new Map<string, FreeChatSource>()
   let lastSnapshot = ''
-  const rankedSources = () => rankSources([...sourcesByUrl.values()]).slice(0, FREE_CHAT_MAX_SOURCES)
+  const rankedSources = () =>
+    rankSources([...sourcesByUrl.values()])
+      .slice(0, FREE_CHAT_MAX_SOURCES)
+      .map((s) => ({ ...s, title: normalizeSourceTitle(s.title, s.url, s.domain) }))
   const addSources = (list: FreeChatSource[]) => {
     let changed = false
     for (const s of list) {
