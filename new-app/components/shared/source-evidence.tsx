@@ -57,18 +57,19 @@ export function useSourceEvidence() {
   return useContext(SourceEvidenceContext)
 }
 
-function HighlightedExcerpt({ excerpt, highlight }: { excerpt: string; highlight?: string }) {
+function HighlightedExcerpt({ excerpt, highlight, mobile }: { excerpt: string; highlight?: string; mobile?: boolean }) {
+  const bodySize = mobile ? 'text-[15px] leading-[1.65]' : 'text-[13px] leading-[1.6]'
   if (!highlight) {
-    return <p className="text-[13px] leading-[1.6] text-[#1e293b]">{excerpt}</p>
+    return <p className={cn(bodySize, "break-words text-[#1e293b]")}>{excerpt}</p>
   }
   const idx = excerpt.indexOf(highlight)
   if (idx < 0) {
-    return <p className="text-[13px] leading-[1.6] text-[#1e293b]">{excerpt}</p>
+    return <p className={cn(bodySize, "break-words text-[#1e293b]")}>{excerpt}</p>
   }
   const before = excerpt.slice(0, idx)
   const after = excerpt.slice(idx + highlight.length)
   return (
-    <p className="text-[13px] leading-[1.6] text-[#475569]">
+    <p className={cn(bodySize, "break-words text-[#475569]")}>
       {before}
       <mark className="rounded bg-[#fef08a]/75 px-0.5 py-0.5 font-medium text-[#0b1f33]">
         {highlight}
@@ -116,16 +117,33 @@ function SourceEvidencePopover({
       onClick={(e) => e.stopPropagation()}
       className={cn(
         'overflow-hidden rounded-2xl border border-[#d6e0f0] bg-white text-left shadow-[0_20px_50px_-14px_rgba(11,31,51,0.28)]',
-        mobile ? 'w-full max-w-full' : 'w-[372px] max-w-[calc(100vw-24px)]',
+        mobile
+          ? 'w-full max-w-full rounded-b-none rounded-t-[22px] border-x-0 border-b-0 border-t border-[#c9d6ea] shadow-[0_-18px_48px_-12px_rgba(11,31,51,0.38)]'
+          : 'w-[372px] max-w-[calc(100vw-24px)]',
       )}
     >
-      <div className="flex items-start justify-between gap-2.5 border-b border-[#edf2f7] bg-[#f8fafd] px-3.5 py-2.5">
+      {mobile ? (
+        <div className="flex justify-center bg-white pt-2.5 pb-0.5" aria-hidden>
+          <span className="h-1.5 w-10 rounded-full bg-[#c3cfe2]" />
+        </div>
+      ) : null}
+      <div
+        className={cn(
+          'flex items-start justify-between gap-2.5 border-b border-[#edf2f7] bg-[#f8fafd]',
+          mobile ? 'px-4 py-3' : 'px-3.5 py-2.5',
+        )}
+      >
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1.5 text-[11px] font-medium text-[#1652f0]">
+          <div className={cn('flex items-center gap-1.5 font-medium text-[#1652f0]', mobile ? 'text-[12px]' : 'text-[11px]')}>
             <Globe className="size-3 shrink-0" aria-hidden />
             <span className="truncate">{source.domain || domainOfUrl(source.url)}</span>
           </div>
-          <div className="mt-0.5 line-clamp-2 text-[13px] font-semibold leading-snug text-[#0b1f33]">
+          <div
+            className={cn(
+              'mt-0.5 font-semibold leading-snug text-[#0b1f33]',
+              mobile ? 'line-clamp-3 text-[15px]' : 'line-clamp-2 text-[13px]',
+            )}
+          >
             {source.title}
           </div>
         </div>
@@ -133,20 +151,28 @@ function SourceEvidencePopover({
           type="button"
           onClick={onClose}
           aria-label="Close source preview"
-          className="flex size-6 shrink-0 items-center justify-center rounded-md text-[#64748b] transition-colors hover:bg-[#e2e8f0]/60 hover:text-[#0b1f33]"
+          className={cn(
+            'flex shrink-0 items-center justify-center rounded-full text-[#64748b] transition-colors hover:bg-[#e2e8f0]/60 hover:text-[#0b1f33]',
+            mobile ? '-mr-1 -mt-0.5 size-11 bg-[#e9eef6]' : 'size-6 rounded-md',
+          )}
         >
-          <X className="size-3.5" aria-hidden />
+          <X className={mobile ? 'size-5' : 'size-3.5'} aria-hidden />
         </button>
       </div>
 
-      <div className="max-h-[240px] overflow-y-auto px-3.5 py-3">
+      <div className={cn('overflow-y-auto', mobile ? 'max-h-[52vh] px-4 py-3.5' : 'max-h-[240px] px-3.5 py-3')}>
         {source.excerpt ? (
           <div className="space-y-1.5">
-            <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-[#64748b]">
+            <div
+              className={cn(
+                'flex items-center gap-1.5 font-semibold uppercase tracking-[0.08em] text-[#64748b]',
+                mobile ? 'text-[11px]' : 'text-[10px]',
+              )}
+            >
               <Quote className="size-3 text-[#1652f0]" aria-hidden />
               <span>{verified ? 'Source passage' : 'Page preview'}</span>
             </div>
-            <HighlightedExcerpt excerpt={source.excerpt} highlight={verified ? source.highlight : undefined} />
+            <HighlightedExcerpt excerpt={source.excerpt} highlight={verified ? source.highlight : undefined} mobile={mobile} />
           </div>
         ) : (
           <p className="text-xs leading-relaxed text-[#64748b]">
@@ -155,8 +181,13 @@ function SourceEvidencePopover({
         )}
       </div>
 
-      <div className="flex items-center justify-between gap-2 border-t border-[#edf2f7] bg-[#f8fafd]/70 px-3.5 py-2">
-        <span className="truncate text-[11px] text-[#64748b]">
+      <div
+        className={cn(
+          'flex items-center justify-between gap-3 border-t border-[#edf2f7] bg-[#f8fafd]/70',
+          mobile ? 'px-4 pt-3 pb-[max(14px,env(safe-area-inset-bottom))]' : 'px-3.5 py-2',
+        )}
+      >
+        <span className={cn('min-w-0 text-[#64748b]', mobile ? 'text-[12px] leading-snug' : 'truncate text-[11px]')}>
           {verified ? 'Jumps directly to highlighted text' : 'Opens source in a new tab'}
         </span>
         <a
@@ -164,7 +195,10 @@ function SourceEvidencePopover({
           target="_blank"
           rel="noopener noreferrer"
           data-testid="source-evidence-open-link"
-          className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[#1652f0] px-2.5 py-1 text-xs font-medium text-white no-underline transition-colors hover:bg-[#0f3fc4]"
+          className={cn(
+            'inline-flex shrink-0 items-center gap-1 rounded-lg bg-[#1652f0] font-medium text-white no-underline transition-colors hover:bg-[#0f3fc4]',
+            mobile ? 'min-h-[44px] rounded-xl px-4 text-[14px]' : 'px-2.5 py-1 text-xs',
+          )}
         >
           Open source
           <ExternalLink className="size-3" aria-hidden />
@@ -176,7 +210,7 @@ function SourceEvidencePopover({
   if (mobile) {
     return createPortal(
       <div
-        className="fixed inset-0 z-[100] flex items-end justify-center bg-[#0b1f33]/35 p-3 backdrop-blur-[1px]"
+        className="fixed inset-0 z-[100] flex items-end justify-center bg-[#0b1f33]/55 backdrop-blur-[2px]"
         role="dialog"
         aria-modal="true"
         aria-label="Source evidence preview"
