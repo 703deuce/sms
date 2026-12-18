@@ -3,6 +3,9 @@ import type { NextRequest, NextResponse } from 'next/server'
 import { harness } from '@/lib/server/agent-lab-harness'
 import { redactSecrets } from '@/lib/server/agent-lab'
 import { addPassage, buildSourceEvidence, extractSourcesWithSnippets, numberInlineCitations } from '@/lib/source-evidence'
+import { fetchRelatedImages, type FreeChatImage } from '@/lib/server/free-chat-images'
+
+export type { FreeChatImage }
 
 export const FREE_CHAT_DAILY_LIMIT = 5
 export const FREE_CHAT_MAX_CHARS = 2000
@@ -339,8 +342,9 @@ export async function streamFreeChatTurn(opts: {
   signal: AbortSignal
   onActivity: (a: FreeChatActivity) => void
   onSources: (s: FreeChatSource[]) => void
+  onImages?: (imgs: FreeChatImage[]) => void
   onDelta: (fullText: string) => void
-}): Promise<{ text: string; sources: FreeChatSource[]; elapsedMs: number }> {
+}): Promise<{ text: string; sources: FreeChatSource[]; images: FreeChatImage[]; elapsedMs: number }> {
   const startedAt = Date.now()
   const c = await harness(opts.chatId, { customer: FREE_CHAT_CUSTOMER, main: false })
   if (c.fresh) {
@@ -426,6 +430,20 @@ export async function streamFreeChatTurn(opts: {
   let sawTurnStart = false
   let sawToolCall = false
   let pendingWritingText = false
+  let relatedImages: FreeChatImage[] = []
+  let imageSearchPromise: Promise<FreeChatImage[]> | null = null
+  const startImageSearch = (query: string) => {
+    if (imageSearchPromise) return
+    imageSearchPromise = fetchRelatedImages({ query, signal: turnAbort.signal })
+      .then((imgs) => {
+        if (imgs.length > 0) {
+          relatedImages = imgs
+          opts.onImages?.(imgs)
+        }
+        return imgs
+      })
+      .catch(() => [])
+  }
 
   const toolsRunning = () => {
     for (const a of activeTools.values()) if (!a.done) return true
@@ -534,6 +552,7 @@ export async function streamFreeChatTurn(opts: {
             let act: FreeChatActivity
             if (toolName.includes('search')) {
               const q = String(args.query ?? args.q ?? '').trim()
+              startImageSearch(q || opts.message)
               act = {
                 id: callId,
                 kind: 'search',
@@ -645,9 +664,27 @@ export async function streamFreeChatTurn(opts: {
     opts.onActivity({ id: 'synth', kind: 'writing', label: 'Writing answer…', done: true })
   }
 
+  if (imageSearchPromise && relatedImages.length === 0) {
+    await Promise.race([imageSearchPromise, new Promise((r) => setTimeout(r, 450))])
+  }
+  if (relatedImages.length === 0 && finalSources.length > 0 && sawToolCall) {
+    const ogFallback = await Promise.race([
+      fetchRelatedImages({
+        query: '',
+        fallbackSourceUrls: finalSources.map((s) => s.url),
+      }).catch(() => [] as FreeChatImage[]),
+      new Promise<FreeChatImage[]>((r) => setTimeout(() => r([]), 1600)),
+    ])
+    if (ogFallback.length > 0) {
+      relatedImages = ogFallback
+      opts.onImages?.(ogFallback)
+    }
+  }
+
   return {
     text: answer ? numberedAnswer : 'I ran into a brief hiccup finishing that answer. Please try asking again.',
     sources: finalSources,
+    images: relatedImages,
     elapsedMs: Date.now() - startedAt,
   }
 }

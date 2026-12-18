@@ -25,6 +25,7 @@ type SourceEvidenceContextValue = {
   sources: SourceEvidenceItem[]
   findByUrl: (url: string) => SourceEvidenceItem | undefined
   indexOfUrl?: (url: string) => number | undefined
+  onSelectSource?: (sourceNumber: number, source: SourceEvidenceItem) => void
 }
 
 const SourceEvidenceContext = createContext<SourceEvidenceContextValue>({
@@ -34,9 +35,11 @@ const SourceEvidenceContext = createContext<SourceEvidenceContextValue>({
 
 export function SourceEvidenceProvider({
   sources,
+  onSelectSource,
   children,
 }: {
   sources?: SourceEvidenceItem[]
+  onSelectSource?: (sourceNumber: number, source: SourceEvidenceItem) => void
   children: ReactNode
 }) {
   const value = useMemo<SourceEvidenceContextValue>(() => {
@@ -54,8 +57,9 @@ export function SourceEvidenceProvider({
       sources: list,
       findByUrl: (url: string) => map.get(normalizeEvidenceUrl(url)),
       indexOfUrl: (url: string) => indexMap.get(normalizeEvidenceUrl(url)),
+      onSelectSource,
     }
-  }, [sources])
+  }, [sources, onSelectSource])
 
   return <SourceEvidenceContext.Provider value={value}>{children}</SourceEvidenceContext.Provider>
 }
@@ -312,7 +316,7 @@ export function InlineCitationLink({
   children: ReactNode
   variant?: 'free-chat' | 'agent'
 }) {
-  const { findByUrl, indexOfUrl } = useSourceEvidence()
+  const { findByUrl, indexOfUrl, onSelectSource } = useSourceEvidence()
   const isHttp = typeof href === 'string' && /^https?:\/\//i.test(href)
   const sourceNumber = isHttp && href && indexOfUrl ? indexOfUrl(href) : undefined
   // Perplexity-style: any inline citation that maps to a listed source shows its source number.
@@ -409,6 +413,15 @@ export function InlineCitationLink({
             e.preventDefault()
             setCitationSource(resolveForCitation(e.currentTarget))
             openFromEl(e.currentTarget, true)
+            return
+          }
+          const isDesktop = typeof window !== 'undefined' && window.innerWidth >= 1024
+          if (isDesktop && onSelectSource && sourceNumber) {
+            e.preventDefault()
+            const resolved = resolveForCitation(e.currentTarget) ?? resolvedSource
+            setCitationSource(resolved)
+            closeNow()
+            onSelectSource(sourceNumber, resolved)
           }
         }}
         data-citation-number={showNumberPill ? sourceNumber : undefined}

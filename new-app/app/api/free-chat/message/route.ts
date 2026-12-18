@@ -98,6 +98,7 @@ export async function POST(request: NextRequest) {
         signal: request.signal,
         onActivity: (activity) => send('activity', activity),
         onSources: (sources) => send('sources', { sources }),
+        onImages: (images) => send('images', { images }),
         onDelta: (fullText) => {
           pendingDelta = fullText
           if (!deltaTimer) deltaTimer = setTimeout(flushDelta, 45)
@@ -108,6 +109,7 @@ export async function POST(request: NextRequest) {
           send('done', {
             text: result.text,
             sources: result.sources,
+            images: result.images,
             elapsedMs: result.elapsedMs,
             used: updatedSession.used,
             remaining: nextRemaining,

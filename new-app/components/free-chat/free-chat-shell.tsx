@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -37,6 +37,11 @@ import {
   ReportArtifactCard,
   splitMessageArtifacts,
 } from '@/components/free-chat/free-chat-artifacts'
+import {
+  DesktopResearchRail,
+  MobileResearchBar,
+  type ResearchImageItem,
+} from '@/components/free-chat/research-rail'
 import type { SourceEvidenceItem } from '@/lib/source-evidence'
 import { hrefs } from '@/components/marketing/links'
 import { saveStudioHandoff } from '@/lib/image-gallery-db'
@@ -58,6 +63,7 @@ type ChatMessage = {
   text: string
   activities?: ActivityStep[]
   sources?: SourceItem[]
+  images?: ResearchImageItem[]
   streaming?: boolean
   elapsedMs?: number
   error?: string
@@ -246,10 +252,18 @@ function ActivityRail({
   )
 }
 
-function MarkdownAnswer({ text, sources }: { text: string; sources?: SourceItem[] }) {
+function MarkdownAnswer({
+  text,
+  sources,
+  onSelectSource,
+}: {
+  text: string
+  sources?: SourceItem[]
+  onSelectSource?: (sourceNumber: number, source: SourceItem) => void
+}) {
   const segments = splitMessageArtifacts(text)
   return (
-    <SourceEvidenceProvider sources={sources}>
+    <SourceEvidenceProvider sources={sources} onSelectSource={onSelectSource}>
       <div className="fc-md min-w-0 max-w-full text-[15px] leading-[1.68] text-[#0b1f33]">
         {segments.map((seg, idx) => {
           if (seg.type === 'csv') {
@@ -377,12 +391,40 @@ export function FreeChatShell() {
   const [rateLimited, setRateLimited] = useState(false)
   const [imageMode, setImageMode] = useState(false)
   const [imageTransparent, setImageTransparent] = useState(false)
+  const [railCollapsed, setRailCollapsed] = useState(false)
+  const [selectedResearchMsgId, setSelectedResearchMsgId] = useState<string | null>(null)
+  const [focusedSourceNumber, setFocusedSourceNumber] = useState<number | null>(null)
+  const [focusedOverride, setFocusedOverride] = useState<SourceItem | null>(null)
+  const [focusTick, setFocusTick] = useState(0)
 
   const abortRef = useRef<AbortController | null>(null)
   const endRef = useRef<HTMLDivElement | null>(null)
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
 
   const hasMessages = messages.length > 0
+
+  const activeResearchMsg = useMemo(() => {
+    const withResearch = messages.filter(
+      (m) => m.role === 'assistant' && ((m.sources?.length ?? 0) > 0 || (m.images?.length ?? 0) > 0),
+    )
+    if (withResearch.length === 0) return null
+    if (selectedResearchMsgId) {
+      const explicit = withResearch.find((m) => m.id === selectedResearchMsgId)
+      if (explicit) return explicit
+    }
+    return withResearch[withResearch.length - 1]
+  }, [messages, selectedResearchMsgId])
+
+  const handleSelectInlineSource = useCallback(
+    (msgId: string, sourceNumber: number, source: SourceItem) => {
+      setSelectedResearchMsgId(msgId)
+      setRailCollapsed(false)
+      setFocusedSourceNumber(sourceNumber)
+      setFocusedOverride(source)
+      setFocusTick((t) => t + 1)
+    },
+    [],
+  )
 
   useEffect(() => {
     void fetch('/api/free-chat/status', { cache: 'no-store' })
@@ -423,6 +465,10 @@ export function FreeChatShell() {
     handleStop()
     setMessages([])
     setInput('')
+    setSelectedResearchMsgId(null)
+    setFocusedSourceNumber(null)
+    setFocusedOverride(null)
+    setRailCollapsed(false)
     if (textareaRef.current) textareaRef.current.style.height = 'auto'
     try {
       const r = await fetch('/api/free-chat/reset', { method: 'POST' })
@@ -631,7 +677,14 @@ export function FreeChatShell() {
           } else if (eventName === 'sources' || eventName === 'source') {
             // Server sends the full ranked, deduped, capped (<= 8) snapshot each time sources change.
             const list: SourceItem[] = Array.isArray(payload.sources) ? payload.sources : [payload as SourceItem]
+            setSelectedResearchMsgId(asstId)
             patchAssistant((m) => ({ ...m, sources: list }))
+          } else if (eventName === 'images') {
+            const imgs: ResearchImageItem[] = Array.isArray(payload.images) ? payload.images : []
+            if (imgs.length > 0) {
+              setSelectedResearchMsgId(asstId)
+              patchAssistant((m) => ({ ...m, images: imgs }))
+            }
           } else if (eventName === 'delta') {
             if (typeof payload.text === 'string') {
               patchAssistant((m) => ({ ...m, text: payload.text }))
@@ -645,6 +698,7 @@ export function FreeChatShell() {
               ...m,
               text: typeof payload.text === 'string' && payload.text ? payload.text : m.text,
               sources: Array.isArray(payload.sources) && payload.sources.length ? payload.sources : m.sources,
+              images: Array.isArray(payload.images) && payload.images.length ? payload.images : m.images,
               elapsedMs: typeof payload.elapsedMs === 'number' ? payload.elapsedMs : m.elapsedMs,
               streaming: false,
             }))
@@ -1012,8 +1066,13 @@ export function FreeChatShell() {
         ) : (
           /* Active Conversation Layout */
           <>
-            <div className="mx-auto w-full max-w-[960px] flex-1 px-4 pt-8 pb-44 sm:px-8">
-              <div className="space-y-8">
+            <div
+              className={cn(
+                'mx-auto w-full flex-1 px-4 pt-8 pb-44 sm:px-8',
+                activeResearchMsg ? 'max-w-[1240px] lg:flex lg:items-start lg:gap-7' : 'max-w-[960px]',
+              )}
+            >
+              <div className="min-w-0 flex-1 space-y-8">
                 {messages.map((msg) => (
                   <div key={msg.id}>
                     {msg.role === 'user' ? (
@@ -1030,7 +1089,14 @@ export function FreeChatShell() {
                           elapsedMs={msg.elapsedMs}
                           sourceCount={msg.sources?.length ?? 0}
                         />
-                        {msg.sources && msg.sources.length > 0 && <SourceEvidenceStrip sources={msg.sources} />}
+                        {msg.sources && msg.sources.length > 0 && (
+                          <div className="hidden lg:block">
+                            <SourceEvidenceStrip sources={msg.sources} />
+                          </div>
+                        )}
+                        {((msg.sources && msg.sources.length > 0) || (msg.images && msg.images.length > 0)) && (
+                          <MobileResearchBar sources={msg.sources ?? []} images={msg.images ?? []} />
+                        )}
                         {msg.imageProgress && msg.streaming && (
                           <div className="my-2 max-w-md rounded-2xl border border-[#1652f0]/20 bg-white px-4 py-3 shadow-xs">
                             <div className="flex items-center gap-2.5 text-sm font-medium text-[#0b1f33]">
@@ -1106,7 +1172,11 @@ export function FreeChatShell() {
                             {msg.error}
                           </div>
                         ) : msg.text ? (
-                          <MarkdownAnswer text={msg.text} sources={msg.sources} />
+                          <MarkdownAnswer
+                            text={msg.text}
+                            sources={msg.sources}
+                            onSelectSource={(num, src) => handleSelectInlineSource(msg.id, num, src)}
+                          />
                         ) : msg.streaming ? (
                           <div className="flex items-center gap-2 py-2 text-sm text-muted-foreground">
                             <span className="inline-block size-2 animate-pulse rounded-full bg-[#1652f0]" />
@@ -1167,13 +1237,34 @@ export function FreeChatShell() {
                     </div>
                   </div>
                 )}
+                <div ref={endRef} />
               </div>
-              <div ref={endRef} />
+
+              {activeResearchMsg && (
+                <DesktopResearchRail
+                  messageId={activeResearchMsg.id}
+                  sources={activeResearchMsg.sources ?? []}
+                  images={activeResearchMsg.images ?? []}
+                  collapsed={railCollapsed}
+                  onCollapsedChange={setRailCollapsed}
+                  focusedSourceNumber={focusedSourceNumber}
+                  focusedOverride={focusedOverride}
+                  focusTick={focusTick}
+                />
+              )}
             </div>
 
             {/* Sticky Bottom Composer */}
-            <div className="fixed inset-x-0 bottom-0 z-30 bg-gradient-to-t from-background via-background/95 to-transparent pt-6 pb-4">
-              <div className="mx-auto w-full max-w-[960px] px-4 sm:px-8">{composer}</div>
+            <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 bg-gradient-to-t from-background via-background/95 to-transparent pt-6 pb-4">
+              <div
+                className={cn(
+                  'mx-auto w-full px-4 sm:px-8',
+                  activeResearchMsg ? 'max-w-[1240px] lg:flex lg:items-end lg:gap-7' : 'max-w-[960px]',
+                )}
+              >
+                <div className="pointer-events-auto min-w-0 flex-1">{composer}</div>
+                {activeResearchMsg && !railCollapsed && <div className="hidden w-[280px] shrink-0 lg:block" aria-hidden />}
+              </div>
             </div>
           </>
         )}
