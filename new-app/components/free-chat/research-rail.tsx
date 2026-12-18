@@ -442,7 +442,7 @@ export function DesktopResearchRail({
       <aside
         aria-label="Research sources and related images"
         data-research-rail="desktop"
-        className="relative z-40 hidden w-[280px] shrink-0 lg:block"
+        className="relative z-20 hidden w-[280px] shrink-0 lg:block"
       >
         <div className="sticky top-[74px] flex max-h-[calc(100vh-92px)] flex-col overflow-hidden rounded-2xl border border-[#dce5f0] bg-white/95 shadow-[0_12px_36px_-20px_rgba(11,31,51,0.16)] backdrop-blur-sm">
           {/* Rail Top Bar */}

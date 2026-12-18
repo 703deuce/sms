@@ -1173,7 +1173,7 @@ export function FreeChatShell() {
 
       {/* Top Navigation matching transovo.ai */}
       <header className="sticky top-0 z-40 border-b border-border/60 bg-background/80 backdrop-blur-xl backdrop-saturate-150">
-        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-5 sm:px-8">
+        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-2 px-3 sm:gap-4 sm:px-8">
           <div className="flex items-center gap-2.5">
             <SidebarTrigger className="-ml-1" aria-label="Toggle navigation sidebar" />
             <MarketingLogo />
@@ -1218,10 +1218,11 @@ export function FreeChatShell() {
               <button
                 type="button"
                 onClick={() => void handleNewChat()}
-                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-white px-3 text-xs font-medium text-foreground transition-colors hover:bg-muted"
+                aria-label="New chat"
+                className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-border bg-white px-2.5 text-xs font-medium text-foreground whitespace-nowrap transition-colors hover:bg-muted sm:px-3"
               >
                 <Plus className="size-3.5" aria-hidden />
-                New chat
+                <span className="hidden sm:inline">New chat</span>
               </button>
             )}
             <Link
@@ -1232,7 +1233,7 @@ export function FreeChatShell() {
             </Link>
             <Link
               href={hrefs.app}
-              className="group inline-flex h-9 items-center gap-1.5 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground shadow-sm transition-all hover:bg-[#0f3fc4]"
+              className="group inline-flex h-9 shrink-0 items-center gap-1 rounded-md bg-primary px-3 text-xs font-medium whitespace-nowrap text-primary-foreground shadow-sm transition-all hover:bg-[#0f3fc4] sm:gap-1.5 sm:px-4 sm:text-sm"
             >
               Get started
               <ChevronRight className="size-3.5 transition-transform group-hover:translate-x-0.5" aria-hidden />

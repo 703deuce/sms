@@ -437,13 +437,13 @@ function buildFollowUps(
     .replace(/^(what are |what is |what's |how does |how do |who is |when is |where is |tell me about |explain |compare |latest |current )/i, '')
     .replace(/\s+/g, ' ')
     .trim()
-    .slice(0, 68)
+    .slice(0, 44)
 
   const out: string[] = []
   const seen = new Set<string>()
   const push = (item: string) => {
     const clean = item.trim()
-    if (!clean || clean.length > 96) return
+    if (!clean || clean.length > 128) return
     const key = clean.toLowerCase()
     if (seen.has(key)) return
     seen.add(key)
