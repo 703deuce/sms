@@ -10,7 +10,7 @@ import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useCallback, useEffect, useMemo, useRef, useState, type Ref } from 'react'
 import {
-  ArrowLeft, Bot, Box, CalendarCheck, Check, ChevronDown, ChevronUp, Code2, Copy, Database, Download, ExternalLink, GitBranch, Globe, HardHat, History, Inbox, LayoutGrid, ListChecks, ListPlus, KeyRound, Loader2, Monitor, MousePointerClick, Palette, Paperclip, Pencil, ShieldCheck,
+  ArrowLeft, Bot, Box, Square, CalendarCheck, Check, ChevronDown, ChevronUp, Code2, Copy, Database, Download, ExternalLink, GitBranch, Globe, HardHat, History, Inbox, LayoutGrid, ListChecks, ListPlus, KeyRound, Loader2, Monitor, MousePointerClick, Palette, Paperclip, Pencil, ShieldCheck,
   MessageSquare, MoreHorizontal, Play, Plus, RefreshCw, RotateCcw, Rocket, Scissors, Search, Send, Share2, ShoppingBag, Smartphone, Sparkles, Stethoscope, Store, Tablet, Trash2, UtensilsCrossed, Wrench, X,
 } from 'lucide-react'
 import { CustomerThread, VoiceButton } from '@/components/agent-lab/agent-lab-chat'
@@ -382,7 +382,7 @@ function BuilderHome() {
         ) : (
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {projects.map((p) => (
-              <ProjectCard key={p.id} p={p} onRenamed={(pid, next) => setProjects((l) => l.map((x) => (x.id === pid ? { ...x, title: next } : x)))} onDeleted={(pid) => setProjects((l) => l.filter((x) => x.id !== pid))} />
+              <ProjectCard key={p.id} p={p} onRenamed={(pid, next) => setProjects((l) => (l ?? []).map((x) => (x.id === pid ? { ...x, title: next } : x)))} onDeleted={(pid) => setProjects((l) => (l ?? []).filter((x) => x.id !== pid))} />
             ))}
           </div>
         )}
@@ -1194,7 +1194,7 @@ function BuilderWorkspace({ id }: { id: string }) {
             {base ? (() => {
               const pageRoutes = Array.from(new Set([
                 '/',
-                ...codeFiles
+                ...(codeFiles ?? [])
                   .map((f) => f.path)
                   .filter((fp) => /\.html$/i.test(fp) && !/index\.html$/i.test(fp))
                   .map((fp) => '/' + fp.split('/').pop()),
