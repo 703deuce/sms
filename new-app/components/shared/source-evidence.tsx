@@ -1,0 +1,447 @@
+'use client'
+
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
+import { createPortal } from 'react-dom'
+import { ExternalLink, Globe, Quote, X } from 'lucide-react'
+import { cn } from '@/lib/utils'
+import {
+  buildTextFragmentUrl,
+  domainOfUrl,
+  normalizeEvidenceUrl,
+  type SourceEvidenceItem,
+} from '@/lib/source-evidence'
+
+type SourceEvidenceContextValue = {
+  sources: SourceEvidenceItem[]
+  findByUrl: (url: string) => SourceEvidenceItem | undefined
+}
+
+const SourceEvidenceContext = createContext<SourceEvidenceContextValue>({
+  sources: [],
+  findByUrl: () => undefined,
+})
+
+export function SourceEvidenceProvider({
+  sources,
+  children,
+}: {
+  sources?: SourceEvidenceItem[]
+  children: ReactNode
+}) {
+  const value = useMemo<SourceEvidenceContextValue>(() => {
+    const list = sources ?? []
+    const map = new Map<string, SourceEvidenceItem>()
+    for (const s of list) {
+      map.set(normalizeEvidenceUrl(s.url), s)
+    }
+    return {
+      sources: list,
+      findByUrl: (url: string) => map.get(normalizeEvidenceUrl(url)),
+    }
+  }, [sources])
+
+  return <SourceEvidenceContext.Provider value={value}>{children}</SourceEvidenceContext.Provider>
+}
+
+export function useSourceEvidence() {
+  return useContext(SourceEvidenceContext)
+}
+
+function HighlightedExcerpt({ excerpt, highlight }: { excerpt: string; highlight?: string }) {
+  if (!highlight) {
+    return <p className="text-[13px] leading-[1.6] text-[#1e293b]">{excerpt}</p>
+  }
+  const idx = excerpt.indexOf(highlight)
+  if (idx < 0) {
+    return <p className="text-[13px] leading-[1.6] text-[#1e293b]">{excerpt}</p>
+  }
+  const before = excerpt.slice(0, idx)
+  const after = excerpt.slice(idx + highlight.length)
+  return (
+    <p className="text-[13px] leading-[1.6] text-[#475569]">
+      {before}
+      <mark className="rounded bg-[#fef08a]/75 px-0.5 py-0.5 font-medium text-[#0b1f33]">
+        {highlight}
+      </mark>
+      {after}
+    </p>
+  )
+}
+
+type AnchorRect = { top: number; bottom: number; left: number; right: number; width: number }
+
+function SourceEvidencePopover({
+  source,
+  anchor,
+  mobile,
+  onClose,
+  onMouseEnter,
+  onMouseLeave,
+}: {
+  source: SourceEvidenceItem
+  anchor: AnchorRect | null
+  mobile: boolean
+  onClose: () => void
+  onMouseEnter?: () => void
+  onMouseLeave?: () => void
+}) {
+  const openUrl = source.fragmentUrl || buildTextFragmentUrl(source.url, source.highlight)
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [onClose])
+
+  if (typeof document === 'undefined') return null
+
+  const cardBody = (
+    <div
+      data-testid="source-evidence-popover"
+      onMouseEnter={onMouseEnter}
+      onMouseLeave={onMouseLeave}
+      onClick={(e) => e.stopPropagation()}
+      className={cn(
+        'overflow-hidden rounded-2xl border border-[#d6e0f0] bg-white text-left shadow-[0_20px_50px_-14px_rgba(11,31,51,0.28)]',
+        mobile ? 'w-full max-w-full' : 'w-[372px] max-w-[calc(100vw-24px)]',
+      )}
+    >
+      <div className="flex items-start justify-between gap-2.5 border-b border-[#edf2f7] bg-[#f8fafd] px-3.5 py-2.5">
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1.5 text-[11px] font-medium text-[#1652f0]">
+            <Globe className="size-3 shrink-0" aria-hidden />
+            <span className="truncate">{source.domain || domainOfUrl(source.url)}</span>
+          </div>
+          <div className="mt-0.5 line-clamp-2 text-[13px] font-semibold leading-snug text-[#0b1f33]">
+            {source.title}
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close source preview"
+          className="flex size-6 shrink-0 items-center justify-center rounded-md text-[#64748b] transition-colors hover:bg-[#e2e8f0]/60 hover:text-[#0b1f33]"
+        >
+          <X className="size-3.5" aria-hidden />
+        </button>
+      </div>
+
+      <div className="max-h-[240px] overflow-y-auto px-3.5 py-3">
+        {source.excerpt ? (
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-[#64748b]">
+              <Quote className="size-3 text-[#1652f0]" aria-hidden />
+              <span>Source passage</span>
+            </div>
+            <HighlightedExcerpt excerpt={source.excerpt} highlight={source.highlight} />
+          </div>
+        ) : (
+          <p className="text-xs leading-relaxed text-[#64748b]">
+            Cited source from <span className="font-medium text-[#0b1f33]">{source.domain}</span>. Open the page to view the full context.
+          </p>
+        )}
+      </div>
+
+      <div className="flex items-center justify-between gap-2 border-t border-[#edf2f7] bg-[#f8fafd]/70 px-3.5 py-2">
+        <span className="truncate text-[11px] text-[#64748b]">
+          {source.highlight ? 'Jumps directly to highlighted text' : 'Opens source in a new tab'}
+        </span>
+        <a
+          href={openUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          data-testid="source-evidence-open-link"
+          className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[#1652f0] px-2.5 py-1 text-xs font-medium text-white no-underline transition-colors hover:bg-[#0f3fc4]"
+        >
+          Open source
+          <ExternalLink className="size-3" aria-hidden />
+        </a>
+      </div>
+    </div>
+  )
+
+  if (mobile) {
+    return createPortal(
+      <div
+        className="fixed inset-0 z-[100] flex items-end justify-center bg-[#0b1f33]/35 p-3 backdrop-blur-[1px]"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Source evidence preview"
+        onClick={onClose}
+      >
+        <div className="w-full max-w-[440px]">{cardBody}</div>
+      </div>,
+      document.body,
+    )
+  }
+
+  const width = 372
+  const vw = typeof window !== 'undefined' ? window.innerWidth : 1280
+  const vh = typeof window !== 'undefined' ? window.innerHeight : 800
+  const left = anchor
+    ? Math.max(12, Math.min(anchor.left, vw - width - 12))
+    : Math.max(12, Math.floor((vw - width) / 2))
+  const spaceBelow = anchor ? vh - anchor.bottom : 300
+  const showAbove = anchor ? spaceBelow < 270 && anchor.top > 270 : false
+  const top = anchor
+    ? showAbove
+      ? Math.max(12, anchor.top - 8)
+      : Math.min(vh - 24, anchor.bottom + 8)
+    : 100
+
+  return createPortal(
+    <div
+      style={{
+        position: 'fixed',
+        left,
+        top,
+        transform: showAbove ? 'translateY(-100%)' : undefined,
+        zIndex: 100,
+      }}
+    >
+      {cardBody}
+    </div>,
+    document.body,
+  )
+}
+
+function useEvidenceTrigger(source: SourceEvidenceItem | null) {
+  const [open, setOpen] = useState(false)
+  const [mobile, setMobile] = useState(false)
+  const [anchor, setAnchor] = useState<AnchorRect | null>(null)
+  const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const triggerRef = useRef<HTMLElement | null>(null)
+
+  const clearTimer = useCallback(() => {
+    if (closeTimer.current) {
+      clearTimeout(closeTimer.current)
+      closeTimer.current = null
+    }
+  }, [])
+
+  const openFromEl = useCallback(
+    (el: HTMLElement | null, isTap = false) => {
+      if (!source) return
+      clearTimer()
+      const isSmall = typeof window !== 'undefined' && window.innerWidth < 640
+      setMobile(isSmall || (isTap && typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches))
+      if (el) {
+        const r = el.getBoundingClientRect()
+        setAnchor({ top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width })
+      }
+      setOpen(true)
+    },
+    [source, clearTimer],
+  )
+
+  const scheduleClose = useCallback(() => {
+    clearTimer()
+    closeTimer.current = setTimeout(() => setOpen(false), 160)
+  }, [clearTimer])
+
+  const closeNow = useCallback(() => {
+    clearTimer()
+    setOpen(false)
+  }, [clearTimer])
+
+  useEffect(() => () => clearTimer(), [clearTimer])
+
+  return { open, mobile, anchor, triggerRef, openFromEl, scheduleClose, closeNow, clearTimer }
+}
+
+export function InlineCitationLink({
+  href,
+  children,
+  variant = 'free-chat',
+}: {
+  href?: string
+  children: ReactNode
+  variant?: 'free-chat' | 'agent'
+}) {
+  const { findByUrl } = useSourceEvidence()
+  const isHttp = typeof href === 'string' && /^https?:\/\//i.test(href)
+
+  const resolvedSource = useMemo<SourceEvidenceItem | null>(() => {
+    if (!isHttp || !href) return null
+    const found = findByUrl(href)
+    if (found) return found
+    const domain = domainOfUrl(href)
+    if (!domain) return null
+    const labelText = typeof children === 'string' ? children.trim() : ''
+    return {
+      title: labelText && !/^\d+$/.test(labelText) ? labelText : domain,
+      url: href,
+      domain,
+      fragmentUrl: href,
+    }
+  }, [isHttp, href, findByUrl, children])
+
+  const { open, mobile, anchor, triggerRef, openFromEl, scheduleClose, closeNow, clearTimer } =
+    useEvidenceTrigger(resolvedSource)
+
+  if (!isHttp || !href || !resolvedSource) {
+    return (
+      <a href={href} target="_blank" rel="noopener noreferrer">
+        {children}
+      </a>
+    )
+  }
+
+  const openUrl = resolvedSource.fragmentUrl || buildTextFragmentUrl(resolvedSource.url, resolvedSource.highlight)
+
+  return (
+    <>
+      <a
+        ref={(el) => {
+          triggerRef.current = el
+        }}
+        href={openUrl}
+        target="_blank"
+        rel="noopener noreferrer"
+        data-citation-link="true"
+        onMouseEnter={(e) => {
+          if (typeof window !== 'undefined' && window.innerWidth >= 640) {
+            openFromEl(e.currentTarget, false)
+          }
+        }}
+        onMouseLeave={() => {
+          if (!mobile) scheduleClose()
+        }}
+        onFocus={(e) => openFromEl(e.currentTarget, false)}
+        onClick={(e) => {
+          const isSmall = typeof window !== 'undefined' && window.innerWidth < 640
+          const isCoarse = typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches
+          if ((isSmall || isCoarse) && !open) {
+            e.preventDefault()
+            openFromEl(e.currentTarget, true)
+          }
+        }}
+        className={cn(
+          variant === 'free-chat'
+            ? 'inline-flex items-baseline gap-0.5 rounded bg-[#eaf1ff]/85 px-1.5 py-0.5 text-[13px] font-medium text-[#0f3fc4] no-underline transition-colors hover:bg-[#1652f0] hover:text-white'
+            : 'inline-flex items-baseline gap-0.5 rounded bg-primary/10 px-1.5 py-0.5 text-[0.9em] font-medium text-primary no-underline transition-colors hover:bg-primary hover:text-primary-foreground',
+        )}
+      >
+        {children}
+      </a>
+      {open && (
+        <SourceEvidencePopover
+          source={resolvedSource}
+          anchor={anchor}
+          mobile={mobile}
+          onClose={closeNow}
+          onMouseEnter={clearTimer}
+          onMouseLeave={() => {
+            if (!mobile) scheduleClose()
+          }}
+        />
+      )}
+    </>
+  )
+}
+
+function SourceStripCard({
+  source,
+  index,
+  compact,
+}: {
+  source: SourceEvidenceItem
+  index: number
+  compact?: boolean
+}) {
+  const { open, mobile, anchor, triggerRef, openFromEl, scheduleClose, closeNow, clearTimer } =
+    useEvidenceTrigger(source)
+
+  return (
+    <>
+      <button
+        ref={(el) => {
+          triggerRef.current = el
+        }}
+        type="button"
+        data-testid="source-evidence-card"
+        onMouseEnter={(e) => {
+          if (typeof window !== 'undefined' && window.innerWidth >= 640) {
+            openFromEl(e.currentTarget, false)
+          }
+        }}
+        onMouseLeave={() => {
+          if (!mobile) scheduleClose()
+        }}
+        onClick={(e) => {
+          if (open) closeNow()
+          else openFromEl(e.currentTarget, true)
+        }}
+        className={cn(
+          'group flex shrink-0 flex-col justify-between rounded-xl border border-border bg-[#f8fafd] text-left transition-all duration-200 hover:border-[#1652f0]/40 hover:bg-white hover:shadow-xs dark:bg-muted/40 dark:hover:bg-card',
+          compact ? 'min-w-[155px] max-w-[205px] px-2.5 py-1.5' : 'min-w-[170px] max-w-[225px] px-3 py-2',
+        )}
+      >
+        <div className="line-clamp-2 text-xs font-medium leading-snug text-foreground group-hover:text-[#0f3fc4] dark:group-hover:text-primary">
+          {source.title}
+        </div>
+        <div className="mt-1.5 flex items-center justify-between gap-1.5 text-[11px] text-muted-foreground">
+          <span className="inline-flex items-center gap-1.5 truncate">
+            <span className="inline-flex size-4 shrink-0 items-center justify-center rounded-full bg-[#eaf1ff] text-[10px] font-semibold text-[#0f3fc4] dark:bg-primary/15 dark:text-primary">
+              {index + 1}
+            </span>
+            <span className="truncate">{source.domain}</span>
+          </span>
+          {source.excerpt ? (
+            <Quote className="size-3 shrink-0 text-[#1652f0]/70 opacity-75 transition-opacity group-hover:opacity-100" aria-hidden />
+          ) : (
+            <ExternalLink className="size-3 shrink-0 opacity-0 transition-opacity group-hover:opacity-100" aria-hidden />
+          )}
+        </div>
+      </button>
+      {open && (
+        <SourceEvidencePopover
+          source={source}
+          anchor={anchor}
+          mobile={mobile}
+          onClose={closeNow}
+          onMouseEnter={clearTimer}
+          onMouseLeave={() => {
+            if (!mobile) scheduleClose()
+          }}
+        />
+      )}
+    </>
+  )
+}
+
+export function SourceEvidenceStrip({
+  sources,
+  compact = false,
+  className,
+}: {
+  sources: SourceEvidenceItem[]
+  compact?: boolean
+  className?: string
+}) {
+  if (!sources.length) return null
+  return (
+    <div className={cn('mb-3.5', className)} data-testid="source-evidence-strip">
+      <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-[0.08em] text-muted-foreground">
+        <Globe className="size-3 text-[#1652f0] dark:text-primary" aria-hidden />
+        <span>Sources · hover or tap to verify</span>
+      </div>
+      <div className="flex gap-2 overflow-x-auto pb-1">
+        {sources.map((src, i) => (
+          <SourceStripCard key={src.url} source={src} index={i} compact={compact} />
+        ))}
+      </div>
+    </div>
+  )
+}

@@ -9,6 +9,8 @@ import { BottomSheet } from '@/components/ui/bottom-sheet'
 import { useSidebar } from '@/components/ui/sidebar'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { AgentMarkdown } from '@/components/agent-lab/agent-lab-markdown'
+import { SourceEvidenceStrip } from '@/components/shared/source-evidence'
+import { extractTurnEvidence, type SourceEvidenceItem } from '@/lib/source-evidence'
 import { PreviewCards } from '@/components/agent-lab/agent-lab-preview-card'
 import { BuilderCards, BuilderUpdateRow, parseBuilderUpdate } from '@/components/agent-lab/agent-lab-builder-card'
 import { FileCards, VideoPlayer, type DeliveredFile } from '@/components/agent-lab/agent-lab-file-cards'
@@ -259,7 +261,7 @@ function CopyButton({ text }: { text: string }) {
   )
 }
 
-const ChatMessage = memo(function ChatMessage({ item, waiting = false }: { item: Item; waiting?: boolean }) {
+const ChatMessage = memo(function ChatMessage({ item, waiting = false, sources }: { item: Item; waiting?: boolean; sources?: SourceEvidenceItem[] }) {
   const mine = item.role === 'user'
   const time = fmtTime(item.ts)
   const { agent, agents } = useContext(ChatAgentContext)
@@ -321,11 +323,12 @@ const ChatMessage = memo(function ChatMessage({ item, waiting = false }: { item:
             }
           }}
         >
-          {mine ? item.text : <AgentMarkdown text={item.text} />}
+          {mine ? item.text : <AgentMarkdown text={item.text} sources={sources} />}
           {pressCopied ? (
             <span className="absolute -top-7 left-1/2 z-10 -translate-x-1/2 rounded-full bg-foreground px-2 py-0.5 text-[10px] font-medium whitespace-nowrap text-background shadow">Copied</span>
           ) : null}
         </div>
+        {mine || !sources?.length ? null : <SourceEvidenceStrip sources={sources} compact className="mt-2.5 mb-0" />}
         {mine ? null : <BuilderCards text={item.text} />}
         {mine ? null : <PreviewCards text={item.text} />}
         <div className={cn('mt-1 flex items-center gap-1', mine ? 'flex-row-reverse' : 'flex-row')}>
@@ -588,7 +591,8 @@ export function CustomerThread({ items, live = false, endedBadly = false, onMake
         }
         if (item.role === 'agent' && !keep.has(item.id)) return
         const waiting = turnLive && item === items[items.length - 1] && item.role === 'user' && !item.pending && items.some((x, j) => j < items.length - 1 && (x.type !== 'message' || x.role === 'agent'))
-        out.push(<ChatMessage key={item.id} item={item} waiting={waiting} />)
+        const turnSources = item.role === 'agent' ? extractTurnEvidence(turn, item.text) : undefined
+        out.push(<ChatMessage key={item.id} item={item} waiting={waiting} sources={turnSources} />)
         return
       }
       if (item.type === 'files') {

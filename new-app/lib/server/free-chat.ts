@@ -2,6 +2,12 @@ import crypto from 'node:crypto'
 import type { NextRequest, NextResponse } from 'next/server'
 import { harness } from '@/lib/server/agent-lab-harness'
 import { redactSecrets } from '@/lib/server/agent-lab'
+import {
+  buildTextFragmentUrl,
+  extractCitationContextFromAnswer,
+  extractSourcesWithSnippets,
+  matchEvidenceForClaim,
+} from '@/lib/source-evidence'
 
 export const FREE_CHAT_DAILY_LIMIT = 5
 export const FREE_CHAT_MAX_CHARS = 2000
@@ -22,6 +28,9 @@ export type FreeChatSource = {
   title: string
   url: string
   domain: string
+  excerpt?: string
+  highlight?: string
+  fragmentUrl?: string
 }
 
 export type FreeChatActivity = {
@@ -353,6 +362,8 @@ export async function streamFreeChatTurn(opts: {
   }, HARD_TURN_TIMEOUT_MS)
 
   const sourcesByUrl = new Map<string, FreeChatSource>()
+  const rawPassagesByUrl = new Map<string, string>()
+  const toolCallUrls = new Map<string, string>()
   let lastSnapshot = ''
   const rankedSources = () =>
     rankSources([...sourcesByUrl.values()])
@@ -366,18 +377,61 @@ export async function streamFreeChatTurn(opts: {
       if (!prev) {
         sourcesByUrl.set(key, s)
         changed = true
-      } else if (prev.title === prev.domain && s.title !== s.domain) {
-        sourcesByUrl.set(key, { ...prev, title: s.title })
-        changed = true
+      } else {
+        const nextTitle = prev.title === prev.domain && s.title !== s.domain ? s.title : prev.title
+        const nextExcerpt = s.excerpt && (!prev.excerpt || s.excerpt.length > prev.excerpt.length) ? s.excerpt : prev.excerpt
+        const nextHighlight = s.highlight || prev.highlight
+        const nextFragment = s.fragmentUrl || prev.fragmentUrl
+        if (
+          nextTitle !== prev.title ||
+          nextExcerpt !== prev.excerpt ||
+          nextHighlight !== prev.highlight ||
+          nextFragment !== prev.fragmentUrl
+        ) {
+          sourcesByUrl.set(key, {
+            ...prev,
+            title: nextTitle,
+            excerpt: nextExcerpt,
+            highlight: nextHighlight,
+            fragmentUrl: nextFragment,
+          })
+          changed = true
+        }
       }
     }
     if (!changed) return
-    // Emit the full ranked, capped list so the displayed count never exceeds the final cap.
     const snap = rankedSources()
     const sig = JSON.stringify(snap)
     if (sig === lastSnapshot) return
     lastSnapshot = sig
     opts.onSources(snap)
+  }
+  const captureToolPassages = (rawText: string, fetchedUrl?: string) => {
+    const extracted = extractSourcesWithSnippets(rawText, fetchedUrl)
+    const enriched: FreeChatSource[] = []
+    for (const item of extracted) {
+      const domain = domainOf(item.url)
+      if (!domain) continue
+      const key = normalizeSourceUrl(item.url)
+      if (item.passage && item.passage.length >= 20) {
+        const prevPass = rawPassagesByUrl.get(key)
+        if (!prevPass || item.passage.length > prevPass.length) {
+          rawPassagesByUrl.set(key, item.passage)
+        }
+      }
+      const passage = rawPassagesByUrl.get(key)
+      const initialMatch = passage ? matchEvidenceForClaim(opts.message, passage) : null
+      const title = normalizeSourceTitle(item.title || domain, item.url, domain)
+      enriched.push({
+        title,
+        url: item.url,
+        domain,
+        excerpt: initialMatch?.excerpt,
+        highlight: initialMatch?.highlight,
+        fragmentUrl: buildTextFragmentUrl(item.url, initialMatch?.highlight),
+      })
+    }
+    if (enriched.length > 0) addSources(enriched)
   }
 
   const activeTools = new Map<string, FreeChatActivity>()
@@ -512,7 +566,10 @@ export async function streamFreeChatTurn(opts: {
                 detail: url || undefined,
                 done: false,
               }
-              if (url && dom) addSources([{ title: dom, url, domain: dom }])
+              if (url && dom) {
+                toolCallUrls.set(callId, url)
+                addSources([{ title: dom, url, domain: dom }])
+              }
             } else {
               act = {
                 id: callId,
@@ -541,6 +598,7 @@ export async function streamFreeChatTurn(opts: {
         }
         const raw = contentBlocksText(e.data?.message?.content)
         if (raw) {
+          captureToolPassages(raw, toolCallUrls.get(callId))
           addSources(extractSourcesFromText(raw))
         }
         if (pendingWritingText && !toolsRunning()) {
@@ -567,6 +625,25 @@ export async function streamFreeChatTurn(opts: {
   if (answer) {
     addSources(extractSourcesFromText(answer))
   }
+  const finalSources = rankedSources().map((s) => {
+    const key = normalizeSourceUrl(s.url)
+    const passage = rawPassagesByUrl.get(key)
+    if (!passage) {
+      return {
+        ...s,
+        fragmentUrl: s.fragmentUrl || buildTextFragmentUrl(s.url, s.highlight),
+      }
+    }
+    const claim = answer ? extractCitationContextFromAnswer(answer, s.url) : opts.message
+    const matched = matchEvidenceForClaim(claim || opts.message, passage)
+    const highlight = matched?.highlight ?? s.highlight
+    return {
+      ...s,
+      excerpt: matched?.excerpt ?? s.excerpt,
+      highlight,
+      fragmentUrl: buildTextFragmentUrl(s.url, highlight),
+    }
+  })
   opts.onActivity({ id: 'think', kind: 'thinking', label: 'Thinking…', done: true })
   if (writingSignaled) {
     opts.onActivity({ id: 'synth', kind: 'writing', label: 'Writing answer…', done: true })
@@ -574,7 +651,7 @@ export async function streamFreeChatTurn(opts: {
 
   return {
     text: answer || 'I ran into a brief hiccup finishing that answer. Please try asking again.',
-    sources: rankedSources(),
+    sources: finalSources,
     elapsedMs: Date.now() - startedAt,
   }
 }

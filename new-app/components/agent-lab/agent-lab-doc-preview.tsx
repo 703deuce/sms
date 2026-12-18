@@ -3,6 +3,7 @@
 import { cn } from '@/lib/utils'
 import { useEffect, useState } from 'react'
 import { FileText, Loader2 } from 'lucide-react'
+import { AgentMarkdown } from '@/components/agent-lab/agent-lab-markdown'
 
 /**
  * Inline previews for files the agent presents (Dec 14 2026, Tony: a PDF report showed "No preview for this file type here").
@@ -136,10 +137,17 @@ function CsvTable({ url, name, height }: { url: string; name: string; height: st
   )
 }
 
-function TextPreview({ url, height }: { url: string; height: string }) {
+function TextPreview({ url, name, height }: { url: string; name: string; height: string }) {
   const { text, error } = useText(url, true)
   if (error) return <Fallback text={error} />
   if (text === undefined) return <Loading />
+  if (/\.md$/i.test(name)) {
+    return (
+      <div className={`${height} w-full overflow-auto rounded-lg border border-border bg-background p-4 text-sm`} data-preview="markdown">
+        <AgentMarkdown text={text} />
+      </div>
+    )
+  }
   return <pre className={`${height} w-full overflow-auto whitespace-pre-wrap rounded border border-border bg-background p-2 text-xs`} data-preview="text">{text}</pre>
 }
 
@@ -176,6 +184,6 @@ export function DocPreview({ url, name, title, size = 'chat' }: { url: string; n
   if (kind === 'office') return <PdfFrame url={url} title={t} height={height} office />
   if (kind === 'csv') return <CsvTable url={url} name={name} height={height} />
   if (kind === 'html') return <HtmlPreview url={url} title={t} height={height} />
-  if (kind === 'text') return <TextPreview url={url} height={height} />
+  if (kind === 'text') return <TextPreview url={url} name={name} height={height} />
   return null
 }

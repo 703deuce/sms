@@ -25,6 +25,17 @@ import {
   X,
 } from 'lucide-react'
 import { MarketingLogo } from '@/components/marketing/logo'
+import {
+  InlineCitationLink,
+  SourceEvidenceProvider,
+  SourceEvidenceStrip,
+} from '@/components/shared/source-evidence'
+import {
+  CsvArtifactCard,
+  ReportArtifactCard,
+  splitMessageArtifacts,
+} from '@/components/free-chat/free-chat-artifacts'
+import type { SourceEvidenceItem } from '@/lib/source-evidence'
 import { hrefs } from '@/components/marketing/links'
 import { cn } from '@/lib/utils'
 
@@ -36,11 +47,7 @@ type ActivityStep = {
   done: boolean
 }
 
-type SourceItem = {
-  title: string
-  url: string
-  domain: string
-}
+type SourceItem = SourceEvidenceItem
 
 type ChatMessage = {
   id: string
@@ -227,68 +234,55 @@ function ActivityRail({
   )
 }
 
-function SourcesStrip({ sources }: { sources: SourceItem[] }) {
-  if (!sources.length) return null
+function MarkdownAnswer({ text, sources }: { text: string; sources?: SourceItem[] }) {
+  const segments = splitMessageArtifacts(text)
   return (
-    <div className="mb-3.5">
-      <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-[0.08em] text-muted-foreground">
-        <Globe className="size-3 text-[#1652f0]" aria-hidden />
-        <span>Sources</span>
-      </div>
-      <div className="flex gap-2 overflow-x-auto pb-1">
-        {sources.map((src, i) => (
-          <a
-            key={src.url}
-            href={src.url}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="group flex min-w-[170px] max-w-[225px] shrink-0 flex-col justify-between rounded-xl border border-border bg-[#f8fafd] px-3 py-2 text-left transition-all duration-200 hover:border-[#1652f0]/40 hover:bg-white hover:shadow-xs"
-          >
-            <div className="line-clamp-2 text-xs font-medium leading-snug text-foreground group-hover:text-[#0f3fc4]">
-              {src.title}
-            </div>
-            <div className="mt-1.5 flex items-center justify-between gap-1.5 text-[11px] text-muted-foreground">
-              <span className="inline-flex items-center gap-1.5 truncate">
-                <span className="inline-flex size-4 shrink-0 items-center justify-center rounded-full bg-[#eaf1ff] text-[10px] font-semibold text-[#0f3fc4]">
-                  {i + 1}
-                </span>
-                <span className="truncate">{src.domain}</span>
-              </span>
-              <ExternalLink className="size-3 shrink-0 opacity-0 transition-opacity group-hover:opacity-100" aria-hidden />
-            </div>
-          </a>
-        ))}
-      </div>
-    </div>
-  )
-}
-
-function MarkdownAnswer({ text }: { text: string }) {
-  return (
-    <div className="fc-md min-w-0 max-w-full text-[15px] leading-[1.68] text-[#0b1f33]">
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
-        components={{
-          a: ({ href, children }) => (
-            <a
-              href={href}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-baseline gap-0.5 rounded bg-[#eaf1ff]/80 px-1.5 py-0.5 text-[13px] font-medium text-[#0f3fc4] no-underline transition-colors hover:bg-[#1652f0] hover:text-white"
+    <SourceEvidenceProvider sources={sources}>
+      <div className="fc-md min-w-0 max-w-full text-[15px] leading-[1.68] text-[#0b1f33]">
+        {segments.map((seg, idx) => {
+          if (seg.type === 'csv') {
+            return (
+              <CsvArtifactCard
+                key={`csv-${idx}`}
+                title={seg.title}
+                filename={seg.filename}
+                content={seg.content}
+              />
+            )
+          }
+          if (seg.type === 'report') {
+            return (
+              <ReportArtifactCard
+                key={`report-${idx}`}
+                title={seg.title}
+                content={seg.content}
+                sources={sources}
+              />
+            )
+          }
+          return (
+            <ReactMarkdown
+              key={`md-${idx}`}
+              remarkPlugins={[remarkGfm]}
+              components={{
+                a: ({ href, children }) => (
+                  <InlineCitationLink href={href} variant="free-chat">
+                    {children}
+                  </InlineCitationLink>
+                ),
+                table: ({ children }) => (
+                  <div className="fc-md-table">
+                    <table>{children}</table>
+                  </div>
+                ),
+              }}
             >
-              {children}
-            </a>
-          ),
-          table: ({ children }) => (
-            <div className="fc-md-table">
-              <table>{children}</table>
-            </div>
-          ),
-        }}
-      >
-        {text}
-      </ReactMarkdown>
-    </div>
+              {seg.content}
+            </ReactMarkdown>
+          )
+        })}
+      </div>
+    </SourceEvidenceProvider>
   )
 }
 
@@ -885,13 +879,13 @@ export function FreeChatShell() {
                           elapsedMs={msg.elapsedMs}
                           sourceCount={msg.sources?.length ?? 0}
                         />
-                        {msg.sources && msg.sources.length > 0 && <SourcesStrip sources={msg.sources} />}
+                        {msg.sources && msg.sources.length > 0 && <SourceEvidenceStrip sources={msg.sources} />}
                         {msg.error ? (
                           <div className="rounded-xl border border-[#df1b41]/25 bg-[#df1b41]/5 px-4 py-3 text-sm text-[#0b1f33]">
                             {msg.error}
                           </div>
                         ) : msg.text ? (
-                          <MarkdownAnswer text={msg.text} />
+                          <MarkdownAnswer text={msg.text} sources={msg.sources} />
                         ) : msg.streaming ? (
                           <div className="flex items-center gap-2 py-2 text-sm text-muted-foreground">
                             <span className="inline-block size-2 animate-pulse rounded-full bg-[#1652f0]" />
