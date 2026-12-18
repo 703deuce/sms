@@ -807,9 +807,19 @@ export function evidenceForRenderedClaim(source: SourceEvidenceItem, claim: stri
   if (source.claims && key && source.claims[key]) return source.claims[key]
   if (source.claims && key) {
     // Loose lookup: the rendered claim may differ slightly (e.g. list numbering); accept a containment match.
+    // Loose lookup: pick the closest-length containing claim, so a short table-cell claim
+    // (e.g. "2.9% + 30¢") is not captured by an earlier, broader sentence that mentions it.
+    let bestK: string | null = null
+    let bestV: ClaimEvidence | null = null
     for (const [k, v] of Object.entries(source.claims)) {
-      if (k.length >= 12 && (k.includes(key) || key.includes(k))) return v
+      if (k.length >= 12 && (k.includes(key) || key.includes(k))) {
+        if (bestK === null || Math.abs(k.length - key.length) < Math.abs(bestK.length - key.length)) {
+          bestK = k
+          bestV = v
+        }
+      }
     }
+    if (bestV) return bestV
   }
   if (source.verified && source.highlight) {
     // Only reuse the source-level highlight if this claim's key facts are in it.
