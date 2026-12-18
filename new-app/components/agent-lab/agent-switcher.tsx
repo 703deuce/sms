@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { Check, ChevronDown, Plus, Sparkles, X } from 'lucide-react'
 import { AgentAvatar, setAgentAvatarOverride } from '@/components/agent-lab/team/agent-avatar'
 import {
@@ -204,7 +205,7 @@ export function AgentSwitcher({
         ) : null}
       </div>
 
-      {createOpen ? (
+      {createOpen && typeof document !== 'undefined' ? createPortal(
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-[2px]">
           <form
             onSubmit={(e) => void handleCreate(e)}
@@ -338,7 +339,8 @@ export function AgentSwitcher({
               </button>
             </div>
           </form>
-        </div>
+        </div>,
+        document.body,
       ) : null}
     </>
   )
