@@ -338,7 +338,23 @@ export async function streamFreeChatTurn(opts: {
     for (const a of activeTools.values()) if (!a.done) return true
     return false
   }
+  // Text between tool rounds ("I'll fetch the pricing page…") is a preamble, not the answer. Hold the
+  // "Writing answer…" label briefly; if another tool call arrives meanwhile, it never shows.
+  const WRITING_SETTLE_MS = 1500
+  let writingTimer: ReturnType<typeof setTimeout> | undefined
+  const cancelWritingTimer = () => {
+    if (writingTimer) clearTimeout(writingTimer)
+    writingTimer = undefined
+  }
+  const scheduleWriting = () => {
+    if (writingSignaled || writingTimer || toolsRunning()) return
+    writingTimer = setTimeout(() => {
+      writingTimer = undefined
+      if (!toolsRunning()) signalWriting()
+    }, WRITING_SETTLE_MS)
+  }
   const signalWriting = () => {
+    cancelWritingTimer()
     if (writingSignaled) return
     writingSignaled = true
     pendingWritingText = false
@@ -382,7 +398,7 @@ export async function streamFreeChatTurn(opts: {
             // Before any tool call we cannot tell a preamble from a direct answer, so keep "Thinking…".
             if (piece.trim() && sawToolCall) {
               if (toolsRunning()) pendingWritingText = true
-              else signalWriting()
+              else scheduleWriting()
             }
             liveDraft += piece
             opts.onDelta(redactSecrets(liveDraft))
@@ -406,6 +422,7 @@ export async function streamFreeChatTurn(opts: {
         const calls = blocks.filter((b: any) => b?.type === 'tool-call')
         if (calls.length > 0) {
           sawToolCall = true
+          cancelWritingTimer()
           if (writingSignaled) {
             // A tool started after some text streamed: that text was a preamble, so retract "Writing answer…".
             writingSignaled = false
@@ -472,7 +489,10 @@ export async function streamFreeChatTurn(opts: {
         if (raw) {
           addSources(extractSourcesFromText(raw))
         }
-        if (pendingWritingText && !toolsRunning()) signalWriting()
+        if (pendingWritingText && !toolsRunning()) {
+          pendingWritingText = false
+          scheduleWriting()
+        }
         continue
       }
 
@@ -483,6 +503,7 @@ export async function streamFreeChatTurn(opts: {
       }
     }
   } finally {
+    cancelWritingTimer()
     clearTimeout(hardTimer)
     opts.signal.removeEventListener('abort', onParentAbort)
     turnAbort.abort()

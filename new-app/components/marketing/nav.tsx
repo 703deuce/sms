@@ -19,8 +19,7 @@ export function MarketingNav({ current }: { current?: 'home' | 'ai-clipper' | 'v
         <MarketingLogo />
         <nav aria-label="Primary" className="hidden items-center gap-1 md:flex">
           {links.map((link) => {
-            const active =
-              ((current === 'ai-clipper' || current === 'video-editor') && link.href === hrefs.clipsHome)
+            const active = false
             return (
               <Link
                 key={link.href}
