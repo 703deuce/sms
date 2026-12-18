@@ -1,3 +1,5 @@
+import { chatOwnedByPrincipal, resolveBuilderPrincipal } from '@/lib/server/builder-auth'
+import { harnessChatById } from '@/lib/server/agent-lab-harness'
 import { BUILDER_RECORD, HISTORY_TYPES, harnessChat, harnessDrafts, harnessItems, isHarnessChat, turnEndStatus, type OurLimit } from '@/lib/server/agent-lab-harness'
 import { createLiveHold, seqOfItemId } from '@/lib/agent-lab/delivery'
 import { onQuestionsChange, pendingQuestions } from '@/lib/server/agent-lab-questions'
@@ -65,6 +67,13 @@ async function runStatus(id: string): Promise<string | null> {
 }
 
 export async function GET(request: Request, ctx: { params: Promise<{ id: string }> }) {
+  const principal = await resolveBuilderPrincipal(request)
+  if (!principal) return Response.json({ error: 'Authentication required' }, { status: 401 })
+  const { id: _liveCheckId } = await ctx.params
+  const _liveChat = await harnessChatById(_liveCheckId).catch(() => null)
+  if (_liveChat && _liveChat.profile === 'builder' && !chatOwnedByPrincipal(_liveChat, principal)) {
+    return Response.json({ error: 'Forbidden' }, { status: 403 })
+  }
   const { id } = await ctx.params
   if (!isConversationId(id)) return Response.json({ error: 'Unknown conversation' }, { status: 404 })
   if (await isHarnessChat(id).catch(() => false)) return harnessLive(id, request)

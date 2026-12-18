@@ -1,30 +1,11 @@
-import { harnessChats } from '@/lib/server/agent-lab-harness'
+import { requireBuilderAccess } from '@/lib/server/builder-auth'
 import { agentLabErrorResponse } from '@/lib/server/agent-lab'
 import { answerQuestion, pendingQuestions, type PendingQuestion, type QuestionAnswer } from '@/lib/server/agent-lab-questions'
 
 export const dynamic = 'force-dynamic'
 
-const CHAT_ID = /^[0-9a-f-]{36}$/
-
-async function builderChat(chat: string | null): Promise<string | null> {
-  if (!chat || !CHAT_ID.test(chat)) return null
-  const found = (await harnessChats()).find((c) => c.id === chat)
-  return found?.profile === 'builder' ? chat : null
-}
-
-/** Any AgentLab chat: approval cards (Dec 8 2026) are held for every chat, not only Builder projects. */
-async function anyChat(chat: string | null): Promise<string | null> {
-  if (!chat || !CHAT_ID.test(chat)) return null
-  return (await harnessChats()).some((c) => c.id === chat) ? chat : null
-}
-
 const isApproval = (q: PendingQuestion) => q.questions.some((x) => x.intent?.kind === 'approval')
 
-/**
- * An approval is the customer's act: it is never listed by GET (cards reach the page on its live stream only), and an
- * answer that comes from the AgentLab server itself (where every agent's own network traffic leaves from) is refused.
- * The client address is the one the front proxy (Traefik) sets in x-real-ip.
- */
 function fromAgentLabServer(req: Request): boolean {
   const ip = (req.headers.get('x-real-ip') || '').trim()
   let host = ''
@@ -36,11 +17,12 @@ function fromAgentLabServer(req: Request): boolean {
   return !!ip && !!host && ip === host
 }
 
-/** Builder: the questions / plan approvals the agent is waiting on in this project (held by its harness connection). */
+/** Builder: the questions / plan approvals the agent is waiting on in this project. */
 export async function GET(req: Request) {
   try {
-    const chat = await builderChat(new URL(req.url).searchParams.get('chat'))
-    if (!chat) return Response.json({ error: 'Unknown project' }, { status: 404 })
+    const chat = new URL(req.url).searchParams.get('chat') ?? ''
+    const auth = await requireBuilderAccess(req, chat)
+    if (!auth.ok) return auth.response
     return Response.json({ questions: pendingQuestions(chat).filter((q) => !isApproval(q)) })
   } catch (err) {
     return agentLabErrorResponse(err)
@@ -51,10 +33,11 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   try {
     const body = (await req.json().catch(() => ({}))) as { chat?: string; key?: string; answer?: QuestionAnswer }
-    const chat = await anyChat(body.chat ?? null)
-    if (!chat || typeof body.key !== 'string') return Response.json({ error: 'Unknown project' }, { status: 404 })
+    const chat = typeof body.chat === 'string' ? body.chat : ''
+    const auth = await requireBuilderAccess(req, chat, { requireBuilderProfile: false })
+    if (!auth.ok) return auth.response
+    if (typeof body.key !== 'string') return Response.json({ error: 'Unknown question' }, { status: 400 })
     const held = pendingQuestions(chat).find((q) => q.key === body.key)
-    // Dec 16 2026 (P1-3): question cards are answered for every AgentLab chat (Agent and Builder), not only Builder projects.
     if (held && isApproval(held) && fromAgentLabServer(req)) return Response.json({ error: 'Only the customer can approve this.' }, { status: 403 })
     const r = answerQuestion(chat, body.key, body.answer as QuestionAnswer)
     if (r === 'gone') return Response.json({ error: 'That question is no longer open.' }, { status: 409 })

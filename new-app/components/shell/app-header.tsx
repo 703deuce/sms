@@ -72,11 +72,7 @@ export function AppHeader({ onOpenMenu }: { onOpenMenu: () => void }) {
       <div className="ml-auto flex items-center gap-1">
         <GlobalSearch />
 
-        {testMode && (
-          <Badge variant="secondary" className="hidden sm:inline-flex">
-            Test mode · all features unlocked
-          </Badge>
-        )}
+
 
         <Link href="/app/clips/new" className={cn(buttonVariants({ size: 'sm' }), 'hidden gap-1.5 sm:inline-flex')}>
           <Upload />

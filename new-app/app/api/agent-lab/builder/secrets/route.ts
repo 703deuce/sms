@@ -1,4 +1,5 @@
-import { harnessBuilderSecrets, harnessChats } from '@/lib/server/agent-lab-harness'
+import { requireBuilderAccess } from '@/lib/server/builder-auth'
+import { harnessBuilderSecrets } from '@/lib/server/agent-lab-harness'
 import { agentLabErrorResponse } from '@/lib/server/agent-lab'
 
 export const dynamic = 'force-dynamic'
@@ -14,9 +15,9 @@ const NAME = /^[A-Z][A-Z0-9_]{0,63}$/
 export async function POST(req: Request) {
   try {
     const b = (await req.json().catch(() => null)) as { chat?: string; app?: string; action?: string; name?: string; value?: string } | null
-    if (!b || typeof b.chat !== 'string' || !CHAT_ID.test(b.chat)) return Response.json({ error: 'Unknown project' }, { status: 400 })
-    const found = (await harnessChats()).find((c) => c.id === b.chat)
-    if (!found || found.profile !== 'builder') return Response.json({ error: 'Unknown project' }, { status: 404 })
+    if (!b || typeof b.chat !== 'string') return Response.json({ error: 'Unknown project' }, { status: 400 })
+    const auth = await requireBuilderAccess(req, b.chat)
+    if (!auth.ok) return auth.response
     if (typeof b.app !== 'string' || !APP.test(b.app)) return Response.json({ error: 'Unknown app' }, { status: 400 })
     const action = b.action === 'set' || b.action === 'delete' ? b.action : 'list'
     if (action !== 'list' && (typeof b.name !== 'string' || !NAME.test(b.name))) return Response.json({ error: 'Use a name like STRIPE_KEY: capital letters, digits and _' }, { status: 400 })

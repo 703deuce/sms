@@ -355,7 +355,7 @@ const ChatMessage = memo(function ChatMessage({ item, waiting = false, sources }
             <span className="px-1 text-[10px] text-muted-foreground">{mine ? 'You' : agent?.name || 'Agent'} · {time}</span>
           ) : null}
           <CopyButton text={item.text} />
-          <ReadAloudButton id={item.id} text={mine ? messageKey(item.text) : item.text} />
+          <span className="max-md:hidden inline-flex"><ReadAloudButton id={item.id} text={mine ? messageKey(item.text) : item.text} /></span>
         </div>
       </div>
       {mine ? (

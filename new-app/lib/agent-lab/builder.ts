@@ -160,7 +160,7 @@ export const DEVICE_WIDTH: Record<Device, number | null> = { desktop: null, tabl
  */
 export const STARTERS: { id: string; label: string; teach: string; prompt: string }[] = [
   { id: 'website', label: 'Website', teach: 'Your business online — pages, photos and a contact form', prompt: 'Build me a website for my business: ' },
-  { id: 'saas', label: 'Web app / SaaS', teach: 'People sign up and log in — accounts, a database, payments if you need them', prompt: 'Build me a web app where people can sign up and ' },
+  { id: 'saas', label: 'Web app / SaaS', teach: 'Fast, clickable pages & dashboards first — hand off backend, logins & database to your Agent when ready', prompt: 'Build me a clickable web app design for ' },
   { id: 'booking', label: 'Booking site', teach: 'Customers book appointments that land on your Transovo calendar', prompt: 'Build me a booking website for my business, where customers can book appointments: ' },
   { id: '3d', label: '3D website', teach: 'An interactive 3D scene your visitors can explore', prompt: 'Build me an interactive 3D website for ' },
   { id: 'store', label: 'Online store', teach: 'Products, cart and checkout, paid through Stripe', prompt: 'Build me an online store that sells ' },

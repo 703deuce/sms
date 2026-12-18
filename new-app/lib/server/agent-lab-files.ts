@@ -15,17 +15,18 @@ function keys(): { enc: Buffer; mac: Buffer } | null {
   return { enc, mac }
 }
 
-export function fileToken(path: string): string | null {
+export function fileToken(path: string, ownerScope?: string): string | null {
   const safe = safeWorkspacePath(path)
   const k = keys()
   if (!safe || !k) return null
-  const iv = createHmac('sha256', k.mac).update(safe).digest().subarray(0, 12)
+  const payload = ownerScope ? JSON.stringify({ p: safe, o: ownerScope }) : safe
+  const iv = createHmac('sha256', k.mac).update(payload).digest().subarray(0, 12)
   const c = createCipheriv('aes-256-gcm', k.enc, iv)
-  const body = Buffer.concat([c.update(safe, 'utf8'), c.final()])
+  const body = Buffer.concat([c.update(payload, 'utf8'), c.final()])
   return Buffer.concat([iv, body, c.getAuthTag()]).toString('base64url')
 }
 
-export function pathFromToken(token: string | null): string | null {
+export function pathFromToken(token: string | null, expectedOwnerScope?: string): string | null {
   const k = keys()
   if (!token || !k || token.length > 2000) return null
   try {
@@ -35,16 +36,21 @@ export function pathFromToken(token: string | null): string | null {
     const tag = raw.subarray(raw.length - 16)
     const d = createDecipheriv('aes-256-gcm', k.enc, iv)
     d.setAuthTag(tag)
-    const path = Buffer.concat([d.update(raw.subarray(12, raw.length - 16)), d.final()]).toString('utf8')
-    return safeWorkspacePath(path)
+    const decoded = Buffer.concat([d.update(raw.subarray(12, raw.length - 16)), d.final()]).toString('utf8')
+    if (decoded.startsWith('{')) {
+      const parsed = JSON.parse(decoded) as { p?: string; o?: string }
+      if (parsed.o && expectedOwnerScope && parsed.o !== expectedOwnerScope) return null
+      return parsed.p ? safeWorkspacePath(parsed.p) : null
+    }
+    return safeWorkspacePath(decoded)
   } catch {
     return null
   }
 }
 
 /** The page link for a workspace file, or null when the path is not one the browser may read. */
-export function fileLink(path: string, download = false): string | null {
-  const t = fileToken(path)
+export function fileLink(path: string, download = false, ownerScope?: string): string | null {
+  const t = fileToken(path, ownerScope)
   return t ? `/api/agent-lab/file?f=${t}${download ? '&download=1' : ''}` : null
 }
 

@@ -81,7 +81,8 @@ async function launcherMethod<T>(method: string, path: string, body?: unknown, t
 
 type Ensure = { url: string; token: string; sessionId: string; fresh: boolean }
 /** One chat as the launcher lists it; title, turn and updatedAt come from the chat's own durable session log (stock title events). */
-type Chat = { id: string; customer?: string | null; agentId?: string | null; profile?: string | null; createdAt?: string | null; running: boolean; title?: string | null; turn?: string | null; limit?: string | null; updatedAt?: string | null }
+export type HarnessChatSummary = { id: string; customer?: string | null; agentId?: string | null; profile?: string | null; createdAt?: string | null; running: boolean; title?: string | null; turn?: string | null; limit?: string | null; updatedAt?: string | null }
+type Chat = HarnessChatSummary
 
 let chatsCache: { at: number; ids: Set<string>; chats: Chat[] } | null = null
 export async function harnessChats(fresh = false): Promise<Chat[]> {
@@ -95,6 +96,33 @@ export async function harnessChats(fresh = false): Promise<Chat[]> {
 }
 
 /** Single-chat lookup via agentread (/v1/chats/:id, ~170 ms) instead of scanning all chats (/v1/chats, ~3.4 s). */
+
+const chatOneCache = new Map<string, { at: number; chat: Chat | null }>()
+/** O(1) single-chat lookup with 3s per-chat cache (avoids N+1 full harnessChats() scans). */
+export async function harnessChatById(id: string, fresh = false): Promise<Chat | null> {
+  if (!fresh) {
+    const hit = chatOneCache.get(id)
+    if (hit && Date.now() - hit.at < 3_000) return hit.chat
+    if (chatsCache && Date.now() - chatsCache.at < 5_000) {
+      const fromList = chatsCache.chats.find((c) => c.id === id)
+      if (fromList) {
+        chatOneCache.set(id, { at: Date.now(), chat: fromList })
+        return fromList
+      }
+    }
+  }
+  const one = await harnessChatOne(id)
+  if (one) {
+    if (chatOneCache.size > 500) chatOneCache.clear()
+    chatOneCache.set(id, { at: Date.now(), chat: one })
+    return one
+  }
+  const list = await harnessChats(fresh)
+  const found = list.find((c) => c.id === id) ?? null
+  chatOneCache.set(id, { at: Date.now(), chat: found })
+  return found
+}
+
 async function harnessChatOne(id: string): Promise<Chat | null> {
   const r = await agentRead<{ chat?: Chat }>(`/v1/chats/${encodeURIComponent(id)}`, 5_000)
   if (r?.chat) {

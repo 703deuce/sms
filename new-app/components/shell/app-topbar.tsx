@@ -51,20 +51,7 @@ export function AppTopBar() {
       <AppBreadcrumbs />
       <div className="ml-auto flex items-center gap-1">
         <GlobalSearch />
-        {testMode && (
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <span className="hidden sm:inline-flex">
-                  <StatusBadge tone="warning" icon={<FlaskConical className="size-3" aria-hidden />}>
-                    Test mode
-                  </StatusBadge>
-                </span>
-              }
-            />
-            <TooltipContent>All features unlocked · no billing</TooltipContent>
-          </Tooltip>
-        )}
+
         <ThemeToggle />
         <NotificationsPopover />
         <DropdownMenu>

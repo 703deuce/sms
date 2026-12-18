@@ -9,7 +9,7 @@
  * such as <span>/<em>/<br> and entities stay), committed as a version. While the agent works the server answers 423: the edit
  * stays here and is saved as soon as the turn ends (no polling: the stream's running flag flips). No AI call.
  */
-import { AlertTriangle, Crosshair, Loader2, MousePointerClick, Save, X } from 'lucide-react'
+import { AlertTriangle, Crosshair, Loader2, MousePointerClick, Redo2, Save, Undo2, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { Button } from '@/components/ui/button'
 import { escapeHtmlText } from '@/lib/agent-lab/builder-code'
@@ -193,7 +193,7 @@ export function useVisualEdits({ chat, base, status, frameRef, onSaved, onAskAge
   }
 }
 
-export function VisualEditBar({ ve, running, onDiscard }: { ve: ReturnType<typeof useVisualEdits>; running: boolean; onDiscard: () => void }) {
+export function VisualEditBar({ ve, running, onDiscard, onUndo, onRedo }: { ve: ReturnType<typeof useVisualEdits>; running: boolean; onDiscard: () => void; onUndo?: () => void; onRedo?: () => void }) {
   if (!ve.editing) return null
   const n = ve.pending.length
   return (
@@ -209,7 +209,17 @@ export function VisualEditBar({ ve, running, onDiscard }: { ve: ReturnType<typeo
         <span>Click any text in the preview to change it. Press Enter or click away to save it. Other things: ask the agent.</span>
       )}
       {ve.error ? <span className="text-destructive" data-visual-error>{ve.error}</span> : null}
-      <span className="ml-auto flex gap-1">
+      <span className="ml-auto flex items-center gap-1">
+        {onUndo ? (
+          <Button size="sm" variant="ghost" className="h-7 px-2" disabled={running || ve.saving} onClick={onUndo} title="Undo last edit" data-visual-undo>
+            <Undo2 className="size-3.5" /> <span className="max-sm:hidden">Undo</span>
+          </Button>
+        ) : null}
+        {onRedo ? (
+          <Button size="sm" variant="ghost" className="h-7 px-2" disabled={running || ve.saving} onClick={onRedo} title="Redo edit" data-visual-redo>
+            <Redo2 className="size-3.5" /> <span className="max-sm:hidden">Redo</span>
+          </Button>
+        ) : null}
         {n && (ve.waitAgent || running) ? (
           <Button size="sm" variant="ghost" className="h-7" onClick={() => { ve.setPending([]); onDiscard() }}><X className="size-3.5" /> Discard</Button>
         ) : null}

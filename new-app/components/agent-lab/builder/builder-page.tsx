@@ -49,7 +49,7 @@ import { SelfCheckShots, SelfCheckToggle, useSelfCheckSetting } from './self-che
 import { QueuedStrip, settleQueued, type QueuedMessage } from './queued-strip'
 import { copyText } from '@/lib/copy'
 
-type Project = { id: string; title: string; status: string; createdAt: string | null; updatedAt: string | null }
+type Project = { id: string; title: string; status: string; createdAt: string | null; updatedAt: string | null; previewUrl?: string | null; previewStatus?: string | null; previewKind?: string | null; screenshotUrl?: string | null }
 /** Phone suggestion chips above the input (after a build), next to the finish-the-job chips and the usual next steps. */
 const MOBILE_QUICK: { id: string; label: string; ask: string }[] = [
   { id: 'darker', label: 'Make it darker', ask: 'Switch the design to a darker color scheme, keeping text readable and the brand colors.' },
@@ -260,7 +260,7 @@ function BuilderHome() {
           </span>
           <h1 className="text-4xl font-light tracking-[-0.03em] text-foreground md:text-[3.5rem] md:leading-[1.05]">What do you want to build?</h1>
           <p className="mt-4 max-w-xl text-[15px] leading-relaxed text-muted-foreground md:text-base">
-            Websites, web apps and SaaS with logins and a database, booking sites, 3D sites and online stores. Describe it and watch it come to life.
+            Websites, clickable web apps, booking sites, 3D sites and online stores — fast high-craft design first, with 1-click backend hand-off to your Agent whenever you are ready.
           </p>
           <div className="mt-9 w-full rounded-xl border border-border bg-card p-3 text-left shadow-md transition-shadow duration-300 focus-within:shadow-glow">
             <Textarea
@@ -382,7 +382,7 @@ function BuilderHome() {
         ) : (
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {projects.map((p) => (
-              <ProjectCard key={p.id} p={p} />
+              <ProjectCard key={p.id} p={p} onRenamed={(pid, next) => setProjects((l) => l.map((x) => (x.id === pid ? { ...x, title: next } : x)))} onDeleted={(pid) => setProjects((l) => l.filter((x) => x.id !== pid))} />
             ))}
           </div>
         )}
@@ -396,78 +396,104 @@ function BuilderHome() {
  * initial until one exists), its public address in words, and its state — so a returning customer recognises their sites at a
  * glance. The preview registry entry and screenshots load lazily, only when the card scrolls into view.
  */
-function ProjectCard({ p }: { p: Project }) {
-  const ref = useRef<HTMLAnchorElement>(null)
-  const [info, setInfo] = useState<{ entry: { key: string; version: number | null; saved: number | null; url: string | null; published: { slug: string | null; version: number | null; at: string | null } | null } | null; shot: string | null } | null>(null)
-  useEffect(() => {
-    const el = ref.current
-    if (!el) return
-    let live = true
-    const load = async () => {
-      const [pv, sc] = await Promise.all([
-        fetch(`/api/agent-lab/builder/previews?chat=${encodeURIComponent(p.id)}`, { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
-        fetch(`/api/agent-lab/builder/selfcheck?chat=${encodeURIComponent(p.id)}`, { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
-      ])
-      if (!live) return
-      const entries = ((pv as { previews?: { key: string; version?: number | null; saved?: number | null; url?: string | null; published?: { slug: string | null; version: number | null; at: string | null } | null }[] } | null)?.previews ?? [])
-      const last = entries[entries.length - 1]
-      const shots = ((sc as { shots?: { path: string }[] } | null)?.shots ?? [])
-      setInfo({ entry: last ? { key: last.key, version: last.version ?? null, saved: typeof last.saved === 'number' ? last.saved : null, url: last.url ?? null, published: last.published ?? null } : null, shot: shots[0]?.path ?? null })
-    }
-    const io = new IntersectionObserver(
-      (es) => {
-        if (es.some((e) => e.isIntersecting)) {
-          io.disconnect()
-          void load()
-        }
-      },
-      { rootMargin: '240px' },
-    )
-    io.observe(el)
-    return () => {
-      live = false
-      io.disconnect()
-    }
-  }, [p.id])
-  const entry = info?.entry ?? null
+function ProjectCard({ p, onRenamed, onDeleted }: { p: Project; onRenamed?: (id: string, title: string) => void; onDeleted?: (id: string) => void }) {
+  const [renaming, setRenaming] = useState(false)
+  const [draftTitle, setDraftTitle] = useState(p.title)
+  const [busy, setBusy] = useState(false)
   const localPub = readPublishRecord(p.id)
-  // The current version is the saved-version count (the same number History and the workspace quote) — the registry's own
-  // version counts deploys and disagreed with it (Rapid Flow: card said Version 3, History said v2).
-  const ver = entry?.saved ?? entry?.version ?? null
-  const pubState = publishState(entry, localPub, ver ?? 0)
-  const statusLine = !info
-    ? when(p.updatedAt)
-    : !entry
-      ? 'Draft — not published'
-      : pubState.published
-        ? `Live · Version ${ver}`
-        : `Preview live · Version ${ver ?? '—'} — not published`
-  const address = entry?.url ? entry.url.replace(/^https?:\/\//, '').replace(/\/$/, '') : entry ? previewBase(entry.key).replace(/^https?:\/\//, '') : null
+  const address = p.previewUrl ? p.previewUrl.replace(/^https?:\/\//, '').replace(/\/$/, '') : null
+  const statusLine = !address
+    ? when(p.updatedAt) || 'Draft — not published'
+    : localPub?.at
+      ? `Live · Version ${localPub.version}`
+      : `Preview live · ${when(p.updatedAt)}`
   const initial = (p.title.trim()[0] ?? 'S').toUpperCase()
+
+  const saveRename = async (e: React.FormEvent) => {
+    e.preventDefault()
+    e.stopPropagation()
+    const next = draftTitle.trim()
+    if (!next || next === p.title) { setRenaming(false); return }
+    setBusy(true)
+    const r = await fetch('/api/agent-lab/builder/projects', {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ id: p.id, title: next }),
+    }).catch(() => null)
+    setBusy(false)
+    if (r?.ok) onRenamed?.(p.id, next)
+    setRenaming(false)
+  }
+
+  const doDelete = async (e: React.MouseEvent) => {
+    e.preventDefault()
+    e.stopPropagation()
+    if (!window.confirm(`Delete "${p.title}" from your Builder projects?`)) return
+    setBusy(true)
+    const r = await fetch(`/api/agent-lab/builder/projects?id=${encodeURIComponent(p.id)}`, { method: 'DELETE' }).catch(() => null)
+    setBusy(false)
+    if (r?.ok) onDeleted?.(p.id)
+  }
+
   return (
-    <Link
-      ref={ref}
-      href={`/app/agent-lab/builder?p=${encodeURIComponent(p.id)}`}
-      className="group overflow-hidden rounded-xl border border-border bg-card transition-[border-color,box-shadow,transform] duration-300 hover:-translate-y-px hover:border-primary/25 hover:shadow-md"
-      data-project={p.id}
-    >
-      <span aria-hidden className="relative block h-28 overflow-hidden bg-brand-gradient">
-        {info?.shot ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img src={`/api/agent-lab/file?path=${encodeURIComponent(info.shot)}`} alt="" loading="lazy" className="h-full w-full object-cover object-top" />
-        ) : (
-          <span className="flex h-full w-full items-center justify-center text-4xl font-light text-white/90">{initial}</span>
-        )}
-      </span>
-      <span className="block p-3.5">
-        <span className="flex items-center justify-between gap-2">
-          <span className="truncate text-sm font-medium">{p.title}</span>
-          {RUNNING.has(p.status) ? <Loader2 className="size-3.5 shrink-0 animate-spin text-primary" /> : null}
+    <div className="group relative overflow-hidden rounded-xl border border-border bg-card transition-[border-color,box-shadow,transform] duration-300 hover:-translate-y-px hover:border-primary/25 hover:shadow-md" data-project={p.id}>
+      <Link href={`/app/agent-lab/builder?p=${encodeURIComponent(p.id)}`} className="block">
+        <span aria-hidden className="relative block h-28 overflow-hidden bg-brand-gradient">
+          {p.screenshotUrl ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={p.screenshotUrl} alt="" loading="lazy" className="h-full w-full object-cover object-top" />
+          ) : (
+            <span className="flex h-full w-full items-center justify-center text-4xl font-light text-white/90">{initial}</span>
+          )}
         </span>
-        {address ? <span className="mt-0.5 block truncate text-xs text-primary">{address}</span> : null}
-        <span className="mt-0.5 block text-xs text-muted-foreground">{statusLine}</span>
-      </span>
-    </Link>
+        <span className="block p-3.5 pr-16">
+          <span className="flex items-center justify-between gap-2">
+            <span className="truncate text-sm font-medium">{p.title}</span>
+            {RUNNING.has(p.status) ? <Loader2 className="size-3.5 shrink-0 animate-spin text-primary" /> : null}
+          </span>
+          {address ? <span className="mt-0.5 block truncate text-xs text-primary">{address}</span> : null}
+          <span className="mt-0.5 block text-xs text-muted-foreground">{statusLine}</span>
+        </span>
+      </Link>
+      {renaming ? (
+        <form onSubmit={(e) => void saveRename(e)} className="absolute inset-x-2 bottom-2 z-10 flex items-center gap-1 rounded-lg border border-border bg-background p-1.5 shadow-md" onClick={(e) => e.stopPropagation()}>
+          <input
+            value={draftTitle}
+            onChange={(e) => setDraftTitle(e.target.value)}
+            autoFocus
+            className="h-7 min-w-0 flex-1 rounded border border-border bg-background px-2 text-xs"
+            aria-label="Project title"
+          />
+          <Button type="submit" size="sm" className="h-7 px-2 text-xs" disabled={busy}>Save</Button>
+          <Button type="button" size="sm" variant="ghost" className="h-7 px-1.5 text-xs" onClick={() => setRenaming(false)}><X className="size-3.5" /></Button>
+        </form>
+      ) : (
+        <div className="absolute right-2 bottom-2.5 flex items-center gap-0.5 opacity-100 md:opacity-0 md:transition-opacity md:group-hover:opacity-100">
+          <button
+            type="button"
+            aria-label="Rename project"
+            title="Rename project"
+            disabled={busy}
+            onClick={(e) => { e.preventDefault(); e.stopPropagation(); setDraftTitle(p.title); setRenaming(true) }}
+            className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+            data-project-rename={p.id}
+          >
+            <Pencil className="size-3.5" />
+          </button>
+          <button
+            type="button"
+            aria-label="Delete project"
+            title="Delete project"
+            disabled={busy}
+            onClick={(e) => void doDelete(e)}
+            className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+            data-project-delete={p.id}
+          >
+            <Trash2 className="size-3.5" />
+          </button>
+        </div>
+      )}
+    </div>
   )
 }
 
@@ -753,6 +779,7 @@ function BuilderWorkspace({ id }: { id: string }) {
   const stopRecordingRef = useRef<(() => void) | null>(null)
   const swipe = useRef<{ x: number; y: number } | null>(null)
   const [device, setDevice] = useState<Device>('desktop')
+  const [previewRoute, setPreviewRoute] = useState<string>('/')
   const [frameKey, setFrameKey] = useState(0)
   const [publishOpen, setPublishOpen] = useState(false)
   const [draft, setDraft] = useState('')
@@ -1095,9 +1122,23 @@ function BuilderWorkspace({ id }: { id: string }) {
             data-builder-input="chat"
           />
           {running ? (
-            <Button type="button" variant="ghost" size="icon" aria-label="Send after this run" title="Send after this run (you can still edit or remove it until then)" disabled={!draft.trim()} onClick={() => void later()} data-builder-send="later">
-              <ListPlus className="size-4" />
-            </Button>
+            <>
+              <Button
+                type="button"
+                variant="destructive"
+                size="sm"
+                aria-label="Stop build"
+                title="Stop the current build immediately"
+                onClick={() => void fetch(`/api/agent-lab/conversations/${encodeURIComponent(id)}/stop`, { method: 'POST' })}
+                data-builder-stop
+                className="h-8 gap-1 px-2.5 text-xs"
+              >
+                <Square className="size-3 fill-current" /> Stop
+              </Button>
+              <Button type="button" variant="ghost" size="icon" aria-label="Send after this run" title="Send after this run (you can still edit or remove it until then)" disabled={!draft.trim()} onClick={() => void later()} data-builder-send="later">
+                <ListPlus className="size-4" />
+              </Button>
+            </>
           ) : null}
           {ve.selected.length === 1 && !running ? <QuickEditButton qe={qe} disabled={!draft.trim() || !current} onClick={() => void quick()} /> : null}
           {isMobile ? (
@@ -1150,6 +1191,29 @@ function BuilderWorkspace({ id }: { id: string }) {
                 {previews.map((p) => <option key={p} value={p}>{p}</option>)}
               </select>
             ) : null}
+            {base ? (() => {
+              const pageRoutes = Array.from(new Set([
+                '/',
+                ...codeFiles
+                  .map((f) => f.path)
+                  .filter((fp) => /\.html$/i.test(fp) && !/index\.html$/i.test(fp))
+                  .map((fp) => '/' + fp.split('/').pop()),
+              ]))
+              return (
+                <select
+                  className="mr-1 h-8 max-w-36 rounded-md border border-border bg-background px-1.5 text-xs"
+                  value={previewRoute}
+                  onChange={(e) => setPreviewRoute(e.target.value)}
+                  aria-label="Switch page route"
+                  title="Switch page / route"
+                  data-builder="route-switcher"
+                >
+                  {pageRoutes.map((rt) => (
+                    <option key={rt} value={rt}>{rt === '/' ? 'Home (/)' : rt}</option>
+                  ))}
+                </select>
+              )
+            })() : null}
             <Button type="button" variant={ve.editing ? 'secondary' : 'ghost'} size="sm" aria-label="Edit text in the preview" title="Edit text in the preview" onClick={() => ve.setEditing(!ve.editing)} disabled={!base} data-builder="visual-edit" className="gap-1 px-2">
               <MousePointerClick className="size-4" /> <span className="max-lg:hidden">Edit text</span>
             </Button>
@@ -1173,14 +1237,20 @@ function BuilderWorkspace({ id }: { id: string }) {
       <div className="min-h-0 flex-1 overflow-auto">
         {pane === 'preview' ? (
           <div className="flex h-full min-h-0 flex-col">
-            <VisualEditBar ve={ve} running={running} onDiscard={() => setFrameKey((k) => k + 1)} />
+            <VisualEditBar
+              ve={ve}
+              running={running}
+              onDiscard={() => setFrameKey((k) => k + 1)}
+              onUndo={() => { if (pStatus?.name) void codeAction(id, 'undo', { app: pStatus.name }).then(() => { onCodeChanged(); setFrameKey((k) => k + 1) }).catch(() => null) }}
+              onRedo={() => { if (pStatus?.name) void codeAction(id, 'redo', { app: pStatus.name }).then(() => { onCodeChanged(); setFrameKey((k) => k + 1) }).catch(() => null) }}
+            />
             <div className="flex min-h-0 flex-1">
               <div className="min-w-0 flex-1">
-                <PreviewPane base={base} device={device} frameKey={frameKey} running={running} building={pv.pending} failedApps={pv.failed} redeploy={pv.redeploy} frameRef={frameRef} query={ve.frameQuery} onStatus={setPStatus} steps={running ? dock.plan : []} line={checkingLine ?? (running ? dock.line : null)} editHint={ve.editing} />
+                <PreviewPane base={base} route={previewRoute} device={device} frameKey={frameKey} running={running} building={pv.pending} failedApps={pv.failed} redeploy={pv.redeploy} frameRef={frameRef} query={ve.frameQuery} onStatus={setPStatus} steps={running ? dock.plan : []} line={checkingLine ?? (running ? dock.line : null)} editHint={ve.editing} />
               </div>
               {designOpen ? (
                 <div className="w-80 shrink-0 overflow-y-auto border-l border-border bg-background max-md:absolute max-md:inset-x-0 max-md:bottom-0 max-md:max-h-[60%] max-md:w-full max-md:border-t">
-                  <DesignPanel chat={id} app={pStatus?.name ?? null} rev={codeRev} running={running} onLive={(name, value) => postToPreview(frameRef.current, base, { type: 'set-var', name, value }, ve.bridge)} onSaved={onCodeChanged} />
+                  <DesignPanel chat={id} app={pStatus?.name ?? null} rev={codeRev} running={running} selected={ve.selected} onLive={(name, value) => postToPreview(frameRef.current, base, { type: 'set-var', name, value }, ve.bridge)} onSaved={() => { onCodeChanged(); setFrameKey((k) => k + 1) }} onAskAgent={(t) => void ask(t)} />
                 </div>
               ) : null}
             </div>
@@ -1434,7 +1504,17 @@ function BuilderWorkspace({ id }: { id: string }) {
         </Link>
         <GradientIcon icon={Globe} size="sm" className="max-sm:hidden" />
         <div className="min-w-0 flex-1">
-          <div className="truncate text-[15px] font-semibold tracking-[-0.01em]" data-builder="title">{title}</div>
+          <div className="flex items-center gap-2">
+            <div className="truncate text-[15px] font-semibold tracking-[-0.01em]" data-builder="title">{title}</div>
+            <Link
+              href={`/app/agent-lab?handoff=${encodeURIComponent(id)}&project=${encodeURIComponent(title)}`}
+              className="hidden items-center gap-1 rounded-md border border-border bg-muted/50 px-2 py-0.5 text-[11px] font-medium text-foreground transition-colors hover:border-primary/40 hover:bg-primary/10 hover:text-primary md:inline-flex"
+              title="Design approved? Hand off backend, forms, database & APIs to your main Agent"
+              data-builder="handoff-agent"
+            >
+              <Bot className="size-3 text-primary" /> Hand off backend to Agent
+            </Link>
+          </div>
           <div className="flex items-center gap-1 text-[11px] text-muted-foreground">
             {running && !questions.length ? <Loader2 className="size-3 animate-spin" /> : null}
             <span data-builder="status">{headerStatus(running, questions.some((q) => q.questions.some((x) => x.intent?.kind === 'plan-review')), questions.length > 0, displayVersion)}</span>
@@ -1539,32 +1619,43 @@ function DeviceBtn({ d, cur, set, icon: Icon, label }: { d: Device; cur: Device;
   )
 }
 
-function PreviewPane({ base, device, frameKey, running, building = [], failedApps = [], redeploy = null, frameRef, query = '', onStatus, steps = [], line = null, editHint = false, mobile }: { base: string | null; device: Device; frameKey: number; running: boolean; building?: string[]; failedApps?: string[]; redeploy?: PreviewState['redeploy']; frameRef?: Ref<HTMLIFrameElement>; query?: string; onStatus?: (s: PreviewStatus | null) => void; steps?: PlanStep[]; line?: string | null; editHint?: boolean; mobile?: 'phone' | 'desktop' }) {
+function PreviewPane({ base, route = '/', device, frameKey, running, building = [], failedApps = [], redeploy = null, frameRef, query = '', onStatus, steps = [], line = null, editHint = false, mobile }: { base: string | null; route?: string; device: Device; frameKey: number; running: boolean; building?: string[]; failedApps?: string[]; redeploy?: PreviewState['redeploy']; frameRef?: Ref<HTMLIFrameElement>; query?: string; onStatus?: (s: PreviewStatus | null) => void; steps?: PlanStep[]; line?: string | null; editHint?: boolean; mobile?: 'phone' | 'desktop' }) {
   const [kind, setKind] = useState<string | null>(null)
+  const [srvStatus, setSrvStatus] = useState<'running' | 'starting' | 'error'>('running')
+  const [retryTick, setRetryTick] = useState(0)
   const boxRef = useRef<HTMLDivElement | null>(null)
   const [box, setBox] = useState<{ w: number; h: number } | null>(null)
   useEffect(() => {
     const el = boxRef.current
-    if (!el || !mobile) return
-    const ro = new ResizeObserver(() => setBox({ w: el.clientWidth, h: el.clientHeight }))
+    if (!el) return
+    const update = () => setBox({ w: el.clientWidth, h: el.clientHeight })
+    update()
+    const ro = new ResizeObserver(update)
     ro.observe(el)
     return () => ro.disconnect()
-  }, [mobile, base])
+  }, [mobile, base, device])
   useEffect(() => {
     if (!base) return
     let live = true
     fetch(`${base}/__preview/status`, { cache: 'no-store' })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((j: { kind?: string; name?: string; version?: number } | null) => {
+      .then(async (r) => {
+        if (!live) return
+        if (r.status === 503 || r.status === 502) {
+          setSrvStatus('error')
+          return
+        }
+        const j = (r.ok ? await r.json().catch(() => null) : null) as { kind?: string; name?: string; version?: number; status?: string } | null
         if (!live) return
         setKind(j?.kind ?? 'static')
+        if (j?.status === 'starting' || j?.status === 'sleeping') setSrvStatus('starting')
+        else setSrvStatus('running')
         onStatus?.(j?.name ? { name: j.name, kind: j.kind ?? 'static', version: j.version } : null)
       })
-      .catch(() => live && setKind('static'))
+      .catch(() => { if (live) setKind('static') })
     return () => {
       live = false
     }
-  }, [base, frameKey, onStatus])
+  }, [base, frameKey, retryTick, onStatus])
   if (!base) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3 p-8 text-center text-sm text-muted-foreground" data-builder="preview-empty">
@@ -1623,9 +1714,32 @@ function PreviewPane({ base, device, frameKey, running, building = [], failedApp
     )
   }
   const width = phoneApp ? null : DEVICE_WIDTH[device]
-  const src = phoneApp ? `${base}/__preview/phone` : `${base}/${query}`
+  const cleanRoute = route && route !== '/' ? route.replace(/^\/+/, '') : ''
+  const src = phoneApp ? `${base}/__preview/phone` : `${base}/${cleanRoute}${query}`
+  const availW = box ? Math.max(280, box.w - 24) : null
+  const needsScale = !!(width && availW && width > availW)
+  const scale = needsScale && width && availW ? Math.max(0.45, availW / width) : 1
   return (
-    <div className="relative flex h-full justify-center p-0 md:p-3" data-builder="preview" data-device={device}>
+    <div ref={boxRef} className="relative flex h-full justify-center overflow-auto p-0 md:p-3" data-builder="preview" data-device={device}>
+      {srvStatus !== 'running' ? (
+        <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-background/95 p-6 text-center backdrop-blur-xs" data-builder="preview-waking" data-state={srvStatus}>
+          {srvStatus === 'starting' ? (
+            <>
+              <Loader2 className="size-7 animate-spin text-primary" />
+              <div className="text-sm font-medium text-foreground">Starting your app…</div>
+              <p className="max-w-xs text-xs text-muted-foreground">Waking your live sandbox. This usually takes a few seconds.</p>
+              <Button type="button" size="sm" variant="outline" onClick={() => setRetryTick((t) => t + 1)}>Check status</Button>
+            </>
+          ) : (
+            <>
+              <Globe className="size-7 text-destructive" />
+              <div className="text-sm font-medium text-foreground">Preview sandbox temporarily busy</div>
+              <p className="max-w-xs text-xs text-muted-foreground">Your app preview returned 503 while waking. Click retry to reconnect.</p>
+              <Button type="button" size="sm" onClick={() => { setSrvStatus('starting'); setRetryTick((t) => t + 1) }}>Retry preview</Button>
+            </>
+          )}
+        </div>
+      ) : null}
       {editHint ? (
         <div className="absolute left-1/2 top-4 z-10 -translate-x-1/2 whitespace-nowrap rounded-full border border-primary/30 bg-background/95 px-3 py-1 text-xs font-medium shadow-sm" data-builder="edit-hint">
           Click any text to change it — changes save as a new version.
@@ -1637,12 +1751,13 @@ function PreviewPane({ base, device, frameKey, running, building = [], failedApp
         </div>
       ) : null}
       <iframe
-        key={`${base}-${frameKey}-${query ? 'edit' : 'view'}`}
+        key={`${base}-${cleanRoute}-${frameKey}-${retryTick}-${query ? 'edit' : 'view'}`}
         ref={frameRef}
         src={src}
         title="Live preview"
-        style={width ? { width } : undefined}
-        className={cn('h-full min-h-[480px] border-0 bg-white', width ? 'max-w-full rounded-xl border border-border shadow-sm' : 'w-full md:rounded-lg md:border md:border-border')}
+        onLoad={() => setSrvStatus('running')}
+        style={width ? (needsScale ? { width, height: `${100 / scale}%`, transform: `scale(${scale})`, transformOrigin: 'top center' } : { width }) : undefined}
+        className={cn('h-full min-h-[480px] shrink-0 border-0 bg-white', width ? 'rounded-xl border border-border shadow-sm' : 'w-full md:rounded-lg md:border md:border-border')}
         allow="fullscreen; autoplay; clipboard-write; gamepad; xr-spatial-tracking"
       />
     </div>
@@ -2227,10 +2342,34 @@ function PublishSheet({ chat, app, entry, version, pubState, onClose, onAsk, onP
   const secBlocked = checks.secDone && findings > 0
   const liveSlug = slug || currentSlug || ''
   const liveUrl = liveSlug ? `https://${liveSlug}.${SITES_DOMAIN}/` : ''
-  const canPublish = !!entry && !secBlocked && slugState !== 'invalid' && slugState !== 'taken' && slugState !== 'checking'
-  const doPublish = () => {
-    onPublishAsk(slug && slug !== currentSlug ? publishAskAt(slug) : PUBLISH_ASKS.publish)
-    onPublished({ version, at: Date.now(), slug: liveSlug })
+  const [publishingNow, setPublishingNow] = useState(false)
+  const canPublish = (!!entry || version > 0) && !secBlocked && !publishingNow && slugState !== 'invalid' && slugState !== 'taken' && slugState !== 'checking'
+  const doPublish = async () => {
+    if (slug && currentSlug && slug !== currentSlug) {
+      // Custom new slug requested: let agent re-bind slug
+      onPublishAsk(publishAskAt(slug))
+      onPublished({ version, at: Date.now(), slug: liveSlug })
+      setSent(true)
+      return
+    }
+    setPublishingNow(true)
+    try {
+      const r = await fetch('/api/agent-lab/builder/previews', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ chat, action: 'publish', app: app ?? undefined }),
+      })
+      if (r.ok) {
+        onPublished({ version: Math.max(1, version), at: Date.now(), slug: liveSlug })
+        setSent(true)
+        return
+      }
+    } catch {}
+    finally {
+      setPublishingNow(false)
+    }
+    onPublishAsk(PUBLISH_ASKS.publish)
+    onPublished({ version: Math.max(1, version), at: Date.now(), slug: liveSlug })
     setSent(true)
   }
   const copy = async () => {
@@ -2359,19 +2498,7 @@ function PublishSheet({ chat, app, entry, version, pubState, onClose, onAsk, onP
           <Button type="button" size="sm" variant="outline" onClick={() => onAsk(PUBLISH_ASKS.github)} data-builder="github"><GitBranch className="size-4" /> Put the code on my GitHub</Button>
         </div>
       </div>
-      {partners ? (
-        <div className="mt-3 border-t border-border pt-2 text-xs text-muted-foreground" data-builder="partners">
-          Need hosting or a store?{' '}
-          {partners.hosting.map((h, i) => (
-            <span key={h.id}>
-              <a href={h.url} target="_blank" rel="noopener sponsored" className="underline underline-offset-2" data-partner={h.id}>{h.name}</a>
-              {i < partners.hosting.length - 1 ? ', ' : ''}
-            </span>
-          ))}
-          {' · '}
-          <a href={partners.shopify} target="_blank" rel="noopener sponsored" className="underline underline-offset-2" data-partner="shopify">Shopify</a>
-        </div>
-      ) : null}
+      
     </div>
   )
 }

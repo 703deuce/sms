@@ -1,4 +1,5 @@
-import { harnessBuilderSeo, harnessChats } from '@/lib/server/agent-lab-harness'
+import { requireBuilderAccess } from '@/lib/server/builder-auth'
+import { harnessBuilderSeo } from '@/lib/server/agent-lab-harness'
 import { agentLabErrorResponse } from '@/lib/server/agent-lab'
 
 export const dynamic = 'force-dynamic'
@@ -10,9 +11,9 @@ const APP = /^[A-Za-z0-9._-]{1,80}$/
 export async function POST(req: Request) {
   try {
     const b = (await req.json().catch(() => null)) as { chat?: string; app?: string } | null
-    if (!b || typeof b.chat !== 'string' || !CHAT_ID.test(b.chat)) return Response.json({ error: 'Unknown project' }, { status: 400 })
-    const found = (await harnessChats()).find((c) => c.id === b.chat)
-    if (!found || found.profile !== 'builder') return Response.json({ error: 'Unknown project' }, { status: 404 })
+    if (!b || typeof b.chat !== 'string') return Response.json({ error: 'Unknown project' }, { status: 400 })
+    const auth = await requireBuilderAccess(req, b.chat)
+    if (!auth.ok) return auth.response
     if (typeof b.app !== 'string' || !APP.test(b.app)) return Response.json({ error: 'Unknown app' }, { status: 400 })
     return Response.json(await harnessBuilderSeo(b.chat, b.app), { headers: { 'Cache-Control': 'no-store' } })
   } catch (err) {

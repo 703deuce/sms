@@ -1,15 +1,10 @@
-import { BUILDER_CODE_OPS, harnessBuilderChanges, harnessBuilderCode, harnessChats, type BuilderCodeOp } from '@/lib/server/agent-lab-harness'
+import { requireBuilderAccess } from '@/lib/server/builder-auth'
+import { BUILDER_CODE_OPS, harnessBuilderChanges, harnessBuilderCode, type BuilderCodeOp } from '@/lib/server/agent-lab-harness'
 import { agentLabErrorResponse } from '@/lib/server/agent-lab'
 
 export const dynamic = 'force-dynamic'
 
-const CHAT_ID = /^[0-9a-f-]{36}$/
 
-async function builderChat(chat: string): Promise<boolean> {
-  if (!CHAT_ID.test(chat)) return false
-  const found = (await harnessChats()).find((c) => c.id === chat)
-  return !!found && found.profile === 'builder'
-}
 
 /**
  * Builder Code mode: GET ?chat=<id> = changed files per agent turn (+ keep/undo state); GET ?chat&seq&index = one file's diff.
@@ -19,7 +14,8 @@ export async function GET(req: Request) {
   try {
     const q = new URL(req.url).searchParams
     const chat = q.get('chat') ?? ''
-    if (!(await builderChat(chat))) return Response.json({ error: 'Unknown project' }, { status: 404 })
+    const auth = await requireBuilderAccess(req, chat)
+    if (!auth.ok) return auth.response
     const seq = Number(q.get('seq'))
     const index = Number(q.get('index'))
     const app = q.get('app') ?? ''
@@ -40,7 +36,9 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   try {
     const body = (await req.json().catch(() => null)) as ({ chat?: string; op?: string } & Record<string, unknown>) | null
-    if (!body || typeof body.chat !== 'string' || !(await builderChat(body.chat))) return Response.json({ error: 'Unknown project' }, { status: 404 })
+    if (!body || typeof body.chat !== 'string') return Response.json({ error: 'Unknown project' }, { status: 400 })
+    const auth = await requireBuilderAccess(req, body.chat)
+    if (!auth.ok) return auth.response
     if (!BUILDER_CODE_OPS.includes(body.op as BuilderCodeOp)) return Response.json({ error: 'Unknown action' }, { status: 400 })
     const { chat, op, ...rest } = body
     return Response.json(await harnessBuilderCode(chat, op as BuilderCodeOp, rest))

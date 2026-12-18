@@ -1,3 +1,4 @@
+import { requireBuilderAccess } from '@/lib/server/builder-auth'
 import { builderPartners } from '@/lib/agent-lab/builder-partners'
 
 export const dynamic = 'force-dynamic'

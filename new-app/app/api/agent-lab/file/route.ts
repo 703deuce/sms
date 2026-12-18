@@ -1,3 +1,4 @@
+import { fileOwnerScope, resolveBuilderPrincipal } from '@/lib/server/builder-auth'
 import { agentLabErrorResponse, agentLabFetch, redactSecrets, safeWorkspacePath } from '@/lib/server/agent-lab'
 import { pathFromToken } from '@/lib/server/agent-lab-files'
 import { harnessFileBytes, harnessFileStream, isHarnessChat } from '@/lib/server/agent-lab-harness'
@@ -59,10 +60,13 @@ function chatOf(path: string): string | null {
  * older chats still come from the old agent server.
  */
 export async function GET(request: Request) {
+  const principal = await resolveBuilderPrincipal(request)
+  if (!principal) return Response.json({ error: 'Authentication required' }, { status: 401 })
+  const expectedScope = fileOwnerScope(principal)
   try {
     const url = new URL(request.url)
     // f=<opaque token> (chattest-batch: links never show the server folder); path= still works for older links.
-    const path = url.searchParams.get('f') ? pathFromToken(url.searchParams.get('f')) : safeWorkspacePath(url.searchParams.get('path'))
+    const path = url.searchParams.get('f') ? pathFromToken(url.searchParams.get('f'), expectedScope) : safeWorkspacePath(url.searchParams.get('path'))
     if (!path) return Response.json({ error: 'Invalid path' }, { status: 400 })
     const isText = /\.(srt|vtt|md|txt|json)$/i.test(path)
     const ext = path.split('.').pop()?.toLowerCase() ?? ''

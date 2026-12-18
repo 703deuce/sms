@@ -13,6 +13,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { EventEmitter } from 'node:events'
+import { isRedisConfigured, redisCmd, subscribeRedisChannel } from '@/lib/server/builder-redis'
 
 export type QuestionOption = { label: string; description?: string }
 export type QuestionItem = {
@@ -37,6 +38,22 @@ const pending: Map<string, Map<string, Held>> = (g.__agentLabQuestions ??= new M
  */
 const gq = globalThis as unknown as { __agentLabQuestionEvents?: EventEmitter }
 const changes: EventEmitter = (gq.__agentLabQuestionEvents ??= new EventEmitter().setMaxListeners(0))
+
+const REDIS_ANS_CH = 'agentlab:builder:question-answers'
+const gSub = globalThis as unknown as { __agentLabQuestionRedisSub?: boolean }
+if (isRedisConfigured() && !gSub.__agentLabQuestionRedisSub) {
+  gSub.__agentLabQuestionRedisSub = true
+  subscribeRedisChannel(REDIS_ANS_CH, (payload) => {
+    try {
+      const msg = JSON.parse(payload) as { chatId?: string; key?: string; answer?: QuestionAnswer }
+      if (msg.chatId && msg.key && msg.answer) {
+        const held = pending.get(msg.chatId)?.get(msg.key)
+        if (held) held.resolve(msg.answer)
+      }
+    } catch {}
+  })
+}
+
 
 /** Subscribe to one chat's open-question changes; returns the unsubscribe function. */
 export function onQuestionsChange(chatId: string, fn: () => void): () => void {
@@ -75,6 +92,7 @@ export function holdQuestion(chatId: string, request: { questions?: unknown; sig
     const drop = () => {
       map.delete(key)
       if (!map.size) pending.delete(chatId)
+      if (isRedisConfigured()) void redisCmd(['DEL', `agentlab:q:${chatId}:${key}`])
       changes.emit(chatId)
     }
     const held: Held = {
@@ -91,6 +109,7 @@ export function holdQuestion(chatId: string, request: { questions?: unknown; sig
       },
     }
     map.set(key, held)
+    if (isRedisConfigured()) void redisCmd(['SET', `agentlab:q:${chatId}:${key}`, JSON.stringify({ key, questions, createdAt: held.createdAt }), 'EX', '3600'])
     changes.emit(chatId)
     request.signal?.addEventListener('abort', () => held.reject(new Error('the question was withdrawn')), { once: true })
   })
@@ -124,7 +143,13 @@ export function parseHarnessQuestionId(id: string): { chatId: string; key: strin
  */
 export function answerQuestionText(chatId: string, key: string, text: string): 'ok' | 'gone' | 'bad' {
   const held = pending.get(chatId)?.get(key)
-  if (!held) return 'gone'
+  if (!held) {
+    if (isRedisConfigured()) {
+      void redisCmd(['PUBLISH', REDIS_ANS_CH, JSON.stringify({ chatId, key, answer })])
+      return 'ok'
+    }
+    return 'gone'
+  }
   if (held.questions.some((q) => q.intent?.kind === 'approval')) return 'bad'
   const reply = text.trim()
   if (!reply) return 'bad'
