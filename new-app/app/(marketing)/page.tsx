@@ -172,7 +172,7 @@ export default function HomePage() {
                   Get started
                   <ArrowRight className="size-4 transition-transform duration-300 group-hover:translate-x-0.5" aria-hidden />
                 </PrimaryCta>
-                <SecondaryCta href={hrefs.platform}>See everything included</SecondaryCta>
+                <SecondaryCta href={hrefs.chat}>Try Free AI Chat</SecondaryCta>
               </div>
               <ul className="mt-9 flex flex-wrap gap-x-6 gap-y-2 text-sm text-muted-foreground">
                 {['A2P-registered texting', 'Answers calls 24/7', 'No workflow builder to learn'].map((t) => (

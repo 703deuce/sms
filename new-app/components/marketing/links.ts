@@ -1,5 +1,6 @@
 export const hrefs = {
   home: '/',
+  chat: '/chat',
   app: '/app',
   clips: '/app/clips',
   clipsNew: '/app/clips/new',

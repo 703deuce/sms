@@ -6,6 +6,7 @@ import { PrimaryCta } from './cta'
 import { cn } from '../../lib/utils'
 
 const links = [
+  { href: hrefs.chat, label: 'Free Chat' },
   { href: hrefs.platform, label: 'Platform' },
   { href: hrefs.communication, label: 'Phone & SMS' },
   { href: hrefs.agent, label: 'Your agent' },
