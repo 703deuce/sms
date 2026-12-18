@@ -2498,3 +2498,7 @@ function PublishSheet({ chat, app, entry, version, pubState, onClose, onAsk, onP
           <Button type="button" size="sm" variant="outline" onClick={() => onAsk(PUBLISH_ASKS.github)} data-builder="github"><GitBranch className="size-4" /> Put the code on my GitHub</Button>
         </div>
       </div>
+      
+    </div>
+  )
+}
