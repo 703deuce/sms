@@ -1,25 +1,94 @@
+'use client'
+
+import { useEffect, useState } from 'react'
 import { cn } from '@/lib/utils'
+import {
+  AGENT_AVATAR_CHANGED_EVENT,
+  getAgentAvatarSrc,
+  getColorway,
+  resolveAvatarColor,
+  tovoCubeSrc,
+  type TovoCubeColorwayId,
+} from '@/lib/agent-avatars'
 
-/** Emoji avatar in a soft tile; falls back to the agent's initials. */
-const TILE = ['bg-sky-500/15', 'bg-violet-500/15', 'bg-amber-500/15', 'bg-emerald-500/15', 'bg-rose-500/15', 'bg-indigo-500/15', 'bg-teal-500/15', 'bg-orange-500/15']
+type Override = { color?: string | null; avatar?: string | null }
 
-/** A stable soft tile colour per agent (the record's named colour when set, else one picked from its name). */
-const NAMED: Record<string, string> = { sky: TILE[0], blue: TILE[0], violet: TILE[1], purple: TILE[1], amber: TILE[2], yellow: TILE[2], emerald: TILE[3], green: TILE[3], rose: TILE[4], red: TILE[4], pink: TILE[4], indigo: TILE[5], teal: TILE[6], orange: TILE[7] }
+/** Latest saved colorway per agent id (so a save in Agent Settings repaints every avatar immediately). */
+const overrides = new Map<string, Override>()
 
-function tileClass(name: string, color?: string | null) {
-  if (color && NAMED[color.toLowerCase()]) return NAMED[color.toLowerCase()]
-  let h = 0
-  for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) >>> 0
-  return TILE[h % TILE.length]
-}
+/**
+ * Tovo Cube bot avatar (Dec 18 2026). Renders the agent's saved colorway, or a deterministic one from its id.
+ * `working` adds a gentle float + soft color-matched ring glow (disabled by prefers-reduced-motion in globals).
+ */
+export function AgentAvatar({
+  avatar,
+  name,
+  size = 'md',
+  running,
+  working,
+  className,
+  color,
+  agentId,
+  isDefault,
+  colorway,
+}: {
+  avatar?: string | null
+  name: string
+  size?: 'sm' | 'md' | 'lg'
+  running?: boolean
+  working?: boolean
+  className?: string
+  color?: string | null
+  agentId?: string | null
+  isDefault?: boolean
+  /** Force a colorway (picker previews). */
+  colorway?: TovoCubeColorwayId
+}) {
+  const [, bump] = useState(0)
+  useEffect(() => {
+    const on = () => bump((n) => n + 1)
+    window.addEventListener(AGENT_AVATAR_CHANGED_EVENT, on)
+    return () => window.removeEventListener(AGENT_AVATAR_CHANGED_EVENT, on)
+  }, [])
 
-export function AgentAvatar({ avatar, name, size = 'md', running, className, color }: { avatar?: string | null; name: string; size?: 'sm' | 'md' | 'lg'; running?: boolean; className?: string; color?: string | null }) {
-  const initials = name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]?.toUpperCase()).join('') || 'A'
-  const dims = size === 'sm' ? 'size-6 text-sm' : size === 'lg' ? 'size-12 text-2xl' : 'size-8 text-base'
+  const ov = agentId ? overrides.get(agentId) : undefined
+  const agent = {
+    id: agentId ?? null,
+    name,
+    color: ov && 'color' in ov ? ov.color : color,
+    avatar: ov && 'avatar' in ov ? ov.avatar : avatar,
+    is_default: isDefault,
+  }
+  const cw = colorway ?? resolveAvatarColor(agent)
+  const src = colorway ? tovoCubeSrc(colorway) : getAgentAvatarSrc(agent)
+  const dims = size === 'sm' ? 'size-7' : size === 'lg' ? 'size-12' : 'size-9'
+  const busy = Boolean(working)
   return (
-    <span className={cn('relative inline-grid shrink-0 place-items-center rounded-full font-semibold text-foreground', tileClass(name, color), dims, className)} aria-hidden>
-      {avatar ? <span className="leading-none">{avatar}</span> : <span className="text-[0.7em]">{initials}</span>}
-      {running ? <span className="absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full bg-success ring-2 ring-background" /> : null}
+    <span
+      className={cn('tovo-avatar relative inline-grid shrink-0 place-items-center', dims, busy && 'tovo-avatar-working', className)}
+      style={{ ['--tovo-glow' as string]: getColorway(cw).glow }}
+      data-colorway={cw}
+      data-working={busy ? 'true' : undefined}
+      title={name}
+      aria-hidden
+    >
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src={src}
+        alt=""
+        width={320}
+        height={320}
+        draggable={false}
+        decoding="async"
+        className="tovo-avatar-img h-full w-full select-none object-contain"
+      />
+      {running && !busy ? <span className="absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full bg-success ring-2 ring-background" /> : null}
     </span>
   )
+}
+
+/** Record a saved colorway locally and repaint all avatars for that agent. */
+export function setAgentAvatarOverride(agentId: string, o: Override) {
+  overrides.set(agentId, { ...(overrides.get(agentId) ?? {}), ...o })
+  window.dispatchEvent(new Event(AGENT_AVATAR_CHANGED_EVENT))
 }

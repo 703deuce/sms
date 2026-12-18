@@ -311,7 +311,7 @@ function PhoneAgentsNav() {
               className={navButtonClass}
               render={<Link href={agentHref(a.id)} prefetch={false} title={a.role || a.name} onClick={() => setOpenMobile(false)} />}
             >
-              <AgentAvatar avatar={a.avatar} name={a.name} color={a.color} size="sm" running={a.running} className="-ml-0.5" />
+              <AgentAvatar avatar={a.avatar} name={a.name} color={a.color} agentId={a.id} isDefault={a.is_default} size="sm" running={a.running} className="-ml-0.5" />
               <span>{a.name}</span>
             </SidebarMenuButton>
           </SidebarMenuItem>

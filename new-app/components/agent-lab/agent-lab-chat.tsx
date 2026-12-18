@@ -289,12 +289,8 @@ const ChatMessage = memo(function ChatMessage({ item, waiting = false, sources }
   }
   return (
     <div className={cn('group flex items-end gap-2', mine ? 'justify-end' : 'justify-start')} data-role={mine ? 'user' : 'agent'}>
-      {mine ? null : agent?.avatar ? (
-        <AgentAvatar avatar={agent.avatar} name={agent.name} className="mb-5 size-7 rounded-full text-sm max-md:hidden" />
-      ) : (
-        <div className="mb-5 flex size-7 shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary max-md:hidden">
-          <Bot className="size-4" />
-        </div>
+      {mine ? null : (
+        <AgentAvatar avatar={agent?.avatar} name={agent?.name ?? 'Agent'} color={agent?.color} agentId={agent?.id} isDefault={agent?.is_default} className="mb-5 size-7 max-md:hidden" />
       )}
       <div className={cn('flex min-w-0 flex-col', mine ? 'max-w-[85%] items-end md:max-w-[78%]' : 'w-full max-w-full items-start md:w-auto md:max-w-[80%]')}>
         <div
@@ -2038,7 +2034,7 @@ export function AgentLabChat() {
     <>
       {task ? <TaskChecklist task={task} /> : null}
       <div className="flex items-center gap-3 px-3">
-        {currentAgent ? <AgentAvatar avatar={currentAgent.avatar} name={currentAgent.name} running={currentAgent.running} /> : null}
+        {currentAgent ? <AgentAvatar avatar={currentAgent.avatar} name={currentAgent.name} color={currentAgent.color} agentId={currentAgent.id} isDefault={currentAgent.is_default} running={currentAgent.running} /> : null}
         <div className="min-w-0 flex-1">
           <p className="truncate text-sm font-medium">{agentName}</p>
           {currentAgent?.role ? <p className="truncate text-xs text-muted-foreground">{currentAgent.role}</p> : null}
@@ -2256,7 +2252,7 @@ export function AgentLabChat() {
         <div className="flex flex-col gap-1 px-2 pb-3">
           {agents.map((a) => (
             <button key={a.id} type="button" onClick={() => pickAgent(a)} className="flex min-h-14 items-center gap-3 rounded-xl px-3 py-2.5 text-left transition active:bg-muted">
-              <AgentAvatar avatar={a.avatar} name={a.name} running={a.running} />
+              <AgentAvatar avatar={a.avatar} name={a.name} color={a.color} agentId={a.id} isDefault={a.is_default} running={a.running} />
               <span className="min-w-0 flex-1">
                 <span className="flex items-center gap-2 text-[15px] font-medium">
                   <span className="truncate">{a.name}</span>
@@ -2290,7 +2286,7 @@ export function AgentLabChat() {
                   onClick={() => pickAgent(a)}
                   className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-left transition hover:bg-muted"
                 >
-                  <AgentAvatar avatar={a.avatar} name={a.name} running={a.running} />
+                  <AgentAvatar avatar={a.avatar} name={a.name} color={a.color} agentId={a.id} isDefault={a.is_default} running={a.running} />
                   <span className="min-w-0 flex-1">
                     <span className="flex items-center gap-2 text-sm font-medium">
                       <span className="truncate">{a.name}</span>
@@ -2329,7 +2325,7 @@ export function AgentLabChat() {
                 <Menu className="size-5" />
               </Button>
               <button type="button" className="flex h-14 min-w-0 flex-1 items-center gap-2.5 rounded-xl px-1.5 text-left transition-colors active:bg-muted" aria-label="Switch agent" onClick={() => setMobileAgents(true)}>
-                {currentAgent ? <AgentAvatar avatar={currentAgent.avatar} name={currentAgent.name} size="sm" running={currentAgent.running} /> : null}
+                {currentAgent ? <AgentAvatar avatar={currentAgent.avatar} name={currentAgent.name} color={currentAgent.color} agentId={currentAgent.id} isDefault={currentAgent.is_default} size="sm" working={running || backgroundActive} running={currentAgent.running} /> : null}
                 <span className="min-w-0 flex-1">
                   <span className="flex items-center gap-1 text-[15px] leading-tight font-semibold tracking-[-0.01em]">
                     <span className="truncate">{agentName}</span>
@@ -2376,6 +2372,8 @@ export function AgentLabChat() {
                   agentsQ.reload()
                   switchToAgent(created)
                 }}
+                working={running || backgroundActive}
+                statusLine={running || backgroundActive ? 'Working on your request' : null}
               />
               {activeId && !isMainChat ? (
                 <span className="hidden min-w-0 truncate text-xs text-muted-foreground lg:inline">

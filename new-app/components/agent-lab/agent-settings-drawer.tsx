@@ -13,7 +13,16 @@ import {
   Wrench,
   X,
 } from 'lucide-react'
-import { AgentAvatar } from '@/components/agent-lab/team/agent-avatar'
+import { AgentAvatar, setAgentAvatarOverride } from '@/components/agent-lab/team/agent-avatar'
+import { teamChanged } from '@/components/agent-lab/team/use-team'
+import {
+  TOVO_CUBE_COLORWAYS,
+  encodeAvatarColor,
+  getColorway,
+  resolveAvatarColor,
+  tovoCubeSrc,
+  type TovoCubeColorwayId,
+} from '@/lib/agent-avatars'
 import type { TeamAgent } from '@/lib/agent-lab/team'
 import { gbPost, gbUrl } from '@/components/agent-lab/ops/gb14'
 import { VaultPanel } from '@/components/agent-lab/agent-lab-extras'
@@ -91,6 +100,35 @@ export function AgentSettingsDrawer({
   const [skills, setSkills] = useState<{ agent: SkillRow[]; global: SkillRow[] }>({ agent: [], global: [] })
   const [responsibilities, setResponsibilities] = useState<RespRow[]>([])
   const [automations, setAutomations] = useState<AutoRow[]>([])
+  const [colorPreview, setColorPreview] = useState<TovoCubeColorwayId | null>(null)
+  const [colorSaving, setColorSaving] = useState<TovoCubeColorwayId | null>(null)
+  const [colorNotice, setColorNotice] = useState<string | null>(null)
+
+  useEffect(() => {
+    setColorPreview(null)
+    setColorNotice(null)
+  }, [agent?.id])
+
+  async function saveColorway(id: TovoCubeColorwayId) {
+    if (!agent?.id || colorSaving) return
+    const prev = colorPreview
+    setColorPreview(id)
+    setColorSaving(id)
+    setColorNotice(null)
+    try {
+      const stored = encodeAvatarColor(id)
+      await gbPost('agents/' + encodeURIComponent(agent.id), { color: stored })
+      setAgentAvatarOverride(agent.id, { color: stored })
+      teamChanged()
+      setColorNotice(getColorway(id).label + ' saved')
+      setTimeout(() => setColorNotice(null), 2500)
+    } catch {
+      setColorPreview(prev)
+      setColorNotice('Could not save that colorway. Please try again.')
+    } finally {
+      setColorSaving(null)
+    }
+  }
 
   useEffect(() => {
     if (open) setTab(initialTab)
@@ -213,7 +251,7 @@ export function AgentSettingsDrawer({
       <div className="flex h-full w-full max-w-2xl flex-col overflow-hidden border-l border-border bg-white shadow-2xl">
         <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-3.5 sm:px-6">
           <div className="flex min-w-0 items-center gap-3">
-            <AgentAvatar avatar={agent.avatar} name={agent.name} color={agent.color} size="sm" running={agent.running} />
+            <AgentAvatar avatar={agent.avatar} name={agent.name} color={agent.color} agentId={agent.id} isDefault={agent.is_default} colorway={colorPreview ?? undefined} size="md" running={agent.running} />
             <div className="min-w-0">
               <h2 className="truncate text-base font-semibold text-foreground">{agent.name} — Agent Settings</h2>
               <p className="truncate text-xs text-muted-foreground">
@@ -272,6 +310,59 @@ export function AgentSettingsDrawer({
                   {soulErr}
                 </div>
               ) : null}
+
+              <div className="rounded-xl border border-border bg-[#f8fafc] p-3.5" data-testid="bot-colorway-picker">
+                <div className="flex items-center gap-3">
+                  <span className="grid size-16 shrink-0 place-items-center rounded-xl bg-white ring-1 ring-border">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={tovoCubeSrc(colorPreview ?? resolveAvatarColor(agent))}
+                      alt=""
+                      width={320}
+                      height={320}
+                      className="size-14 object-contain"
+                      data-testid="bot-colorway-preview"
+                    />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-semibold uppercase tracking-wider text-foreground">Bot Colorway</p>
+                    <p className="text-xs text-muted-foreground">
+                      {getColorway(colorPreview ?? resolveAvatarColor(agent)).label} · pick a Tovo Cube look for {agent.name}
+                    </p>
+                    {colorNotice ? (
+                      <p className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700" data-testid="bot-colorway-notice">
+                        <Check className="size-3" /> {colorNotice}
+                      </p>
+                    ) : null}
+                  </div>
+                </div>
+                <div className="mt-3 grid grid-cols-4 gap-2 sm:grid-cols-6" role="radiogroup" aria-label="Bot colorway">
+                  {TOVO_CUBE_COLORWAYS.map((c) => {
+                    const active = c.id === (colorPreview ?? resolveAvatarColor(agent))
+                    return (
+                      <button
+                        key={c.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        aria-label={c.label}
+                        title={c.label}
+                        disabled={Boolean(colorSaving)}
+                        data-testid={'bot-colorway-' + c.id}
+                        onClick={() => void saveColorway(c.id)}
+                        className={cn(
+                          'flex flex-col items-center gap-1 rounded-xl bg-white px-1 py-1.5 ring-1 transition hover:ring-primary/50 disabled:cursor-wait',
+                          active ? 'ring-2 ring-primary shadow-xs' : 'ring-border',
+                        )}
+                      >
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src={tovoCubeSrc(c.id)} alt="" width={320} height={320} className="size-10 object-contain sm:size-11" />
+                        <span className="w-full truncate text-center text-[10px] font-medium text-muted-foreground">{c.label.replace(/^(Harbor|Warm|Forest|Amber|Deep|Ocean|Studio|Midnight|Berry|Botanical|Graphite) /, '')}</span>
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
 
               <div>
                 <div className="mb-1.5 flex items-center justify-between">
@@ -332,12 +423,13 @@ export function AgentSettingsDrawer({
                 </p>
 
                 {teammates.length > 0 ? (
-                  <form onSubmit={(e) => void sendTeammateMessage(e)} className="mt-3 flex flex-col gap-2 rounded-xl border border-border bg-[#f8fafc] p-3">
-                    <div className="flex flex-col gap-2 sm:flex-row">
+                  <form onSubmit={(e) => void sendTeammateMessage(e)} className="mt-3 flex flex-col gap-2 rounded-xl border border-border bg-[#f8fafc] p-3" data-testid="teammate-messaging-form">
+                    <div className="flex w-full min-w-0 flex-col gap-2">
                       <select
                         value={handoffTarget}
                         onChange={(e) => setHandoffTarget(e.target.value)}
-                        className="h-9 rounded-lg border border-border bg-white px-2.5 text-xs text-foreground outline-none focus:border-primary"
+                        aria-label="Select teammate"
+                        className="h-9 w-full min-w-0 rounded-lg border border-border bg-white px-2.5 text-xs text-foreground outline-none focus:border-primary"
                       >
                         <option value="">Select teammate…</option>
                         {teammates.map((t) => (
@@ -346,12 +438,13 @@ export function AgentSettingsDrawer({
                           </option>
                         ))}
                       </select>
+                      <div className="flex w-full min-w-0 items-center gap-2">
                       <input
                         type="text"
                         value={handoffMsg}
                         onChange={(e) => setHandoffMsg(e.target.value)}
                         placeholder={`Message from ${agent.name} to teammate…`}
-                        className="h-9 flex-1 rounded-lg border border-border bg-white px-3 text-xs outline-none focus:border-primary"
+                        className="h-9 min-w-0 flex-1 rounded-lg border border-border bg-white px-3 text-xs outline-none focus:border-primary"
                       />
                       <button
                         type="submit"
@@ -360,6 +453,7 @@ export function AgentSettingsDrawer({
                       >
                         <Send className="size-3" /> Send
                       </button>
+                      </div>
                     </div>
                     {handoffNotice ? <p className="text-xs font-medium text-primary">{handoffNotice}</p> : null}
                   </form>

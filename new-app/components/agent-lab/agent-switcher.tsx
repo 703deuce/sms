@@ -2,7 +2,15 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { Check, ChevronDown, Plus, Sparkles, X } from 'lucide-react'
-import { AgentAvatar } from '@/components/agent-lab/team/agent-avatar'
+import { AgentAvatar, setAgentAvatarOverride } from '@/components/agent-lab/team/agent-avatar'
+import {
+  TOVO_CUBE_COLORWAYS,
+  encodeAvatarColor,
+  getColorway,
+  nextUnusedColorway,
+  tovoCubeSrc,
+  type TovoCubeColorwayId,
+} from '@/lib/agent-avatars'
 import type { TeamAgent } from '@/lib/agent-lab/team'
 import { gbPost } from '@/components/agent-lab/ops/gb14'
 import { AGENT_THREADS_CHANGED_EVENT } from '@/components/shell/sidebar-recent-threads'
@@ -14,12 +22,18 @@ export function AgentSwitcher({
   onSelectAgent,
   onAgentCreated,
   compact = false,
+  working = false,
+  statusLine,
 }: {
   agents: TeamAgent[]
   currentAgent: TeamAgent | null
   onSelectAgent: (agent: TeamAgent) => void
   onAgentCreated: (agent: TeamAgent) => void
   compact?: boolean
+  /** Agent is streaming / running work: avatar floats gently with a color-matched glow. */
+  working?: boolean
+  /** Plain-English one-line live status shown under the agent name while working. */
+  statusLine?: string | null
 }) {
   const [open, setOpen] = useState(false)
   const [createOpen, setCreateOpen] = useState(false)
@@ -29,6 +43,8 @@ export function AgentSwitcher({
   const [memory, setMemory] = useState('')
   const [saving, setSaving] = useState(false)
   const [err, setErr] = useState<string | null>(null)
+  const [colorway, setColorway] = useState<TovoCubeColorwayId | null>(null)
+  const pickedColor: TovoCubeColorwayId = colorway ?? nextUnusedColorway(agents)
   const ref = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
@@ -54,12 +70,25 @@ export function AgentSwitcher({
       }
       if (soul.trim()) payload.soul = soul.trim()
       if (memory.trim()) payload.memory = memory.trim()
+      payload.color = encodeAvatarColor(pickedColor)
       const created = await gbPost<TeamAgent>('agents', payload)
+      if (created?.id) {
+        if (created.color !== payload.color) {
+          try {
+            await gbPost('agents/' + encodeURIComponent(created.id), { color: payload.color })
+            created.color = payload.color
+          } catch {
+            /* avatar falls back to a deterministic colorway */
+          }
+        }
+        setAgentAvatarOverride(created.id, { color: payload.color })
+      }
       setCreateOpen(false)
       setName('')
       setRole('')
       setSoul('')
       setMemory('')
+      setColorway(null)
       window.dispatchEvent(new CustomEvent(AGENT_THREADS_CHANGED_EVENT))
       onAgentCreated(created)
     } catch (error) {
@@ -86,7 +115,10 @@ export function AgentSwitcher({
               avatar={currentAgent.avatar}
               name={currentAgent.name}
               color={currentAgent.color}
+              agentId={currentAgent.id}
+              isDefault={currentAgent.is_default}
               size="sm"
+              working={working}
               running={currentAgent.running}
             />
           ) : null}
@@ -94,7 +126,11 @@ export function AgentSwitcher({
             <span className="block truncate text-sm font-semibold leading-tight text-foreground">
               {currentAgent?.name ?? 'Chief of Staff'}
             </span>
-            {!compact && currentAgent?.role ? (
+            {working ? (
+              <span className="block max-w-[11rem] truncate text-[11px] leading-tight text-primary sm:max-w-[16rem]" data-testid="agent-working-status" aria-live="polite">
+                {statusLine || 'Working on your request'}
+              </span>
+            ) : !compact && currentAgent?.role ? (
               <span className="hidden truncate text-[11px] leading-tight text-muted-foreground sm:block">
                 {currentAgent.role}
               </span>
@@ -133,7 +169,7 @@ export function AgentSwitcher({
                       active && 'bg-[#eaf1ff]/70',
                     )}
                   >
-                    <AgentAvatar avatar={a.avatar} name={a.name} color={a.color} size="sm" running={a.running} />
+                    <AgentAvatar avatar={a.avatar} name={a.name} color={a.color} agentId={a.id} isDefault={a.is_default} size="sm" running={a.running} />
                     <span className="min-w-0 flex-1">
                       <span className="flex items-center gap-1.5 text-sm font-medium text-foreground">
                         <span className="truncate">{a.name}</span>
@@ -203,6 +239,45 @@ export function AgentSwitcher({
                   {err}
                 </div>
               ) : null}
+              <div className="rounded-xl border border-border bg-[#f8fafc] p-3" data-testid="new-agent-colorway">
+                <div className="flex items-center gap-3">
+                  <span className="grid size-14 shrink-0 place-items-center rounded-xl bg-white ring-1 ring-border">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={tovoCubeSrc(pickedColor)} alt="" width={320} height={320} className="size-12 object-contain" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-foreground">Bot Colorway</p>
+                    <p className="text-[11px] text-muted-foreground">
+                      {getColorway(pickedColor).label}
+                      {colorway ? '' : ' · picked automatically'}
+                    </p>
+                  </div>
+                </div>
+                <div className="mt-2.5 grid grid-cols-6 gap-1.5 sm:grid-cols-12" role="radiogroup" aria-label="Bot colorway">
+                  {TOVO_CUBE_COLORWAYS.map((c) => {
+                    const active = c.id === pickedColor
+                    return (
+                      <button
+                        key={c.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        aria-label={c.label}
+                        title={c.label}
+                        data-testid={'new-agent-colorway-' + c.id}
+                        onClick={() => setColorway(c.id)}
+                        className={cn(
+                          'grid aspect-square place-items-center rounded-lg bg-white p-0.5 ring-1 transition hover:ring-primary/50',
+                          active ? 'ring-2 ring-primary' : 'ring-border',
+                        )}
+                      >
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src={tovoCubeSrc(c.id)} alt="" width={320} height={320} className="h-full w-full object-contain" />
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
               <div>
                 <label className="mb-1 block text-xs font-semibold text-foreground">Agent Name *</label>
                 <input

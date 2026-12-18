@@ -548,3 +548,36 @@
 .fc-md tbody tr:nth-child(even) td {
   background: #fafcff;
 }
+
+/* Tovo Cube bot avatars (Dec 18 2026): static when idle; gentle float + soft color-matched glow while working. */
+.tovo-avatar-img {
+  filter: drop-shadow(0 1px 1px rgba(11, 31, 51, 0.08));
+}
+.tovo-avatar-working::before {
+  content: '';
+  position: absolute;
+  inset: -3px;
+  border-radius: 9999px;
+  background: radial-gradient(circle, var(--tovo-glow, rgba(29, 78, 216, 0.38)) 0%, transparent 70%);
+  animation: tovo-glow 2.2s ease-in-out infinite;
+  pointer-events: none;
+}
+.tovo-avatar-working .tovo-avatar-img {
+  position: relative;
+  animation: tovo-float 2.2s ease-in-out infinite;
+}
+@keyframes tovo-float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-2px); }
+}
+@keyframes tovo-glow {
+  0%, 100% { opacity: 0.55; transform: scale(0.96); }
+  50% { opacity: 1; transform: scale(1.06); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tovo-avatar-working::before,
+  .tovo-avatar-working .tovo-avatar-img {
+    animation: none !important;
+  }
+  .tovo-avatar-working::before { opacity: 0.8; }
+}
