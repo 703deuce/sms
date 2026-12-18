@@ -123,7 +123,7 @@ export const AGENT_PAGES: SidebarNavItem[] = []
 
 /**
  * Ultra-lean unified Transovo main menu (John Jones, Dec 18 2026):
- * 4 top-level items (Chat, Agents, Images, Builder) + Security & Settings in the footer.
+ * 4 top-level items (Chat, Agents, Images, Builder) + Settings in the footer.
  * Cleanly maps 1:1 to web and the upcoming mobile app.
  */
 export const PLATFORM_NAV: SidebarNavItem[] = [
@@ -131,13 +131,12 @@ export const PLATFORM_NAV: SidebarNavItem[] = [
   AGENT_PARENT,
   { id: 'images', label: 'Images', href: '/images', icon: 'imagesStudio', group: 'top' },
   { id: 'agent-builder', label: 'Builder', href: '/app/agent-lab/builder', icon: 'agentBuilder', group: 'top' },
-  { id: 'security', label: 'Security', href: '/app/agent-lab/security', icon: 'security', group: 'footer' },
 ]
 
 /** Every primary menu item in display order. */
 export const AGENT_NAV: SidebarNavItem[] = PLATFORM_NAV
 
-/** The menu as shown: ultra-lean top nav + Security & Settings in footer. */
+/** The menu as shown: ultra-lean top nav + Settings in footer. */
 export function visibleSidebarNav(f: SidebarNavFlags): SidebarNavItem[] {
   const base = buildSidebarNav(f).filter(
     (i) => i.id !== 'agent-lab' && i.id !== 'learn' && !(VIDEO_NAV_HIDDEN && VIDEO_NAV_IDS.has(i.id)),

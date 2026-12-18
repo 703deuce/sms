@@ -370,14 +370,12 @@ export function AppSidebar({
   const activeId = activeSidebarId(pathname ?? '', searchParams)
   const activeAgentId = activeAgentNavId(pathname ?? '')
   const group = (g: SidebarNavGroup) => items.filter((i) => i.group === g)
-  const footerSecurity = group('footer').find((i) => i.id === 'security')
   const footerSettings = group('footer').find((i) => i.id === 'settings')
   const footerLearn = group('footer').find((i) => i.id === 'learn')
 
   const footerBody = (
     <>
       <SidebarMenu data-nav-group="footer">
-        {footerSecurity && <NavItemRow item={footerSecurity} active={activeAgentId === footerSecurity.id} />}
         {footerSettings && <NavItemRow item={footerSettings} active={activeAgentId === footerSettings.id || activeId === footerSettings.id} />}
         {footerLearn && (
           <SidebarMenuItem>

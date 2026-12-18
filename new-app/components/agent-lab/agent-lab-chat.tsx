@@ -2455,31 +2455,32 @@ export function AgentLabChat() {
                 </span>
               </span>
             </button>
-            <div className="flex min-w-0 flex-1 items-center justify-end gap-1.5">
+            <div className="flex min-w-0 flex-1 items-center justify-end gap-1 md:flex-nowrap">
             <Button
               size="xs"
               variant="outline"
               data-testid="agent-settings-btn"
-              className="gap-1.5"
+              className="shrink-0 gap-1 whitespace-nowrap"
               onClick={() => {
                 setSettingsTab('soul')
                 setSettingsOpen(true)
               }}
             >
               <Settings2 className="size-3.5" />
-              <span>Agent Settings</span>
+              <span className="hidden xl:inline">Agent Settings</span>
+              <span className="xl:hidden">Settings</span>
             </Button>
             {activeId && !isMainChat && currentAgent?.conversation_id ? (
-              <Button size="xs" variant="outline" className="max-md:h-11" onClick={openMainChat} title={`Back to chat with ${agentName}`}><span className="md:hidden">Main chat</span><span className="max-md:hidden">Back to chat with {agentName}</span></Button>
+              <Button size="xs" variant="outline" className="shrink-0 whitespace-nowrap max-md:h-11" onClick={openMainChat} title={`Back to chat with ${agentName}`}><span className="xl:hidden">Main chat</span><span className="hidden xl:inline">Back to chat with {agentName}</span></Button>
             ) : null}
-            <Button size="xs" variant="ghost" className="max-md:size-11 max-md:[&_svg]:size-5" aria-label="Start a new chat" onClick={() => setPickerOpen(true)}>
-              <Plus /> <span className="hidden sm:inline">New chat</span>
+            <Button size="xs" variant="ghost" className="shrink-0 whitespace-nowrap max-md:size-11 max-md:[&_svg]:size-5" aria-label="Start a new chat" onClick={() => setPickerOpen(true)}>
+              <Plus /> <span className="hidden lg:inline">New chat</span>
             </Button>
-            <Button size="xs" variant="ghost" className="max-md:size-11 max-md:[&_svg]:size-5" aria-label={`${agentName} threads`} onClick={() => setMobileList(true)}>
-              <MessagesSquare /> <span className="hidden sm:inline">Threads</span>
+            <Button size="xs" variant="ghost" className="shrink-0 whitespace-nowrap max-md:size-11 max-md:[&_svg]:size-5" aria-label={`${agentName} threads`} onClick={() => setMobileList(true)}>
+              <MessagesSquare /> <span className="hidden lg:inline">Threads</span>
               {earlierConversations.length ? <Badge variant="secondary" className="max-sm:hidden">{earlierConversations.length}</Badge> : null}
             </Button>
-            <div className="flex min-w-0 flex-wrap items-center gap-1 md:justify-end">
+            <div className="flex min-w-0 shrink-0 flex-wrap items-center gap-1 md:flex-nowrap md:justify-end">
               {adminView.isAdmin ? <DetailToggle detail={adminView.detail} onChange={adminView.setDetail} /> : null}
               {activeId ? (
                 <Badge variant={running || backgroundActive ? 'default' : 'secondary'}>{running || backgroundActive ? 'Working' : status}</Badge>
@@ -2489,7 +2490,7 @@ export function AgentLabChat() {
                   <Button
                     size="xs"
                     variant="outline"
-                    className="max-md:h-11 max-md:min-w-11 max-md:px-2.5"
+                    className="shrink-0 whitespace-nowrap max-md:h-11 max-md:min-w-11 max-md:px-2.5"
                     disabled={sending}
                     title="Finish now: stop the current sub-task, deliver the best current result and list open issues"
                     onClick={() => steer(WRAP_UP)}
@@ -2499,7 +2500,7 @@ export function AgentLabChat() {
                   <Button
                     size="xs"
                     variant="outline"
-                    className="max-md:h-11 max-md:min-w-11 max-md:px-2.5"
+                    className="shrink-0 whitespace-nowrap max-md:h-11 max-md:min-w-11 max-md:px-2.5"
                     disabled={sending}
                     title="Drop the part it is working on and continue with the rest"
                     onClick={() => steer(SKIP)}
@@ -2510,13 +2511,13 @@ export function AgentLabChat() {
               ) : null}
               {/* t896u-t901u: the header keeps only this chat's Files and Live screen. Vault, Connections and Pages are on the main menu;
                   the one bell is the app header bell. */}
-              <Button size="sm" variant={showScreen ? 'default' : 'outline'} className="max-md:size-11 max-md:px-0" title="Live screen" onClick={() => setShowScreen((v) => !v)}>
+              <Button size="sm" variant={showScreen ? 'default' : 'outline'} className="shrink-0 whitespace-nowrap max-md:size-11 max-md:px-0" title="Live screen" onClick={() => setShowScreen((v) => !v)}>
                 <Monitor /> <span className="max-md:sr-only">Live screen</span>
               </Button>
               <Button
                 size="sm"
                 variant={filesOpen || mobileFiles ? 'default' : 'outline'}
-                className="max-md:h-11 max-md:min-w-11 max-md:px-2.5"
+                className="shrink-0 whitespace-nowrap max-md:h-11 max-md:min-w-11 max-md:px-2.5"
                 title="Files in this chat"
                 onClick={() => {
                   if (typeof window !== 'undefined' && window.matchMedia('(max-width: 767px)').matches) {

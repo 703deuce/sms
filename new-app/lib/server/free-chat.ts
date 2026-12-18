@@ -4,8 +4,17 @@ import { harness } from '@/lib/server/agent-lab-harness'
 import { redactSecrets } from '@/lib/server/agent-lab'
 import { addPassage, buildSourceEvidence, extractSourcesWithSnippets, numberInlineCitations } from '@/lib/source-evidence'
 import { fetchRelatedImages, type FreeChatImage } from '@/lib/server/free-chat-images'
+import { fetchRelatedVideos } from '@/lib/server/free-chat-videos'
+import { resolveInstantWidget } from '@/lib/server/free-chat-widgets'
+import {
+  sanitizeSiteDomain,
+  type FreeChatDepth,
+  type FreeChatFocus,
+  type FreeChatVideo,
+  type FreeChatWidget,
+} from '@/lib/free-chat-types'
 
-export type { FreeChatImage }
+export type { FreeChatDepth, FreeChatFocus, FreeChatImage, FreeChatVideo, FreeChatWidget }
 
 export const FREE_CHAT_DAILY_LIMIT = 5
 export const FREE_CHAT_MAX_CHARS = 2000
@@ -107,10 +116,17 @@ export function clientIp(request: NextRequest): string {
   return 'unknown'
 }
 
+const MAX_TRACKED_KEYS = 10_000
+
 function pruneOldEntries(map: Map<string, { day: string; count: number }>, today: string) {
   if (map.size < 2000) return
   for (const [k, v] of map) {
     if (v.day !== today) map.delete(k)
+  }
+  while (map.size > MAX_TRACKED_KEYS) {
+    const oldest = map.keys().next().value
+    if (oldest === undefined) break
+    map.delete(oldest)
   }
 }
 
@@ -336,15 +352,153 @@ function contentBlocksText(content: unknown): string {
 }
 
 
+function buildFocusedPrompt(
+  message: string,
+  focus: FreeChatFocus = 'web',
+  depth: FreeChatDepth = 'balanced',
+  siteDomain?: string,
+): string {
+  const cleanSite = focus === 'site' ? sanitizeSiteDomain(siteDomain) : ''
+  const directives: string[] = []
+
+  if (focus === 'discussions') {
+    directives.push('Focus web searches on community discussions, forums, Reddit, Hacker News, and real user perspectives.')
+  } else if (focus === 'academic') {
+    directives.push('Focus web searches on peer-reviewed research, academic papers (arXiv, PubMed, .edu, Nature), and primary data.')
+  } else if (focus === 'videos') {
+    directives.push('Focus web searches on video explainers, talks, reviews, and demos (YouTube, Vimeo) alongside key takeaways.')
+  } else if (focus === 'site' && cleanSite) {
+    directives.push(`Restrict web searches strictly to site:${cleanSite} and cite pages from ${cleanSite}.`)
+  }
+
+  if (depth === 'speed') {
+    directives.push('Keep research ultra-fast (at most 1 concise search if web facts are needed) and give a crisp, direct answer.')
+  } else if (depth === 'deep') {
+    directives.push('Perform thorough multi-angle web research across multiple authoritative sources and synthesize a comprehensive, well-structured answer with inline citations.')
+  }
+
+  if (directives.length === 0) return message
+  return `[Search preferences: ${directives.join(' ')}]\n\n${message}`
+}
+
+/** Strip stray agent tool-preamble lines ("Let me search for that...") that sometimes leak ahead of the real answer. */
+function stripStrayPreamble(text: string): string {
+  const trimmed = text.trim()
+  if (!trimmed) return ''
+  const paras = trimmed.split(/\n\n+/)
+  if (paras.length <= 1) return trimmed
+  const first = paras[0].trim()
+  if (
+    first.length < 180 &&
+    /^(let me |i'll |i will |searching |looking up |checking |one moment|hold on|sure,? let me)/i.test(first) &&
+    !first.includes('http') &&
+    !/\[\d+\]/.test(first)
+  ) {
+    return paras.slice(1).join('\n\n').trim()
+  }
+  return trimmed
+}
+
+/** Generate 3 concise, relevant clickable follow-up questions for researched answers. */
+function buildFollowUps(
+  userQuery: string,
+  answer: string,
+  sources: FreeChatSource[],
+  focus: FreeChatFocus,
+  widget: FreeChatWidget | null,
+): string[] {
+  if (sources.length === 0 && !widget) return []
+  const q = userQuery.trim().replace(/[?!.]+$/, '').trim()
+  if (!q) return []
+
+  if (widget?.kind === 'weather') {
+    return [
+      `What is the 7-day forecast for ${widget.location}?`,
+      `What should I wear in ${widget.location} today?`,
+      `Best indoor and outdoor activities in ${widget.location}`,
+    ]
+  }
+  if (widget?.kind === 'quote') {
+    return [
+      `What is driving ${widget.name} (${widget.symbol}) price movement lately?`,
+      `Compare ${widget.symbol} performance over the past year`,
+      `Latest analyst outlook and news for ${widget.name}`,
+    ]
+  }
+  if (widget?.kind === 'time') {
+    return [
+      `What is the current weather in ${widget.location}?`,
+      `Time difference between ${widget.location} and New York`,
+    ]
+  }
+
+  // Extract a clean short subject from the user's question
+  const subject = q
+    .replace(/^(what are |what is |what's |how does |how do |who is |when is |where is |tell me about |explain |compare |latest |current )/i, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 68)
+
+  const out: string[] = []
+  const seen = new Set<string>()
+  const push = (item: string) => {
+    const clean = item.trim()
+    if (!clean || clean.length > 96) return
+    const key = clean.toLowerCase()
+    if (seen.has(key)) return
+    seen.add(key)
+    out.push(clean)
+  }
+
+  // Pull up to 1 subtopic from markdown headings in the answer
+  for (const m of answer.matchAll(/^#{2,3}\s+([^\n#]{4,60})$/gm)) {
+    const heading = m[1].replace(/[*_`]/g, '').trim()
+    if (heading && !/^(summary|overview|sources|references|conclusion)$/i.test(heading)) {
+      push(`Tell me more about ${heading}`)
+      break
+    }
+  }
+
+  if (focus === 'academic') {
+    push(`What are the key limitations or open questions around ${subject}?`)
+    push(`Summarize the most cited recent studies on ${subject}`)
+  } else if (focus === 'discussions') {
+    push(`What are the most common pros and cons people report for ${subject}?`)
+    push(`What alternatives do people recommend instead of ${subject}?`)
+  } else {
+    push(`How does ${subject} compare to the top alternatives?`)
+    push(`What are the latest pricing, specs, or release details for ${subject}?`)
+    push(`What are the main pros, cons, and trade-offs of ${subject}?`)
+  }
+
+  return out.slice(0, 3)
+}
+
 export async function streamFreeChatTurn(opts: {
   chatId: string
   message: string
+  focus?: FreeChatFocus
+  depth?: FreeChatDepth
+  siteDomain?: string
   signal: AbortSignal
   onActivity: (a: FreeChatActivity) => void
   onSources: (s: FreeChatSource[]) => void
   onImages?: (imgs: FreeChatImage[]) => void
+  onVideos?: (videos: FreeChatVideo[]) => void
+  onWidget?: (widget: FreeChatWidget) => void
   onDelta: (fullText: string) => void
-}): Promise<{ text: string; sources: FreeChatSource[]; images: FreeChatImage[]; elapsedMs: number }> {
+}): Promise<{
+  text: string
+  sources: FreeChatSource[]
+  images: FreeChatImage[]
+  videos: FreeChatVideo[]
+  widget: FreeChatWidget | null
+  followUps: string[]
+  elapsedMs: number
+}> {
+  const focus: FreeChatFocus = opts.focus ?? 'web'
+  const depth: FreeChatDepth = opts.depth ?? 'balanced'
+  const siteDomain = focus === 'site' ? sanitizeSiteDomain(opts.siteDomain) : ''
   const startedAt = Date.now()
   const c = await harness(opts.chatId, { customer: FREE_CHAT_CUSTOMER, main: false })
   if (c.fresh) {
@@ -432,6 +586,20 @@ export async function streamFreeChatTurn(opts: {
   let pendingWritingText = false
   let relatedImages: FreeChatImage[] = []
   let imageSearchPromise: Promise<FreeChatImage[]> | null = null
+  let relatedVideos: FreeChatVideo[] = []
+  let videoSearchPromise: Promise<FreeChatVideo[]> | null = null
+  let resolvedWidget: FreeChatWidget | null = null
+
+  const widgetPromise = resolveInstantWidget(opts.message, turnAbort.signal)
+    .then((w) => {
+      if (w) {
+        resolvedWidget = w
+        opts.onWidget?.(w)
+      }
+      return w
+    })
+    .catch(() => null)
+
   const startImageSearch = (query: string) => {
     if (imageSearchPromise) return
     imageSearchPromise = fetchRelatedImages({ query, signal: turnAbort.signal })
@@ -443,6 +611,21 @@ export async function streamFreeChatTurn(opts: {
         return imgs
       })
       .catch(() => [])
+  }
+  const startVideoSearch = (query: string) => {
+    if (videoSearchPromise) return
+    videoSearchPromise = fetchRelatedVideos({ query, signal: turnAbort.signal })
+      .then((vids) => {
+        if (vids.length > 0) {
+          relatedVideos = vids
+          opts.onVideos?.(vids)
+        }
+        return vids
+      })
+      .catch(() => [])
+  }
+  if (focus === 'videos') {
+    startVideoSearch(opts.message)
   }
 
   const toolsRunning = () => {
@@ -469,11 +652,17 @@ export async function streamFreeChatTurn(opts: {
     if (writingSignaled) return
     writingSignaled = true
     pendingWritingText = false
-    opts.onActivity({ id: 'think', kind: 'thinking', label: 'Thinking…', done: true })
-    opts.onActivity({ id: 'synth', kind: 'writing', label: 'Writing answer…', done: false })
+    opts.onActivity({ id: 'think', kind: 'thinking', label: 'Understanding your question…', done: true })
+    const count = sourcesByUrl.size
+    opts.onActivity({
+      id: 'synth',
+      kind: 'writing',
+      label: count > 0 ? `Found ${count} ${count === 1 ? 'source' : 'sources'} — writing answer…` : 'Writing answer…',
+      done: false,
+    })
   }
 
-  opts.onActivity({ id: 'think', kind: 'thinking', label: 'Thinking…', done: false })
+  opts.onActivity({ id: 'think', kind: 'thinking', label: 'Understanding your question…', done: false })
 
   // Open push stream BEFORE sending prompt so zero events or deltas can be missed.
   const follow = c.remote.session.follow(
@@ -482,9 +671,10 @@ export async function streamFreeChatTurn(opts: {
   )
 
   const requestId = `fc-${crypto.randomUUID()}`
+  const effectivePrompt = buildFocusedPrompt(opts.message, focus, depth, siteDomain)
   const promptPromise = c.remote.session.prompt({
     sessionId: c.sessionId,
-    content: [{ type: 'text', text: opts.message }],
+    content: [{ type: 'text', text: effectivePrompt }],
     requestId,
     mode: 'queue',
   })
@@ -539,7 +729,7 @@ export async function streamFreeChatTurn(opts: {
             writingSignaled = false
             opts.onActivity({ id: 'synth', kind: 'writing', label: 'Writing answer…', done: true })
           }
-          opts.onActivity({ id: 'think', kind: 'thinking', label: 'Thinking…', done: true })
+          opts.onActivity({ id: 'think', kind: 'thinking', label: 'Understanding your question…', done: true })
           for (const b of calls) {
             const callId = String(b.id ?? crypto.randomUUID())
             let args: Record<string, any> = {}
@@ -553,10 +743,11 @@ export async function streamFreeChatTurn(opts: {
             if (toolName.includes('search')) {
               const q = String(args.query ?? args.q ?? '').trim()
               startImageSearch(q || opts.message)
+              startVideoSearch(q || opts.message)
               act = {
                 id: callId,
                 kind: 'search',
-                label: q ? `Searching: ${q.slice(0, 72)}` : 'Searching the web…',
+                label: q ? `Searching for "${q.slice(0, 64)}"` : 'Searching the web…',
                 detail: q || undefined,
                 done: false,
               }
@@ -625,7 +816,8 @@ export async function streamFreeChatTurn(opts: {
     turnAbort.abort()
   }
 
-  const answer = (finalText || redactSecrets(liveDraft)).trim()
+  const rawAnswer = (finalText || redactSecrets(liveDraft)).trim()
+  const answer = sawToolCall ? stripStrayPreamble(rawAnswer) : rawAnswer
   if (answer) {
     addSources(extractSourcesFromText(answer))
   }
@@ -659,13 +851,23 @@ export async function streamFreeChatTurn(opts: {
     }
   })
   const numberedAnswer = numberInlineCitations(answer, finalSources)
-  opts.onActivity({ id: 'think', kind: 'thinking', label: 'Thinking…', done: true })
+  opts.onActivity({ id: 'think', kind: 'thinking', label: 'Understanding your question…', done: true })
   if (writingSignaled) {
-    opts.onActivity({ id: 'synth', kind: 'writing', label: 'Writing answer…', done: true })
+    const count = finalSources.length
+    opts.onActivity({
+      id: 'synth',
+      kind: 'writing',
+      label: count > 0 ? `Synthesized ${count} ${count === 1 ? 'source' : 'sources'}` : 'Finished answer',
+      done: true,
+    })
   }
 
+  await Promise.race([widgetPromise, new Promise((r) => setTimeout(r, 250))])
   if (imageSearchPromise && relatedImages.length === 0) {
     await Promise.race([imageSearchPromise, new Promise((r) => setTimeout(r, 450))])
+  }
+  if (videoSearchPromise && relatedVideos.length === 0) {
+    await Promise.race([videoSearchPromise, new Promise((r) => setTimeout(r, 450))])
   }
   if (relatedImages.length === 0 && finalSources.length > 0 && sawToolCall) {
     const ogFallback = await Promise.race([
@@ -681,10 +883,15 @@ export async function streamFreeChatTurn(opts: {
     }
   }
 
+  const followUps = buildFollowUps(opts.message, answer, finalSources, focus, resolvedWidget)
+
   return {
     text: answer ? numberedAnswer : 'I ran into a brief hiccup finishing that answer. Please try asking again.',
     sources: finalSources,
     images: relatedImages,
+    videos: relatedVideos,
+    widget: resolvedWidget,
+    followUps,
     elapsedMs: Date.now() - startedAt,
   }
 }

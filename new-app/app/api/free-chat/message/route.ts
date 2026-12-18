@@ -7,16 +7,19 @@ import {
   setSessionCookie,
   streamFreeChatTurn,
 } from '@/lib/server/free-chat'
+import { sanitizeSiteDomain, type FreeChatDepth, type FreeChatFocus } from '@/lib/free-chat-types'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
 
 const ENC = new TextEncoder()
+const VALID_FOCUS = new Set<FreeChatFocus>(['web', 'discussions', 'academic', 'videos', 'site'])
+const VALID_DEPTH = new Set<FreeChatDepth>(['speed', 'balanced', 'deep'])
 
 export async function POST(request: NextRequest) {
   const { session, ip, remaining } = getOrCreateSession(request)
 
-  let body: { message?: unknown } = {}
+  let body: { message?: unknown; focus?: unknown; depth?: unknown; siteDomain?: unknown } = {}
   try {
     body = await request.json()
   } catch {
@@ -34,10 +37,20 @@ export async function POST(request: NextRequest) {
     )
   }
 
+  const focus: FreeChatFocus =
+    typeof body.focus === 'string' && VALID_FOCUS.has(body.focus as FreeChatFocus)
+      ? (body.focus as FreeChatFocus)
+      : 'web'
+  const depth: FreeChatDepth =
+    typeof body.depth === 'string' && VALID_DEPTH.has(body.depth as FreeChatDepth)
+      ? (body.depth as FreeChatDepth)
+      : 'balanced'
+  const siteDomain = focus === 'site' && typeof body.siteDomain === 'string' ? sanitizeSiteDomain(body.siteDomain) : ''
+
   if (remaining <= 0) {
     const res = Response.json(
       {
-        error: 'You have used all 5 free messages for today. Sign up to unlock unlimited Chat, the autonomous Agent, Builder, and Security.',
+        error: 'You have used all 5 free messages for today. Sign up to unlock unlimited Chat, the autonomous Agent, and Builder.',
         code: 'RATE_LIMITED',
         remaining: 0,
         limit: FREE_CHAT_DAILY_LIMIT,
@@ -50,6 +63,12 @@ export async function POST(request: NextRequest) {
 
   const { session: updatedSession, remaining: nextRemaining } = recordTurnUsage(session, ip)
 
+  const streamAbort = new AbortController()
+  const onReqAbort = () => streamAbort.abort()
+  request.signal.addEventListener('abort', onReqAbort, { once: true })
+
+  let cleanupTimers: (() => void) | null = null
+
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
       let closed = false
@@ -59,17 +78,7 @@ export async function POST(request: NextRequest) {
           controller.enqueue(ENC.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`))
         } catch {
           closed = true
-        }
-      }
-      const close = () => {
-        if (closed) return
-        closed = true
-        clearInterval(keepalive)
-        if (deltaTimer) clearTimeout(deltaTimer)
-        try {
-          controller.close()
-        } catch {
-          /* already closed */
+          streamAbort.abort()
         }
       }
 
@@ -85,6 +94,23 @@ export async function POST(request: NextRequest) {
         }
       }
 
+      cleanupTimers = () => {
+        clearInterval(keepalive)
+        if (deltaTimer) clearTimeout(deltaTimer)
+        request.signal.removeEventListener('abort', onReqAbort)
+      }
+
+      const close = () => {
+        if (closed) return
+        closed = true
+        cleanupTimers?.()
+        try {
+          controller.close()
+        } catch {
+          /* already closed */
+        }
+      }
+
       send('meta', {
         chatId: updatedSession.chatId,
         used: updatedSession.used,
@@ -95,10 +121,15 @@ export async function POST(request: NextRequest) {
       void streamFreeChatTurn({
         chatId: updatedSession.chatId,
         message: raw,
-        signal: request.signal,
+        focus,
+        depth,
+        siteDomain,
+        signal: streamAbort.signal,
         onActivity: (activity) => send('activity', activity),
         onSources: (sources) => send('sources', { sources }),
         onImages: (images) => send('images', { images }),
+        onVideos: (videos) => send('videos', { videos }),
+        onWidget: (widget) => send('widget', { widget }),
         onDelta: (fullText) => {
           pendingDelta = fullText
           if (!deltaTimer) deltaTimer = setTimeout(flushDelta, 45)
@@ -110,6 +141,9 @@ export async function POST(request: NextRequest) {
             text: result.text,
             sources: result.sources,
             images: result.images,
+            videos: result.videos,
+            widget: result.widget,
+            followUps: result.followUps,
             elapsedMs: result.elapsedMs,
             used: updatedSession.used,
             remaining: nextRemaining,
@@ -119,11 +153,17 @@ export async function POST(request: NextRequest) {
         })
         .catch((err) => {
           flushDelta()
-          const msg = err instanceof Error ? err.message : 'Something went wrong.'
-          console.error('[free-chat] turn error:', msg)
-          send('error', { message: 'Could not complete that answer right now. Please try again.' })
+          if (!streamAbort.signal.aborted) {
+            const msg = err instanceof Error ? err.message : 'Something went wrong.'
+            console.error('[free-chat] turn error:', msg)
+            send('error', { message: 'Could not complete that answer right now. Please try again.' })
+          }
           close()
         })
+    },
+    cancel() {
+      streamAbort.abort()
+      cleanupTimers?.()
     },
   })
 

@@ -7,6 +7,8 @@ import remarkGfm from 'remark-gfm'
 import {
   ArrowRight,
   ArrowUp,
+  ArrowUpRight,
+  BookOpen,
   Bot,
   Check,
   ChevronDown,
@@ -14,16 +16,20 @@ import {
   Copy,
   Download,
   ExternalLink,
-  Image as ImageIcon,
+  Gauge,
   Globe,
+  GraduationCap,
   Hammer,
+  Image as ImageIcon,
   Loader2,
   Lock,
+  MessageSquareText,
   Plus,
   Search,
   ShieldCheck,
   Sparkles,
   Square,
+  Video,
   X,
 } from 'lucide-react'
 import { MarketingLogo } from '@/components/marketing/logo'
@@ -50,6 +56,14 @@ import {
   MobileResearchBar,
   type ResearchImageItem,
 } from '@/components/free-chat/research-rail'
+import { InstantWidgetCard } from '@/components/free-chat/instant-widget-card'
+import {
+  sanitizeSiteDomain,
+  type FreeChatDepth,
+  type FreeChatFocus,
+  type FreeChatVideo,
+  type FreeChatWidget,
+} from '@/lib/free-chat-types'
 import type { SourceEvidenceItem } from '@/lib/source-evidence'
 import { hrefs } from '@/components/marketing/links'
 import { saveStudioHandoff } from '@/lib/image-gallery-db'
@@ -72,6 +86,9 @@ type ChatMessage = {
   activities?: ActivityStep[]
   sources?: SourceItem[]
   images?: ResearchImageItem[]
+  videos?: FreeChatVideo[]
+  widget?: FreeChatWidget | null
+  followUps?: string[]
   streaming?: boolean
   elapsedMs?: number
   error?: string
@@ -87,6 +104,20 @@ type ChatMessage = {
 }
 
 type ProMode = 'agent' | 'builder' | 'security' | null
+
+const FOCUS_OPTIONS: Array<{ id: FreeChatFocus; label: string; shortLabel: string; icon: typeof Globe }> = [
+  { id: 'web', label: 'Web', shortLabel: 'Web', icon: Globe },
+  { id: 'discussions', label: 'Discussions', shortLabel: 'Discussions', icon: MessageSquareText },
+  { id: 'academic', label: 'Academic', shortLabel: 'Academic', icon: GraduationCap },
+  { id: 'videos', label: 'Videos', shortLabel: 'Videos', icon: Video },
+  { id: 'site', label: 'Specific site', shortLabel: 'Site', icon: BookOpen },
+]
+
+const DEPTH_OPTIONS: Array<{ id: FreeChatDepth; label: string }> = [
+  { id: 'speed', label: 'Speed' },
+  { id: 'balanced', label: 'Balanced' },
+  { id: 'deep', label: 'Deep' },
+]
 
 const STARTER_PROMPTS = [
   {
@@ -214,43 +245,52 @@ function ActivityRail({
   const summaryLabel = streaming
     ? activeStep.label
     : searchSteps.length > 0
-      ? `Searched ${searchSteps.length} ${searchSteps.length === 1 ? 'query' : 'queries'}${sourceCount > 0 ? ` · ${sourceCount} sources` : ''}${secs ? ` · ${secs}` : ''}`
+      ? `Researched ${searchSteps.length} ${searchSteps.length === 1 ? 'search' : 'searches'}${sourceCount > 0 ? ` · ${sourceCount} sources` : ''}${secs ? ` · ${secs}` : ''}`
       : `Answered directly${secs ? ` · ${secs}` : ''}`
 
   return (
-    <div className="mb-3">
+    <div className="mb-3" data-testid="research-progress-card">
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
         className={cn(
-          'inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs font-medium transition-colors',
+          'inline-flex max-w-full items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium transition-all',
           streaming
-            ? 'border-[#1652f0]/25 bg-[#f2f6ff] text-[#0f3fc4]'
-            : 'border-border bg-[#f8fafd] text-muted-foreground hover:border-foreground/20 hover:text-foreground',
+            ? 'border-[#1652f0]/30 bg-[#f2f6ff] text-[#0f3fc4] shadow-[0_2px_10px_-4px_rgba(22,82,240,0.28)]'
+            : 'border-[#dce5f0] bg-[#f8fafd] text-[#475569] hover:border-[#1652f0]/30 hover:text-[#0b1f33]',
         )}
       >
         {streaming ? (
-          <Loader2 className="size-3.5 animate-spin text-[#1652f0]" aria-hidden />
+          <span className="relative flex size-3.5 shrink-0 items-center justify-center">
+            <span className="absolute inline-flex size-3 animate-ping rounded-full bg-[#1652f0]/35" />
+            <Loader2 className="relative size-3.5 animate-spin text-[#1652f0]" aria-hidden />
+          </span>
         ) : searchSteps.length > 0 ? (
-          <Search className="size-3.5 text-[#1652f0]" aria-hidden />
+          <Search className="size-3.5 shrink-0 text-[#1652f0]" aria-hidden />
         ) : (
-          <Sparkles className="size-3.5 text-[#1652f0]" aria-hidden />
+          <Sparkles className="size-3.5 shrink-0 text-[#1652f0]" aria-hidden />
         )}
-        <span className="max-w-[280px] truncate sm:max-w-[440px]">{summaryLabel}</span>
-        <ChevronDown className={cn('size-3.5 transition-transform duration-200', open && 'rotate-180')} aria-hidden />
+        <span className="max-w-[230px] truncate sm:max-w-[460px]">{summaryLabel}</span>
+        {streaming && sourceCount > 0 && (
+          <span className="shrink-0 rounded-full bg-white px-1.5 py-0.5 text-[10.5px] font-semibold tabular-nums text-[#0f3fc4]">
+            {sourceCount} {sourceCount === 1 ? 'source' : 'sources'}
+          </span>
+        )}
+        <ChevronDown className={cn('size-3.5 shrink-0 transition-transform duration-200', open && 'rotate-180')} aria-hidden />
       </button>
 
       {open && (
-        <div className="mt-2 rounded-xl border border-border bg-[#f8fafd] px-3.5 py-2.5 text-xs">
+        <div className="mt-2 rounded-xl border border-[#dce5f0] bg-[#f8fafd] px-3.5 py-2.5 text-xs">
           <ul className="space-y-1.5">
             {activities.map((step) => (
-              <li key={step.id} className="flex items-center gap-2 text-muted-foreground">
+              <li key={step.id} className="flex items-center gap-2 text-[#475569]">
                 {step.done ? (
                   <Check className="size-3.5 shrink-0 text-[#0e8a5f]" aria-hidden />
                 ) : (
                   <Loader2 className="size-3.5 shrink-0 animate-spin text-[#1652f0]" aria-hidden />
                 )}
-                <span className={cn('truncate', !step.done && 'font-medium text-foreground')}>{step.label}</span>
+                <span className={cn('truncate', !step.done && 'font-medium text-[#0b1f33]')}>{step.label}</span>
               </li>
             ))}
           </ul>
@@ -399,6 +439,12 @@ export function FreeChatShell() {
   const [rateLimited, setRateLimited] = useState(false)
   const [imageMode, setImageMode] = useState(false)
   const [imageTransparent, setImageTransparent] = useState(false)
+  const [focus, setFocus] = useState<FreeChatFocus>('web')
+  const [depth, setDepth] = useState<FreeChatDepth>('balanced')
+  const [siteDomain, setSiteDomain] = useState('')
+  const [focusMenuOpen, setFocusMenuOpen] = useState(false)
+  const focusMenuRef = useRef<HTMLDivElement | null>(null)
+  const urlQueryRanRef = useRef(false)
   const [railCollapsed, setRailCollapsed] = useState(false)
   const [selectedResearchMsgId, setSelectedResearchMsgId] = useState<string | null>(null)
   const [focusedSourceNumber, setFocusedSourceNumber] = useState<number | null>(null)
@@ -420,6 +466,9 @@ export function FreeChatShell() {
         text: m.text,
         sources: m.sources,
         images: m.images,
+        videos: m.videos,
+        widget: m.widget,
+        followUps: m.followUps,
         elapsedMs: m.elapsedMs,
         generatedImage: m.generatedImage,
       })),
@@ -469,7 +518,9 @@ export function FreeChatShell() {
 
   const activeResearchMsg = useMemo(() => {
     const withResearch = messages.filter(
-      (m) => m.role === 'assistant' && ((m.sources?.length ?? 0) > 0 || (m.images?.length ?? 0) > 0),
+      (m) =>
+        m.role === 'assistant' &&
+        ((m.sources?.length ?? 0) > 0 || (m.images?.length ?? 0) > 0 || (m.videos?.length ?? 0) > 0),
     )
     if (withResearch.length === 0) return null
     if (selectedResearchMsgId) {
@@ -658,7 +709,7 @@ export function FreeChatShell() {
         id: asstId,
         role: 'assistant',
         text: '',
-        activities: [{ id: 'think', kind: 'thinking', label: 'Thinking…', done: false }],
+        activities: [{ id: 'think', kind: 'thinking', label: 'Understanding your question…', done: false }],
         sources: [],
         streaming: true,
       }
@@ -677,7 +728,12 @@ export function FreeChatShell() {
         const res = await fetch('/api/free-chat/message', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ message: text }),
+          body: JSON.stringify({
+            message: text,
+            focus,
+            depth,
+            siteDomain: focus === 'site' ? sanitizeSiteDomain(siteDomain) : undefined,
+          }),
           signal: ctrl.signal,
         })
 
@@ -751,6 +807,16 @@ export function FreeChatShell() {
               setSelectedResearchMsgId(asstId)
               patchAssistant((m) => ({ ...m, images: imgs }))
             }
+          } else if (eventName === 'videos') {
+            const vids: FreeChatVideo[] = Array.isArray(payload.videos) ? payload.videos : []
+            if (vids.length > 0) {
+              setSelectedResearchMsgId(asstId)
+              patchAssistant((m) => ({ ...m, videos: vids }))
+            }
+          } else if (eventName === 'widget') {
+            if (payload.widget && typeof payload.widget === 'object') {
+              patchAssistant((m) => ({ ...m, widget: payload.widget as FreeChatWidget }))
+            }
           } else if (eventName === 'delta') {
             if (typeof payload.text === 'string') {
               patchAssistant((m) => ({ ...m, text: payload.text }))
@@ -765,6 +831,9 @@ export function FreeChatShell() {
               text: typeof payload.text === 'string' && payload.text ? payload.text : m.text,
               sources: Array.isArray(payload.sources) && payload.sources.length ? payload.sources : m.sources,
               images: Array.isArray(payload.images) && payload.images.length ? payload.images : m.images,
+              videos: Array.isArray(payload.videos) && payload.videos.length ? payload.videos : m.videos,
+              widget: payload.widget ?? m.widget,
+              followUps: Array.isArray(payload.followUps) ? payload.followUps : m.followUps,
               elapsedMs: typeof payload.elapsedMs === 'number' ? payload.elapsedMs : m.elapsedMs,
               streaming: false,
             }))
@@ -802,7 +871,7 @@ export function FreeChatShell() {
         patchAssistant((m) => (m.streaming ? { ...m, streaming: false } : m))
       }
     },
-    [input, streaming, rateLimited, remaining, imageMode, imageTransparent],
+    [input, streaming, rateLimited, remaining, imageMode, imageTransparent, focus, depth, siteDomain],
   )
 
   const handleCopy = useCallback((id: string, text: string) => {
@@ -811,9 +880,45 @@ export function FreeChatShell() {
       setTimeout(() => setCopiedId((cur) => (cur === id ? null : cur)), 1800)
     })
   }, [])
+  // Close Focus menu on outside click
+  useEffect(() => {
+    if (!focusMenuOpen) return
+    const onDown = (e: MouseEvent) => {
+      if (focusMenuRef.current && !focusMenuRef.current.contains(e.target as Node)) {
+        setFocusMenuOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', onDown)
+    return () => document.removeEventListener('mousedown', onDown)
+  }, [focusMenuOpen])
+
+  // /chat?q=... URL query auto-run (normalizes URL immediately so refresh never loops)
+  useEffect(() => {
+    if (urlQueryRanRef.current || typeof window === 'undefined') return
+    const sp = new URLSearchParams(window.location.search)
+    const q = sp.get('q')?.trim()
+    if (!q) return
+    urlQueryRanRef.current = true
+
+    const fParam = sp.get('focus')?.trim().toLowerCase()
+    if (fParam && ['web', 'discussions', 'academic', 'videos', 'site'].includes(fParam)) {
+      setFocus(fParam as FreeChatFocus)
+    }
+    const dParam = sp.get('depth')?.trim().toLowerCase()
+    if (dParam && ['speed', 'balanced', 'deep'].includes(dParam)) {
+      setDepth(dParam as FreeChatDepth)
+    }
+    const sParam = sp.get('site')?.trim()
+    if (sParam) setSiteDomain(sanitizeSiteDomain(sParam))
+
+    // Normalize URL right away so reload does not loop
+    window.history.replaceState(null, '', '/chat')
+    void sendMessage(q)
+  }, [sendMessage])
+
 
   const composer = (
-    <div className="w-full max-w-full overflow-hidden rounded-2xl border border-[#d5dfea] bg-white shadow-[0_14px_40px_-18px_rgba(11,31,51,0.16)] transition-shadow duration-200 focus-within:border-[#1652f0]/50 focus-within:shadow-[0_16px_44px_-16px_rgba(22,82,240,0.22)]">
+    <div className="w-full max-w-full rounded-2xl border border-[#d5dfea] bg-white shadow-[0_14px_40px_-18px_rgba(11,31,51,0.16)] transition-shadow duration-200 focus-within:border-[#1652f0]/50 focus-within:shadow-[0_16px_44px_-16px_rgba(22,82,240,0.22)]">
       {/* Mode switcher bar */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 px-2.5 py-2.5 sm:px-3.5">
         <div className="inline-flex min-w-0 max-w-full items-center gap-0.5 rounded-xl bg-[#f2f5fa] p-1 sm:gap-1" role="tablist" aria-label="Transovo modes">
@@ -896,7 +1001,107 @@ export function FreeChatShell() {
 
       {/* Bottom toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 pb-3 pt-1">
-        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+        <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+          {!imageMode && (
+            <>
+              {/* Quiet Focus selector */}
+              <div className="relative" ref={focusMenuRef}>
+                <button
+                  type="button"
+                  data-testid="focus-selector-btn"
+                  onClick={() => setFocusMenuOpen((v) => !v)}
+                  aria-haspopup="listbox"
+                  aria-expanded={focusMenuOpen}
+                  className={cn(
+                    'inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-all',
+                    focus !== 'web'
+                      ? 'border-[#1652f0]/40 bg-[#eaf1ff] text-[#0f3fc4]'
+                      : 'border-border bg-[#f8fafc] text-[#334155] hover:border-[#1652f0]/35 hover:text-[#0f3fc4]',
+                  )}
+                >
+                  {(() => {
+                    const ActiveIcon = FOCUS_OPTIONS.find((o) => o.id === focus)?.icon ?? Globe
+                    return <ActiveIcon className="size-3.5 shrink-0" aria-hidden />
+                  })()}
+                  <span>{FOCUS_OPTIONS.find((o) => o.id === focus)?.label ?? 'Web'}</span>
+                  <ChevronDown className={cn('size-3 transition-transform', focusMenuOpen && 'rotate-180')} aria-hidden />
+                </button>
+                {focusMenuOpen && (
+                  <div
+                    role="listbox"
+                    aria-label="Search focus"
+                    data-testid="focus-selector-menu"
+                    className="absolute bottom-full left-0 z-50 mb-1.5 w-48 overflow-hidden rounded-xl border border-[#dce5f0] bg-white p-1 shadow-[0_12px_32px_-12px_rgba(11,31,51,0.22)]"
+                  >
+                    {FOCUS_OPTIONS.map((opt) => {
+                      const Icon = opt.icon
+                      const active = focus === opt.id
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          role="option"
+                          aria-selected={active}
+                          onClick={() => {
+                            setFocus(opt.id)
+                            setFocusMenuOpen(false)
+                          }}
+                          className={cn(
+                            'flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium transition-colors',
+                            active
+                              ? 'bg-[#eaf1ff] text-[#0f3fc4]'
+                              : 'text-[#334155] hover:bg-[#f4f7fb] hover:text-[#0b1f33]',
+                          )}
+                        >
+                          <Icon className="size-3.5 shrink-0" aria-hidden />
+                          <span className="flex-1">{opt.label}</span>
+                          {active && <Check className="size-3.5 text-[#1652f0]" aria-hidden />}
+                        </button>
+                      )
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {focus === 'site' && (
+                <input
+                  type="text"
+                  value={siteDomain}
+                  onChange={(e) => setSiteDomain(e.target.value)}
+                  placeholder="e.g. reuters.com"
+                  aria-label="Specific website domain"
+                  data-testid="focus-site-input"
+                  className="h-8 w-36 rounded-lg border border-[#1652f0]/35 bg-white px-2.5 text-xs text-[#0b1f33] placeholder:text-[#94a3b8] focus:border-[#1652f0] focus:outline-none"
+                />
+              )}
+
+              {/* Quiet Depth / Speed pill */}
+              <div
+                role="group"
+                aria-label="Research depth"
+                data-testid="depth-selector"
+                className="inline-flex h-8 items-center rounded-lg border border-border bg-[#f8fafc] p-0.5"
+              >
+                <Gauge className="ml-1.5 mr-1 hidden size-3 text-[#64748b] sm:inline-block" aria-hidden />
+                {DEPTH_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    aria-pressed={depth === opt.id}
+                    onClick={() => setDepth(opt.id)}
+                    className={cn(
+                      'rounded-md px-2 py-1 text-[11px] font-medium transition-all',
+                      depth === opt.id
+                        ? 'bg-white text-[#0f3fc4] shadow-2xs'
+                        : 'text-[#52657a] hover:text-[#0b1f33]',
+                    )}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
           <button
             type="button"
             onClick={() => setImageMode((v) => !v)}
@@ -998,13 +1203,7 @@ export function FreeChatShell() {
             >
               Builder
             </button>
-            <button
-              type="button"
-              onClick={() => setProModal('security')}
-              className="rounded-md px-3 py-1.5 text-sm font-medium text-foreground/75 transition-colors hover:bg-muted hover:text-foreground"
-            >
-              Security
-            </button>
+
           </nav>
 
           <div className="flex items-center gap-2">
@@ -1060,9 +1259,9 @@ export function FreeChatShell() {
 
             <p className="mt-4 max-w-2xl text-center text-pretty text-base leading-relaxed text-muted-foreground sm:text-lg">
               Instant web research and clear problem-solving for free. When you want AI to actually do the work, switch
-              to Transovo <strong className="font-medium text-foreground">Agent</strong>,{' '}
-              <strong className="font-medium text-foreground">Builder</strong>, and{' '}
-              <strong className="font-medium text-foreground">Security</strong>.
+              to Transovo <strong className="font-medium text-foreground">Agents</strong>,{' '}
+              <strong className="font-medium text-foreground">Images</strong>, and{' '}
+              <strong className="font-medium text-foreground">Builder</strong>.
             </p>
 
             {/* Centered Flagship Composer */}
@@ -1161,9 +1360,16 @@ export function FreeChatShell() {
                             <SourceEvidenceStrip sources={msg.sources} />
                           </div>
                         )}
-                        {((msg.sources && msg.sources.length > 0) || (msg.images && msg.images.length > 0)) && (
-                          <MobileResearchBar sources={msg.sources ?? []} images={msg.images ?? []} />
+                        {((msg.sources && msg.sources.length > 0) ||
+                          (msg.images && msg.images.length > 0) ||
+                          (msg.videos && msg.videos.length > 0)) && (
+                          <MobileResearchBar
+                            sources={msg.sources ?? []}
+                            images={msg.images ?? []}
+                            videos={msg.videos ?? []}
+                          />
                         )}
+                        {msg.widget && <InstantWidgetCard widget={msg.widget} />}
                         {msg.imageProgress && msg.streaming && (
                           <div className="my-2 max-w-md rounded-2xl border border-[#1652f0]/20 bg-white px-4 py-3 shadow-xs">
                             <div className="flex items-center gap-2.5 text-sm font-medium text-[#0b1f33]">
@@ -1251,6 +1457,27 @@ export function FreeChatShell() {
                           </div>
                         ) : null}
 
+                        {!msg.streaming && msg.followUps && msg.followUps.length > 0 && !msg.error && (
+                          <div className="mt-4 pt-3 border-t border-[#e8eff7]" data-testid="follow-up-questions">
+                            <div className="mb-2 text-[11px] font-semibold uppercase tracking-[0.06em] text-[#64748b]">
+                              Related follow-ups
+                            </div>
+                            <div className="flex flex-col gap-1.5">
+                              {msg.followUps.map((q) => (
+                                <button
+                                  key={q}
+                                  type="button"
+                                  disabled={streaming || rateLimited}
+                                  onClick={() => void sendMessage(q)}
+                                  className="group flex items-center justify-between gap-3 rounded-xl border border-[#e2ebf5] bg-[#f8fafd] px-3.5 py-2.5 text-left text-[13.5px] font-medium text-[#0b1f33] transition-all hover:border-[#1652f0]/35 hover:bg-[#f2f6ff] hover:text-[#0f3fc4] disabled:cursor-not-allowed disabled:opacity-50"
+                                >
+                                  <span className="min-w-0 flex-1">{q}</span>
+                                  <ArrowUpRight className="size-3.5 shrink-0 text-[#64748b] transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-[#1652f0]" aria-hidden />
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
                         {!msg.streaming && msg.text && !msg.error && (
                           <div className="mt-2 flex items-center gap-3 pt-1">
                             <button
@@ -1312,6 +1539,7 @@ export function FreeChatShell() {
                   messageId={activeResearchMsg.id}
                   sources={activeResearchMsg.sources ?? []}
                   images={activeResearchMsg.images ?? []}
+                  videos={activeResearchMsg.videos ?? []}
                   collapsed={railCollapsed}
                   onCollapsedChange={setRailCollapsed}
                   focusedSourceNumber={focusedSourceNumber}

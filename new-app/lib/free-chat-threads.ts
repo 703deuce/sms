@@ -4,6 +4,9 @@ export type StoredFreeChatMessage = {
   text: string
   sources?: Array<{ id?: number; title: string; url: string; domain?: string; snippet?: string; quote?: string }>
   images?: Array<{ url: string; title?: string; sourceUrl?: string }>
+  videos?: Array<{ title: string; url: string; thumbnailUrl: string; domain: string; channel?: string; duration?: string }>
+  widget?: import('@/lib/free-chat-types').FreeChatWidget | null
+  followUps?: string[]
   elapsedMs?: number
   searchCount?: number
   generatedImage?: { dataUrl?: string; url?: string; prompt?: string; transparent?: boolean; width?: number; height?: number }

@@ -1,0 +1,510 @@
+import type {
+  CalculatorWidgetData,
+  FreeChatWidget,
+  QuoteWidgetData,
+  TimeWidgetData,
+  WeatherWidgetData,
+} from '@/lib/free-chat-types'
+
+const WIDGET_TIMEOUT_MS = 2800
+
+async function fetchJson<T>(url: string, signal?: AbortSignal): Promise<T | null> {
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), WIDGET_TIMEOUT_MS)
+  const onAbort = () => ctrl.abort()
+  signal?.addEventListener('abort', onAbort, { once: true })
+  try {
+    const res = await fetch(url, {
+      signal: ctrl.signal,
+      headers: {
+        'User-Agent': 'Transovo-FreeChat/1.0 (+https://transovo.ai)',
+        Accept: 'application/json',
+      },
+      cache: 'no-store',
+    })
+    if (!res.ok) return null
+    return (await res.json()) as T
+  } catch {
+    return null
+  } finally {
+    clearTimeout(timer)
+    signal?.removeEventListener('abort', onAbort)
+  }
+}
+
+// --- 1. Safe Recursive-Descent Calculator (zero eval / Function) ---
+
+type CalcToken = { type: 'num'; val: number } | { type: 'op'; val: string }
+
+function tokenizeMath(expr: string): CalcToken[] | null {
+  const tokens: CalcToken[] = []
+  let i = 0
+  while (i < expr.length) {
+    const ch = expr[i]
+    if (ch === ' ' || ch === '\t') {
+      i++
+      continue
+    }
+    if ((ch >= '0' && ch <= '9') || ch === '.') {
+      let numStr = ''
+      let dots = 0
+      while (i < expr.length && ((expr[i] >= '0' && expr[i] <= '9') || expr[i] === '.' || expr[i] === ',')) {
+        if (expr[i] === ',') {
+          i++
+          continue
+        }
+        if (expr[i] === '.') dots++
+        if (dots > 1) return null
+        numStr += expr[i++]
+      }
+      const val = Number(numStr)
+      if (!Number.isFinite(val)) return null
+      tokens.push({ type: 'num', val })
+      continue
+    }
+    if ('+-*/^()'.includes(ch)) {
+      tokens.push({ type: 'op', val: ch })
+      i++
+      continue
+    }
+    return null
+  }
+  return tokens.length > 0 ? tokens : null
+}
+
+function evalMathExpression(raw: string): number | null {
+  const tokens = tokenizeMath(raw)
+  if (!tokens || tokens.length > 64) return null
+  let pos = 0
+
+  const peek = () => tokens[pos]
+  const consume = () => tokens[pos++]
+
+  function parseAddSub(): number | null {
+    let left = parseMulDiv()
+    if (left === null) return null
+    while (peek()?.type === 'op' && (peek()?.val === '+' || peek()?.val === '-')) {
+      const op = consume().val
+      const right = parseMulDiv()
+      if (right === null) return null
+      left = op === '+' ? left + right : left - right
+    }
+    return left
+  }
+
+  function parseMulDiv(): number | null {
+    let left = parsePow()
+    if (left === null) return null
+    while (peek()?.type === 'op' && (peek()?.val === '*' || peek()?.val === '/')) {
+      const op = consume().val
+      const right = parsePow()
+      if (right === null) return null
+      if (op === '/' && right === 0) return null
+      left = op === '*' ? left * right : left / right
+    }
+    return left
+  }
+
+  function parsePow(): number | null {
+    const base = parseUnary()
+    if (base === null) return null
+    if (peek()?.type === 'op' && peek()?.val === '^') {
+      consume()
+      const exp = parsePow()
+      if (exp === null || Math.abs(exp) > 1000) return null
+      return Math.pow(base, exp)
+    }
+    return base
+  }
+
+  function parseUnary(): number | null {
+    if (peek()?.type === 'op' && (peek()?.val === '+' || peek()?.val === '-')) {
+      const op = consume().val
+      const v = parseUnary()
+      if (v === null) return null
+      return op === '-' ? -v : v
+    }
+    return parsePrimary()
+  }
+
+  function parsePrimary(): number | null {
+    const tok = peek()
+    if (!tok) return null
+    if (tok.type === 'num') {
+      consume()
+      return tok.val
+    }
+    if (tok.type === 'op' && tok.val === '(') {
+      consume()
+      const val = parseAddSub()
+      if (val === null) return null
+      if (peek()?.type !== 'op' || peek()?.val !== ')') return null
+      consume()
+      return val
+    }
+    return null
+  }
+
+  const out = parseAddSub()
+  if (out === null || pos !== tokens.length || !Number.isFinite(out)) return null
+  return out
+}
+
+function tryCalculatorWidget(query: string): CalculatorWidgetData | null {
+  const trimmed = query.trim().replace(/[?=]+$/, '').trim()
+  const lower = trimmed.toLowerCase()
+
+  // Handle "X% of Y"
+  const pctIdx = lower.indexOf('% of ')
+  if (pctIdx > 0) {
+    const leftRaw = lower.slice(0, pctIdx).replace(/^(what is|what's|calculate|compute|calc)\s+/i, '').trim()
+    const rightRaw = lower.slice(pctIdx + 5).replace(/[$€,]/g, '').trim()
+    const pct = Number(leftRaw)
+    const base = Number(rightRaw)
+    if (Number.isFinite(pct) && Number.isFinite(base)) {
+      const val = (pct / 100) * base
+      return {
+        kind: 'calculator',
+        expression: `${pct}% of ${base.toLocaleString('en-US')}`,
+        result: formatCalcResult(val),
+      }
+    }
+  }
+
+  // Strip optional leading prompt words
+  let expr = trimmed
+    .replace(/^(what is|what's|calculate|compute|solve|eval|calc)\s+/i, '')
+    .replace(/×/g, '*')
+    .replace(/÷/g, '/')
+    .replace(/−/g, '-')
+    .trim()
+
+  // Must contain at least one operator and only math chars
+  if (!/[+\-*/^]/.test(expr)) return null
+  if (!/^[0-9.,+\-*/^()\s]+$/.test(expr)) return null
+
+  const val = evalMathExpression(expr)
+  if (val === null) return null
+  return {
+    kind: 'calculator',
+    expression: expr,
+    result: formatCalcResult(val),
+  }
+}
+
+function formatCalcResult(n: number): string {
+  if (Number.isInteger(n)) return n.toLocaleString('en-US')
+  const rounded = Math.round(n * 1e8) / 1e8
+  return rounded.toLocaleString('en-US', { maximumFractionDigits: 8 })
+}
+
+// --- 2. Weather Widget (Open-Meteo, free, no API key) ---
+
+function wmoCondition(code: number): string {
+  if (code === 0) return 'Clear sky'
+  if (code === 1) return 'Mostly clear'
+  if (code === 2) return 'Partly cloudy'
+  if (code === 3) return 'Overcast'
+  if (code === 45 || code === 48) return 'Foggy'
+  if (code >= 51 && code <= 57) return 'Drizzle'
+  if (code >= 61 && code <= 67) return 'Rain'
+  if (code >= 71 && code <= 77) return 'Snow'
+  if (code >= 80 && code <= 82) return 'Rain showers'
+  if (code >= 85 && code <= 86) return 'Snow showers'
+  if (code >= 95) return 'Thunderstorm'
+  return 'Fair'
+}
+
+const US_STATE_ABBREVS: Record<string, string> = {
+  al: 'Alabama', ak: 'Alaska', az: 'Arizona', ar: 'Arkansas', ca: 'California', co: 'Colorado',
+  ct: 'Connecticut', de: 'Delaware', fl: 'Florida', ga: 'Georgia', hi: 'Hawaii', id: 'Idaho',
+  il: 'Illinois', in: 'Indiana', ia: 'Iowa', ks: 'Kansas', ky: 'Kentucky', la: 'Louisiana',
+  me: 'Maine', md: 'Maryland', ma: 'Massachusetts', mi: 'Michigan', mn: 'Minnesota', ms: 'Mississippi',
+  mo: 'Missouri', mt: 'Montana', ne: 'Nebraska', nv: 'Nevada', nh: 'New Hampshire', nj: 'New Jersey',
+  nm: 'New Mexico', ny: 'New York', nc: 'North Carolina', nd: 'North Dakota', oh: 'Ohio', ok: 'Oklahoma',
+  or: 'Oregon', pa: 'Pennsylvania', ri: 'Rhode Island', sc: 'South Carolina', sd: 'South Dakota',
+  tn: 'Tennessee', tx: 'Texas', ut: 'Utah', vt: 'Vermont', va: 'Virginia', wa: 'Washington',
+  wv: 'West Virginia', wi: 'Wisconsin', wy: 'Wyoming', dc: 'District of Columbia',
+}
+
+function extractLocationFromPhrase(query: string, keywords: string[]): string | null {
+  const clean = query.trim().replace(/[?!.]+$/, '').trim()
+  const lower = clean.toLowerCase()
+  if (!keywords.some((k) => lower.includes(k))) return null
+
+  const markers = [' in ', ' for ', ' at ', ' near ']
+  for (const m of markers) {
+    const idx = lower.lastIndexOf(m)
+    if (idx !== -1) {
+      const candidate = clean
+        .slice(idx + m.length)
+        .replace(/\b(right now|today|now|currently|tomorrow|this week)\b/gi, '')
+        .trim()
+      if (candidate.length >= 2 && candidate.length <= 60) return candidate
+    }
+  }
+  return null
+}
+
+async function geocodeLocation(rawLoc: string, signal?: AbortSignal) {
+  const parts = rawLoc.split(',').map((p) => p.trim()).filter(Boolean)
+  let cityQuery = parts[0] || rawLoc
+  let stateHint = parts[1]?.toLowerCase() || ''
+
+  // Handle "Austin TX" (city + 2-letter US state without comma)
+  if (!stateHint) {
+    const words = cityQuery.split(/\s+/)
+    if (words.length >= 2) {
+      const last = words[words.length - 1].toLowerCase()
+      if (US_STATE_ABBREVS[last]) {
+        stateHint = US_STATE_ABBREVS[last].toLowerCase()
+        cityQuery = words.slice(0, -1).join(' ')
+      }
+    }
+  } else if (US_STATE_ABBREVS[stateHint]) {
+    stateHint = US_STATE_ABBREVS[stateHint].toLowerCase()
+  }
+
+  const geo = await fetchJson<{
+    results?: Array<{
+      name: string
+      admin1?: string
+      country?: string
+      latitude: number
+      longitude: number
+      timezone?: string
+    }>
+  }>(
+    `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(cityQuery)}&count=5&language=en&format=json`,
+    signal,
+  )
+  const results = geo?.results ?? []
+  if (results.length === 0) return null
+  if (stateHint) {
+    const matched = results.find(
+      (r) =>
+        (r.admin1 && r.admin1.toLowerCase().includes(stateHint)) ||
+        (r.country && r.country.toLowerCase().includes(stateHint)),
+    )
+    if (matched) return matched
+  }
+  return results[0]
+}
+
+async function tryWeatherWidget(query: string, signal?: AbortSignal): Promise<WeatherWidgetData | null> {
+  const loc = extractLocationFromPhrase(query, ['weather', 'temperature', 'forecast', 'temp'])
+  if (!loc) return null
+  const place = await geocodeLocation(loc, signal)
+  if (!place) return null
+
+  const wx = await fetchJson<{
+    current?: {
+      temperature_2m: number
+      apparent_temperature: number
+      relative_humidity_2m: number
+      wind_speed_10m: number
+      weather_code: number
+    }
+    daily?: {
+      time: string[]
+      temperature_2m_max: number[]
+      temperature_2m_min: number[]
+      weather_code: number[]
+    }
+  }>(
+    `https://api.open-meteo.com/v1/forecast?latitude=${place.latitude}&longitude=${place.longitude}&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code&daily=temperature_2m_max,temperature_2m_min,weather_code&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=auto&forecast_days=4`,
+    signal,
+  )
+  if (!wx?.current) return null
+  const tempF = Math.round(wx.current.temperature_2m)
+  const tempC = Math.round(((wx.current.temperature_2m - 32) * 5) / 9)
+  const forecast =
+    wx.daily?.time?.slice(0, 3).map((iso, i) => {
+      const d = new Date(`${iso}T12:00:00Z`)
+      const day = i === 0 ? 'Today' : d.toLocaleDateString('en-US', { weekday: 'short', timeZone: 'UTC' })
+      return {
+        day,
+        highF: Math.round(wx.daily!.temperature_2m_max[i] ?? tempF),
+        lowF: Math.round(wx.daily!.temperature_2m_min[i] ?? tempF),
+        condition: wmoCondition(wx.daily!.weather_code[i] ?? 0),
+      }
+    }) ?? []
+
+  return {
+    kind: 'weather',
+    location: place.name,
+    region: [place.admin1, place.country].filter(Boolean).join(', ') || undefined,
+    tempF,
+    tempC,
+    feelsLikeF: Math.round(wx.current.apparent_temperature),
+    humidity: Math.round(wx.current.relative_humidity_2m),
+    windMph: Math.round(wx.current.wind_speed_10m),
+    condition: wmoCondition(wx.current.weather_code),
+    highF: wx.daily?.temperature_2m_max?.[0] !== undefined ? Math.round(wx.daily.temperature_2m_max[0]) : undefined,
+    lowF: wx.daily?.temperature_2m_min?.[0] !== undefined ? Math.round(wx.daily.temperature_2m_min[0]) : undefined,
+    forecast,
+  }
+}
+
+// --- 3. Local Time Widget ---
+
+async function tryTimeWidget(query: string, signal?: AbortSignal): Promise<TimeWidgetData | null> {
+  const lower = query.toLowerCase()
+  if (!lower.includes('time')) return null
+  if (lower.includes('weather') || lower.includes('timeline') || lower.includes('runtime')) return null
+  const loc = extractLocationFromPhrase(query, ['what time', 'current time', 'local time', 'time in', 'time is it'])
+  if (!loc) return null
+  const place = await geocodeLocation(loc, signal)
+  if (!place?.timezone) return null
+
+  try {
+    const now = new Date()
+    const time = new Intl.DateTimeFormat('en-US', {
+      hour: 'numeric',
+      minute: '2-digit',
+      hour12: true,
+      timeZone: place.timezone,
+    }).format(now)
+    const weekday = new Intl.DateTimeFormat('en-US', {
+      weekday: 'long',
+      timeZone: place.timezone,
+    }).format(now)
+    const date = new Intl.DateTimeFormat('en-US', {
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+      timeZone: place.timezone,
+    }).format(now)
+    const offset =
+      new Intl.DateTimeFormat('en-US', {
+        timeZoneName: 'short',
+        timeZone: place.timezone,
+      })
+        .formatToParts(now)
+        .find((p) => p.type === 'timeZoneName')?.value ?? place.timezone
+
+    return {
+      kind: 'time',
+      location: [place.name, place.admin1 || place.country].filter(Boolean).join(', '),
+      timeZone: place.timezone,
+      time,
+      date,
+      weekday,
+      offset,
+    }
+  } catch {
+    return null
+  }
+}
+
+// --- 4. Stock & Crypto Quote Widget ---
+
+const CRYPTO_MAP: Record<string, { id: string; symbol: string; name: string }> = {
+  bitcoin: { id: 'bitcoin', symbol: 'BTC', name: 'Bitcoin' },
+  btc: { id: 'bitcoin', symbol: 'BTC', name: 'Bitcoin' },
+  ethereum: { id: 'ethereum', symbol: 'ETH', name: 'Ethereum' },
+  eth: { id: 'ethereum', symbol: 'ETH', name: 'Ethereum' },
+  solana: { id: 'solana', symbol: 'SOL', name: 'Solana' },
+  sol: { id: 'solana', symbol: 'SOL', name: 'Solana' },
+  dogecoin: { id: 'dogecoin', symbol: 'DOGE', name: 'Dogecoin' },
+  doge: { id: 'dogecoin', symbol: 'DOGE', name: 'Dogecoin' },
+  xrp: { id: 'ripple', symbol: 'XRP', name: 'XRP' },
+  cardano: { id: 'cardano', symbol: 'ADA', name: 'Cardano' },
+}
+
+async function tryQuoteWidget(query: string, signal?: AbortSignal): Promise<QuoteWidgetData | null> {
+  const lower = query.toLowerCase()
+  const hasMarketIntent =
+    lower.includes('price') ||
+    lower.includes('stock') ||
+    lower.includes('ticker') ||
+    lower.includes('quote') ||
+    lower.includes('share')
+  if (!hasMarketIntent) return null
+
+  // Check known crypto
+  const words = lower.replace(/[^a-z0-9\s$]/g, ' ').split(/\s+/).filter(Boolean)
+  for (const w of words) {
+    const clean = w.replace(/^\$/, '')
+    const crypto = CRYPTO_MAP[clean]
+    if (crypto) {
+      const data = await fetchJson<Record<string, { usd?: number; usd_24h_change?: number }>>(
+        `https://api.coingecko.com/api/v3/simple/price?ids=${crypto.id}&vs_currencies=usd&include_24hr_change=true`,
+        signal,
+      )
+      const entry = data?.[crypto.id]
+      if (typeof entry?.usd === 'number') {
+        return {
+          kind: 'quote',
+          symbol: crypto.symbol,
+          name: crypto.name,
+          assetType: 'crypto',
+          price: entry.usd,
+          currency: 'USD',
+          changePercent: typeof entry.usd_24h_change === 'number' ? entry.usd_24h_change : undefined,
+          source: 'CoinGecko',
+        }
+      }
+    }
+  }
+
+  // Check explicit stock ticker ($AAPL or AAPL stock)
+  const tickerMatch =
+    query.match(/\$([A-Z]{1,5})\b/) ||
+    query.match(/\b([A-Z]{1,5})\s+(?:stock|share|ticker|quote|price)\b/) ||
+    query.match(/\b(?:stock|ticker|quote)\s+(?:price\s+(?:of|for)\s+)?([A-Z]{1,5})\b/)
+  const symbol = tickerMatch?.[1]
+  if (!symbol || ['USD', 'THE', 'FOR', 'NOW', 'HOW', 'WHAT'].includes(symbol)) return null
+
+  const yh = await fetchJson<{
+    chart?: {
+      result?: Array<{
+        meta?: {
+          symbol?: string
+          shortName?: string
+          longName?: string
+          currency?: string
+          regularMarketPrice?: number
+          chartPreviousClose?: number
+        }
+      }>
+    }
+  }>(
+    `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=1d&range=5d`,
+    signal,
+  )
+  const meta = yh?.chart?.result?.[0]?.meta
+  if (typeof meta?.regularMarketPrice !== 'number') return null
+  const prev = meta.chartPreviousClose
+  const changeAbs = typeof prev === 'number' && prev > 0 ? meta.regularMarketPrice - prev : undefined
+  const changePercent = typeof changeAbs === 'number' && prev ? (changeAbs / prev) * 100 : undefined
+
+  return {
+    kind: 'quote',
+    symbol: meta.symbol || symbol,
+    name: meta.shortName || meta.longName || symbol,
+    assetType: 'stock',
+    price: meta.regularMarketPrice,
+    currency: meta.currency || 'USD',
+    changeAbs,
+    changePercent,
+    source: 'Yahoo Finance',
+  }
+}
+
+export async function resolveInstantWidget(query: string, signal?: AbortSignal): Promise<FreeChatWidget | null> {
+  const calc = tryCalculatorWidget(query)
+  if (calc) return calc
+
+  // Run lightweight network widget checks only when intent keywords match
+  const weather = await tryWeatherWidget(query, signal)
+  if (weather) return weather
+
+  const time = await tryTimeWidget(query, signal)
+  if (time) return time
+
+  const quote = await tryQuoteWidget(query, signal)
+  if (quote) return quote
+
+  return null
+}

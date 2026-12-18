@@ -12,9 +12,12 @@ import {
   Image as ImageIcon,
   PanelRightClose,
   PanelRightOpen,
+  Play,
   Quote,
+  Video,
   X,
 } from 'lucide-react'
+import type { FreeChatVideo } from '@/lib/free-chat-types'
 import { cn } from '@/lib/utils'
 import { domainOfUrl, type SourceEvidenceItem } from '@/lib/source-evidence'
 
@@ -316,6 +319,7 @@ export function DesktopResearchRail({
   messageId,
   sources,
   images,
+  videos = [],
   collapsed,
   onCollapsedChange,
   focusedSourceNumber,
@@ -325,6 +329,7 @@ export function DesktopResearchRail({
   messageId: string
   sources: SourceEvidenceItem[]
   images: ResearchImageItem[]
+  videos?: FreeChatVideo[]
   collapsed: boolean
   onCollapsedChange: (next: boolean) => void
   focusedSourceNumber: number | null
@@ -342,6 +347,10 @@ export function DesktopResearchRail({
   const validImages = useMemo(
     () => images.filter((img) => !brokenUrls.has(img.thumbnailUrl) && !brokenUrls.has(img.url)),
     [images, brokenUrls],
+  )
+  const validVideos = useMemo(
+    () => videos.filter((v) => !brokenUrls.has(v.thumbnailUrl)),
+    [videos, brokenUrls],
   )
 
   // Reset default open (#1) whenever the active researched message changes
@@ -396,7 +405,7 @@ export function DesktopResearchRail({
     })
   }, [])
 
-  if (sources.length === 0 && validImages.length === 0) return null
+  if (sources.length === 0 && validImages.length === 0 && validVideos.length === 0) return null
 
   // Collapsed floating toggle pill on desktop
   if (collapsed) {
@@ -512,6 +521,57 @@ export function DesktopResearchRail({
               </section>
             )}
 
+            {/* Related Videos Strip */}
+            {validVideos.length > 0 && (
+              <section aria-label="Related videos" data-rail-videos="true">
+                <div className="mb-2 flex items-center justify-between px-0.5">
+                  <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[#52657a]">
+                    <Video className="size-3 text-[#1652f0]" aria-hidden />
+                    <span>Related videos</span>
+                  </div>
+                </div>
+                <div className="space-y-2">
+                  {validVideos.slice(0, 3).map((vid, idx) => (
+                    <a
+                      key={vid.url + idx}
+                      href={vid.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="group flex items-start gap-2.5 rounded-xl border border-[#e3ebf4] bg-[#f8fafd] p-1.5 transition-all hover:border-[#1652f0]/35 hover:bg-white"
+                    >
+                      <div className="relative h-14 w-24 shrink-0 overflow-hidden rounded-lg bg-[#0b1f33]/10">
+                        <img
+                          src={vid.thumbnailUrl}
+                          alt={vid.title}
+                          loading="lazy"
+                          onError={() => markBroken(vid.thumbnailUrl)}
+                          className="size-full object-cover transition-transform duration-200 group-hover:scale-[1.04]"
+                        />
+                        <span className="absolute inset-0 flex items-center justify-center bg-[#0b1f33]/25">
+                          <span className="flex size-6 items-center justify-center rounded-full bg-white/95 text-[#0b1f33] shadow-xs">
+                            <Play className="ml-0.5 size-3 fill-current" aria-hidden />
+                          </span>
+                        </span>
+                        {vid.duration && (
+                          <span className="absolute right-1 bottom-1 rounded bg-[#0b1f33]/80 px-1 py-0.5 text-[9.5px] font-semibold tabular-nums text-white">
+                            {vid.duration}
+                          </span>
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1 py-0.5">
+                        <div className="line-clamp-2 text-[11.5px] font-medium leading-snug text-[#0b1f33] group-hover:text-[#0f3fc4]">
+                          {vid.title}
+                        </div>
+                        <div className="mt-1 truncate text-[10.5px] text-[#64748b]">
+                          {vid.channel || vid.domain}
+                        </div>
+                      </div>
+                    </a>
+                  ))}
+                </div>
+              </section>
+            )}
+
             {/* Collapsible Numbered Sources */}
             {sources.length > 0 && (
               <section aria-label="Numbered sources" data-rail-sources="true">
@@ -576,9 +636,11 @@ export function DesktopResearchRail({
 export function MobileResearchBar({
   sources,
   images,
+  videos = [],
 }: {
   sources: SourceEvidenceItem[]
   images: ResearchImageItem[]
+  videos?: FreeChatVideo[]
 }) {
   const [brokenUrls, setBrokenUrls] = useState<Set<string>>(() => new Set())
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null)
@@ -588,6 +650,10 @@ export function MobileResearchBar({
   const validImages = useMemo(
     () => images.filter((img) => !brokenUrls.has(img.thumbnailUrl) && !brokenUrls.has(img.url)),
     [images, brokenUrls],
+  )
+  const validVideos = useMemo(
+    () => videos.filter((v) => !brokenUrls.has(v.thumbnailUrl)),
+    [videos, brokenUrls],
   )
 
   const markBroken = useCallback((url: string) => {
@@ -617,10 +683,52 @@ export function MobileResearchBar({
     return () => window.removeEventListener('keydown', onKey)
   }, [sheetOpen])
 
-  if (sources.length === 0 && validImages.length === 0) return null
+  if (sources.length === 0 && validImages.length === 0 && validVideos.length === 0) return null
 
   return (
     <div className="my-2.5 space-y-2.5 lg:hidden">
+      {/* Horizontal swipeable Related Videos strip on mobile */}
+      {validVideos.length > 0 && (
+        <div
+          data-mobile-videos-strip="true"
+          className="flex w-full max-w-full items-stretch gap-2 overflow-x-auto pb-1"
+        >
+          {validVideos.slice(0, 4).map((vid, idx) => (
+            <a
+              key={vid.url + idx}
+              href={vid.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="group flex w-44 shrink-0 flex-col overflow-hidden rounded-xl border border-[#dce6f2] bg-white shadow-2xs"
+            >
+              <div className="relative aspect-video w-full bg-[#0b1f33]/10">
+                <img
+                  src={vid.thumbnailUrl}
+                  alt={vid.title}
+                  loading="lazy"
+                  onError={() => markBroken(vid.thumbnailUrl)}
+                  className="size-full object-cover"
+                />
+                <span className="absolute inset-0 flex items-center justify-center bg-[#0b1f33]/20">
+                  <span className="flex size-7 items-center justify-center rounded-full bg-white/95 text-[#0b1f33] shadow-xs">
+                    <Play className="ml-0.5 size-3.5 fill-current" aria-hidden />
+                  </span>
+                </span>
+                {vid.duration && (
+                  <span className="absolute right-1.5 bottom-1 rounded bg-[#0b1f33]/80 px-1 py-0.5 text-[9.5px] font-semibold text-white">
+                    {vid.duration}
+                  </span>
+                )}
+              </div>
+              <div className="p-2">
+                <div className="line-clamp-2 text-[11px] font-medium leading-snug text-[#0b1f33]">{vid.title}</div>
+                <div className="mt-0.5 truncate text-[10px] text-[#64748b]">{vid.channel || vid.domain}</div>
+              </div>
+            </a>
+          ))}
+        </div>
+      )}
+
       {/* Horizontal swipeable Related Images strip */}
       {validImages.length > 0 && (
         <div
