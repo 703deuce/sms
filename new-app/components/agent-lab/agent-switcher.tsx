@@ -28,6 +28,7 @@ export function AgentSwitcher({
   onSelectAgent,
   onAgentCreated,
   compact = false,
+  iconOnly = false,
   working = false,
   statusLine,
 }: {
@@ -36,6 +37,8 @@ export function AgentSwitcher({
   onSelectAgent: (agent: TeamAgent) => void
   onAgentCreated: (agent: TeamAgent) => void
   compact?: boolean
+  /** Show only the small avatar + chevron (the chat header's hero badge carries the name). */
+  iconOnly?: boolean
   /** Agent is streaming / running work: avatar floats gently with a color-matched glow. */
   working?: boolean
   /** Plain-English one-line live status shown under the agent name while working. */
@@ -145,7 +148,7 @@ export function AgentSwitcher({
               running={currentAgent.running}
             />
           ) : null}
-          <span className="min-w-0 flex-1">
+          <span className={cn('min-w-0 flex-1', iconOnly && 'hidden')}>
             <span className="block truncate text-sm font-semibold leading-tight text-foreground">
               {currentAgent?.name ?? 'Chief of Staff'}
             </span>
