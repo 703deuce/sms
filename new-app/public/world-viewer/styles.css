@@ -1928,9 +1928,13 @@ html, body {
   }
   .v35-pill {
     font-size: 11px;
-    padding: 4px 9px;
+    padding: 5px 9px;
     max-width: 100%;
+    flex-wrap: wrap;
+    justify-content: center;
+    row-gap: 4px;
+    border-radius: 14px;
   }
-  .v35-pill-title { max-width: 150px; }
+  .v35-pill-title { max-width: 100%; white-space: normal; text-align: center; }
   .v35-leisure-grid { grid-template-columns: minmax(0, 1fr); }
 }

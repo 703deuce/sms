@@ -1075,8 +1075,8 @@ const V3_FEED_FILTERS = [
 
 const V3_INTEL_TABS = [
   ["life", "Twists & Life"],
-  ["relationships", "Relationships"],
-  ["social", "Social Events"],
+  ["relationships", "Relations"],
+  ["social", "Events"],
   ["knowledge", "Knowledge"],
 ];
 
