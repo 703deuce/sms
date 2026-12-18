@@ -10,7 +10,7 @@ import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useCallback, useEffect, useMemo, useRef, useState, type Ref } from 'react'
 import {
-  ArrowLeft, Box, CalendarCheck, Check, ChevronDown, ChevronUp, Code2, Copy, Database, Download, ExternalLink, GitBranch, Globe, HardHat, History, Inbox, LayoutGrid, ListChecks, ListPlus, KeyRound, Loader2, Monitor, MousePointerClick, Palette, Paperclip, Pencil, ShieldCheck,
+  ArrowLeft, Bot, Box, CalendarCheck, Check, ChevronDown, ChevronUp, Code2, Copy, Database, Download, ExternalLink, GitBranch, Globe, HardHat, History, Inbox, LayoutGrid, ListChecks, ListPlus, KeyRound, Loader2, Monitor, MousePointerClick, Palette, Paperclip, Pencil, ShieldCheck,
   MessageSquare, MoreHorizontal, Play, Plus, RefreshCw, RotateCcw, Rocket, Scissors, Search, Send, Share2, ShoppingBag, Smartphone, Sparkles, Stethoscope, Store, Tablet, Trash2, UtensilsCrossed, Wrench, X,
 } from 'lucide-react'
 import { CustomerThread, VoiceButton } from '@/components/agent-lab/agent-lab-chat'
@@ -2498,7 +2498,3 @@ function PublishSheet({ chat, app, entry, version, pubState, onClose, onAsk, onP
           <Button type="button" size="sm" variant="outline" onClick={() => onAsk(PUBLISH_ASKS.github)} data-builder="github"><GitBranch className="size-4" /> Put the code on my GitHub</Button>
         </div>
       </div>
-      
-    </div>
-  )
-}
