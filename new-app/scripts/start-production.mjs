@@ -50,15 +50,28 @@ const hostname = process.env.HOSTNAME?.trim() || "0.0.0.0";
 const port = process.env.PORT?.trim() || "3000";
 
 async function startServer() {
-  const child = spawn(process.execPath, [standaloneServer], {
-    stdio: "inherit",
-    env: {
-      ...process.env,
-      HOSTNAME: hostname,
-      PORT: port,
-    },
-    cwd: path.dirname(standaloneServer),
-  });
+  // Raise soft file-descriptor limit (Docker defaults to 1024 soft / 1048576 hard) before exec'ing Next.js
+  // so 100-1,000 concurrent users + SSE streams never hit EMFILE. `exec` replaces sh with node (same PID).
+  const isLinux = process.platform === "linux";
+  const child = isLinux
+    ? spawn("/bin/sh", ["-c", 'ulimit -n 65536 2>/dev/null || true; exec "$0" "$@"', process.execPath, standaloneServer], {
+        stdio: "inherit",
+        env: {
+          ...process.env,
+          HOSTNAME: hostname,
+          PORT: port,
+        },
+        cwd: path.dirname(standaloneServer),
+      })
+    : spawn(process.execPath, [standaloneServer], {
+        stdio: "inherit",
+        env: {
+          ...process.env,
+          HOSTNAME: hostname,
+          PORT: port,
+        },
+        cwd: path.dirname(standaloneServer),
+      });
 
   startMotionStudioAutoSweep();
   // CR3 (test pass Dec 6 2026): this wrapper is PID 1 in the Coolify container, so a deploy SIGTERM lands here,

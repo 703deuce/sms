@@ -1,6 +1,7 @@
 import { agentLabErrorResponse, redactSecrets, runnerJson } from '@/lib/server/agent-lab'
 import { harnessChats } from '@/lib/server/agent-lab-harness'
 import { allPendingQuestions, harnessQuestionId } from '@/lib/server/agent-lab-questions'
+import { agentChatOwnedByPrincipal, requireAgentPrincipal } from '@/lib/server/agent-lab-workers'
 
 export const dynamic = 'force-dynamic'
 
@@ -65,8 +66,10 @@ function parseChoices(raw: string | null): string[] {
   }
 }
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
+    const auth = await requireAgentPrincipal(request)
+    if (!auth.ok) return auth.response
     const [runs, routines, questions] = await Promise.allSettled([
       runnerJson<{ items: RunnerRun[] }>('/runs', { timeoutMs: 15_000 }),
       runnerJson<{ items: RunnerRoutine[] }>('/routines', { timeoutMs: 15_000 }),
@@ -74,8 +77,11 @@ export async function GET() {
     ])
     // Dec 16 2026 (P1-3): the questions harness chats are waiting on right now (held in this server), next to the runner's.
     // Approval cards stay in the chat only.
-    const held = allPendingQuestions().filter((p) => !p.questions.some((q) => q.intent?.kind === 'approval'))
-    const titles = held.length ? new Map((await harnessChats().catch(() => [])).map((c) => [c.id, c.title ?? null])) : new Map<string, string | null>()
+    const allChats = await harnessChats().catch(() => [])
+    const ownedChats = allChats.filter((c) => agentChatOwnedByPrincipal(c, auth.principal))
+    const ownedIds = new Set(ownedChats.map((c) => c.id))
+    const held = allPendingQuestions().filter((p) => ownedIds.has(p.chatId) && !p.questions.some((q) => q.intent?.kind === 'approval'))
+    const titles = new Map(ownedChats.map((c) => [c.id, c.title ?? null]))
     const harnessQuestions = held.map((p) => ({
       id: harnessQuestionId(p.chatId, p.key),
       runId: null,

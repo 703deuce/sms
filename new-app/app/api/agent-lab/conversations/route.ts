@@ -2,6 +2,7 @@ import { harnessChats, harnessPrompt, harnessUploadFile, promptImages, reasonSta
 import { buildIsolatedAgentPrefix } from '@/lib/server/agent-lab-agents'
 import { cleanThreadTitle } from '@/lib/agent-lab/strip-agent-identity'
 import { agentLabErrorResponse, agentLabJson, attachmentNote, readMessageRequest, redactSecrets, runnerJson, saveAttachments } from '@/lib/server/agent-lab'
+import { agentChatOwnedByPrincipal, requireAgentPrincipal } from '@/lib/server/agent-lab-workers'
 export const dynamic = 'force-dynamic'
 
 type ConvInfo = {
@@ -35,8 +36,10 @@ function startingChats(known: Set<string>, runs: { items: QueuedRun[] } | null) 
     }))
 }
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
+    const auth = await requireAgentPrincipal(request)
+    if (!auth.ok) return auth.response
     // Dec 6 2026: the three sources are read in parallel (they were one after another: ~210 + 85 + 220 ms).
     // Dec 11 2026 (Contabo cutover): chats run on the stock harness (launcher :6190). The legacy agent server (:8000) and
     // its run daemon (:8010) are retired and absent on the new server, so their lists are optional: when they are not
@@ -61,7 +64,7 @@ export async function GET() {
     // Chats on the stock harness (since Dec 4 2026), newest first, then the older chats.
     const harness = harnessList
       // Builder projects (chats started on the Builder page, with a profile) are listed on the Builder page, not in this chat history.
-      .filter((c) => !c.profile)
+      .filter((c) => !c.profile && agentChatOwnedByPrincipal(c, auth.principal))
       // Titles and state come from each chat's own session log (the harness's own title events), read by the launcher.
       .map((c) => ({ id: c.id, title: redactSecrets(cleanThreadTitle(c.title)), status: reasonStatus(c.turn), createdAt: c.createdAt ?? null, updatedAt: c.updatedAt ?? c.createdAt ?? null }))
       .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
@@ -82,6 +85,8 @@ export async function GET() {
  */
 export async function POST(request: Request) {
   try {
+    const auth = await requireAgentPrincipal(request)
+    if (!auth.ok) return auth.response
     const { message: text, files, timezone, agentId, agentMain, profile, plan } = await readMessageRequest(request)
     if (!text && !files.length) return Response.json({ error: 'Message is required' }, { status: 400 })
     const id = crypto.randomUUID()

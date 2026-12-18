@@ -19,20 +19,82 @@ export function worldUpstreamBase(): string {
   return 'http://77.216.244.28:6290'
 }
 
-export async function proxyWorldJson(upstreamPath: string, timeoutMs = 12_000): Promise<NextResponse> {
+type CachedWorldPayload = {
+  at: number
+  status: number
+  contentType: string
+  body: string
+}
+
+const WORLD_CACHE_TTL_MS = 2_500
+const WORLD_CACHE_MAX_KEYS = 64
+
+const g = globalThis as typeof globalThis & {
+  __transovoWorldReadCache?: Map<string, CachedWorldPayload>
+  __transovoWorldInflight?: Map<string, Promise<CachedWorldPayload>>
+}
+const readCache = (g.__transovoWorldReadCache ??= new Map())
+const inflight = (g.__transovoWorldInflight ??= new Map())
+
+function setCacheEntry(key: string, entry: CachedWorldPayload) {
+  if (readCache.size >= WORLD_CACHE_MAX_KEYS && !readCache.has(key)) {
+    const oldest = readCache.keys().next().value
+    if (oldest !== undefined) readCache.delete(oldest)
+  }
+  readCache.set(key, entry)
+}
+
+/**
+ * Bounded 2.5s micro-cache + singleflight deduplication for public read-only /world/* endpoints.
+ * Collapses 1,000 concurrent spectators into 1 upstream fetch per endpoint every 2.5s while
+ * keeping live state fresh alongside the SSE stream (/api/world/events).
+ */
+async function fetchWorldCached(upstreamPath: string, timeoutMs: number): Promise<CachedWorldPayload> {
+  const now = Date.now()
+  const hit = readCache.get(upstreamPath)
+  if (hit && now - hit.at < WORLD_CACHE_TTL_MS) {
+    return hit
+  }
+
+  const pending = inflight.get(upstreamPath)
+  if (pending) return pending
+
   const url = `${worldUpstreamBase()}${upstreamPath}`
-  try {
+  const work = (async (): Promise<CachedWorldPayload> => {
     const res = await fetch(url, {
       method: 'GET',
       headers: { Accept: 'application/json' },
       cache: 'no-store',
       signal: AbortSignal.timeout(timeoutMs),
     })
-    const text = await res.text()
-    return new NextResponse(text, {
+    const body = await res.text()
+    const payload: CachedWorldPayload = {
+      at: Date.now(),
+      status: res.status,
+      contentType: res.headers.get('content-type') || 'application/json; charset=utf-8',
+      body,
+    }
+    if (res.ok) {
+      setCacheEntry(upstreamPath, payload)
+    }
+    return payload
+  })().finally(() => {
+    inflight.delete(upstreamPath)
+  })
+
+  if (inflight.size < WORLD_CACHE_MAX_KEYS * 2) {
+    inflight.set(upstreamPath, work)
+  }
+  return work
+}
+
+export async function proxyWorldJson(upstreamPath: string, timeoutMs = 12_000): Promise<NextResponse> {
+  try {
+    const res = await fetchWorldCached(upstreamPath, timeoutMs)
+    return new NextResponse(res.body, {
       status: res.status,
       headers: {
-        'Content-Type': res.headers.get('content-type') || 'application/json; charset=utf-8',
+        'Content-Type': res.contentType,
         'Cache-Control': 'no-store',
       },
     })
@@ -58,29 +120,22 @@ export async function proxyWorldJsonWithFallback(
   const empty = () =>
     NextResponse.json({ ...fallback, unavailable: true }, { status: 200, headers: { 'Cache-Control': 'no-store' } })
   try {
-    const res = await fetch(`${worldUpstreamBase()}${upstreamPath}`, {
-      method: 'GET',
-      headers: { Accept: 'application/json' },
-      cache: 'no-store',
-      signal: AbortSignal.timeout(timeoutMs),
-    })
-    if (!res.ok) return empty()
-    const text = await res.text()
+    const res = await fetchWorldCached(upstreamPath, timeoutMs)
+    if (res.status < 200 || res.status >= 300) return empty()
     try {
-      JSON.parse(text)
+      JSON.parse(res.body)
     } catch {
       return empty()
     }
-    return new NextResponse(text, {
+    return new NextResponse(res.body, {
       status: 200,
-      headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
+      headers: { 'Content-Type': res.contentType, 'Cache-Control': 'no-store' },
     })
   } catch {
     return empty()
   }
 }
 
-/** Validate an inhabitant id from the URL (same rule as /api/world/inhabitants/[id]). */
 export function isValidInhabitantId(id: string | undefined | null): id is string {
   return Boolean(id && /^[a-z0-9_-]{1,40}$/i.test(id))
 }

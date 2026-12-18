@@ -70,7 +70,7 @@ function requireLauncherToken(): string {
   return token
 }
 
-function workerChatOwnedByPrincipal(chat: HarnessChatSummary, principal: BuilderPrincipal): boolean {
+export function agentChatOwnedByPrincipal(chat: HarnessChatSummary, principal: BuilderPrincipal): boolean {
   if (chat.profile === 'builder') return chatOwnedByPrincipal(chat, principal)
   const cust = (chat.customer || '').trim()
   if (!cust) return true
@@ -78,6 +78,40 @@ function workerChatOwnedByPrincipal(chat: HarnessChatSummary, principal: Builder
   // Per-user isolated tenants (u-<hash>...) are strictly scoped; legacy single-tenant workspace agents (e.g. tony, admin) remain accessible to the authenticated workspace principal
   if (!cust.startsWith('u-')) return true
   return false
+}
+const workerChatOwnedByPrincipal = agentChatOwnedByPrincipal
+
+export async function requireAgentPrincipal(
+  request: Request,
+): Promise<{ ok: true; principal: BuilderPrincipal } | { ok: false; response: Response }> {
+  const principal = await resolveBuilderPrincipal(request)
+  if (!principal) {
+    return { ok: false, response: Response.json({ error: 'Authentication required' }, { status: 401 }) }
+  }
+  return { ok: true, principal }
+}
+
+/**
+ * Shared authentication + tenant-isolation guard for /api/agent-lab/conversations/[id]/* routes.
+ * Enforces 401 before ID validation so unauthenticated callers cannot probe conversation existence.
+ */
+export async function requireAgentConversationAccess(
+  request: Request,
+  conversationId: string,
+): Promise<WorkerAccessResult> {
+  const principal = await resolveBuilderPrincipal(request)
+  if (!principal) {
+    return { ok: false, response: Response.json({ error: 'Authentication required' }, { status: 401 }) }
+  }
+  if (!isConversationId(conversationId)) {
+    return { ok: false, response: Response.json({ error: 'Invalid conversation id' }, { status: 400 }) }
+  }
+  const chat = await harnessChatById(conversationId).catch(() => null)
+  if (chat && !agentChatOwnedByPrincipal(chat, principal)) {
+    return { ok: false, response: Response.json({ error: 'Forbidden' }, { status: 403 }) }
+  }
+  const customer = chat?.customer?.trim() || (principal.isTestMode ? 'tony' : principal.customerKey)
+  return { ok: true, principal, customer, chat }
 }
 
 export type WorkerAccessResult =

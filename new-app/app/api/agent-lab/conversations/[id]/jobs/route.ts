@@ -1,4 +1,5 @@
-import { agentLabErrorResponse, isConversationId, plainProgressLabel, redactSecrets, runnerJson } from '@/lib/server/agent-lab'
+import { agentLabErrorResponse, plainProgressLabel, redactSecrets, runnerJson } from '@/lib/server/agent-lab'
+import { requireAgentConversationAccess } from '@/lib/server/agent-lab-workers'
 
 export const dynamic = 'force-dynamic'
 
@@ -42,10 +43,11 @@ function normalizeJobs(data: RunnerJobsPayload) {
 }
 
 /** Background jobs for a conversation (runner queue on :8010). */
-export async function GET(_request: Request, ctx: { params: Promise<{ id: string }> }) {
+export async function GET(request: Request, ctx: { params: Promise<{ id: string }> }) {
   try {
     const { id } = await ctx.params
-    if (!isConversationId(id)) return Response.json({ error: 'Invalid conversation id' }, { status: 400 })
+    const access = await requireAgentConversationAccess(request, id)
+    if (!access.ok) return access.response
     const data = await runnerJson<RunnerJobsPayload>(`/jobs?conversation_id=${encodeURIComponent(id)}`)
     return Response.json(normalizeJobs(data))
   } catch (err) {

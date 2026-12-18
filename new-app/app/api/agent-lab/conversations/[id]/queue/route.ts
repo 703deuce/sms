@@ -1,5 +1,6 @@
 import { harnessQueueUpdate, isHarnessChat } from '@/lib/server/agent-lab-harness'
-import { agentLabErrorResponse, isConversationId } from '@/lib/server/agent-lab'
+import { agentLabErrorResponse } from '@/lib/server/agent-lab'
+import { requireAgentConversationAccess } from '@/lib/server/agent-lab-workers'
 
 export const dynamic = 'force-dynamic'
 
@@ -10,7 +11,9 @@ export const dynamic = 'force-dynamic'
 export async function POST(request: Request, ctx: { params: Promise<{ id: string }> }) {
   try {
     const { id } = await ctx.params
-    if (!isConversationId(id) || !(await isHarnessChat(id).catch(() => false))) return Response.json({ error: 'Unknown conversation' }, { status: 404 })
+    const access = await requireAgentConversationAccess(request, id)
+    if (!access.ok) return access.response
+    if (!(await isHarnessChat(id).catch(() => false))) return Response.json({ error: 'Unknown conversation' }, { status: 404 })
     const body = (await request.json().catch(() => null)) as { requestId?: unknown; action?: unknown; text?: unknown } | null
     const requestId = typeof body?.requestId === 'string' && /^[A-Za-z0-9_-]{8,100}$/.test(body.requestId) ? body.requestId : null
     if (!requestId) return Response.json({ error: 'Unknown message' }, { status: 400 })

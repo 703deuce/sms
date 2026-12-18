@@ -85,20 +85,33 @@ export type HarnessChatSummary = { id: string; customer?: string | null; agentId
 type Chat = HarnessChatSummary
 
 let chatsCache: { at: number; ids: Set<string>; chats: Chat[] } | null = null
+let chatsInflight: Promise<Chat[]> | null = null
 export async function harnessChats(fresh = false): Promise<Chat[]> {
-  if (fresh || !chatsCache || Date.now() - chatsCache.at > 5_000) {
+  if (!fresh && chatsCache && Date.now() - chatsCache.at <= 5_000) {
+    return chatsCache.chats
+  }
+  if (!fresh && chatsInflight) {
+    return chatsInflight
+  }
+  // Singleflight deduplication: under 100-1,000 concurrent users, collapse simultaneous cache misses into 1 upstream call.
+  const work = (async () => {
     // Dec 6 2026: the same list from the Rust read service (one log read per changed chat, no Python round trip); the
     // launcher answers when the service is unavailable.
     const chats = (await agentRead<{ chats: Chat[] }>('/v1/chats'))?.chats ?? (await launcher<{ chats: Chat[] }>('/chats', undefined, 8_000)).chats
     chatsCache = { at: Date.now(), ids: new Set(chats.map((c) => c.id)), chats }
-  }
-  return chatsCache.chats
+    return chats
+  })().finally(() => {
+    if (chatsInflight === work) chatsInflight = null
+  })
+  chatsInflight = work
+  return work
 }
 
 /** Single-chat lookup via agentread (/v1/chats/:id, ~170 ms) instead of scanning all chats (/v1/chats, ~3.4 s). */
 
 const chatOneCache = new Map<string, { at: number; chat: Chat | null }>()
-/** O(1) single-chat lookup with 3s per-chat cache (avoids N+1 full harnessChats() scans). */
+const chatOneInflight = new Map<string, Promise<Chat | null>>()
+/** O(1) single-chat lookup with 3s per-chat cache + singleflight deduplication (avoids N+1 full harnessChats() scans). */
 export async function harnessChatById(id: string, fresh = false): Promise<Chat | null> {
   if (!fresh) {
     const hit = chatOneCache.get(id)
@@ -106,21 +119,31 @@ export async function harnessChatById(id: string, fresh = false): Promise<Chat |
     if (chatsCache && Date.now() - chatsCache.at < 5_000) {
       const fromList = chatsCache.chats.find((c) => c.id === id)
       if (fromList) {
+        if (chatOneCache.size > 500) chatOneCache.clear()
         chatOneCache.set(id, { at: Date.now(), chat: fromList })
         return fromList
       }
     }
+    const inflight = chatOneInflight.get(id)
+    if (inflight) return inflight
   }
-  const one = await harnessChatOne(id)
-  if (one) {
+  const work = (async () => {
+    const one = await harnessChatOne(id)
+    if (one) {
+      if (chatOneCache.size > 500) chatOneCache.clear()
+      chatOneCache.set(id, { at: Date.now(), chat: one })
+      return one
+    }
+    const list = await harnessChats(fresh)
+    const found = list.find((c) => c.id === id) ?? null
     if (chatOneCache.size > 500) chatOneCache.clear()
-    chatOneCache.set(id, { at: Date.now(), chat: one })
-    return one
-  }
-  const list = await harnessChats(fresh)
-  const found = list.find((c) => c.id === id) ?? null
-  chatOneCache.set(id, { at: Date.now(), chat: found })
-  return found
+    chatOneCache.set(id, { at: Date.now(), chat: found })
+    return found
+  })().finally(() => {
+    chatOneInflight.delete(id)
+  })
+  if (chatOneInflight.size < 500) chatOneInflight.set(id, work)
+  return work
 }
 
 async function harnessChatOne(id: string): Promise<Chat | null> {

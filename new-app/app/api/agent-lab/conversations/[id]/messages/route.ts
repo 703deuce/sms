@@ -1,7 +1,8 @@
 import { after } from 'next/server'
 import { buildIsolatedAgentPrefix } from '@/lib/server/agent-lab-agents'
 import { harnessBuilderContext, harnessChat, harnessPrompt, harnessUploadFile, isHarnessChat, promptImages } from '@/lib/server/agent-lab-harness'
-import { agentLabErrorResponse, agentLabJson, attachmentNote, isConversationId, readMessageRequest, recordCustomerMessage, runnerJson, saveAttachments, userMessage } from '@/lib/server/agent-lab'
+import { agentLabErrorResponse, agentLabJson, attachmentNote, readMessageRequest, recordCustomerMessage, runnerJson, saveAttachments, userMessage } from '@/lib/server/agent-lab'
+import { requireAgentConversationAccess } from '@/lib/server/agent-lab-workers'
 
 export const dynamic = 'force-dynamic'
 
@@ -9,7 +10,8 @@ export const dynamic = 'force-dynamic'
 export async function POST(request: Request, ctx: { params: Promise<{ id: string }> }) {
   try {
     const { id } = await ctx.params
-    if (!isConversationId(id)) return Response.json({ error: 'Invalid conversation id' }, { status: 400 })
+    const access = await requireAgentConversationAccess(request, id)
+    if (!access.ok) return access.response
     const { message: text, files, context, later, plan } = await readMessageRequest(request)
     if (!text && !files.length) return Response.json({ error: 'Message is required' }, { status: 400 })
     const onHarness = await isHarnessChat(id).catch(() => false)

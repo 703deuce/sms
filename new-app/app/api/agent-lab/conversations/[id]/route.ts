@@ -4,6 +4,7 @@ import { AgentLabError, agentLabErrorResponse, agentLabJson, listConversationEve
 import { conversationModel } from '@/lib/server/agent-lab-models'
 import { linkifyAgentFiles } from '@/lib/server/agent-lab-files'
 import { earlier, reminderItems } from '@/lib/server/agent-lab-reminders'
+import { requireAgentConversationAccess } from '@/lib/server/agent-lab-workers'
 
 export const dynamic = 'force-dynamic'
 
@@ -36,6 +37,8 @@ async function notStartedYet(id: string, since: string | null) {
 export async function GET(request: Request, ctx: { params: Promise<{ id: string }> }) {
   try {
     const { id } = await ctx.params
+    const access = await requireAgentConversationAccess(request, id)
+    if (!access.ok) return access.response
     const url = new URL(request.url)
     const since = url.searchParams.get('since')
     const beforeSeqRaw = Number(url.searchParams.get('beforeSeq') ?? '')

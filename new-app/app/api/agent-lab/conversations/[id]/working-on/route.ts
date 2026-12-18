@@ -1,4 +1,5 @@
-import { agentLabErrorResponse, isConversationId } from '@/lib/server/agent-lab'
+import { agentLabErrorResponse } from '@/lib/server/agent-lab'
+import { requireAgentConversationAccess } from '@/lib/server/agent-lab-workers'
 
 export const dynamic = 'force-dynamic'
 
@@ -81,10 +82,11 @@ function stateLabel(state: string): string {
   }
 }
 
-export async function GET(_request: Request, ctx: { params: Promise<{ id: string }> }) {
+export async function GET(request: Request, ctx: { params: Promise<{ id: string }> }) {
   try {
     const { id } = await ctx.params
-    if (!isConversationId(id)) return Response.json({ error: 'Invalid conversation id' }, { status: 400 })
+    const access = await requireAgentConversationAccess(request, id)
+    if (!access.ok) return access.response
     const data = (await jobsFetch(`/v1/agent-jobs?conversation_id=${encodeURIComponent(id)}&active=1`)) as {
       items?: RegistryJob[]
       aggregate?: { running?: number; queued?: number; parked?: number; spend_actual?: number; cap?: number }
@@ -120,7 +122,8 @@ export async function GET(_request: Request, ctx: { params: Promise<{ id: string
 export async function POST(request: Request, ctx: { params: Promise<{ id: string }> }) {
   try {
     const { id } = await ctx.params
-    if (!isConversationId(id)) return Response.json({ error: 'Invalid conversation id' }, { status: 400 })
+    const access = await requireAgentConversationAccess(request, id)
+    if (!access.ok) return access.response
     const body = (await request.json().catch(() => ({}))) as { jobId?: string; action?: string; text?: string }
     if (!body.jobId || !['cancel', 'next', 'answer'].includes(String(body.action))) {
       return Response.json({ error: 'jobId and a valid action are required' }, { status: 400 })
