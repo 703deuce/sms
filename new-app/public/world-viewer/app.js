@@ -187,15 +187,20 @@ function renderDock() {
       const act = inh.activity_state || "awake_social";
       const vis = inferActivityVisual(inh);
       const cr = getCreditsFor(inh.id);
+      const isDeceased = inh.alive === 0;
+      const lf = v37LifeForce(inh);
+      const lfBadge = isDeceased
+        ? '<span class="dock-deceased-tag" title="Deceased">🪦</span>'
+        : (lf < 45 ? `<span class="dock-lf-warn" title="Low Life Force">♥ ${lf}</span>` : "");
       return `
-        <button class="dock-item ${selected ? "selected" : ""}" data-id="${esc(inh.id)}" type="button">
+        <button class="dock-item ${selected ? "selected" : ""} ${isDeceased ? "dock-deceased" : ""}" data-id="${esc(inh.id)}" type="button">
           <span class="dock-avatar" style="background:${esc(inh.accent_color || "#3B82F6")}">
-            ${esc((inh.name || "?")[0])}
-            <span class="dock-status-dot status-${esc(act)}" title="${esc(vis.verb)}"></span>
+            ${isDeceased ? "🪦" : esc((inh.name || "?")[0])}
+            ${isDeceased ? "" : `<span class="dock-status-dot status-${esc(act)}" title="${esc(vis.verb)}"></span>`}
           </span>
           <span class="dock-meta">
-            <span class="dock-name">${esc(inh.name)} <span class="dock-credits">${cr} cr</span></span>
-            <span class="dock-sub">${vis.icon} ${esc(vis.verb)}</span>
+            <span class="dock-name">${esc(inh.name)} <span class="dock-credits">${cr} cr</span>${lfBadge}</span>
+            <span class="dock-sub">${isDeceased ? "🪦 Deceased" : `${vis.icon} ${esc(vis.verb)}`}</span>
           </span>
         </button>
       `;
@@ -459,14 +464,17 @@ function renderProfileDrawer() {
       <p class="chasing-text">${esc(chasing)}</p>
     </section>
 
+    ${v37ProfileAlertsHtml(inh)}
+
     <section class="card">
       <div class="card-title">
         <span>Real-Life Simulation Vitals</span>
         <span class="v35-rel-badges">
           ${v35MoodBadgeHtml(inh, v)}
-          <span class="chip">${esc(statusLabel(inh.activity_state))}</span>
+          <span class="chip">${inh.alive === 0 ? "🪦 Deceased" : esc(statusLabel(inh.activity_state))}</span>
         </span>
       </div>
+      ${v37ProfileFinanceAndLifeForceHtml(inh)}
       <div class="vital-row">
         <div class="vital-head"><span>Energy</span><span>${v.energy_pct ?? 100}%</span></div>
         <div class="vital-bar"><div class="vital-fill fill-energy" style="width:${v3Clamp(v.energy_pct ?? 100)}%"></div></div>
@@ -489,6 +497,7 @@ function renderProfileDrawer() {
       </div>
       <div class="disclaimer-note" style="margin:10px 0 0">${esc(sleepNote)}</div>
     </section>
+    ${v37ProfileAmbitionAndAlignmentHtml(inh)}
     ${v35ProfileLifestyleHtml(inh)}
 
     <section class="card">
@@ -737,6 +746,60 @@ function buildUnifiedFeed() {
         key: `act-${a.id}`, kind: "life", lifeKind: "life", category: lifeCat, catClass: "cat-life",
         fromId: p.from_id || a.inhabitant_id || null, toId: p.to_id || null, quote: "",
         title: a.title || v3TitleCase(type), summary: a.summary || p.note || p.activity || "", createdAt: a.created_at,
+      });
+    } else if (type === "business_launched" || type === "business_created" || type === "business_updated" || type === "business_pitched") {
+      items.push({
+        key: `act-${a.id}`, kind: "life", lifeKind: "business", category: "🏪 Business", catClass: "cat-business",
+        fromId: p.owner_id || a.inhabitant_id || null, toId: p.target_id || null, quote: "",
+        title: a.title || "Village Business", summary: a.summary || p.pitch || "", createdAt: a.created_at,
+      });
+    } else if (type.startsWith("deal_") || type === "b2b_deal" || type === "service_negotiation") {
+      items.push({
+        key: `act-${a.id}`, kind: "life", lifeKind: "deal", category: "🤝 Deal", catClass: "cat-deal",
+        fromId: p.proposer_id || p.from_id || a.inhabitant_id || null, toId: p.target_id || p.to_id || null, quote: "",
+        title: a.title || "B2B Deal", summary: a.summary || p.terms || p.note || "", createdAt: a.created_at,
+      });
+    } else if (type === "business_sale" || type === "sale_completed" || type === "customer_reaction" || type === "business_review") {
+      items.push({
+        key: `act-${a.id}`, kind: "life", lifeKind: "sale", category: "💸 Sale", catClass: "cat-sale",
+        fromId: p.buyer_id || a.inhabitant_id || null, toId: p.seller_id || p.owner_id || null, quote: "",
+        title: a.title || "Village Sale", summary: a.summary || p.review || p.note || "", createdAt: a.created_at,
+      });
+    } else if (type === "rumor_spread" || type === "private_rumor" || type === "whisper_rumor") {
+      items.push({
+        key: `act-${a.id}`, kind: "life", lifeKind: "drama", category: "🤫 Rumor", catClass: "cat-drama",
+        fromId: p.actor_id || a.inhabitant_id || null, toId: p.recipient_id || p.target_id || null, quote: "",
+        title: a.title || "Village Rumor", summary: a.summary || p.content || "", createdAt: a.created_at,
+      });
+    } else if (type === "dm_leaked" || type === "leak_dm" || type === "private_leak") {
+      items.push({
+        key: `act-${a.id}`, kind: "life", lifeKind: "drama", category: "🧨 Leak", catClass: "cat-drama",
+        fromId: p.actor_id || a.inhabitant_id || null, toId: p.target_id || null, quote: "",
+        title: a.title || "DM Leaked", summary: a.summary || p.content || "", createdAt: a.created_at,
+      });
+    } else if (type === "business_sabotage" || type === "sabotage_rival" || type === "sabotage") {
+      items.push({
+        key: `act-${a.id}`, kind: "life", lifeKind: "drama", category: "🗡️ Sabotage", catClass: "cat-drama",
+        fromId: p.actor_id || a.inhabitant_id || null, toId: p.target_id || null, quote: "",
+        title: a.title || "Rival Sabotage", summary: a.summary || p.content || "", createdAt: a.created_at,
+      });
+    } else if (type === "public_accusation" || type === "public_callout" || type === "callout") {
+      items.push({
+        key: `act-${a.id}`, kind: "life", lifeKind: "drama", category: "⚖️ Call-Out", catClass: "cat-drama",
+        fromId: p.actor_id || a.inhabitant_id || null, toId: p.target_id || null, quote: "",
+        title: a.title || "Public Call-Out", summary: a.summary || p.content || "", createdAt: a.created_at,
+      });
+    } else if (type === "inhabitant_died" || type === "obituary" || type === "death") {
+      items.push({
+        key: `act-${a.id}`, kind: "life", lifeKind: "obituary", category: "🪦 Obituary", catClass: "cat-obituary",
+        fromId: p.inhabitant_id || a.inhabitant_id || null, toId: null, quote: "",
+        title: a.title || "Village Obituary", summary: a.summary || p.cause_of_death || "", createdAt: a.created_at,
+      });
+    } else if (type === "director_goal_changed") {
+      items.push({
+        key: `act-${a.id}`, kind: "life", lifeKind: "director", category: "🎬 Director", catClass: "cat-curveball",
+        fromId: null, toId: null, quote: "",
+        title: a.title || "Village Goal Updated", summary: a.summary || "", createdAt: a.created_at,
       });
     } else {
       const catMap = { journal_written: "Journal", reflection_created: "Reflection", newspaper_published: "Chronicle" };
@@ -1029,6 +1092,7 @@ async function bootstrap() {
   state.inhabitants = st.inhabitants || [];
   state.v35Curveball = st.active_curveball || st.village?.active_curveball || null;
   state.v35Competition = st.active_competition || st.village?.active_competition || null;
+  state.v37DirectorSummary = st.director || st.village?.director || null;
   state.board = bd.board || [];
   state.activities = fd.activities || [];
   state.channelMessages = fd.channel_messages || [];
@@ -1074,7 +1138,8 @@ const V3_FEED_FILTERS = [
 ];
 
 const V3_INTEL_TABS = [
-  ["life", "Twists & Life"],
+  ["life", "Life"],
+  ["businesses", "Businesses"],
   ["relationships", "Relations"],
   ["social", "Events"],
   ["knowledge", "Knowledge"],
@@ -1124,13 +1189,21 @@ function v3InitState() {
     v3Personality: new Map(),
     v3IntelTab: "relationships",
     v3KnowledgeTab: "playbook",
-    v3Intel: { life: null, curveballs: null, competitions: null, relationships: null, social: null, playbook: null, negative: null, lessons: null, reviews: null, audit: null },
+    v3Intel: { life: null, businesses: null, curveballs: null, competitions: null, relationships: null, social: null, playbook: null, negative: null, lessons: null, reviews: null, audit: null },
     v3IntelLoading: new Set(),
     v3SeasonLoadedAt: 0,
     v35Life: null,
     v35Curveball: state.v35Curveball || null,
     v35Competition: state.v35Competition || null,
     v35LifeLoadedAt: 0,
+    v37Businesses: null,
+    v37BusinessesLoadedAt: 0,
+    v37DirectorSummary: null,
+    v37DirectorAuthorized: false,
+    v37DirectorData: null,
+    v37DirectorSelectedInh: null,
+    v37RelFilterId: "all",
+    v37RelShowAll: false,
   });
 }
 
@@ -1357,6 +1430,20 @@ function v3BindProfileTabs(id) {
     const pid = btn.dataset.openProfile;
     if (pid && getInhabitant(pid)) btn.addEventListener("click", () => openInhabitantProfile(pid, true));
   }
+  for (const btn of els.drawerBody.querySelectorAll("[data-v37-rel-filter]")) {
+    btn.addEventListener("click", () => {
+      state.v37RelFilterId = btn.dataset.v37RelFilter || "all";
+      state.v37RelShowAll = false;
+      renderIntelDrawer();
+    });
+  }
+  const relMore = els.drawerBody.querySelector("[data-v37-rel-more]");
+  if (relMore) {
+    relMore.addEventListener("click", () => {
+      state.v37RelShowAll = true;
+      renderIntelDrawer();
+    });
+  }
 }
 
 async function v3SelectProfileTab(id, tab) {
@@ -1506,9 +1593,25 @@ function v3RelationshipsHtml() {
   const rels = Array.isArray(data.relationships) ? data.relationships : [];
   if (!rels.length) return v3Empty("No relationships yet", "Directional trust, respect, and familiarity between inhabitants will appear here.");
   const ids = state.inhabitants.map((x) => x.id);
-  const groups = ids.length ? ids : [...new Set(rels.map((r) => r.from_id))];
-  return `<p class="v3-note">${rels.length} directional relationships · how each inhabitant sees each neighbor. Warmth and tension are the village's live relationship scores.</p>` + groups.map((gid) => {
-    const rows = rels.filter((r) => r.from_id === gid);
+  const allGroups = ids.length ? ids : [...new Set(rels.map((r) => r.from_id))];
+  const filterId = state.v37RelFilterId || "all";
+  const filterBar = allGroups.length > 5
+    ? `<div class="v37-rel-filter-row" role="group" aria-label="Filter relationships by inhabitant">
+        <button class="v37-rel-filter-btn ${filterId === "all" ? "active" : ""}" data-v37-rel-filter="all" type="button">All (${rels.length})</button>
+        ${allGroups.map((gid) => `<button class="v37-rel-filter-btn ${filterId === gid ? "active" : ""}" data-v37-rel-filter="${esc(gid)}" type="button">${esc(v3Name(gid))}</button>`).join("")}
+      </div>`
+    : "";
+  const activeGroups = filterId === "all"
+    ? (state.v37RelShowAll || allGroups.length <= 6 ? allGroups : allGroups.slice(0, 6))
+    : allGroups.filter((g) => g === filterId);
+  const showMoreBtn = filterId === "all" && !state.v37RelShowAll && allGroups.length > 6
+    ? `<div style="text-align:center;margin-top:8px"><button class="v37-preset-btn" data-v37-rel-more="1" type="button">Show all ${allGroups.length} inhabitants (${rels.length} relationships)</button></div>`
+    : "";
+  return filterBar + `<p class="v3-note">${rels.length} directional relationships · how each inhabitant sees each neighbor. Warmth and tension are the village's live relationship scores.</p>` + activeGroups.map((gid) => {
+    const rawRows = rels.filter((r) => r.from_id === gid);
+    const rows = (filterId === "all" && allGroups.length > 6 && !state.v37RelShowAll)
+      ? [...rawRows].sort((a, b) => (Math.abs(v3Num(b.warmth, 50) - 50) + v3Num(b.tension, 0) + v3Num(b.rivalry, 0) + v3Num(b.romance, 0)) - (Math.abs(v3Num(a.warmth, 50) - 50) + v3Num(a.tension, 0) + v3Num(a.rivalry, 0) + v3Num(a.romance, 0))).slice(0, 6)
+      : rawRows;
     if (!rows.length) return "";
     return `<section class="card v3-rel-group">
       <div class="card-title"><span><span class="actor-dot" style="background:${esc(v3Color(gid))}"></span> ${esc(v3Name(gid))}'s view</span></div>
@@ -1540,7 +1643,7 @@ function v3RelationshipsHtml() {
         </div>`;
       }).join("")}</div>
     </section>`;
-  }).join("");
+  }).join("") + showMoreBtn;
 }
 
 function v3SocialHtml() {
@@ -1629,6 +1732,7 @@ function v3KnowledgeHtml() {
 
 const V3_INTEL_PATHS = {
   life: "/life",
+  businesses: "/businesses",
   curveballs: "/curveballs",
   competitions: "/competitions",
   relationships: "/relationships",
@@ -1642,6 +1746,7 @@ const V3_INTEL_PATHS = {
 
 function v3IntelKey() {
   if (state.v3IntelTab === "life") return "life";
+  if (state.v3IntelTab === "businesses") return "businesses";
   return state.v3IntelTab === "relationships" ? "relationships" : state.v3IntelTab === "social" ? "social" : state.v3KnowledgeTab;
 }
 
@@ -1649,6 +1754,11 @@ async function v3LoadIntel(key) {
   if (key === "life") {
     await v35LoadLifeBundle();
     if (state.activeDrawer === "intel" && state.v3IntelTab === "life") renderIntelDrawer();
+    return;
+  }
+  if (key === "businesses") {
+    await v37LoadBusinesses();
+    if (state.activeDrawer === "intel" && state.v3IntelTab === "businesses") renderIntelDrawer();
     return;
   }
   if (state.v3IntelLoading.has(key)) return;
@@ -1664,6 +1774,7 @@ function renderIntelDrawer() {
   els.drawerSubtitle.textContent = "Twists, contests, life, relationships & village knowledge";
   let body = "";
   if (state.v3IntelTab === "life") body = v35LifeIntelHtml();
+  else if (state.v3IntelTab === "businesses") body = v37BusinessesHtml();
   else if (state.v3IntelTab === "relationships") body = v3RelationshipsHtml();
   else if (state.v3IntelTab === "social") body = v3SocialHtml();
   else body = v3KnowledgeHtml();
@@ -1698,8 +1809,9 @@ function v3WireDom() {
 }
 
 async function v3Bootstrap() {
+  v37WireDirectorDom();
   v35RenderLiveStrip();
-  await Promise.all([v3LoadSeason(), v3LoadThoughts(), v35LoadLifeBundle()]);
+  await Promise.all([v3LoadSeason(), v3LoadThoughts(), v35LoadLifeBundle(), v37LoadBusinesses(), v37ProbeDirector()]);
   if (state.activeDrawer === "feed") renderFeedDrawer();
   if (state.activeDrawer === "profile") renderProfileDrawer();
 }
@@ -1738,9 +1850,28 @@ function v3ConnectSSE(es) {
     "competition_started", "competition_entry", "competition_resolved",
     "invite_sent", "invite_accepted", "invite_declined", "invite_responded",
     "leisure_activity", "life_event",
+    "rumor_spread", "private_rumor", "dm_leaked", "business_sabotage",
+    "public_accusation", "alignment_shifted", "inhabitant_died", "director_goal_changed",
+  ];
+  const businessEvents = [
+    "business_launched", "business_created", "business_updated", "business_pitched",
+    "business_sale", "sale_completed", "customer_reaction", "business_review",
+    "deal_proposed", "deal_countered", "deal_accepted", "deal_rejected", "deal_walked_away", "b2b_deal",
   ];
   for (const ev of lifeEvents) {
+    es.addEventListener(ev, (e) => {
+      if (ev === "director_goal_changed") {
+        try {
+          const d = JSON.parse(e.data);
+          if (d?.director) state.v37DirectorSummary = d.director;
+        } catch {}
+      }
+      v35LoadLifeBundle();
+    });
+  }
+  for (const ev of businessEvents) {
     es.addEventListener(ev, () => {
+      v37LoadBusinesses();
       v35LoadLifeBundle();
     });
   }
@@ -1750,6 +1881,9 @@ function v3ConnectSSE(es) {
       const t = a?.event_type || "";
       if (lifeEvents.includes(t) && Date.now() - state.v35LifeLoadedAt > 5000) {
         v35LoadLifeBundle();
+      }
+      if (businessEvents.includes(t) && Date.now() - state.v37BusinessesLoadedAt > 5000) {
+        v37LoadBusinesses();
       }
     } catch {}
   });
@@ -1858,6 +1992,7 @@ async function v35LoadLifeBundle() {
     state.v3Intel.life = life;
     if (life.active_curveball !== undefined) state.v35Curveball = life.active_curveball;
     if (life.active_competition !== undefined) state.v35Competition = life.active_competition;
+    if (life.director) state.v37DirectorSummary = life.director;
   }
   if (curveballs && !curveballs.unavailable) {
     state.v3Intel.curveballs = curveballs;
@@ -1877,13 +2012,28 @@ function v35RenderLiveStrip() {
   if (!strip) return;
   const cb = state.v35Curveball;
   const comp = state.v35Competition;
-  if (!cb && !comp) {
+  const dir = state.v37DirectorSummary || state.v35Life?.director || null;
+  if (!cb && !comp && !dir) {
     strip.classList.add("hidden");
     strip.innerHTML = "";
     return;
   }
   strip.classList.remove("hidden");
   const pills = [];
+
+  if (dir) {
+    const isOpen = dir.goal_mode !== "director";
+    const label = isOpen ? "Open World" : (dir.goal_title || "Director Goal");
+    const cls = isOpen ? "v37-pill-open" : "v37-pill-goal";
+    const icon = isOpen ? "🌍" : "🎬";
+    const titleTip = isOpen
+      ? "Open World — inhabitants invent their own goals"
+      : (dir.goal_prompt || label);
+    pills.push(`<button class="v35-strip-pill ${cls}" type="button" data-v37-goal-pill="1" title="${esc(titleTip)}">
+      <span class="v35-strip-icon">${icon}</span>
+      <span class="v35-strip-text"><strong>${esc(label)}</strong></span>
+    </button>`);
+  }
 
   if (cb && cb.status === "active") {
     const pair = Array.isArray(cb.effect?.pair) && cb.effect.pair.length
@@ -1925,6 +2075,13 @@ function v35RenderLiveStrip() {
   strip.innerHTML = pills.join("");
   for (const btn of strip.querySelectorAll("[data-v35-open-life]")) {
     btn.addEventListener("click", () => v3OpenIntel("life"));
+  }
+  const goalBtn = strip.querySelector("[data-v37-goal-pill]");
+  if (goalBtn) {
+    goalBtn.addEventListener("click", () => {
+      if (state.v37DirectorAuthorized) v37OpenDirectorModal();
+      else v3OpenIntel("life");
+    });
   }
 }
 
@@ -2022,6 +2179,9 @@ function v35LifeIntelHtml() {
     ${txs.length ? `<div style="margin-top:12px"><div class="v3-kicker" style="margin-bottom:6px">Recent Fun Spending &amp; Gifts</div><div class="item-list">${txs.slice(0, 8).map((tx) => `<div class="list-item"><div class="list-item-head">${actorChipHtml(tx.inhabitant_id || tx.from_id)}<span class="chip">-${esc(v3Num(tx.cost || tx.amount))} cr</span></div><p>${esc(tx.label || tx.reason || v3TitleCase(tx.kind || "leisure"))}</p></div>`).join("")}</div></div>` : ""}
   </section>`);
 
+  // 3b. Village Drama (Rumors, DM Leaks, Sabotage, Call-Outs)
+  blocks.push(v37DramaSectionHtml(life));
+
   // 4. Past Twists & Contest Winners (when history exists)
   if (cbHistory.length || compHistory.length) {
     blocks.push(`<section class="card">
@@ -2048,4 +2208,522 @@ function v35LifeIntelHtml() {
   }
 
   return blocks.join("");
+}
+
+
+/* ==========================================================================
+   Transovo World v3.6–v3.7 — Life Force, Businesses & B2B Deals, Ambitions,
+   Light/Shadow Balance, Village Drama & Admin-Only Director Controls
+   ========================================================================== */
+
+function v37LifeInh(id) {
+  return (state.v35Life?.inhabitants_life || []).find((x) => x.id === id) || null;
+}
+
+function v37AlignInh(id) {
+  return (state.v35Life?.inhabitants_alignment || []).find((x) => x.id === id) || null;
+}
+
+function v37LifeForce(inh) {
+  const lifeRow = v37LifeInh(inh?.id);
+  const raw = inh?.life_force ?? lifeRow?.life_force;
+  return raw != null ? Math.round(v3Clamp(raw)) : 85;
+}
+
+function v37ProfileAlertsHtml(inh) {
+  const lifeRow = v37LifeInh(inh.id);
+  const alive = inh.alive ?? lifeRow?.alive ?? 1;
+  const lf = v37LifeForce(inh);
+  const warn = inh.survival_warning || lifeRow?.survival_warning || "";
+  if (alive === 0) {
+    const cause = inh.cause_of_death || lifeRow?.cause_of_death || "Life Force reached 0";
+    const when = inh.deceased_at || lifeRow?.deceased_at || "";
+    return `<section class="v37-deceased-banner">
+      <strong>🪦 In Memoriam — ${esc(inh.name)} (Deceased)</strong>
+      <div style="margin-top:3px">Cause: ${esc(cause)}${when ? ` · ${esc(v3FmtDayTime(when))}` : ""}</div>
+    </section>`;
+  }
+  if (warn || lf < 45) {
+    return `<section class="v37-survival-warn">
+      ⚠️ Survival Warning: ${esc(warn || `Life Force is critically low (${lf}/100) — needs food, rest, or credits.`)}
+    </section>`;
+  }
+  return "";
+}
+
+function v37ProfileFinanceAndLifeForceHtml(inh) {
+  const lifeRow = v37LifeInh(inh.id);
+  const lf = v37LifeForce(inh);
+  const lfCls = lf >= 70 ? "fill-lf-good" : lf >= 45 ? "fill-lf-warn" : "fill-lf-crit";
+  const lfLabel = inh.alive === 0 ? "Deceased" : (lf >= 70 ? "Healthy" : lf >= 45 ? "Strained" : "Critical");
+  const finStatus = (inh.financial_status || lifeRow?.financial_status || "stable").toLowerCase();
+  const rent = inh.daily_upkeep_credits ?? state.v35Life?.daily_upkeep_credits ?? 15;
+  const cr = getCreditsFor(inh.id);
+
+  return `
+    <div class="v37-fin-strip">
+      <span class="chip chip-green">💰 ${cr} cr</span>
+      <span class="chip chip-fin-${esc(finStatus)}">${esc(v3TitleCase(finStatus))}</span>
+      <span class="chip">🏠 Rent: ${esc(rent)} cr/day</span>
+    </div>
+    <div class="vital-row">
+      <div class="vital-head"><span>♥ Life Force (${esc(lfLabel)})</span><span>${lf} / 100</span></div>
+      <div class="vital-bar"><div class="vital-fill ${lfCls}" style="width:${lf}%"></div></div>
+    </div>
+  `;
+}
+
+function v37ProfileAmbitionAndAlignmentHtml(inh) {
+  const lifeRow = v37LifeInh(inh.id);
+  const alignRow = v37AlignInh(inh.id);
+  const ambObj = state.v35Life?.personal_ambitions?.[inh.id];
+  const ambition = inh.personal_ambition || lifeRow?.personal_ambition || ambObj?.ambition || "";
+
+  const lightPct = Math.round(v3Clamp(inh.light_pct ?? alignRow?.light_pct ?? 55));
+  const shadowPct = Math.round(v3Clamp(inh.shadow_pct ?? alignRow?.shadow_pct ?? (100 - lightPct)));
+  const traits = inh.shadow_traits || alignRow?.shadow_traits || "";
+  const shifts = Array.isArray(alignRow?.recent_shifts)
+    ? alignRow.recent_shifts
+    : (state.v35Life?.alignment_shifts || []).filter((s) => s.inhabitant_id === inh.id);
+
+  const ambitionCard = ambition
+    ? `<section class="card">
+        <div class="card-title">
+          <span>🎯 Personal Ambition</span>
+          <span class="chip chip-accent">Self-Authored</span>
+        </div>
+        <p class="v37-ambition-text">“${esc(ambition)}”</p>
+      </section>`
+    : "";
+
+  const shiftsHtml = shifts.length
+    ? `<details class="v37-shifts-details">
+        <summary><span>Alignment Shifts (${shifts.length})</span><span>▾</span></summary>
+        <div class="v37-shifts-list">
+          ${shifts.slice(0, 8).map((s) => {
+            const deltaShadow = v3Num(s.delta_shadow, 0);
+            const warmer = deltaShadow < 0;
+            const badge = warmer ? `+${Math.abs(deltaShadow)}% Light` : `+${Math.abs(deltaShadow)}% Shadow`;
+            return `<div class="v37-shift-row">
+              <div class="v37-shift-head">
+                <span class="${warmer ? "v37-shift-warmer" : "v37-shift-darker"}">${warmer ? "☀️" : "🌒"} ${esc(badge)} (${esc(s.light_before)}→${esc(s.light_after)}% light)</span>
+                <span class="v3-tl-time">${esc(v3FmtDayTime(s.created_at))}</span>
+              </div>
+              <div>${esc(s.reason || v3TitleCase(s.source || "shift"))}</div>
+            </div>`;
+          }).join("")}
+        </div>
+      </details>`
+    : `<div class="v3-note" style="margin-top:8px">No alignment shifts recorded yet — balance drifts organically from lived experiences.</div>`;
+
+  const alignCard = `<section class="card">
+    <div class="card-title">
+      <span>⚖️ Light / Shadow Balance</span>
+      <span class="chip">${lightPct}% / ${shadowPct}%</span>
+    </div>
+    <div class="v37-align-labels">
+      <span class="v37-align-light-lbl">☀️ Light ${lightPct}%</span>
+      <span class="v37-align-shadow-lbl">Shadow ${shadowPct}% 🌒</span>
+    </div>
+    <div class="v37-align-bar" role="img" aria-label="Light ${lightPct} percent, Shadow ${shadowPct} percent">
+      <div class="v37-align-light" style="width:${lightPct}%"></div>
+      <div class="v37-align-shadow" style="width:${shadowPct}%"></div>
+    </div>
+    ${traits ? `<p class="v37-shadow-traits"><strong>Shadow tendencies:</strong> ${esc(traits)}</p>` : ""}
+    ${shiftsHtml}
+  </section>`;
+
+  return ambitionCard + alignCard;
+}
+
+async function v37LoadBusinesses() {
+  if (state.v3IntelLoading.has("businesses")) return;
+  state.v3IntelLoading.add("businesses");
+  const data = await v3GetJson("/businesses");
+  state.v3IntelLoading.delete("businesses");
+  state.v37BusinessesLoadedAt = Date.now();
+  if (data && !data.unavailable) {
+    state.v37Businesses = data;
+    state.v3Intel.businesses = data;
+  }
+  if (state.activeDrawer === "intel" && state.v3IntelTab === "businesses") renderIntelDrawer();
+}
+
+function v37BusinessesHtml() {
+  const data = state.v3Intel.businesses || state.v37Businesses || state.v35Life;
+  if (!data) return v3Loading("Loading businesses, B2B deals & wealth leaderboard…");
+
+  const upkeep = data.daily_upkeep_credits ?? state.v35Life?.daily_upkeep_credits ?? 15;
+  const wealth = Array.isArray(data.wealth_leaderboard) ? data.wealth_leaderboard : [];
+  const businesses = Array.isArray(data.businesses) ? data.businesses : [];
+  const activeDeals = Array.isArray(data.active_deals) ? data.active_deals : (Array.isArray(data.deals) ? data.deals : []);
+  const sales = Array.isArray(data.recent_sales) ? data.recent_sales : [];
+  const reactions = Array.isArray(data.customer_reactions) ? data.customer_reactions : [];
+
+  const blocks = [];
+
+  blocks.push(`<section class="card">
+    <div class="card-title">
+      <span>🏆 Wealth Leaderboard</span>
+      <span class="chip">🏠 ${esc(upkeep)} cr/day upkeep</span>
+    </div>
+    ${wealth.length ? `<div class="v37-wealth-list">${wealth.map((w, idx) => {
+      const fin = (w.financial_status || "stable").toLowerCase();
+      return `<div class="v37-wealth-row">
+        <div class="v37-wealth-left">
+          <span class="v37-rank">#${esc(w.rank || idx + 1)}</span>
+          ${actorChipHtml(w.id, w.name)}
+          ${w.mbti ? `<span class="chip">${esc(w.mbti)}</span>` : ""}
+        </div>
+        <div class="v37-wealth-right">
+          <span class="chip chip-fin-${esc(fin)}">${esc(v3TitleCase(fin))}</span>
+          <span class="chip chip-green">${esc(v3Num(w.credits))} cr</span>
+        </div>
+      </div>`;
+    }).join("")}</div>` : `<p class="v3-note" style="margin:4px 0 0">Leaderboard populates as inhabitants earn and spend credits.</p>`}
+  </section>`);
+
+  blocks.push(`<section class="card">
+    <div class="card-title">
+      <span>🏪 Village Businesses</span>
+      <span class="chip chip-accent">${businesses.length} active</span>
+    </div>
+    ${businesses.length ? `<div class="item-list">${businesses.map((b) => {
+      const price = b.price_credits ?? b.price ?? 0;
+      const salesCount = b.sales_count ?? b.total_sales ?? 0;
+      const rev = b.total_revenue ?? b.revenue_credits ?? 0;
+      return `<div class="v37-biz-card">
+        <div class="v37-biz-head">
+          <div>
+            <div class="v37-biz-name">${esc(b.name || "Village Venture")}</div>
+            <div style="margin-top:4px">${actorChipHtml(b.owner_id)}</div>
+          </div>
+          <span class="chip chip-green">${esc(v3Num(price))} cr</span>
+        </div>
+        ${b.pitch || b.description ? `<p class="v37-biz-pitch">${esc(b.pitch || b.description)}</p>` : ""}
+        <div class="v37-biz-meta">
+          <span class="chip">📦 ${esc(v3Num(salesCount))} sales</span>
+          <span class="chip">💵 ${esc(v3Num(rev))} cr rev</span>
+          ${b.category ? `<span class="chip">${esc(v3TitleCase(b.category))}</span>` : ""}
+        </div>
+      </div>`;
+    }).join("")}</div>` : `<p class="v3-note" style="margin:4px 0 0">No businesses launched yet — inhabitants can start ventures anytime.</p>`}
+  </section>`);
+
+  blocks.push(`<section class="card">
+    <div class="card-title">
+      <span>🤝 B2B Deals &amp; Negotiations</span>
+      <span class="chip">${activeDeals.length}</span>
+    </div>
+    ${activeDeals.length ? `<div class="item-list">${activeDeals.slice(0, 12).map((d) => {
+      const offer = d.current_offer_credits ?? d.offer_credits ?? d.price_credits ?? 0;
+      const counters = Array.isArray(d.counter_history) ? d.counter_history.length : (d.rounds || 0);
+      return `<div class="list-item">
+        <div class="list-item-head">
+          <span>${actorChipHtml(d.proposer_id || d.from_id)} → ${actorChipHtml(d.target_id || d.to_id)}</span>
+          <span class="chip chip-accent">${esc(v3TitleCase(d.status || "open"))}</span>
+        </div>
+        <p>${esc(d.scope || d.description || d.title || "B2B service negotiation")}</p>
+        <div class="v37-biz-meta">
+          <span class="chip chip-green">${esc(v3Num(offer))} cr</span>
+          ${counters ? `<span class="chip">${esc(counters)} counter(s)</span>` : ""}
+        </div>
+      </div>`;
+    }).join("")}</div>` : `<p class="v3-note" style="margin:4px 0 0">No B2B negotiations on the table yet — inhabitants can propose, counter, accept, or walk away.</p>`}
+  </section>`);
+
+  const reviewItems = reactions.length ? reactions : sales;
+  blocks.push(`<section class="card">
+    <div class="card-title">
+      <span>💸 Recent Sales &amp; Customer Reviews</span>
+      <span class="chip">${reviewItems.length}</span>
+    </div>
+    ${reviewItems.length ? `<div class="item-list">${reviewItems.slice(0, 12).map((r) => {
+      const sentiment = (r.sentiment || r.reaction || "satisfied").toLowerCase();
+      return `<div class="list-item">
+        <div class="list-item-head">
+          <span>${actorChipHtml(r.buyer_id || r.customer_id)} → ${esc(r.business_name || v3Name(r.seller_id || r.owner_id))}</span>
+          <span class="chip chip-rev-${esc(sentiment)}">${esc(v3TitleCase(sentiment))}</span>
+        </div>
+        ${r.comment || r.review || r.note ? `<p>“${esc(r.comment || r.review || r.note)}”</p>` : ""}
+        ${r.amount_credits || r.price_credits ? `<div class="v37-biz-meta"><span class="chip">${esc(v3Num(r.amount_credits || r.price_credits))} cr</span></div>` : ""}
+      </div>`;
+    }).join("")}</div>` : `<p class="v3-note" style="margin:4px 0 0">No completed sales or customer reviews yet.</p>`}
+  </section>`);
+
+  return blocks.join("");
+}
+
+function v37DramaSectionHtml(life) {
+  const drama = Array.isArray(life?.recent_drama) ? life.recent_drama : [];
+  const kindMeta = {
+    rumor: { icon: "🤫", label: "Rumor" },
+    private_rumor: { icon: "🤫", label: "Rumor" },
+    leak: { icon: "🧨", label: "DM Leak" },
+    dm_leak: { icon: "🧨", label: "DM Leak" },
+    sabotage: { icon: "🗡️", label: "Sabotage" },
+    callout: { icon: "⚖️", label: "Public Call-Out" },
+    public_accusation: { icon: "⚖️", label: "Public Call-Out" },
+  };
+  return `<section class="card">
+    <div class="card-title">
+      <span>🎭 Village Drama &amp; Whispers</span>
+      <span class="chip">${drama.length}</span>
+    </div>
+    ${drama.length ? `<div class="item-list">${drama.slice(0, 12).map((d) => {
+      const km = kindMeta[(d.kind || d.type || "").toLowerCase()] || { icon: "🎭", label: v3TitleCase(d.kind || "drama") };
+      const isPrivate = d.is_private || d.visibility === "private" || (d.kind || "").includes("rumor");
+      return `<div class="list-item">
+        <div class="list-item-head">
+          <span>${km.icon} ${actorChipHtml(d.actor_id || d.from_id)}${d.target_id ? ` → ${actorChipHtml(d.target_id)}` : ""}</span>
+          <span class="v35-rel-badges">
+            ${isPrivate ? '<span class="v37-spectator-badge">👁 Spectator Only</span>' : ""}
+            <span class="chip">${esc(km.label)}</span>
+          </span>
+        </div>
+        ${d.content || d.summary ? `<p>${esc(d.content || d.summary)}</p>` : ""}
+        ${d.created_at ? `<div class="v3-tl-time">${esc(v3FmtDayTime(d.created_at))}</div>` : ""}
+      </div>`;
+    }).join("")}</div>` : `<p class="v3-note" style="margin:4px 0 0">Quiet so far — rumors, DM leaks, sabotage trails, and public call-outs will surface here.</p>`}
+  </section>`;
+}
+
+/* ---------------- Admin-Only Director Controls (v3.7) ---------------- */
+
+function v37WireDirectorDom() {
+  const btn = document.getElementById("v37-director-btn");
+  const modal = document.getElementById("v37-director-modal");
+  const closeBtn = document.getElementById("v37-director-close");
+  if (btn) btn.addEventListener("click", () => v37OpenDirectorModal());
+  if (closeBtn) closeBtn.addEventListener("click", () => v37CloseDirectorModal());
+  if (modal) {
+    modal.addEventListener("click", (e) => {
+      if (e.target === modal) v37CloseDirectorModal();
+    });
+  }
+}
+
+async function v37ProbeDirector() {
+  try {
+    const res = await fetch(`${API_BASE}/director?probe=1`, { cache: "no-store" });
+    if (!res.ok) return;
+    const data = await res.json();
+    if (data && data.authorized) {
+      state.v37DirectorAuthorized = true;
+      state.v37DirectorData = data;
+      if (data.director) state.v37DirectorSummary = data.director;
+      const btn = document.getElementById("v37-director-btn");
+      if (btn) btn.classList.remove("hidden");
+      v35RenderLiveStrip();
+    }
+  } catch {
+    // Public spectator — stay silent with 0 console errors.
+  }
+}
+
+async function v37OpenDirectorModal() {
+  const modal = document.getElementById("v37-director-modal");
+  if (!modal) return;
+  modal.classList.remove("hidden");
+  v37RenderDirectorModal("Loading Director state…");
+  try {
+    const res = await fetch(`${API_BASE}/director?probe=1`, { cache: "no-store" });
+    if (res.ok) {
+      const data = await res.json();
+      if (data?.authorized) {
+        state.v37DirectorData = data;
+        if (!state.v37DirectorSelectedInh && Array.isArray(data.inhabitants) && data.inhabitants.length) {
+          state.v37DirectorSelectedInh = data.inhabitants[0].id;
+        }
+        v37RenderDirectorModal();
+        return;
+      }
+    }
+    v37RenderDirectorModal("Admin session required.");
+  } catch {
+    v37RenderDirectorModal("Could not reach World Director.");
+  }
+}
+
+function v37CloseDirectorModal() {
+  const modal = document.getElementById("v37-director-modal");
+  if (modal) modal.classList.add("hidden");
+}
+
+function v37RenderDirectorModal(loadingText) {
+  const body = document.getElementById("v37-director-body");
+  if (!body) return;
+  if (loadingText) {
+    body.innerHTML = `<div class="v3-note">${esc(loadingText)}</div>`;
+    return;
+  }
+  const d = state.v37DirectorData || {};
+  const dir = d.director || { goal_mode: "open", director_goal_title: "", director_goal_prompt: "" };
+  const presets = Array.isArray(d.presets) ? d.presets : [];
+  const inhs = Array.isArray(d.inhabitants) ? d.inhabitants : [];
+  const selId = state.v37DirectorSelectedInh || inhs[0]?.id || "";
+  const sel = inhs.find((x) => x.id === selId) || inhs[0] || null;
+  const lightVal = Math.max(15, Math.min(85, Math.round(v3Num(sel?.light_pct, 55))));
+
+  body.innerHTML = `
+    <section class="v37-dir-section">
+      <div class="card-title"><span>1. Village Goal Mode</span><span class="chip chip-accent">${dir.goal_mode === "director" ? "Director Goal" : "Open World"}</span></div>
+      <div class="v37-dir-presets">
+        ${presets.map((p) => `<button class="v37-preset-btn ${(p.goal_mode === "open" && dir.goal_mode === "open") || (p.goal_mode === "director" && dir.goal_mode === "director" && p.title === dir.director_goal_title) ? "active" : ""}" data-dir-preset="${esc(p.id)}" type="button">${esc(p.title)}</button>`).join("")}
+      </div>
+      <div>
+        <label class="v37-field-label" for="v37-dir-mode">Mode</label>
+        <select id="v37-dir-mode" class="v37-select">
+          <option value="open" ${dir.goal_mode === "open" ? "selected" : ""}>Open World (inhabitants invent their own goals)</option>
+          <option value="director" ${dir.goal_mode === "director" ? "selected" : ""}>Director Goal (custom scenario/goal)</option>
+        </select>
+      </div>
+      <div>
+        <label class="v37-field-label" for="v37-dir-title">Goal Title (when Director Goal)</label>
+        <input id="v37-dir-title" class="v37-input" type="text" maxlength="160" value="${esc(dir.director_goal_title || "")}" placeholder="e.g. Business &amp; Survival Race" />
+      </div>
+      <div>
+        <label class="v37-field-label" for="v37-dir-prompt">Goal Prompt</label>
+        <textarea id="v37-dir-prompt" class="v37-textarea" maxlength="2000" placeholder="Describe the village scenario…">${esc(dir.director_goal_prompt || "")}</textarea>
+      </div>
+      <div style="display:flex;align-items:center;gap:10px">
+        <button id="v37-dir-save-goal" class="v37-primary-btn" type="button">Save Goal Mode</button>
+        <span id="v37-dir-goal-status" class="v37-dir-status"></span>
+      </div>
+    </section>
+
+    ${sel ? `<section class="v37-dir-section">
+      <div class="card-title"><span>2. Inhabitant Alignment &amp; Secret Agenda</span><span class="chip">${inhs.length} inhabitants</span></div>
+      <div>
+        <label class="v37-field-label" for="v37-dir-inh">Select Inhabitant</label>
+        <select id="v37-dir-inh" class="v37-select">
+          ${inhs.map((x) => `<option value="${esc(x.id)}" ${x.id === sel.id ? "selected" : ""}>${esc(x.name || x.id)} (${esc(x.mbti || "")}) — ${esc(x.light_pct ?? 55)}% Light / ${esc(x.shadow_pct ?? 45)}% Shadow</option>`).join("")}
+        </select>
+      </div>
+      <div>
+        <div class="v37-align-labels">
+          <span class="v37-align-light-lbl">☀️ Light: <span id="v37-dir-light-lbl">${lightVal}%</span></span>
+          <span class="v37-align-shadow-lbl">Shadow: <span id="v37-dir-shadow-lbl">${100 - lightVal}%</span> 🌒</span>
+        </div>
+        <input id="v37-dir-slider" type="range" min="15" max="85" value="${lightVal}" style="width:100%" />
+      </div>
+      <div>
+        <label class="v37-field-label" for="v37-dir-traits">Shadow Traits</label>
+        <input id="v37-dir-traits" class="v37-input" type="text" maxlength="300" value="${esc(sel.shadow_traits || "")}" />
+      </div>
+      <div>
+        <label class="v37-field-label" for="v37-dir-agenda">Private Secret Agenda (Private — only this inhabitant sees this)</label>
+        <textarea id="v37-dir-agenda" class="v37-textarea" maxlength="600" placeholder="Leave blank for no secret agenda…">${esc(sel.secret_agenda || "")}</textarea>
+      </div>
+      <div style="display:flex;align-items:center;gap:10px">
+        <button id="v37-dir-save-profile" class="v37-primary-btn" type="button">Save Inhabitant</button>
+        <span id="v37-dir-prof-status" class="v37-dir-status"></span>
+      </div>
+    </section>` : ""}
+  `;
+
+  for (const pb of body.querySelectorAll("[data-dir-preset]")) {
+    pb.addEventListener("click", () => {
+      const p = presets.find((x) => x.id === pb.dataset.dirPreset);
+      if (!p) return;
+      const modeEl = body.querySelector("#v37-dir-mode");
+      const titleEl = body.querySelector("#v37-dir-title");
+      const promptEl = body.querySelector("#v37-dir-prompt");
+      if (modeEl) modeEl.value = p.goal_mode;
+      if (titleEl && p.goal_mode === "director") titleEl.value = p.title || "";
+      if (promptEl && p.goal_mode === "director") promptEl.value = p.prompt || "";
+      for (const b2 of body.querySelectorAll("[data-dir-preset]")) b2.classList.toggle("active", b2 === pb);
+    });
+  }
+
+  const saveGoalBtn = body.querySelector("#v37-dir-save-goal");
+  if (saveGoalBtn) {
+    saveGoalBtn.addEventListener("click", async () => {
+      const stEl = body.querySelector("#v37-dir-goal-status");
+      saveGoalBtn.disabled = true;
+      if (stEl) { stEl.textContent = "Saving…"; stEl.classList.remove("err"); }
+      try {
+        const mode = body.querySelector("#v37-dir-mode")?.value || "open";
+        const title = body.querySelector("#v37-dir-title")?.value || "";
+        const prompt = body.querySelector("#v37-dir-prompt")?.value || "";
+        const res = await fetch(`${API_BASE}/director/goal`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ goal_mode: mode, director_goal_title: title, director_goal_prompt: prompt }),
+        });
+        const out = await res.json();
+        if (!res.ok || !out.ok) throw new Error(out.error || "Save failed");
+        if (out.director) {
+          state.v37DirectorData.director = out.director;
+          state.v37DirectorSummary = {
+            goal_mode: out.director.goal_mode,
+            goal_title: out.director.goal_mode === "director" ? out.director.director_goal_title : "Open World",
+            goal_prompt: out.director.goal_mode === "director" ? out.director.director_goal_prompt : "",
+          };
+          v35RenderLiveStrip();
+        }
+        if (stEl) stEl.textContent = "✓ Saved";
+      } catch (err) {
+        if (stEl) { stEl.textContent = err.message || "Error"; stEl.classList.add("err"); }
+      } finally {
+        saveGoalBtn.disabled = false;
+      }
+    });
+  }
+
+  const inhSel = body.querySelector("#v37-dir-inh");
+  if (inhSel) {
+    inhSel.addEventListener("change", () => {
+      state.v37DirectorSelectedInh = inhSel.value;
+      v37RenderDirectorModal();
+    });
+  }
+
+  const slider = body.querySelector("#v37-dir-slider");
+  if (slider) {
+    slider.addEventListener("input", () => {
+      const lv = Number(slider.value);
+      const ll = body.querySelector("#v37-dir-light-lbl");
+      const sl = body.querySelector("#v37-dir-shadow-lbl");
+      if (ll) ll.textContent = lv + "%";
+      if (sl) sl.textContent = (100 - lv) + "%";
+    });
+  }
+
+  const saveProfBtn = body.querySelector("#v37-dir-save-profile");
+  if (saveProfBtn && sel) {
+    saveProfBtn.addEventListener("click", async () => {
+      const stEl = body.querySelector("#v37-dir-prof-status");
+      saveProfBtn.disabled = true;
+      if (stEl) { stEl.textContent = "Saving…"; stEl.classList.remove("err"); }
+      try {
+        const light_pct = Number(body.querySelector("#v37-dir-slider")?.value || 55);
+        const shadow_traits = body.querySelector("#v37-dir-traits")?.value || "";
+        const secret_agenda = body.querySelector("#v37-dir-agenda")?.value || "";
+        const res = await fetch(`${API_BASE}/director/profile`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ inhabitant_id: sel.id, light_pct, shadow_traits, secret_agenda }),
+        });
+        const out = await res.json();
+        if (!res.ok || !out.ok) throw new Error(out.error || "Save failed");
+        sel.light_pct = light_pct;
+        sel.shadow_pct = 100 - light_pct;
+        sel.shadow_traits = shadow_traits;
+        sel.secret_agenda = secret_agenda;
+        const liveInh = state.inhabitants.find((x) => x.id === sel.id);
+        if (liveInh) {
+          liveInh.light_pct = light_pct;
+          liveInh.shadow_pct = 100 - light_pct;
+          liveInh.shadow_traits = shadow_traits;
+        }
+        if (state.activeDrawer === "profile" && state.selectedId === sel.id) renderProfileDrawer();
+        if (stEl) stEl.textContent = "✓ Saved";
+      } catch (err) {
+        if (stEl) { stEl.textContent = err.message || "Error"; stEl.classList.add("err"); }
+      } finally {
+        saveProfBtn.disabled = false;
+      }
+    });
+  }
 }

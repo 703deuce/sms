@@ -68,6 +68,7 @@ const ZONE_CENTERS = {
   workshop: [10, -2],
   studio: [10, 10],
   park: [-8, -10],
+  market: [4, 8],
   home_nova: [-18, -14],
   home_dex: [18, -14],
   home_sage: [-20, 12],
@@ -75,9 +76,63 @@ const ZONE_CENTERS = {
   home_milo: [0, 22],
 };
 
-// ONE shared stylized 3D Tovo Cube companion rig, instantiated 5 times with distinct colorways & geometric accessories
-function createTovoCubeCompanion(id) {
-  const spec = CUBE_SPECS[id] || CUBE_SPECS.nova;
+const FALLBACK_PALETTE = [
+  0x4f46e5, 0xd97706, 0x059669, 0xdb2777, 0x2563eb, 0x7c3aed, 0x0891b2, 0xe11d48,
+  0x65a30d, 0xea580c, 0x0d9488, 0x9333ea, 0x0284c7, 0xca8a04, 0x16a34a, 0xc026d3,
+];
+const FALLBACK_ACCESSORIES = ["glasses", "visor", "leaf", "antennae", "crown"];
+
+function hashInhabitantId(id) {
+  let h = 2166136261;
+  const s = String(id || "inhabitant");
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return Math.abs(h);
+}
+
+function parseHexColor(hex, fallback) {
+  if (typeof hex === "string" && /^#[0-9a-f]{6}$/i.test(hex.trim())) {
+    return parseInt(hex.trim().slice(1), 16);
+  }
+  return fallback;
+}
+
+function resolveCubeSpec(id, item) {
+  if (CUBE_SPECS[id]) return CUBE_SPECS[id];
+  const h = hashInhabitantId(id);
+  const color = parseHexColor(item?.accent_color, FALLBACK_PALETTE[h % FALLBACK_PALETTE.length]);
+  const c = new THREE.Color(color);
+  const eye = c.clone().lerp(new THREE.Color(0xffffff), 0.55);
+  return {
+    name: item?.name || id,
+    color,
+    emissive: color,
+    eyeColor: eye.getHex(),
+    accessory: FALLBACK_ACCESSORIES[h % FALLBACK_ACCESSORIES.length],
+  };
+}
+
+function resolveZoneCenter(zone, id) {
+  if (zone && ZONE_CENTERS[zone]) return ZONE_CENTERS[zone];
+  if (zone && zone.startsWith("home_")) {
+    const h = hashInhabitantId(zone);
+    const angle = ((h % 360) * Math.PI) / 180;
+    const radius = 21 + (h % 4);
+    return [Math.cos(angle) * radius, Math.sin(angle) * radius];
+  }
+  if (id) {
+    const h = hashInhabitantId(id);
+    const angle = ((h % 360) * Math.PI) / 180;
+    return [Math.cos(angle) * 5.2, Math.sin(angle) * 5.2];
+  }
+  return [0, 0];
+}
+
+// Shared stylized 3D Tovo Cube companion rig, dynamically instantiated for any cast size (5 to 16+ MBTI inhabitants)
+function createTovoCubeCompanion(id, item) {
+  const spec = resolveCubeSpec(id, item);
   const root = new THREE.Group();
   root.userData.inhabitantId = id;
 
@@ -658,7 +713,7 @@ export class VillageScene {
       for (const t of targets) {
         const dc = Math.hypot(t.x, t.z);
         if (dc < FOUNTAIN_CLEAR_RADIUS) {
-          const ang = dc > 0.05 ? Math.atan2(t.z, t.x) : (t.idx / 5) * Math.PI * 2 + 0.45;
+          const ang = dc > 0.05 ? Math.atan2(t.z, t.x) : (t.idx / Math.max(5, targets.length)) * Math.PI * 2 + 0.45;
           t.x = Math.cos(ang) * (FOUNTAIN_CLEAR_RADIUS + 0.25);
           t.z = Math.sin(ang) * (FOUNTAIN_CLEAR_RADIUS + 0.25);
           moved = true;
@@ -671,7 +726,7 @@ export class VillageScene {
     for (const { item, x: tx, z: tz } of targets) {
       let comp = this.companions.get(item.id);
       if (!comp) {
-        comp = createTovoCubeCompanion(item.id);
+        comp = createTovoCubeCompanion(item.id, item);
         comp.currentPos.set(tx, 0, tz);
         comp.targetPos.set(tx, 0, tz);
         comp.root.position.set(tx, 0, tz);
@@ -680,7 +735,8 @@ export class VillageScene {
       } else {
         comp.targetPos.set(tx, 0, tz);
       }
-      comp.activityState = item.activity_state || "awake_social";
+      comp.activityState = item.alive === 0 ? "sleeping" : (item.activity_state || "awake_social");
+      if (comp.root) comp.root.scale.setScalar(item.alive === 0 ? 0.82 : 1);
     }
   }
 

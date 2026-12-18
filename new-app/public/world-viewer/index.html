@@ -60,6 +60,7 @@
         <button class="tab-btn" data-drawer="chronicle" type="button">Chronicle</button>
         <button class="tab-btn" data-drawer="board" type="button">Board &amp; Ledger</button>
         <button class="tab-btn" data-drawer="intel" type="button">Village Intel</button>
+        <button id="v37-director-btn" class="tab-btn v37-director-btn hidden" type="button" title="World Director Controls">🎬 Director</button>
       </nav>
     </header>
 
@@ -119,6 +120,20 @@
     </aside>
 
     <!-- Subtle loading badge while initial GLBs stream in -->
+    <!-- Admin-Only Director Control Modal (v3.7) -->
+    <div id="v37-director-modal" class="v37-modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="v37-director-title">
+      <div class="v37-modal">
+        <div class="v37-modal-head">
+          <div>
+            <h2 id="v37-director-title">🎬 World Director</h2>
+            <p class="v37-modal-sub">Dynamic village goal mode, Light/Shadow balance &amp; private Secret Agendas</p>
+          </div>
+          <button id="v37-director-close" class="icon-btn" type="button" aria-label="Close Director">✕</button>
+        </div>
+        <div id="v37-director-body" class="v37-modal-body"></div>
+      </div>
+    </div>
+
     <div id="loading-toast" class="loading-toast">Assembling 3D village…</div>
   </div>
 

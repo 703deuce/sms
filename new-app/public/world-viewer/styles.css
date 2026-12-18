@@ -1938,3 +1938,486 @@ html, body {
   .v35-pill-title { max-width: 100%; white-space: normal; text-align: center; }
   .v35-leisure-grid { grid-template-columns: minmax(0, 1fr); }
 }
+
+
+/* ==========================================================================
+   Transovo World v3.6–v3.7 — Life Force, Businesses, B2B Deals, Ambitions,
+   Light/Shadow Balance, Village Drama, Director Modal & 16-Inhabitant Scale
+   ========================================================================== */
+
+/* Smooth 16-inhabitant horizontal dock scrolling (0 overflow on desktop & mobile) */
+.inhabitant-dock {
+  scroll-behavior: smooth;
+  -webkit-overflow-scrolling: touch;
+  scroll-snap-type: x proximity;
+  max-width: min(100%, calc(100vw - 24px));
+}
+.dock-item {
+  flex: 0 0 auto;
+  scroll-snap-align: start;
+}
+.dock-item.dock-deceased {
+  opacity: 0.58;
+  filter: grayscale(0.65);
+}
+.dock-lf-warn {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5px;
+  border-radius: 999px;
+  font-size: 9.5px;
+  font-weight: 700;
+  background: #FEF2F2;
+  color: #B91C1C;
+  border: 1px solid #FECACA;
+  margin-left: 4px;
+}
+.dock-deceased-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5px;
+  border-radius: 999px;
+  font-size: 9.5px;
+  font-weight: 700;
+  background: #F1F5F9;
+  color: #475569;
+  border: 1px solid #CBD5E1;
+  margin-left: 4px;
+}
+
+/* Goal Mode Pill in Live Strip */
+.v37-pill-goal {
+  background: rgba(238, 242, 255, 0.96);
+  border-color: rgba(99, 102, 241, 0.32);
+  color: #3730A3;
+}
+.v37-pill-goal:hover {
+  background: rgba(224, 231, 255, 0.98);
+}
+.v37-pill-open {
+  background: rgba(236, 253, 245, 0.96);
+  border-color: rgba(16, 185, 129, 0.32);
+  color: #065F46;
+}
+.v37-pill-open:hover {
+  background: rgba(209, 250, 229, 0.98);
+}
+
+/* Admin-only Director button */
+.v37-director-btn {
+  background: rgba(79, 70, 229, 0.1);
+  color: #4338CA;
+  border: 1px solid rgba(79, 70, 229, 0.24);
+}
+.v37-director-btn:hover {
+  background: rgba(79, 70, 229, 0.18);
+  color: #312E81;
+}
+
+/* Life Force meter & survival / deceased banners */
+.fill-lf-good { background: linear-gradient(90deg, #10B981, #34D399); }
+.fill-lf-warn { background: linear-gradient(90deg, #F59E0B, #FBBF24); }
+.fill-lf-crit { background: linear-gradient(90deg, #DC2626, #F87171); }
+
+.v37-survival-warn {
+  margin-bottom: 10px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: #FEF2F2;
+  border: 1px solid #FECACA;
+  color: #991B1B;
+  font-size: 12px;
+  line-height: 1.4;
+  font-weight: 600;
+}
+.v37-deceased-banner {
+  margin-bottom: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #F1F5F9;
+  border: 1px solid #CBD5E1;
+  color: #334155;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.v37-deceased-banner strong {
+  color: #0F172A;
+}
+
+/* Financial status & rent chips */
+.chip-fin-stable, .chip-fin-comfortable, .chip-fin-wealthy {
+  background: #ECFDF5;
+  color: #047857;
+  border-color: #A7F3D0;
+}
+.chip-fin-tight, .chip-fin-low {
+  background: #FFFBEB;
+  color: #B45309;
+  border-color: #FDE68A;
+}
+.chip-fin-broke, .chip-fin-critical, .chip-fin-bankrupt {
+  background: #FEF2F2;
+  color: #B91C1C;
+  border-color: #FECACA;
+}
+.v37-fin-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 10px;
+}
+
+/* Personal Ambition card */
+.v37-ambition-text {
+  margin: 6px 0 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text);
+  font-style: italic;
+}
+
+/* Light / Shadow dual split bar & shift history */
+.v37-align-labels {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 11.5px;
+  font-weight: 650;
+  margin-bottom: 6px;
+}
+.v37-align-light-lbl { color: #047857; }
+.v37-align-shadow-lbl { color: #7C3AED; }
+.v37-align-bar {
+  display: flex;
+  width: 100%;
+  height: 10px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: #E2E8F0;
+  box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+.v37-align-light {
+  height: 100%;
+  background: linear-gradient(90deg, #10B981, #34D399);
+  transition: width 0.25s ease;
+}
+.v37-align-shadow {
+  height: 100%;
+  background: linear-gradient(90deg, #7C3AED, #4C1D95);
+  transition: width 0.25s ease;
+}
+.v37-shadow-traits {
+  margin: 8px 0 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+.v37-shifts-details {
+  margin-top: 10px;
+  border-top: 1px solid rgba(15, 23, 42, 0.08);
+  padding-top: 8px;
+}
+.v37-shifts-details summary {
+  cursor: pointer;
+  font-size: 11.5px;
+  font-weight: 650;
+  color: var(--text-secondary);
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.v37-shifts-details summary::-webkit-details-marker { display: none; }
+.v37-shifts-list {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.v37-shift-row {
+  font-size: 11.5px;
+  line-height: 1.38;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.03);
+  border: 1px solid rgba(15, 23, 42, 0.06);
+}
+.v37-shift-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  font-weight: 650;
+  margin-bottom: 2px;
+}
+.v37-shift-warmer { color: #047857; }
+.v37-shift-darker { color: #7C3AED; }
+
+/* Businesses Tab: Wealth Leaderboard, Businesses, B2B Deals & Reviews */
+.v37-wealth-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 360px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+.v37-wealth-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.78);
+  border: 1px solid rgba(15, 23, 42, 0.08);
+}
+.v37-wealth-left {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.v37-rank {
+  font-size: 11px;
+  font-weight: 750;
+  color: var(--text-secondary);
+  width: 20px;
+  text-align: center;
+  flex-shrink: 0;
+}
+.v37-wealth-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.v37-biz-card {
+  padding: 10px 11px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.86);
+  border: 1px solid rgba(15, 23, 42, 0.09);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.v37-biz-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+}
+.v37-biz-name {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text);
+}
+.v37-biz-pitch {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+.v37-biz-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+.chip-rev-satisfied { background: #ECFDF5; color: #047857; border-color: #A7F3D0; }
+.chip-rev-annoyed { background: #FFFBEB; color: #B45309; border-color: #FDE68A; }
+.chip-rev-ripped_off { background: #FEF2F2; color: #B91C1C; border-color: #FECACA; }
+
+/* Village Drama & Spectator Only badge */
+.v37-spectator-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  background: #F5F3FF;
+  color: #6D28D9;
+  border: 1px solid #DDD6FE;
+}
+
+/* Feed v3.6-v3.7 category badges */
+.feed-cat.cat-business { background: #ECFDF5; color: #047857; border-color: #A7F3D0; }
+.feed-cat.cat-deal { background: #EFF6FF; color: #1D4ED8; border-color: #BFDBFE; }
+.feed-cat.cat-sale { background: #F0FDF4; color: #15803D; border-color: #BBF7D0; }
+.feed-cat.cat-drama { background: #F5F3FF; color: #6D28D9; border-color: #DDD6FE; }
+.feed-cat.cat-obituary { background: #F1F5F9; color: #334155; border-color: #CBD5E1; }
+
+/* Relations 16-inhabitant filter pills */
+.v37-rel-filter-row {
+  display: flex;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  gap: 5px;
+  padding: 2px 0 10px;
+  scrollbar-width: none;
+}
+.v37-rel-filter-row::-webkit-scrollbar { display: none; }
+.v37-rel-filter-btn {
+  flex: 0 0 auto;
+  appearance: none;
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  background: rgba(255, 255, 255, 0.8);
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 4px 9px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.v37-rel-filter-btn.active {
+  background: var(--text);
+  color: #FFFFFF;
+  border-color: var(--text);
+}
+
+/* Admin Director Modal */
+.v37-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(15, 23, 42, 0.45);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+.v37-modal-backdrop.hidden { display: none; }
+.v37-modal {
+  width: 100%;
+  max-width: 620px;
+  max-height: min(86vh, 760px);
+  background: #FFFFFF;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.24);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.v37-modal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px 12px;
+  border-bottom: 1px solid rgba(15, 23, 42, 0.08);
+  background: #F8FAFC;
+}
+.v37-modal-head h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 750;
+  color: var(--text);
+}
+.v37-modal-sub {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.v37-modal-body {
+  padding: 14px 16px 18px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.v37-dir-section {
+  padding: 12px;
+  border-radius: 12px;
+  background: #F8FAFC;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.v37-dir-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.v37-preset-btn {
+  appearance: none;
+  border: 1px solid rgba(15, 23, 42, 0.14);
+  background: #FFFFFF;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 5px 10px;
+  border-radius: 9px;
+  cursor: pointer;
+}
+.v37-preset-btn.active {
+  background: #4F46E5;
+  color: #FFFFFF;
+  border-color: #4F46E5;
+}
+.v37-field-label {
+  display: block;
+  font-size: 11.5px;
+  font-weight: 650;
+  color: var(--text-secondary);
+  margin-bottom: 4px;
+}
+.v37-input, .v37-textarea, .v37-select {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid rgba(15, 23, 42, 0.16);
+  border-radius: 9px;
+  padding: 8px 10px;
+  font-family: inherit;
+  font-size: 12.5px;
+  color: var(--text);
+  background: #FFFFFF;
+}
+.v37-textarea { min-height: 70px; resize: vertical; }
+.v37-primary-btn {
+  appearance: none;
+  border: none;
+  background: #0F172A;
+  color: #FFFFFF;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 650;
+  padding: 8px 14px;
+  border-radius: 10px;
+  cursor: pointer;
+}
+.v37-primary-btn:hover { background: #1E293B; }
+.v37-primary-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.v37-dir-status {
+  font-size: 12px;
+  font-weight: 600;
+  color: #047857;
+}
+.v37-dir-status.err { color: #B91C1C; }
+
+/* Mobile compact adjustments for 16 inhabitants & tabs */
+@media (max-width: 640px) {
+  .v3-intel-tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .v3-intel-tabs::-webkit-scrollbar { display: none; }
+  .v3-intel-tab {
+    flex: 0 0 auto;
+    white-space: nowrap;
+    padding: 6px 9px;
+    font-size: 11.5px;
+  }
+}

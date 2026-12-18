@@ -1,4 +1,5 @@
-import { NextResponse } from 'next/server'
+import { NextResponse, type NextRequest } from 'next/server'
+import { getAuthenticatedUser } from '@/lib/server/auth/session'
 
 /**
  * Resolve the Transovo World village backend origin on 77.216.244.28:6290.
@@ -138,4 +139,83 @@ export async function proxyWorldJsonWithFallback(
 
 export function isValidInhabitantId(id: string | undefined | null): id is string {
   return Boolean(id && /^[a-z0-9_-]{1,40}$/i.test(id))
+}
+
+
+function getAdminEmailSet(): Set<string> {
+  const raw = process.env.ADMIN_EMAILS || process.env.OWNER_EMAIL || ''
+  const set = new Set<string>()
+  for (const part of raw.split(',')) {
+    const e = part.trim().toLowerCase()
+    if (e) set.add(e)
+  }
+  return set
+}
+
+export type WorldAdminCheck =
+  | { ok: true; email: string }
+  | { ok: false; status: 401 | 403; error: string }
+
+/**
+ * Strictly gate World Director controls to authenticated platform admins/owners.
+ */
+export async function checkWorldAdmin(request: NextRequest | Request): Promise<WorldAdminCheck> {
+  const user = await getAuthenticatedUser(request)
+  if (!user) {
+    return { ok: false, status: 401, error: 'Authentication required' }
+  }
+  const email = (user.email || user.supabaseUser?.email || '').trim().toLowerCase()
+  const admins = getAdminEmailSet()
+  if (!email || admins.size === 0 || !admins.has(email)) {
+    return { ok: false, status: 403, error: 'Admin access required' }
+  }
+  return { ok: true, email }
+}
+
+/**
+ * Forward authenticated admin requests to the World backend's /api/director* endpoints.
+ * Never cached; uses server-side WORLD_ADMIN_TOKEN only.
+ */
+export async function proxyWorldDirector(
+  upstreamPath: string,
+  options: { method: 'GET' | 'POST'; body?: string; timeoutMs?: number },
+): Promise<NextResponse> {
+  const token = process.env.WORLD_ADMIN_TOKEN?.trim()
+  if (!token) {
+    return NextResponse.json(
+      { error: 'World Director token is not configured on this server' },
+      { status: 503, headers: { 'Cache-Control': 'no-store' } },
+    )
+  }
+  try {
+    const url = `${worldUpstreamBase()}${upstreamPath}`
+    const headers: Record<string, string> = {
+      Accept: 'application/json',
+      Authorization: `Bearer ${token}`,
+    }
+    if (options.method === 'POST') {
+      headers['Content-Type'] = 'application/json'
+    }
+    const res = await fetch(url, {
+      method: options.method,
+      headers,
+      body: options.method === 'POST' ? (options.body ?? '{}') : undefined,
+      cache: 'no-store',
+      signal: AbortSignal.timeout(options.timeoutMs ?? 12_000),
+    })
+    const text = await res.text()
+    return new NextResponse(text, {
+      status: res.status,
+      headers: {
+        'Content-Type': res.headers.get('content-type') || 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store',
+      },
+    })
+  } catch (err) {
+    const isTimeout = err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')
+    return NextResponse.json(
+      { error: isTimeout ? 'World Director upstream timed out' : 'World Director upstream unavailable' },
+      { status: isTimeout ? 504 : 502, headers: { 'Cache-Control': 'no-store' } },
+    )
+  }
 }
