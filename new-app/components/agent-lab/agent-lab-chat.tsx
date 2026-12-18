@@ -293,13 +293,13 @@ const ChatMessage = memo(function ChatMessage({ item, waiting = false, sources }
           <Bot className="size-4" />
         </div>
       )}
-      <div className={cn('flex min-w-0 flex-col', mine ? 'max-w-[85%] items-end md:max-w-[80%]' : 'w-full max-w-full items-start md:w-auto md:max-w-[80%]')}>
+      <div className={cn('flex min-w-0 flex-col', mine ? 'max-w-[85%] items-end md:max-w-[78%]' : 'w-full max-w-full items-start md:w-auto md:max-w-[80%]')}>
         <div
           className={cn(
             'relative min-w-0 max-w-full break-words px-4 py-2.5 text-[15px] leading-relaxed shadow-sm [-webkit-touch-callout:none] md:text-sm md:leading-normal',
             mine
-              ? 'agent-bubble-user whitespace-pre-wrap rounded-2xl rounded-br-md bg-primary text-primary-foreground'
-              : 'agent-bubble-agent rounded-2xl rounded-bl-md border border-border bg-background text-foreground max-md:w-full max-md:rounded-none max-md:border-0 max-md:bg-transparent max-md:px-1 max-md:py-0.5 max-md:shadow-none',
+              ? 'agent-bubble-user whitespace-pre-wrap rounded-[1.25rem] rounded-br-md bg-primary text-primary-foreground shadow-[0_1px_2px_rgba(15,63,196,0.18),0_6px_16px_-8px_rgba(15,63,196,0.35)]'
+              : 'agent-bubble-agent rounded-2xl rounded-bl-md border border-[#e1e8f0] bg-card px-4 py-3 text-foreground shadow-[0_1px_2px_rgba(11,31,51,0.04),0_8px_24px_-16px_rgba(11,31,51,0.18)] md:text-[15px] md:leading-[1.65] max-md:w-full max-md:rounded-none max-md:border-0 max-md:bg-transparent max-md:px-1 max-md:py-0.5 max-md:shadow-none',
           )}
           onPointerDown={(e) => {
             if (e.pointerType !== 'touch' && e.pointerType !== 'pen') return
@@ -2314,7 +2314,7 @@ export function AgentLabChat() {
               </Button>
             </div>
           </div>
-          <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border px-2 py-1.5 max-md:hidden md:px-3">
+          <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border/80 bg-background/90 px-2 py-2 backdrop-blur max-md:hidden md:px-4">
             <Button size="icon" variant="ghost" className="size-11 shrink-0 md:hidden" aria-label="Agents" onClick={() => setMobileAgents(true)}>
               <Menu className="size-5" />
             </Button>
@@ -2323,9 +2323,14 @@ export function AgentLabChat() {
                 <AgentAvatar avatar={currentAgent.avatar} name={currentAgent.name} size="sm" running={currentAgent.running} />
               </Link>
             ) : null}
-            <span className="min-w-0 flex-1 truncate text-sm font-medium">
-              {activeTitle}
-              {currentAgent?.role && (!activeId || isMainChat) ? <span className="ml-2 hidden font-normal text-muted-foreground lg:inline">{currentAgent.role}</span> : null}
+            <span className="flex min-w-0 flex-1 items-baseline gap-2.5 text-sm">
+              <span className="shrink-0 font-semibold tracking-[-0.01em] text-foreground">{activeTitle}</span>
+              {currentAgent?.role && (!activeId || isMainChat) ? (
+                <span className="hidden min-w-0 items-center gap-2.5 lg:flex">
+                  <span aria-hidden className="h-3.5 w-px shrink-0 bg-border" />
+                  <span className="min-w-0 truncate text-xs text-muted-foreground">{currentAgent.role}</span>
+                </span>
+              ) : null}
             </span>
             {activeId && !isMainChat && currentAgent?.conversation_id ? (
               <Button size="xs" variant="outline" className="max-md:h-11" onClick={openMainChat} title={`Back to chat with ${agentName}`}><span className="md:hidden">Main chat</span><span className="max-md:hidden">Back to chat with {agentName}</span></Button>
@@ -2416,7 +2421,7 @@ export function AgentLabChat() {
               }
             }}
           >
-            <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-4 px-3 py-4 sm:px-6 sm:py-5">
+            <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-4 px-3 py-4 sm:px-6 sm:py-6">
               {items.length === 0 ? (
                 <div className="m-auto flex max-w-md flex-col items-center text-center">
                   {activeId ? null : <GradientIcon icon={MessageSquare} size="lg" className="mb-4" />}
@@ -2536,8 +2541,8 @@ export function AgentLabChat() {
               ))}
             </div>
           ) : null}
-          <div className="shrink-0 border-t border-border px-2 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:p-3">
-          <div className="mx-auto flex w-full max-w-3xl items-end gap-1 rounded-[1.6rem] border md:rounded-xl border-border bg-card p-1 shadow-sm transition-shadow duration-300 focus-within:shadow-glow dark:bg-input/30">
+          <div className="shrink-0 bg-gradient-to-t from-background via-background to-background/0 px-2 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-4 sm:pb-4">
+          <div className="mx-auto flex w-full max-w-5xl items-end gap-1 rounded-[1.6rem] border border-[#dbe4ef] bg-card p-1 shadow-[0_1px_2px_rgba(11,31,51,0.04),0_10px_30px_-18px_rgba(11,31,51,0.25)] transition-[box-shadow,border-color] duration-300 focus-within:border-primary/40 focus-within:shadow-glow md:rounded-2xl dark:border-border dark:bg-input/30">
             <input
               ref={fileInput}
               type="file"

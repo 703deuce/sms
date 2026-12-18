@@ -7,7 +7,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Check, ChevronRight, Circle, Loader2, Sparkles, Terminal } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import { deriveProgress, fmtClock, type PlanStep, type ProgressItem } from '@/lib/agent-lab/progress'
+import { deriveProgress, fmtClock, narrationLine, type PlanStep, type ProgressItem } from '@/lib/agent-lab/progress'
 
 const ADMIN_KEY = 'agentlab.admin'
 
@@ -87,6 +87,31 @@ function PlanRow({ step }: { step: PlanStep }) {
 }
 
 /**
+ * Plain-language activity history for the current turn (COS-156, Dec 18 2026): the agent's own step labels and short
+ * narration lines, in order, with repeats folded. Only the plain `label` is used, never the raw `detail`.
+ */
+export function activityHistory(items: ProgressItem[]): string[] {
+  let start = 0
+  for (let i = items.length - 1; i >= 0; i--) {
+    if (items[i].type === 'message' && items[i].role === 'user' && !items[i].pending) { start = i; break }
+  }
+  const out: string[] = []
+  const push = (t: string) => {
+    const v = t.replace(/\s+/g, ' ').trim()
+    if (v && out[out.length - 1] !== v) out.push(v)
+  }
+  for (const it of items.slice(start)) {
+    if (it.step) {
+      if (!it.step.quiet && it.step.label) push(it.step.label)
+    } else if (it.type === 'message' && it.role === 'agent' && it.text) {
+      const n = narrationLine(it.text)
+      if (n) push(n)
+    }
+  }
+  return out.slice(-40)
+}
+
+/**
  * Pinned above the message box while the agent works: the plan (when it made one) and ONE status line. It is a fixed spot, so thirty
  * tool calls mean one line changing thirty times, not thirty rows. It disappears when the answer arrives.
  */
@@ -112,13 +137,15 @@ export function ProgressDock({
 }) {
   const p = useMemo(() => deriveProgress(items, live, { needsYou }), [items, live, needsYou])
   const now = useNow(live)
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const history = useMemo(() => (historyOpen ? activityHistory(items) : []), [items, historyOpen])
   if (!live && !backgroundActive) return null
-  const line = lineOverride || p.line || (backgroundActive ? 'Working in the background' : 'Thinking about your request')
+  const line = lineOverride || p.line || (backgroundActive ? 'Working in the background' : 'Getting started on your request')
   const secs = p.startedAt ? Math.max(0, now - p.startedAt) : 0
   const win = planWindow(p.plan)
   return (
-    <div className="shrink-0 border-t border-border bg-background px-3 py-2 sm:px-4" data-testid="progress-dock" aria-live="polite">
-      <div className="mx-auto flex w-full max-w-3xl flex-col gap-1.5">
+    <div className="shrink-0 bg-background px-2 pt-2 sm:px-4" data-testid="progress-dock" aria-live="polite">
+      <div className="mx-auto flex w-full max-w-5xl flex-col gap-1.5 rounded-2xl border border-[#dbe4ef] bg-gradient-to-b from-[#f7faff] to-card px-2 py-2 shadow-[0_1px_2px_rgba(11,31,51,0.03),0_8px_24px_-18px_rgba(15,63,196,0.35)] dark:border-border dark:from-card">
         {p.plan.length ? (
           <div className="flex flex-col gap-0.5">
             <div className="flex items-baseline justify-between px-2 text-[11px] font-medium text-muted-foreground">
@@ -135,10 +162,28 @@ export function ProgressDock({
             </ul>
           </div>
         ) : null}
-        <div className="flex items-center gap-2 px-2 text-sm text-foreground" data-testid="status-line">
-          {p.waiting ? <Circle className="size-3.5 shrink-0 text-warning" /> : <Loader2 className="size-3.5 shrink-0 animate-spin text-primary" />}
+        <div className="flex items-center gap-2.5 px-2 text-sm text-foreground" data-testid="status-line">
+          {p.waiting ? (
+            <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-warning/15"><Circle className="size-3 text-warning" /></span>
+          ) : (
+            <span className="relative flex size-6 shrink-0 items-center justify-center rounded-full bg-primary/10">
+              <span aria-hidden className="absolute inset-0 animate-ping rounded-full bg-primary/10" />
+              <Loader2 className="relative size-3.5 animate-spin text-primary" />
+            </span>
+          )}
           {/* key = the words, so each new line fades in over the old one: one line that overwrites itself */}
-          <span key={line} className="min-w-0 flex-1 truncate animate-in fade-in duration-300">{line}…</span>
+          <span key={line} className="min-w-0 flex-1 truncate font-medium tracking-[-0.005em] animate-in fade-in duration-300">{line}…</span>
+          <button
+            type="button"
+            className="inline-flex size-7 shrink-0 items-center justify-center rounded-full text-muted-foreground transition hover:bg-primary/10 hover:text-foreground"
+            aria-expanded={historyOpen}
+            aria-label={historyOpen ? 'Hide activity history' : 'Show activity history'}
+            title={historyOpen ? 'Hide activity history' : 'Show activity history'}
+            data-testid="progress-history-toggle"
+            onClick={() => setHistoryOpen((v) => !v)}
+          >
+            <ChevronRight className={cn('size-4 transition-transform', historyOpen && 'rotate-90')} />
+          </button>
           {/* The running clock: the step count and how long this turn has been going — "6 steps · 3:12", from the turn's first message.
               Always shown while live (even at 0 steps, while the agent is still getting ready), so the count never silently vanishes. */}
           {live && p.startedAt ? (
@@ -147,6 +192,16 @@ export function ProgressDock({
             </span>
           ) : null}
         </div>
+        {historyOpen ? (
+          <ol className="mx-2 flex max-h-40 flex-col gap-1 overflow-y-auto rounded-xl border border-[#e1e8f0] bg-card/80 px-3 py-2 text-xs text-muted-foreground dark:border-border" data-testid="progress-history" aria-live="off">
+            {history.length ? history.map((h, i) => (
+              <li key={`${i}-${h}`} className="flex items-start gap-2">
+                {i === history.length - 1 && !p.waiting ? <Loader2 className="mt-[3px] size-3 shrink-0 animate-spin text-primary" /> : <Check className="mt-[3px] size-3 shrink-0 text-primary/70" />}
+                <span className="min-w-0">{h}</span>
+              </li>
+            )) : <li>Getting started…</li>}
+          </ol>
+        ) : null}
         {needsYou && need ? <p className="px-2 text-xs leading-snug text-muted-foreground">{need}</p> : null}
         <p className="px-2 text-[11px] text-muted-foreground">
           You can add to this while it works. To cancel, just type <span className="font-medium">stop</span>.
@@ -168,17 +223,17 @@ export function TurnSummary({ lines, onMakeReusable }: { lines: string[]; onMake
   const [open, setOpen] = useState(false)
   if (!lines.length) return null
   return (
-    <div className="max-w-full text-xs text-muted-foreground md:ml-9 md:max-w-[80%]" data-testid="turn-summary">
+    <div className="-mt-2 flex max-w-full flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground/90 md:ml-9 md:max-w-[80%]" data-testid="turn-summary">
       <button type="button" className="flex items-center gap-1 hover:text-foreground" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
         <ChevronRight className={cn('size-3 transition-transform', open && 'rotate-90')} /> What I did
       </button>
       {open ? (
-        <ul className="mt-1 flex flex-col gap-0.5 border-l border-border pl-3">
+        <ul className="mt-1 flex basis-full flex-col gap-0.5 border-l border-border pl-3">
           {lines.map((l, i) => <li key={i}>{l}</li>)}
         </ul>
       ) : null}
       {onMakeReusable ? (
-        <button type="button" className="mt-1.5 flex items-center gap-1 hover:text-foreground" onClick={onMakeReusable} title="Ask the agent to save this job as a skill it can run again">
+        <button type="button" className="flex items-center gap-1 transition-colors hover:text-foreground" onClick={onMakeReusable} title="Ask the agent to save this job as a skill it can run again">
           <Sparkles className="size-3" /> Turn this into a reusable skill
         </button>
       ) : null}

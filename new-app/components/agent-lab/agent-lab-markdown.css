@@ -152,3 +152,94 @@
     max-width: 100%;
   }
 }
+
+/* Executive polish (Dec 18 2026): match the Harbor light editorial typography of Free Chat (/chat).
+   Light theme only; dark keeps the theme-agnostic rules above. Citations keep their own pill styling. */
+:root:not(.dark) .agent-bubble-agent .agent-md,
+:root:not(.dark) [data-draft="true"] .agent-md {
+  color: #1d2f45;
+  letter-spacing: -0.003em;
+}
+:root:not(.dark) .agent-md h1,
+:root:not(.dark) .agent-md h2,
+:root:not(.dark) .agent-md h3,
+:root:not(.dark) .agent-md h4 {
+  letter-spacing: -0.02em;
+  color: #0b1f33;
+}
+:root:not(.dark) .agent-md h1 { font-size: 1.3em; }
+:root:not(.dark) .agent-md h2 { font-size: 1.16em; }
+:root:not(.dark) .agent-md h3 { font-size: 1.05em; }
+:root:not(.dark) .agent-md strong { color: #0b1f33; }
+:root:not(.dark) .agent-md li::marker { color: #5b6f86; }
+:root:not(.dark) .agent-md blockquote {
+  border-left-color: #c9d8fb;
+  color: #3d5066;
+  opacity: 1;
+}
+:root:not(.dark) .agent-md hr { border-top-color: #e1e8f0; opacity: 1; }
+:root:not(.dark) .agent-md :not(pre) > code {
+  background: #f2f5fa;
+  color: #0b1f33;
+  border: 1px solid #e6ecf4;
+  border-radius: 0.3rem;
+}
+:root:not(.dark) .agent-md pre {
+  margin: 0.875em 0;
+  border: 1px solid #1e3a5f;
+  border-radius: 0.75rem;
+  background: #0b1f33;
+  padding: 0.875em 1em;
+  font-size: 0.84em;
+  line-height: 1.6;
+  color: #f8fafd;
+}
+:root:not(.dark) .agent-md pre code { color: inherit; }
+:root:not(.dark) .agent-md pre .hljs { color: inherit; }
+:root:not(.dark) .agent-md pre .hljs-string,
+:root:not(.dark) .agent-md pre .hljs-attr,
+:root:not(.dark) .agent-md pre .hljs-attribute,
+:root:not(.dark) .agent-md pre .hljs-template-tag { color: #7ee0b8; }
+:root:not(.dark) .agent-md pre .hljs-number,
+:root:not(.dark) .agent-md pre .hljs-literal,
+:root:not(.dark) .agent-md pre .hljs-built_in { color: #ffc98a; }
+:root:not(.dark) .agent-md pre .hljs-type,
+:root:not(.dark) .agent-md pre .hljs-class .hljs-title { color: #9cc4ff; }
+:root:not(.dark) .agent-md pre .hljs-keyword,
+:root:not(.dark) .agent-md pre .hljs-selector-tag { color: #c7b6ff; }
+:root:not(.dark) .agent-md pre .hljs-comment,
+:root:not(.dark) .agent-md pre .hljs-quote { color: #9fb3c8; opacity: 1; }
+:root:not(.dark) .agent-bubble-agent .agent-md pre { margin-left: 0; margin-right: 0; }
+.agent-md table {
+  border-collapse: separate;
+  border-spacing: 0;
+  line-height: 1.5;
+}
+:root:not(.dark) .agent-md table {
+  border: 1px solid #e1e8f0;
+  border-radius: 0.625rem;
+  background: #fff;
+  font-size: 0.9em;
+}
+.agent-md th,
+.agent-md td {
+  padding: 0.5em 0.75em;
+  vertical-align: top;
+}
+:root:not(.dark) .agent-md th,
+:root:not(.dark) .agent-md td {
+  border: 0;
+  border-bottom: 1px solid #e8eef5;
+}
+:root:not(.dark) .agent-md th {
+  background: #f6f9fc;
+  color: #0b1f33;
+}
+:root:not(.dark) .agent-bubble-agent .agent-md th { background: #f6f9fc; }
+:root:not(.dark) .agent-md tbody tr:last-child td { border-bottom: 0; }
+:root:not(.dark) .agent-md tbody tr:nth-child(even) td { background: #fafcff; }
+:root:not(.dark) .agent-md td:first-child { font-weight: 500; color: #0b1f33; }
+@media (min-width: 768px) {
+  .agent-md table { display: table; width: auto; min-width: min(100%, 28rem); }
+  .agent-md { overflow-x: auto; }
+}
