@@ -203,7 +203,7 @@ export const IMAGE_STYLES: ImageStylePreset[] = [
     category: 'logos',
     autoTransparent: true,
     badge: 'Transparent PNG',
-    thumbnail: '/images/studio/showcase-poster.webp',
+    thumbnail: '/images/studio/style-luxury-wordmark.webp',
     promptPrefix: 'Luxury editorial brand wordmark and monogram logo for ',
     promptSuffix:
       ', refined high-contrast serif lettering, balanced kerning, timeless prestige identity, crisp isolated design on a transparent background',
@@ -275,7 +275,7 @@ export const IMAGE_STYLES: ImageStylePreset[] = [
     name: 'Food Magazine',
     shortDesc: 'Mouthwatering overhead editorial',
     category: 'photo',
-    thumbnail: '/images/studio/showcase-product-1.webp',
+    thumbnail: '/images/studio/style-food-magazine.webp',
     promptPrefix: 'Bon Appetit editorial food photography of ',
     promptSuffix:
       ', crisp natural window light, rich appetizing textures, handcrafted ceramic plating, linen table styling, shallow depth of field',
@@ -299,7 +299,7 @@ export const IMAGE_STYLES: ImageStylePreset[] = [
     name: 'Isometric Diorama',
     shortDesc: 'Crisp miniature 3D world tile',
     category: 'illustration',
-    thumbnail: '/images/studio/style-arch.webp',
+    thumbnail: '/images/studio/style-isometric-diorama.webp',
     promptPrefix: 'Clean 3D isometric miniature diorama of ',
     promptSuffix:
       ', ultra-crisp architectural details, soft global illumination, cohesive pastel-and-cobalt palette, floating cutaway base',
@@ -310,7 +310,7 @@ export const IMAGE_STYLES: ImageStylePreset[] = [
     name: 'Watercolor Editorial',
     shortDesc: 'Expressive ink & wash illustration',
     category: 'illustration',
-    thumbnail: '/images/studio/showcase-product-2.webp',
+    thumbnail: '/images/studio/style-watercolor-editorial.webp',
     promptPrefix: 'Editorial watercolor and fine ink illustration of ',
     promptSuffix:
       ', delicate pigment washes, textured cold-press cotton paper, airy negative space, refined storybook elegance',
@@ -458,7 +458,7 @@ export const SHOWCASE_ITEMS: ShowcaseItem[] = [
     styleLabel: 'Die-Cut Stickers',
     lora: 'die-cut-stickers',
     prompt: 'An adorable corgi wearing sunglasses riding a skateboard, glossy die-cut vinyl sticker',
-    imageUrl: '/images/showcase/lora-die-cut-stickers.webp',
+    imageUrl: '/images/showcase/lora-die-cut-stickers.png',
     width: 1024,
     height: 1024,
     transparent: true,
