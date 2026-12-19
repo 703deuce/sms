@@ -996,7 +996,9 @@ function BuilderWorkspace({ id }: { id: string }) {
 
   // Finish-the-job chips (Dec 6 study fix): next steps read from THIS project's state, ahead of the standing hand-offs —
   // what is still unfinished here, in words. Each is an ask to the same agent (or opens the Publish review sheet).
-  const curEntry = current ? (pv.previews.find((p) => p.key === current) ?? null) : null
+  const curEntry = current
+    ? (pv.previews.find((p) => p.key === current || p.published?.slug === current || p.name === current) ?? pv.previews[0] ?? null)
+    : (pv.previews[0] ?? null)
   // The current version, from the one source of truth: the app's saved versions (its git commits — what History lists and
   // what actually goes live). The chat-turn count is the fallback while the previews payload has no count yet, and the
   // registry version (a deploy counter) only when there is nothing else.
