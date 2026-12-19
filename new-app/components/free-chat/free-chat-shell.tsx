@@ -16,6 +16,7 @@ import {
   Copy,
   Download,
   ExternalLink,
+  FileText,
   Gauge,
   Globe,
   GraduationCap,
@@ -24,6 +25,7 @@ import {
   Loader2,
   Lock,
   MessageSquareText,
+  Paperclip,
   Plus,
   Search,
   ShieldCheck,
@@ -79,10 +81,33 @@ type ActivityStep = {
 
 type SourceItem = SourceEvidenceItem
 
+type ChatAttachmentBadge = {
+  name: string
+  isImage: boolean
+  previewUrl?: string
+  sizeLabel: string
+}
+
+type PendingAttachment = {
+  id: string
+  file: File
+  name: string
+  isImage: boolean
+  previewUrl?: string
+  sizeLabel: string
+}
+
+function formatAttachmentSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+
 type ChatMessage = {
   id: string
   role: 'user' | 'assistant'
   text: string
+  attachments?: ChatAttachmentBadge[]
   activities?: ActivityStep[]
   sources?: SourceItem[]
   images?: ResearchImageItem[]
@@ -451,6 +476,48 @@ export function FreeChatShell() {
   const [focusedOverride, setFocusedOverride] = useState<SourceItem | null>(null)
   const [focusTick, setFocusTick] = useState(0)
   const [threadId, setThreadId] = useState<string>(() => `chat-${Date.now().toString(36)}`)
+  const [attachments, setAttachments] = useState<PendingAttachment[]>([])
+  const [uploadError, setUploadError] = useState<string | null>(null)
+  const [dragOver, setDragOver] = useState(false)
+  const fileInputRef = useRef<HTMLInputElement | null>(null)
+
+  const addFiles = useCallback((fileList: FileList | File[]) => {
+    const incoming = Array.from(fileList)
+    if (!incoming.length) return
+    setUploadError(null)
+    setAttachments((prev) => {
+      const next = [...prev]
+      for (const file of incoming) {
+        if (next.length >= 5) {
+          setUploadError('Up to 5 files can be attached per message.')
+          break
+        }
+        const isImage = file.type.startsWith('image/') || /\.(png|jpe?g|webp|gif)$/i.test(file.name)
+        const maxBytes = isImage ? 5 * 1024 * 1024 : 10 * 1024 * 1024
+        if (file.size > maxBytes) {
+          setUploadError(`"${file.name}" is too large (max ${isImage ? '5 MB for images' : '10 MB'}).`)
+          continue
+        }
+        next.push({
+          id: `att-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          file,
+          name: file.name || (isImage ? 'pasted-image.png' : 'attachment.txt'),
+          isImage,
+          previewUrl: isImage ? URL.createObjectURL(file) : undefined,
+          sizeLabel: formatAttachmentSize(file.size),
+        })
+      }
+      return next
+    })
+  }, [])
+
+  const removeAttachment = useCallback((id: string) => {
+    setAttachments((prev) => {
+      const target = prev.find((a) => a.id === id)
+      if (target?.previewUrl) URL.revokeObjectURL(target.previewUrl)
+      return prev.filter((a) => a.id !== id)
+    })
+  }, [])
 
   useEffect(() => {
     if (messages.length === 0) return
@@ -600,18 +667,35 @@ export function FreeChatShell() {
 
   const sendMessage = useCallback(
     async (overrideText?: string) => {
-      const text = (overrideText ?? input).trim()
-      if (!text || streaming) return
+      const rawText = (overrideText ?? input).trim()
+      const currentAttachments = overrideText ? [] : attachments
+      const hasFiles = currentAttachments.length > 0
+      if ((!rawText && !hasFiles) || streaming) return
+      const text = rawText || 'Please analyze the attached file(s).'
       if (rateLimited || remaining <= 0) {
         setRateLimited(true)
         return
       }
 
       setInput('')
+      setUploadError(null)
+      if (!overrideText && hasFiles) setAttachments([])
       if (textareaRef.current) textareaRef.current.style.height = 'auto'
 
-      const wantsImage = imageMode
-      const userMsg: ChatMessage = { id: `u-${Date.now()}`, role: 'user', text }
+      const wantsImage = imageMode && !hasFiles
+      const userMsg: ChatMessage = {
+        id: `u-${Date.now()}`,
+        role: 'user',
+        text: rawText || (hasFiles ? `Attached ${currentAttachments.map((a) => a.name).join(', ')}` : text),
+        attachments: hasFiles
+          ? currentAttachments.map((a) => ({
+              name: a.name,
+              isImage: a.isImage,
+              previewUrl: a.previewUrl,
+              sizeLabel: a.sizeLabel,
+            }))
+          : undefined,
+      }
       if (wantsImage) {
         const asstId = `a-${Date.now() + 1}`
         const asstMsg: ChatMessage = {
@@ -725,17 +809,32 @@ export function FreeChatShell() {
       }
 
       try {
-        const res = await fetch('/api/free-chat/message', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            message: text,
-            focus,
-            depth,
-            siteDomain: focus === 'site' ? sanitizeSiteDomain(siteDomain) : undefined,
-          }),
-          signal: ctrl.signal,
-        })
+        let res: Response
+        if (hasFiles) {
+          const fd = new FormData()
+          fd.append('message', text)
+          fd.append('focus', focus)
+          fd.append('depth', depth)
+          if (focus === 'site') fd.append('siteDomain', sanitizeSiteDomain(siteDomain))
+          for (const a of currentAttachments) fd.append('files', a.file, a.name)
+          res = await fetch('/api/free-chat/message', {
+            method: 'POST',
+            body: fd,
+            signal: ctrl.signal,
+          })
+        } else {
+          res = await fetch('/api/free-chat/message', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              message: text,
+              focus,
+              depth,
+              siteDomain: focus === 'site' ? sanitizeSiteDomain(siteDomain) : undefined,
+            }),
+            signal: ctrl.signal,
+          })
+        }
 
         if (res.status === 429) {
           const data = await res.json().catch(() => ({}))
@@ -871,7 +970,7 @@ export function FreeChatShell() {
         patchAssistant((m) => (m.streaming ? { ...m, streaming: false } : m))
       }
     },
-    [input, streaming, rateLimited, remaining, imageMode, imageTransparent, focus, depth, siteDomain],
+    [input, attachments, streaming, rateLimited, remaining, imageMode, imageTransparent, focus, depth, siteDomain],
   )
 
   const handleCopy = useCallback((id: string, text: string) => {
@@ -939,7 +1038,22 @@ export function FreeChatShell() {
 
 
   const composer = (
-    <div className="w-full max-w-full rounded-2xl border border-[#d5dfea] bg-white shadow-[0_14px_40px_-18px_rgba(11,31,51,0.16)] transition-shadow duration-200 focus-within:border-[#1652f0]/50 focus-within:shadow-[0_16px_44px_-16px_rgba(22,82,240,0.22)]">
+    <div
+      onDragOver={(e) => {
+        e.preventDefault()
+        setDragOver(true)
+      }}
+      onDragLeave={() => setDragOver(false)}
+      onDrop={(e) => {
+        e.preventDefault()
+        setDragOver(false)
+        if (e.dataTransfer?.files?.length) addFiles(e.dataTransfer.files)
+      }}
+      className={cn(
+        'w-full max-w-full rounded-2xl border bg-white shadow-[0_14px_40px_-18px_rgba(11,31,51,0.16)] transition-all duration-200 focus-within:border-[#1652f0]/50 focus-within:shadow-[0_16px_44px_-16px_rgba(22,82,240,0.22)]',
+        dragOver ? 'border-[#1652f0] ring-2 ring-[#1652f0]/20' : 'border-[#d5dfea]',
+      )}
+    >
       {/* Mode switcher bar */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 px-2.5 py-2.5 sm:px-3.5">
         <div className="inline-flex min-w-0 max-w-full items-center gap-0.5 rounded-xl bg-[#f2f5fa] p-1 sm:gap-1" role="tablist" aria-label="Transovo modes">
@@ -991,6 +1105,35 @@ export function FreeChatShell() {
         </div>
       </div>
 
+      {/* Pending attachments */}
+      {(attachments.length > 0 || uploadError) && (
+        <div className="flex flex-wrap items-center gap-2 px-4 pt-3" data-testid="chat-attachment-chips">
+          {attachments.map((att) => (
+            <div
+              key={att.id}
+              className="inline-flex items-center gap-2 rounded-xl border border-[#dce6fb] bg-[#f5f8ff] py-1 pr-1.5 pl-2 text-xs text-[#0b1f33]"
+            >
+              {att.isImage && att.previewUrl ? (
+                <img src={att.previewUrl} alt={att.name} className="size-7 rounded-md object-cover" />
+              ) : (
+                <FileText className="size-4 shrink-0 text-[#1652f0]" aria-hidden />
+              )}
+              <span className="max-w-[160px] truncate font-medium">{att.name}</span>
+              <span className="text-[10px] text-[#64748b]">{att.sizeLabel}</span>
+              <button
+                type="button"
+                onClick={() => removeAttachment(att.id)}
+                aria-label={`Remove ${att.name}`}
+                className="inline-flex size-5 items-center justify-center rounded-md text-[#64748b] hover:bg-white hover:text-[#0b1f33]"
+              >
+                <X className="size-3" aria-hidden />
+              </button>
+            </div>
+          ))}
+          {uploadError && <span className="text-xs font-medium text-destructive">{uploadError}</span>}
+        </div>
+      )}
+
       {/* Textarea */}
       <div className="px-4 pt-3 pb-2">
         <textarea
@@ -1001,6 +1144,18 @@ export function FreeChatShell() {
           onChange={(e) => {
             setInput(e.target.value)
             autoResize()
+          }}
+          onPaste={(e) => {
+            const items = e.clipboardData?.items
+            if (!items) return
+            const pastedFiles: File[] = []
+            for (const item of Array.from(items)) {
+              if (item.kind === 'file') {
+                const f = item.getAsFile()
+                if (f) pastedFiles.push(f)
+              }
+            }
+            if (pastedFiles.length > 0) addFiles(pastedFiles)
           }}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey) {
@@ -1023,6 +1178,30 @@ export function FreeChatShell() {
       {/* Bottom toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 pb-3 pt-1">
         <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            accept="image/*,.pdf,.txt,.md,.csv,.tsv,.json,.xml,.yaml,.yml,.html,.css,.js,.ts,.tsx,.jsx,.py,.sql,.log"
+            data-testid="chat-file-input"
+            className="hidden"
+            onChange={(e) => {
+              if (e.target.files?.length) addFiles(e.target.files)
+              e.target.value = ''
+            }}
+          />
+          <button
+            type="button"
+            data-testid="chat-attach-btn"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={rateLimited || streaming}
+            aria-label="Attach files or images"
+            title="Attach files or images (PDF, CSV, TXT, code, PNG/JPG/WebP)"
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-[#f8fafc] px-2.5 text-xs font-medium text-[#334155] transition-all hover:border-[#1652f0]/35 hover:text-[#0f3fc4] disabled:opacity-50"
+          >
+            <Paperclip className="size-3.5" aria-hidden />
+            <span className="hidden sm:inline">Attach</span>
+          </button>
           {!imageMode && (
             <>
               {/* Quiet Focus selector */}
@@ -1176,7 +1355,7 @@ export function FreeChatShell() {
             <button
               type="button"
               onClick={() => void sendMessage()}
-              disabled={!input.trim() || rateLimited}
+              disabled={(!input.trim() && attachments.length === 0) || rateLimited}
               aria-label="Send message"
               className="inline-flex size-9 items-center justify-center rounded-xl bg-[#1652f0] text-white shadow-xs transition-all duration-200 hover:bg-[#0f3fc4] disabled:cursor-not-allowed disabled:bg-[#d5dfea] disabled:text-white"
             >
@@ -1365,8 +1544,25 @@ export function FreeChatShell() {
                   <div key={msg.id} className="min-w-0 max-w-full">
                     {msg.role === 'user' ? (
                       <div className="flex justify-end">
-                        <div className="max-w-[85%] break-words rounded-2xl border border-[#dce6fb] bg-[#f2f6ff] px-4 py-3 text-[15px] leading-relaxed text-[#0b1f33]">
-                          {msg.text}
+                        <div className="max-w-[85%] space-y-2 break-words rounded-2xl border border-[#dce6fb] bg-[#f2f6ff] px-4 py-3 text-[15px] leading-relaxed text-[#0b1f33]">
+                          {msg.attachments && msg.attachments.length > 0 && (
+                            <div className="flex flex-wrap gap-2">
+                              {msg.attachments.map((att, idx) => (
+                                <div
+                                  key={`${att.name}-${idx}`}
+                                  className="inline-flex items-center gap-2 rounded-xl border border-[#cfe0fb] bg-white px-2.5 py-1.5 text-xs text-[#0b1f33]"
+                                >
+                                  {att.isImage && att.previewUrl ? (
+                                    <img src={att.previewUrl} alt={att.name} className="size-10 rounded-md object-cover" />
+                                  ) : (
+                                    <FileText className="size-4 shrink-0 text-[#1652f0]" aria-hidden />
+                                  )}
+                                  <span className="max-w-[180px] truncate font-medium">{att.name}</span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                          <div>{msg.text}</div>
                         </div>
                       </div>
                     ) : (

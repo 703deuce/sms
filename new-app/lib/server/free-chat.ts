@@ -1,3 +1,4 @@
+import type { PromptImage } from '@/lib/server/agent-lab-harness'
 import crypto from 'node:crypto'
 import type { NextRequest, NextResponse } from 'next/server'
 import { harness } from '@/lib/server/agent-lab-harness'
@@ -362,13 +363,13 @@ function buildFocusedPrompt(
   const directives: string[] = []
 
   if (focus === 'discussions') {
-    directives.push('Focus web searches on community discussions, forums, Reddit, Hacker News, and real user perspectives.')
+    directives.push('You MUST search community discussions and forums using site:reddit.com or site:news.ycombinator.com or forum queries, and cite real community discussion threads.')
   } else if (focus === 'academic') {
-    directives.push('Focus web searches on peer-reviewed research, academic papers (arXiv, PubMed, .edu, Nature), and primary data.')
+    directives.push('You MUST search peer-reviewed research and academic sources using site:arxiv.org, site:pubmed.ncbi.nlm.nih.gov, site:nature.com, or site:.edu, and cite scholarly/academic pages.')
   } else if (focus === 'videos') {
-    directives.push('Focus web searches on video explainers, talks, reviews, and demos (YouTube, Vimeo) alongside key takeaways.')
+    directives.push('You MUST search for video explainers, talks, demos, or reviews using site:youtube.com or site:vimeo.com and cite video pages alongside key takeaways.')
   } else if (focus === 'site' && cleanSite) {
-    directives.push(`Restrict web searches strictly to site:${cleanSite} and cite pages from ${cleanSite}.`)
+    directives.push(`You MUST include site:${cleanSite} in EVERY web search query and ONLY cite pages hosted on ${cleanSite}.`)
   }
 
   if (depth === 'speed') {
@@ -474,12 +475,20 @@ function buildFollowUps(
   return out.slice(0, 3)
 }
 
+export type FreeChatTextAttachment = {
+  name: string
+  mimeType: string
+  text: string
+}
+
 export async function streamFreeChatTurn(opts: {
   chatId: string
   message: string
   focus?: FreeChatFocus
   depth?: FreeChatDepth
   siteDomain?: string
+  images?: PromptImage[]
+  attachments?: FreeChatTextAttachment[]
   signal: AbortSignal
   onActivity: (a: FreeChatActivity) => void
   onSources: (s: FreeChatSource[]) => void
@@ -671,10 +680,27 @@ export async function streamFreeChatTurn(opts: {
   )
 
   const requestId = `fc-${crypto.randomUUID()}`
-  const effectivePrompt = buildFocusedPrompt(opts.message, focus, depth, siteDomain)
+  const attachmentBlocks = (opts.attachments ?? []).map(
+    (a) => `<attached_file name="${a.name.replace(/"/g, '')}" type="${a.mimeType}">\n${a.text}\n</attached_file>`,
+  )
+  const hasUploads = attachmentBlocks.length > 0 || (opts.images?.length ?? 0) > 0
+  const basePrompt = buildFocusedPrompt(opts.message, focus, depth, siteDomain)
+  const effectivePrompt = hasUploads
+    ? [
+        attachmentBlocks.length > 0
+          ? `The user attached ${attachmentBlocks.length} file(s). Use the file contents below to answer accurately:\n\n${attachmentBlocks.join('\n\n')}`
+          : '',
+        (opts.images?.length ?? 0) > 0
+          ? `The user attached ${opts.images!.length} image(s) directly to this message. Inspect the attached image(s) directly to answer their question.`
+          : '',
+        basePrompt,
+      ]
+        .filter(Boolean)
+        .join('\n\n')
+    : basePrompt
   const promptPromise = c.remote.session.prompt({
     sessionId: c.sessionId,
-    content: [{ type: 'text', text: effectivePrompt }],
+    content: [{ type: 'text', text: effectivePrompt }, ...(opts.images ?? [])],
     requestId,
     mode: 'queue',
   })

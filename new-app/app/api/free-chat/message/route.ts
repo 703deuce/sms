@@ -1,4 +1,9 @@
 import type { NextRequest } from 'next/server'
+import { execFile } from 'node:child_process'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { promisify } from 'node:util'
 import {
   FREE_CHAT_DAILY_LIMIT,
   FREE_CHAT_MAX_CHARS,
@@ -6,29 +11,158 @@ import {
   recordTurnUsage,
   setSessionCookie,
   streamFreeChatTurn,
+  type FreeChatTextAttachment,
 } from '@/lib/server/free-chat'
+import type { PromptImage } from '@/lib/server/agent-lab-harness'
 import { sanitizeSiteDomain, type FreeChatDepth, type FreeChatFocus } from '@/lib/free-chat-types'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
 
+const execFileAsync = promisify(execFile)
 const ENC = new TextEncoder()
 const VALID_FOCUS = new Set<FreeChatFocus>(['web', 'discussions', 'academic', 'videos', 'site'])
 const VALID_DEPTH = new Set<FreeChatDepth>(['speed', 'balanced', 'deep'])
+const MAX_UPLOAD_FILES = 5
+const MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024
+const MAX_FILE_TEXT_CHARS = 24_000
+const MAX_TOTAL_TEXT_CHARS = 48_000
+const IMAGE_MIME_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif'])
+const TEXT_EXTENSIONS = new Set([
+  'txt', 'md', 'markdown', 'csv', 'tsv', 'json', 'jsonl', 'xml', 'yaml', 'yml',
+  'html', 'htm', 'css', 'scss', 'js', 'mjs', 'cjs', 'ts', 'tsx', 'jsx',
+  'py', 'rb', 'go', 'rs', 'java', 'kt', 'c', 'h', 'cpp', 'hpp', 'cs', 'php',
+  'sh', 'bash', 'zsh', 'sql', 'env', 'ini', 'toml', 'log', 'svg',
+])
+
+function fileExt(name: string): string {
+  const idx = name.lastIndexOf('.')
+  return idx >= 0 ? name.slice(idx + 1).toLowerCase() : ''
+}
+
+function extractPdfTextFallback(buf: Buffer): string {
+  const latin = buf.toString('latin1')
+  const chunks: string[] = []
+  const re = /\(([^()\\]|\\.)*\)/g
+  let m: RegExpExecArray | null
+  while ((m = re.exec(latin)) !== null && chunks.length < 2000) {
+    const inner = m[0]
+      .slice(1, -1)
+      .replace(/\\n/g, '\n')
+      .replace(/\\r/g, '')
+      .replace(/\\t/g, ' ')
+      .replace(/\\([()\\])/g, '$1')
+    if (/[A-Za-z0-9]/.test(inner)) chunks.push(inner)
+  }
+  return chunks.join(' ').replace(/\s+/g, ' ').trim()
+}
+
+async function extractPdfText(buf: Buffer): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), 'fc-pdf-'))
+  try {
+    const pdfPath = join(dir, 'doc.pdf')
+    await writeFile(pdfPath, buf)
+    const { stdout } = await execFileAsync('pdftotext', ['-layout', pdfPath, '-'], {
+      timeout: 5000,
+      maxBuffer: 2 * 1024 * 1024,
+    })
+    const cleaned = stdout.trim()
+    if (cleaned) return cleaned
+  } catch {
+    // Fallback below if pdftotext is unavailable or PDF is unusual
+  } finally {
+    await rm(dir, { recursive: true, force: true }).catch(() => {})
+  }
+  return extractPdfTextFallback(buf)
+}
 
 export async function POST(request: NextRequest) {
   const { session, ip, remaining } = getOrCreateSession(request)
 
   let body: { message?: unknown; focus?: unknown; depth?: unknown; siteDomain?: unknown } = {}
-  try {
-    body = await request.json()
-  } catch {
-    return Response.json({ error: 'Invalid JSON body' }, { status: 400 })
+  const uploadedImages: PromptImage[] = []
+  const uploadedAttachments: FreeChatTextAttachment[] = []
+
+  const contentType = request.headers.get('content-type') || ''
+  if (contentType.includes('multipart/form-data')) {
+    let form: FormData
+    try {
+      form = await request.formData()
+    } catch {
+      return Response.json({ error: 'Invalid upload form data.' }, { status: 400 })
+    }
+    body = {
+      message: form.get('message') ?? '',
+      focus: form.get('focus') ?? 'web',
+      depth: form.get('depth') ?? 'balanced',
+      siteDomain: form.get('siteDomain') ?? '',
+    }
+    const rawFiles = form.getAll('files').filter((v): v is File => v instanceof File && v.size > 0)
+    if (rawFiles.length > MAX_UPLOAD_FILES) {
+      return Response.json({ error: `You can attach up to ${MAX_UPLOAD_FILES} files per message.` }, { status: 400 })
+    }
+    let totalChars = 0
+    for (const f of rawFiles) {
+      const safeName = (f.name || 'attachment').slice(0, 120)
+      if (f.size > MAX_UPLOAD_BYTES) {
+        return Response.json({ error: `"${safeName}" exceeds the 10 MB file limit.` }, { status: 400 })
+      }
+      const ext = fileExt(safeName)
+      const mime = (f.type || '').toLowerCase()
+      const buf = Buffer.from(await f.arrayBuffer())
+      if (IMAGE_MIME_TYPES.has(mime) || ['png', 'jpg', 'jpeg', 'webp', 'gif'].includes(ext)) {
+        if (f.size > MAX_IMAGE_BYTES) {
+          return Response.json({ error: `Image "${safeName}" exceeds the 5 MB image limit.` }, { status: 400 })
+        }
+        const mediaType = IMAGE_MIME_TYPES.has(mime)
+          ? mime
+          : ext === 'jpg' || ext === 'jpeg'
+            ? 'image/jpeg'
+            : `image/${ext}`
+        uploadedImages.push({
+          type: 'image',
+          mediaType,
+          data: buf.toString('base64'),
+          name: safeName,
+        })
+      } else if (mime === 'application/pdf' || ext === 'pdf') {
+        const extracted = await extractPdfText(buf)
+        const clipped = (extracted || '[PDF had no extractable text layer]').slice(
+          0,
+          Math.min(MAX_FILE_TEXT_CHARS, Math.max(0, MAX_TOTAL_TEXT_CHARS - totalChars)),
+        )
+        totalChars += clipped.length
+        uploadedAttachments.push({ name: safeName, mimeType: 'application/pdf', text: clipped })
+      } else if (mime.startsWith('text/') || mime === 'application/json' || mime === 'application/xml' || TEXT_EXTENSIONS.has(ext)) {
+        const decoded = buf.toString('utf8').replace(/\u0000/g, '').trim()
+        const clipped = decoded.slice(0, Math.min(MAX_FILE_TEXT_CHARS, Math.max(0, MAX_TOTAL_TEXT_CHARS - totalChars)))
+        totalChars += clipped.length
+        uploadedAttachments.push({ name: safeName, mimeType: mime || 'text/plain', text: clipped || '[Empty file]' })
+      } else {
+        return Response.json(
+          { error: `Unsupported file type for "${safeName}". Upload images (PNG, JPG, WebP, GIF), PDFs, or text/CSV/JSON/code files.` },
+          { status: 400 },
+        )
+      }
+    }
+  } else {
+    try {
+      body = await request.json()
+    } catch {
+      return Response.json({ error: 'Invalid JSON body' }, { status: 400 })
+    }
   }
 
-  const raw = typeof body.message === 'string' ? body.message.trim() : ''
+  const hasAttachments = uploadedImages.length > 0 || uploadedAttachments.length > 0
+  const raw =
+    typeof body.message === 'string' && body.message.trim()
+      ? body.message.trim()
+      : hasAttachments
+        ? 'Please analyze the attached file(s) and summarize what you see.'
+        : ''
   if (!raw) {
-    return Response.json({ error: 'Please enter a message.' }, { status: 400 })
+    return Response.json({ error: 'Please enter a message or attach a file.' }, { status: 400 })
   }
   if (raw.length > FREE_CHAT_MAX_CHARS) {
     return Response.json(
@@ -124,6 +258,8 @@ export async function POST(request: NextRequest) {
         focus,
         depth,
         siteDomain,
+        images: uploadedImages.length ? uploadedImages : undefined,
+        attachments: uploadedAttachments.length ? uploadedAttachments : undefined,
         signal: streamAbort.signal,
         onActivity: (activity) => send('activity', activity),
         onSources: (sources) => send('sources', { sources }),
