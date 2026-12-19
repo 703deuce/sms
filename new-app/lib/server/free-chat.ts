@@ -507,6 +507,18 @@ async function runMuseEmberMultimodalTurn(opts: {
   if (!apiKey) {
     throw new Error('MUSE_EMBER_API_KEY is not configured on this server.')
   }
+  const agentLabUrl = process.env.AGENT_LAB_URL?.trim()
+  const relayBase = agentLabUrl
+    ? `http://${new URL(agentLabUrl).hostname}:6295`
+    : 'https://api.meta.ai'
+  const relayHeaders: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Authorization: `Bearer ${apiKey}`,
+  }
+  const relayToken = process.env.AGENT_LAB_TOKEN?.trim()
+  if (relayToken && relayBase.includes(':6295')) {
+    relayHeaders['X-Relay-Token'] = relayToken
+  }
 
   const hasAudio = opts.media.some((m) => m.kind === 'audio')
   const hasVideo = opts.media.some((m) => m.kind === 'video')
@@ -534,12 +546,9 @@ async function runMuseEmberMultimodalTurn(opts: {
             },
       ),
     ]
-    const res = await fetch('https://api.meta.ai/v1/chat/completions', {
+    const res = await fetch(`${relayBase}/v1/chat/completions`, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${apiKey}`,
-      },
+      headers: relayHeaders,
       body: JSON.stringify({
         model: 'muse-ember-1.1',
         reasoning_effort: 'low',
@@ -582,12 +591,9 @@ async function runMuseEmberMultimodalTurn(opts: {
     ),
   ]
 
-  const res = await fetch('https://api.meta.ai/v1/responses', {
+  const res = await fetch(`${relayBase}/v1/responses`, {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${apiKey}`,
-    },
+    headers: relayHeaders,
     body: JSON.stringify({
       model: 'muse-ember-1.1',
       store: false,
