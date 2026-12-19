@@ -64,3 +64,49 @@ export async function proxyPreview(request: Request, id: string, rest: string[] 
 function unavailable(): string {
   return '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Preview unavailable</title><body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0b0d12;color:#e7e9ee;font:15px system-ui;text-align:center"><div><h1 style="font-size:20px">The preview server is not answering</h1><p style="color:#9aa3b2">Try again in a minute.</p></div></body>'
 }
+
+export interface GatewayPublishResult {
+  ok: boolean
+  error?: string
+  preview?: {
+    id?: string
+    name?: string
+    slug?: string | null
+    url?: string | null
+    version?: number | null
+    always_on?: boolean
+    published?: { slug?: string | null; url?: string | null; version?: number | null; at?: string | null } | null
+  }
+}
+
+/** Stamps rec.published and alwaysOn in the preview gateway registry (POST /__control/publish). */
+export async function publishGatewayPreview(params: {
+  key?: string
+  name?: string
+  task?: string
+  slug?: string
+  on?: boolean
+}): Promise<GatewayPublishResult> {
+  const base = gatewayBase()
+  const token = process.env.AGENT_LAB_TOKEN?.trim()
+  if (!base || !token) return { ok: false, error: 'Live previews are not configured' }
+  try {
+    const res = await fetch(`${base}/__control/publish`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Session-API-Key': token,
+      },
+      body: JSON.stringify(params),
+      cache: 'no-store',
+      signal: AbortSignal.timeout(15_000),
+    })
+    const data = (await res.json().catch(() => null)) as GatewayPublishResult | null
+    if (!res.ok || !data?.ok) {
+      return { ok: false, error: data?.error || `Gateway publish failed (${res.status})` }
+    }
+    return data
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Gateway publish failed' }
+  }
+}

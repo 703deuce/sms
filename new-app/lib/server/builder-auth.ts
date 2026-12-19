@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { getAuthenticatedUser } from '@/lib/server/auth/session'
 import { harnessChatById, type HarnessChatSummary } from '@/lib/server/agent-lab-harness'
 import { isSupabaseAuthConfigured } from '@/lib/server/supabase/env'
+import { isTempAuthBypassEnabled } from '@/lib/server/auth/bypass'
 
 export type BuilderPrincipal = {
   userId: string
@@ -41,6 +42,7 @@ function isTestModeDeployment(): boolean {
     process.env.TEST_MODE === '1' ||
     process.env.NEXT_PUBLIC_TEST_MODE === '1' ||
     process.env.TRANSOVO_TEST_MODE === '1' ||
+    isTempAuthBypassEnabled() ||
     !isSupabaseAuthConfigured()
   )
 }
@@ -53,7 +55,7 @@ function isTestModeDeployment(): boolean {
  */
 export async function resolveBuilderPrincipal(req: Request): Promise<BuilderPrincipal | null> {
   const user = await getAuthenticatedUser(req).catch(() => null)
-  if (user) {
+  if (user && !user.isBypass) {
     return {
       userId: user.id,
       email: user.email,
@@ -61,11 +63,11 @@ export async function resolveBuilderPrincipal(req: Request): Promise<BuilderPrin
       isTestMode: false,
     }
   }
-  // Allow Test Mode guest session strictly for same-origin browser requests on test-mode deployments
-  if (isTestModeDeployment() && isSameOriginBrowserRequest(req)) {
+  // Allow workspace bypass / Test Mode session for same-origin browser requests (preserves owner's tony-builder projects)
+  if (isTempAuthBypassEnabled() || (isTestModeDeployment() && isSameOriginBrowserRequest(req))) {
     return {
-      userId: 'test-mode-guest',
-      email: null,
+      userId: user?.id ?? 'test-mode-guest',
+      email: user?.email ?? null,
       customerKey: 'tony-builder',
       isTestMode: true,
     }

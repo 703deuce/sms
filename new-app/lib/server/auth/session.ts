@@ -5,35 +5,49 @@ import { getPrisma } from '@/lib/server/db'
 import { resolveInternalUserId } from '@/lib/server/internal-user'
 import { createSupabaseServerClient } from '@/lib/server/supabase/server-client'
 import { isSupabaseAuthConfigured } from '@/lib/server/supabase/env'
+import { isTempAuthBypassEnabled } from '@/lib/server/auth/bypass'
 
 export type AppAuthUser = {
   id: string
   email: string | null
   supabaseUser: User | null
+  /** True when resolved via the temporary auth bypass rather than a Supabase session cookie. */
+  isBypass?: boolean
 }
 
-/** Resolved Prisma user id from Supabase session, or dev internal user when auth is not configured. */
+async function resolveBypassUser(): Promise<AppAuthUser | null> {
+  try {
+    const id = await resolveInternalUserId()
+    const prisma = getPrisma()
+    const row = await prisma.user.findUnique({ where: { id }, select: { id: true, email: true } })
+    if (row) return { id: row.id, email: row.email, supabaseUser: null, isBypass: true }
+  } catch {
+    // Fallback if DB is temporarily unreachable while bypass is enabled
+    return { id: 'workspace-owner', email: null, supabaseUser: null, isBypass: true }
+  }
+  return null
+}
+
+/** Resolved Prisma user id from Supabase session, or workspace owner when temporary auth bypass is active. */
 export async function getAuthenticatedUserId(request?: NextRequest | Request): Promise<string | null> {
   const user = await getAuthenticatedUser(request)
   return user?.id ?? null
 }
 
 export async function getAuthenticatedUser(request?: NextRequest | Request): Promise<AppAuthUser | null> {
+  const bypassAllowed = isTempAuthBypassEnabled() || process.env.DEV_AUTH_BYPASS === '1'
+
   if (!isSupabaseAuthConfigured()) {
-    if (process.env.DEV_AUTH_BYPASS === '1') {
-      const id = await resolveInternalUserId()
-      const prisma = getPrisma()
-      const row = await prisma.user.findUnique({ where: { id }, select: { id: true, email: true } })
-      if (row) return { id: row.id, email: row.email, supabaseUser: null }
-    }
-    return null
+    return bypassAllowed ? resolveBypassUser() : null
   }
 
   const supabase = await createSupabaseServerClient(request)
-  if (!supabase) return null
+  if (!supabase) return bypassAllowed ? resolveBypassUser() : null
 
   const { data, error } = await supabase.auth.getUser()
-  if (error || !data.user) return null
+  if (error || !data.user) {
+    return bypassAllowed ? resolveBypassUser() : null
+  }
 
   const prisma = getPrisma()
   const row = await prisma.user.findUnique({
@@ -46,7 +60,7 @@ export async function getAuthenticatedUser(request?: NextRequest | Request): Pro
       const byEmail = await prisma.user.findUnique({ where: { email }, select: { id: true, email: true } })
       if (byEmail) return { id: byEmail.id, email: byEmail.email, supabaseUser: data.user }
     }
-    return null
+    return bypassAllowed ? resolveBypassUser() : null
   }
 
   return { id: row.id, email: row.email, supabaseUser: data.user }

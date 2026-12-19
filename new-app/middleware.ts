@@ -46,6 +46,16 @@ export function middleware(request: NextRequest) {
     return new NextResponse('Not Found', { status: 404 })
   }
 
+  // Temporary auth bypass (set TRANSOVO_ENFORCE_AUTH=1 to re-enable login wall): never 404 on /login or /sign-in
+  if (
+    process.env.TRANSOVO_ENFORCE_AUTH !== '1' &&
+    (pathname === '/login' || pathname === '/signin' || pathname === '/sign-in' || pathname === '/signup' || pathname === '/sign-up' || pathname === '/register')
+  ) {
+    const url = request.nextUrl.clone()
+    url.pathname = '/app'
+    return NextResponse.redirect(url, 307)
+  }
+
   if (pathname === '/app/clips/exports') {
     const url = request.nextUrl.clone()
     url.pathname = '/app/exports'

@@ -2537,6 +2537,11 @@ export function AgentLabChat() {
         agents={agents}
         onClose={() => setSettingsOpen(false)}
         onToggleLiveScreen={() => setShowScreen((v) => !v)}
+        onAgentDeleted={(deletedId) => {
+          agentsQ.reload()
+          const fallback = agents.find((a) => a.id !== deletedId && a.is_default) ?? agents.find((a) => a.id !== deletedId)
+          if (fallback) switchToAgent(fallback)
+        }}
       />
 
       <div className="flex min-h-0 flex-1">

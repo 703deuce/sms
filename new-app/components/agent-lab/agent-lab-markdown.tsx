@@ -29,6 +29,29 @@ export function AgentMarkdown({
                 {children}
               </InlineCitationLink>
             ),
+            img: ({ src, alt }) => {
+              const s = typeof src === 'string' ? src.trim() : ''
+              // Sandbox-local paths (e.g. /workspace/jobs/.../desktop-01.png) are not public web routes;
+              // never fire a doomed 404 request in the browser.
+              if (!s || s.startsWith('/workspace/') || s.startsWith('/opt/agent')) {
+                return alt ? (
+                  <span className="inline-flex items-center rounded-md border border-border bg-muted/40 px-2 py-0.5 text-xs text-muted-foreground">
+                    {alt}
+                  </span>
+                ) : null
+              }
+              return (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={s}
+                  alt={alt || ''}
+                  loading="lazy"
+                  onError={(e) => {
+                    e.currentTarget.style.display = 'none'
+                  }}
+                />
+              )
+            },
           }}
         >
           {text}

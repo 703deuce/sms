@@ -8,7 +8,9 @@ import {
   Check,
   KeyRound,
   Monitor,
+  Plus,
   Send,
+  Trash2,
   Sparkles,
   Wrench,
   X,
@@ -74,6 +76,7 @@ export function AgentSettingsDrawer({
   agents,
   onClose,
   onToggleLiveScreen,
+  onAgentDeleted,
 }: {
   open: boolean
   initialTab?: AgentSettingsTab
@@ -81,6 +84,7 @@ export function AgentSettingsDrawer({
   agents: TeamAgent[]
   onClose: () => void
   onToggleLiveScreen?: () => void
+  onAgentDeleted?: (deletedId: string) => void
 }) {
   const [tab, setTab] = useState<AgentSettingsTab>(initialTab)
   const [soulText, setSoulText] = useState('')
@@ -99,6 +103,16 @@ export function AgentSettingsDrawer({
 
   const [skills, setSkills] = useState<{ agent: SkillRow[]; global: SkillRow[] }>({ agent: [], global: [] })
   const [responsibilities, setResponsibilities] = useState<RespRow[]>([])
+  const [confirmDeleteAgent, setConfirmDeleteAgent] = useState(false)
+  const [deletingAgent, setDeletingAgent] = useState(false)
+  const [deleteAgentErr, setDeleteAgentErr] = useState<string | null>(null)
+  const [newRoutineTitle, setNewRoutineTitle] = useState('')
+  const [newRoutineCadence, setNewRoutineCadence] = useState('0 9 * * *')
+  const [newRoutineCustomCron, setNewRoutineCustomCron] = useState('')
+  const [newRoutinePrompt, setNewRoutinePrompt] = useState('')
+  const [creatingRoutine, setCreatingRoutine] = useState(false)
+  const [routineNotice, setRoutineNotice] = useState<string | null>(null)
+  const [deletingRoutineId, setDeletingRoutineId] = useState<string | null>(null)
   const [automations, setAutomations] = useState<AutoRow[]>([])
   const [colorPreview, setColorPreview] = useState<TovoCubeColorwayId | null>(null)
   const [colorSaving, setColorSaving] = useState<TovoCubeColorwayId | null>(null)
@@ -238,6 +252,79 @@ export function AgentSettingsDrawer({
       setHandoffNotice(e instanceof Error ? e.message : 'Could not deliver message')
     } finally {
       setSendingHandoff(false)
+    }
+  }
+
+  async function handleDeleteAgent() {
+    if (!agent || agent.is_default || deletingAgent) return
+    setDeletingAgent(true)
+    setDeleteAgentErr(null)
+    try {
+      await gbPost(`agents/${encodeURIComponent(agent.id)}/archive`, {})
+      setConfirmDeleteAgent(false)
+      teamChanged()
+      onAgentDeleted?.(agent.id)
+      onClose()
+    } catch (e) {
+      setDeleteAgentErr(e instanceof Error ? e.message : 'Could not delete agent.')
+    } finally {
+      setDeletingAgent(false)
+    }
+  }
+
+  async function refreshSchedule(agentId: string) {
+    try {
+      const r = await fetch(gbUrl(`responsibilities?agent=${encodeURIComponent(agentId)}`), { cache: 'no-store' })
+      const respData = r.ok ? await r.json().catch(() => null) : null
+      setResponsibilities(Array.isArray(respData?.items) ? respData.items : [])
+    } catch {
+      /* keep current */
+    }
+  }
+
+  async function handleCreateRoutine(e: React.FormEvent) {
+    e.preventDefault()
+    if (!agent || creatingRoutine) return
+    const title = newRoutineTitle.trim()
+    const cron = (newRoutineCadence === 'custom' ? newRoutineCustomCron : newRoutineCadence).trim()
+    const prompt = newRoutinePrompt.trim()
+    if (!title || !cron || !prompt) {
+      setRoutineNotice('Please enter a title, cadence, and instruction.')
+      return
+    }
+    setCreatingRoutine(true)
+    setRoutineNotice(null)
+    try {
+      await gbPost('responsibilities', {
+        name: title,
+        cron,
+        prompt,
+        agent_id: agent.id,
+        tz: Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/New_York',
+      })
+      setNewRoutineTitle('')
+      setNewRoutinePrompt('')
+      setNewRoutineCustomCron('')
+      setRoutineNotice('Routine scheduled.')
+      await refreshSchedule(agent.id)
+    } catch (err) {
+      setRoutineNotice(err instanceof Error ? err.message : 'Could not create routine.')
+    } finally {
+      setCreatingRoutine(false)
+    }
+  }
+
+  async function handleDeleteRoutine(rid: string) {
+    if (!agent || deletingRoutineId) return
+    setDeletingRoutineId(rid)
+    setRoutineNotice(null)
+    try {
+      await gbPost(`responsibilities/${encodeURIComponent(rid)}/delete`, {})
+      await refreshSchedule(agent.id)
+    } catch (err) {
+      setRoutineNotice(err instanceof Error ? err.message : 'Could not remove routine.')
+    } finally {
+      setDeletingRoutineId(null)
     }
   }
 
@@ -479,6 +566,62 @@ export function AgentSettingsDrawer({
                   </div>
                 ) : null}
               </div>
+
+              <div className="border-t border-border pt-4" data-testid="delete-agent-section">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-foreground">
+                  Remove Agent
+                </h3>
+                {agent.is_default ? (
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    {agent.name} is your primary workspace agent and cannot be deleted.
+                  </p>
+                ) : confirmDeleteAgent ? (
+                  <div className="mt-2 rounded-xl border border-destructive/30 bg-destructive/5 p-3">
+                    <p className="text-xs font-medium text-foreground">
+                      Delete <strong>{agent.name}</strong>? This removes it from your Agents switcher.
+                    </p>
+                    <div className="mt-2.5 flex items-center gap-2">
+                      <button
+                        type="button"
+                        data-testid="confirm-delete-agent-btn"
+                        disabled={deletingAgent}
+                        onClick={() => void handleDeleteAgent()}
+                        className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-destructive px-3 text-xs font-semibold text-white transition hover:bg-destructive/90 disabled:opacity-50"
+                      >
+                        <Trash2 className="size-3.5" />
+                        <span>{deletingAgent ? 'Deleting…' : 'Confirm Delete'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={deletingAgent}
+                        onClick={() => {
+                          setConfirmDeleteAgent(false)
+                          setDeleteAgentErr(null)
+                        }}
+                        className="inline-flex h-8 items-center rounded-lg border border-border bg-white px-3 text-xs font-medium text-foreground hover:bg-muted"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                    {deleteAgentErr ? <p className="mt-2 text-xs text-destructive">{deleteAgentErr}</p> : null}
+                  </div>
+                ) : (
+                  <div className="mt-2 flex items-center justify-between gap-3 rounded-xl border border-border bg-[#f8fafc] p-3">
+                    <p className="text-xs text-muted-foreground">
+                      Remove this custom agent from your workspace switcher.
+                    </p>
+                    <button
+                      type="button"
+                      data-testid="delete-agent-btn"
+                      onClick={() => setConfirmDeleteAgent(true)}
+                      className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-destructive/30 bg-white px-3 text-xs font-semibold text-destructive transition hover:bg-destructive/5"
+                    >
+                      <Trash2 className="size-3.5" />
+                      <span>Delete Agent</span>
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
           ) : null}
 
@@ -584,17 +727,89 @@ export function AgentSettingsDrawer({
                     Full calendar →
                   </Link>
                 </div>
+                <form onSubmit={(e) => void handleCreateRoutine(e)} className="space-y-2.5 rounded-xl border border-border bg-[#f8fafc] p-3" data-testid="new-schedule-form">
+                  <p className="text-xs font-semibold text-foreground">New Schedule / Routine</p>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <input
+                      type="text"
+                      value={newRoutineTitle}
+                      onChange={(e) => setNewRoutineTitle(e.target.value)}
+                      placeholder="Routine title (e.g. Morning briefing)"
+                      aria-label="Routine title"
+                      data-testid="schedule-title-input"
+                      className="h-9 rounded-lg border border-border bg-white px-3 text-xs text-foreground outline-none focus:border-primary"
+                    />
+                    <select
+                      value={newRoutineCadence}
+                      onChange={(e) => setNewRoutineCadence(e.target.value)}
+                      aria-label="Schedule cadence"
+                      data-testid="schedule-cadence-select"
+                      className="h-9 rounded-lg border border-border bg-white px-2.5 text-xs text-foreground outline-none focus:border-primary"
+                    >
+                      <option value="0 9 * * *">Daily · 9:00 AM</option>
+                      <option value="0 * * * *">Hourly</option>
+                      <option value="0 9 * * 1-5">Weekdays · 9:00 AM</option>
+                      <option value="0 9 * * 1">Weekly · Mon 9:00 AM</option>
+                      <option value="custom">Custom cron…</option>
+                    </select>
+                  </div>
+                  {newRoutineCadence === 'custom' ? (
+                    <input
+                      type="text"
+                      value={newRoutineCustomCron}
+                      onChange={(e) => setNewRoutineCustomCron(e.target.value)}
+                      placeholder="Cron expression (e.g. 30 8 * * 1-5)"
+                      aria-label="Custom cron expression"
+                      className="h-9 w-full rounded-lg border border-border bg-white px-3 font-mono text-xs text-foreground outline-none focus:border-primary"
+                    />
+                  ) : null}
+                  <textarea
+                    rows={2}
+                    value={newRoutinePrompt}
+                    onChange={(e) => setNewRoutinePrompt(e.target.value)}
+                    placeholder={`What should ${agent.name} do on this schedule?`}
+                    aria-label="Routine instruction"
+                    data-testid="schedule-prompt-input"
+                    className="w-full rounded-lg border border-border bg-white p-2.5 text-xs text-foreground outline-none focus:border-primary"
+                  />
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs text-primary">{routineNotice || ''}</span>
+                    <button
+                      type="submit"
+                      data-testid="schedule-create-btn"
+                      disabled={creatingRoutine || !newRoutineTitle.trim() || !newRoutinePrompt.trim()}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-semibold text-primary-foreground transition hover:bg-primary/90 disabled:opacity-50"
+                    >
+                      <Plus className="size-3.5" />
+                      <span>{creatingRoutine ? 'Scheduling…' : 'Add Routine'}</span>
+                    </button>
+                  </div>
+                </form>
+
                 {responsibilities.length === 0 ? (
                   <p className="rounded-xl border border-dashed border-border p-3 text-xs text-muted-foreground">
-                    No recurring heartbeat routines scheduled for {agent.name} yet. Ask {agent.name} in chat to schedule a check-in or report.
+                    No recurring heartbeat routines scheduled for {agent.name} yet. Create one above or ask {agent.name} in chat.
                   </p>
                 ) : (
                   responsibilities.map((r) => (
-                    <div key={r.id} className="rounded-xl border border-border bg-white p-3">
-                      <p className="text-xs font-semibold text-foreground">{r.title || r.name || 'Scheduled routine'}</p>
-                      <p className="mt-0.5 text-[11px] text-muted-foreground">
-                        {r.schedule || 'Recurring'} {r.next_run ? `· Next: ${r.next_run}` : ''}
-                      </p>
+                    <div key={r.id} data-testid="schedule-routine-row" className="flex items-start justify-between gap-3 rounded-xl border border-border bg-white p-3">
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-foreground">{r.title || r.name || 'Scheduled routine'}</p>
+                        <p className="mt-0.5 text-[11px] text-muted-foreground">
+                          {r.schedule || 'Recurring'} {r.next_run ? `· Next: ${r.next_run}` : ''}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        aria-label={`Delete ${r.title || r.name || 'routine'}`}
+                        data-testid={`delete-routine-${r.id}`}
+                        disabled={deletingRoutineId === r.id}
+                        onClick={() => void handleDeleteRoutine(r.id)}
+                        className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-border bg-white px-2 text-[11px] font-medium text-muted-foreground transition hover:border-destructive/40 hover:bg-destructive/5 hover:text-destructive disabled:opacity-50"
+                      >
+                        <Trash2 className="size-3" />
+                        <span>{deletingRoutineId === r.id ? 'Removing…' : 'Delete'}</span>
+                      </button>
                     </div>
                   ))
                 )}

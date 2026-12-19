@@ -2258,7 +2258,7 @@ function PublishSheet({ chat, app, entry, version, pubState, onClose, onAsk, onP
   onPublished: (r: PublishRecord) => void
   goPane: (p: Pane) => void
 }) {
-  const currentSlug = entry && !/^p[a-z2-7]{20}$/.test(entry.key) ? entry.key : null
+  const currentSlug = entry?.published?.slug || (entry && !/^p[a-z2-7]{20}$/.test(entry.key) ? entry.key : null)
   const published = pubState.published
   const [slug, setSlug] = useState(() => currentSlug ?? slugifyName(app ?? entry?.name ?? ''))
   const [slugState, setSlugState] = useState<'idle' | 'invalid' | 'checking' | 'free' | 'taken' | 'current'>('idle')
@@ -2357,15 +2357,16 @@ function PublishSheet({ chat, app, entry, version, pubState, onClose, onAsk, onP
       const r = await fetch('/api/agent-lab/builder/previews', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ chat, action: 'publish', app: app ?? undefined }),
+        body: JSON.stringify({ chat, action: 'publish', app: app ?? undefined, slug: liveSlug || undefined }),
       })
       if (r.ok) {
-        // Dec 18 2026: a 200 from the 1-click route only means the preview answered; it does not publish. Only treat it
-        // as published when the preview gateway actually stamped it (always-on). Otherwise fall through to the agent,
-        // which runs `preview --publish` and stamps the registry, so the state is true on every browser.
-        const data = (await r.json().catch(() => null)) as { preview?: { published?: { at?: string | null } | null } | null } | null
+        const data = (await r.json().catch(() => null)) as {
+          preview?: { published?: { slug?: string | null; at?: string | null } | null } | null
+        } | null
         if (data?.preview?.published?.at) {
-          onPublished({ version: Math.max(1, version), at: Date.now(), slug: liveSlug })
+          const finalSlug = data.preview.published.slug || liveSlug
+          if (finalSlug && finalSlug !== slug) setSlug(finalSlug)
+          onPublished({ version: Math.max(1, version), at: Date.now(), slug: finalSlug })
           setSent(true)
           return
         }
@@ -2419,6 +2420,18 @@ function PublishSheet({ chat, app, entry, version, pubState, onClose, onAsk, onP
       <p className="text-[13px] font-medium" data-publish-status>
         {published ? `Live · Version ${version} · published ${when(pubState.at != null ? new Date(pubState.at).toISOString() : null)}` : 'Not published yet'}
       </p>
+      {published && (currentSlug || slug) ? (
+        <a
+          href={`https://${currentSlug || slug}.${SITES_DOMAIN}/`}
+          target="_blank"
+          rel="noreferrer"
+          data-publish-live-url
+          className="mt-1 inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+        >
+          <span>https://{currentSlug || slug}.{SITES_DOMAIN}/</span>
+          <ExternalLink className="size-3" />
+        </a>
+      ) : null}
       {!published && entry ? (
         <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">The preview is reachable at the address below, but it sleeps when idle. Publishing keeps it always on at this address.</p>
       ) : null}
