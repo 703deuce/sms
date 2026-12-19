@@ -552,7 +552,7 @@ async function runMuseEmberMultimodalTurn(opts: {
       body: JSON.stringify({
         model: 'muse-ember-1.1',
         reasoning_effort: 'low',
-        max_tokens: 2048,
+        max_tokens: 16384,
         messages: [
           {
             role: 'system',
@@ -598,7 +598,7 @@ async function runMuseEmberMultimodalTurn(opts: {
       model: 'muse-ember-1.1',
       store: false,
       reasoning: { effort: 'low' },
-      max_output_tokens: 2048,
+      max_output_tokens: 16384,
       instructions: 'You are Transovo AI powered by Muse Ember 1.1. Inspect the attached media carefully and answer the user directly and concisely.',
       input: [{ role: 'user', content: contentParts }],
     }),
