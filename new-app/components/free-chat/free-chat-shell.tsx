@@ -528,6 +528,30 @@ export function FreeChatShell() {
   const [focusedOverride, setFocusedOverride] = useState<SourceItem | null>(null)
   const [focusTick, setFocusTick] = useState(0)
   const [threadId, setThreadId] = useState<string>(() => `chat-${Date.now().toString(36)}`)
+
+  // iOS Chrome/Safari: the layout viewport can stay taller than the visible area while the
+  // bottom browser toolbar is shown, so a sticky bottom-0 composer slides under that toolbar.
+  // Track how much of the layout viewport is hidden below the visual viewport and lift the
+  // composer by that amount (0 on desktop and whenever the two viewports match).
+  useEffect(() => {
+    const vv = window.visualViewport
+    if (!vv) return
+    const root = document.documentElement
+    const update = () => {
+      const hidden = Math.max(0, window.innerHeight - vv.height - vv.offsetTop)
+      root.style.setProperty('--fc-vv-bottom', `${Math.round(hidden)}px`)
+    }
+    update()
+    vv.addEventListener('resize', update)
+    vv.addEventListener('scroll', update)
+    window.addEventListener('resize', update)
+    return () => {
+      vv.removeEventListener('resize', update)
+      vv.removeEventListener('scroll', update)
+      window.removeEventListener('resize', update)
+      root.style.removeProperty('--fc-vv-bottom')
+    }
+  }, [])
   // Server harness chat id for the active thread (DEF-005). The ref keeps async SSE callbacks fresh.
   const [serverChatId, setServerChatIdState] = useState<string | undefined>(undefined)
   const serverChatIdRef = useRef<string | undefined>(undefined)
@@ -1521,10 +1545,10 @@ export function FreeChatShell() {
 
       {/* Top Navigation matching transovo.ai */}
       <header className="sticky top-0 z-40 border-b border-border/60 bg-background/80 backdrop-blur-xl backdrop-saturate-150">
-        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-2 px-3 sm:gap-4 sm:px-8">
-          <div className="flex items-center gap-2.5">
-            <SidebarTrigger className="-ml-1" aria-label="Toggle navigation sidebar" />
-            <MarketingLogo />
+        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-1.5 px-3 sm:gap-4 sm:px-8">
+          <div className="flex min-w-0 items-center gap-1.5 sm:gap-2.5">
+            <SidebarTrigger className="sm:-ml-1" aria-label="Toggle navigation sidebar" />
+            <MarketingLogo className="max-sm:[&_[role=img]]:text-[1.05rem]" />
             <span className="hidden rounded-full border border-[#1652f0]/20 bg-[#eaf1ff] px-2.5 py-0.5 text-[11px] font-semibold text-[#0f3fc4] sm:inline-flex">
               Free Chat
             </span>
@@ -1554,12 +1578,12 @@ export function FreeChatShell() {
 
           </nav>
 
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             <Link
               href={hrefs.images}
-              className="inline-flex h-9 items-center gap-1 rounded-lg border border-border bg-white px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-muted md:hidden"
+              className="inline-flex h-9 items-center gap-1 rounded-lg border border-border bg-white px-2 text-xs font-medium text-foreground transition-colors hover:bg-muted md:hidden"
             >
-              <ImageIcon className="size-3.5 text-[#1652f0]" aria-hidden />
+              <ImageIcon className="size-3.5 text-[#1652f0] max-[379px]:hidden" aria-hidden />
               Images
             </Link>
             {hasMessages && (
@@ -1567,7 +1591,7 @@ export function FreeChatShell() {
                 type="button"
                 onClick={() => void handleNewChat()}
                 aria-label="New chat"
-                className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-border bg-white px-2.5 text-xs font-medium text-foreground whitespace-nowrap transition-colors hover:bg-muted sm:px-3"
+                className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-border bg-white px-2 text-xs font-medium text-foreground whitespace-nowrap transition-colors hover:bg-muted sm:px-3"
               >
                 <Plus className="size-3.5" aria-hidden />
                 <span className="hidden sm:inline">New chat</span>
@@ -1581,7 +1605,7 @@ export function FreeChatShell() {
             </Link>
             <Link
               href={hrefs.app}
-              className="group inline-flex h-9 shrink-0 items-center gap-1 rounded-md bg-primary px-3 text-xs font-medium whitespace-nowrap text-primary-foreground shadow-sm transition-all hover:bg-[#0f3fc4] sm:gap-1.5 sm:px-4 sm:text-sm"
+              className="group inline-flex h-9 shrink-0 items-center gap-1 rounded-md bg-primary px-2.5 text-xs font-medium whitespace-nowrap text-primary-foreground shadow-sm transition-all hover:bg-[#0f3fc4] sm:gap-1.5 sm:px-4 sm:text-sm"
             >
               Get started
               <ChevronRight className="size-3.5 transition-transform group-hover:translate-x-0.5" aria-hidden />
@@ -1596,7 +1620,7 @@ export function FreeChatShell() {
 
         {!hasMessages ? (
           /* Empty State Hero */
-          <div className="relative mx-auto flex w-full max-w-[1024px] flex-1 flex-col items-center justify-center px-4 pt-14 pb-20 sm:px-8 sm:pt-20">
+          <div className="relative mx-auto flex w-full max-w-[1024px] flex-1 flex-col items-center justify-center px-4 pt-14 pb-20 sm:px-6 sm:pt-20 lg:px-8">
             <div className="inline-flex items-center gap-2 rounded-full border border-border bg-white/85 py-1 pr-3.5 pl-1.5 text-xs font-medium text-foreground/85 shadow-xs backdrop-blur">
               <span className="rounded-full bg-[#1652f0] px-2 py-0.5 text-[11px] font-semibold text-white">Free</span>
               Live search-backed answers · No sign-up required
@@ -1670,7 +1694,7 @@ export function FreeChatShell() {
           <>
             <div
               className={cn(
-                'mx-auto w-full flex-1 px-4 pt-8 pb-44 sm:px-8',
+                'mx-auto w-full flex-1 px-4 pt-8 pb-44 sm:px-6 lg:px-8',
                 activeResearchMsg ? 'max-w-[1240px] lg:flex lg:items-start lg:gap-7' : 'max-w-[960px]',
               )}
             >
@@ -1900,10 +1924,10 @@ export function FreeChatShell() {
             </div>
 
             {/* Sticky Bottom Composer */}
-            <div className="pointer-events-none sticky bottom-0 z-30 mt-auto w-full bg-gradient-to-t from-background via-background/95 to-transparent pt-6 pb-4">
+            <div className="pointer-events-none sticky bottom-0 z-30 mt-auto w-full bg-gradient-to-t from-background via-background/95 to-transparent pt-6 pb-[calc(0.75rem+env(safe-area-inset-bottom)+var(--fc-vv-bottom,0px))]">
               <div
                 className={cn(
-                  'mx-auto w-full px-4 sm:px-8',
+                  'mx-auto w-full px-4 sm:px-6 lg:px-8',
                   activeResearchMsg ? 'max-w-[1240px] lg:flex lg:items-end lg:gap-7' : 'max-w-[960px]',
                 )}
               >
