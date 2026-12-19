@@ -319,3 +319,170 @@ export function ReportArtifactCard({
   sources?: SourceEvidenceItem[]
 }) {
   const [modalOpen, setModalOpen] = useState(false)
+  const [copied, setCopied] = useState(false)
+  const [bodyEl, setBodyEl] = useState<HTMLDivElement | null>(null)
+
+  const wordCount = useMemo(() => content.trim().split(/\s+/).filter(Boolean).length, [content])
+  const readMins = Math.max(1, Math.round(wordCount / 200))
+
+  const handleCopy = () => {
+    navigator.clipboard?.writeText(content).catch(() => {}).then(() => {
+      setCopied(true)
+      setTimeout(() => setCopied(false), 1800)
+    })
+  }
+
+  return (
+    <>
+      <div
+        data-testid="report-artifact-card"
+        className="my-4 overflow-hidden rounded-2xl border border-[#d6e0f0] bg-white shadow-[0_8px_28px_-16px_rgba(11,31,51,0.16)]"
+      >
+        <div
+          className="h-1 w-full"
+          style={{ background: 'linear-gradient(120deg, #1e3a8a 0%, #2563eb 45%, #38bdf8 80%, #2dd4bf 100%)' }}
+        />
+        <div className="flex flex-wrap items-center justify-between gap-3 bg-[#f8fafd] px-4 py-3.5">
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-[#eaf1ff] text-[#1652f0]">
+              <FileText className="size-4.5" aria-hidden />
+            </span>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <span className="truncate text-sm font-semibold text-[#0b1f33]">{title}</span>
+                <span className="shrink-0 rounded-full border border-[#1652f0]/25 bg-[#eaf1ff] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-[#0f3fc4]">
+                  Report
+                </span>
+              </div>
+              <div className="mt-0.5 text-xs text-[#64748b]">
+                {wordCount} words · {readMins} min read · Interactive citations included
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              data-testid="report-preview-btn"
+              onClick={() => setModalOpen(true)}
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#1652f0] px-3 text-xs font-medium text-white transition-colors hover:bg-[#0f3fc4]"
+            >
+              <Eye className="size-3.5" aria-hidden />
+              Preview report
+            </button>
+            <button
+              type="button"
+              data-testid="report-pdf-btn"
+              onClick={() => {
+                if (modalOpen && bodyEl) {
+                  printReportAsPdf(title, bodyEl, content)
+                } else {
+                  setModalOpen(true)
+                  setTimeout(() => {
+                    const el = document.querySelector('[data-testid="report-modal-body"]') as HTMLElement | null
+                    printReportAsPdf(title, el, content)
+                  }, 120)
+                }
+              }}
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-white px-2.5 text-xs font-medium text-[#0b1f33] transition-colors hover:bg-[#f1f5f9]"
+            >
+              <Printer className="size-3.5" aria-hidden />
+              Download PDF
+            </button>
+            <button
+              type="button"
+              onClick={handleCopy}
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-white px-2.5 text-xs font-medium text-[#475569] transition-colors hover:bg-[#f1f5f9] hover:text-[#0b1f33]"
+            >
+              {copied ? <Check className="size-3.5 text-[#0e8a5f]" aria-hidden /> : <Copy className="size-3.5" aria-hidden />}
+              {copied ? 'Copied' : 'Copy Markdown'}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {modalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-end bg-[#0b1f33]/45 backdrop-blur-[2px]"
+          role="dialog"
+          aria-modal="true"
+          aria-label={title}
+          data-testid="report-preview-modal"
+          onClick={() => setModalOpen(false)}
+        >
+          <div
+            className="flex h-full w-full max-w-[780px] flex-col bg-white shadow-[-16px_0_48px_-12px_rgba(11,31,51,0.3)]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div
+              className="h-1.5 w-full shrink-0"
+              style={{ background: 'linear-gradient(120deg, #1e3a8a 0%, #2563eb 40%, #38bdf8 75%, #2dd4bf 100%)' }}
+            />
+            <div className="flex items-center justify-between gap-3 border-b border-[#e2e8f0] bg-[#f8fafd] px-5 py-3.5">
+              <div className="min-w-0">
+                <div className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#1652f0]">
+                  Transovo · Executive Report
+                </div>
+                <h2 className="mt-0.5 truncate text-base font-semibold text-[#0b1f33]">{title}</h2>
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => printReportAsPdf(title, bodyEl, content)}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#1652f0] px-3 text-xs font-medium text-white transition-colors hover:bg-[#0f3fc4]"
+                >
+                  <Printer className="size-3.5" aria-hidden />
+                  Download PDF
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCopy}
+                  className="hidden h-8 items-center gap-1.5 rounded-lg border border-border bg-white px-2.5 text-xs font-medium text-[#475569] transition-colors hover:bg-[#f1f5f9] sm:inline-flex"
+                >
+                  {copied ? <Check className="size-3.5 text-[#0e8a5f]" aria-hidden /> : <Copy className="size-3.5" aria-hidden />}
+                  {copied ? 'Copied' : 'Copy'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setModalOpen(false)}
+                  aria-label="Close report preview"
+                  className="flex size-8 items-center justify-center rounded-lg text-[#64748b] transition-colors hover:bg-[#e2e8f0]/70 hover:text-[#0b1f33]"
+                >
+                  <X className="size-4" aria-hidden />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto px-6 py-7 sm:px-10">
+              <div
+                ref={setBodyEl}
+                data-testid="report-modal-body"
+                className="fc-md mx-auto max-w-[680px] text-[15px] leading-[1.72] text-[#0b1f33]"
+              >
+                <SourceEvidenceProvider sources={sources}>
+                  <ReactMarkdown
+                    remarkPlugins={[remarkGfm]}
+                    components={{
+                      a: ({ href, children }) => (
+                        <InlineCitationLink href={href} variant="free-chat">
+                          {children}
+                        </InlineCitationLink>
+                      ),
+                      table: ({ children }) => (
+                        <div className="fc-md-table">
+                          <table>{children}</table>
+                        </div>
+                      ),
+                    }}
+                  >
+                    {content}
+                  </ReactMarkdown>
+                </SourceEvidenceProvider>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  )
+}
