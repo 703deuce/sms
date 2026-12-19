@@ -27,6 +27,42 @@ export interface StudioHandoffPayload {
   styleId?: string | null
 }
 
+const MIME_TO_EXT: Record<string, string> = {
+  'image/png': 'png',
+  'image/webp': 'webp',
+  'image/jpeg': 'jpg',
+  'image/jpg': 'jpg',
+  'image/gif': 'gif',
+  'image/svg+xml': 'svg',
+}
+
+/**
+ * Derive a download filename whose extension matches the actual image MIME type
+ * or URL extension (e.g. Ming PNG data URLs always download as .png; static
+ * .webp showcase assets stay .webp).
+ */
+export function getImageDownloadFilename(id: string, imageUrl: string): string {
+  if (imageUrl.startsWith('data:')) {
+    const semi = imageUrl.indexOf(';')
+    const comma = imageUrl.indexOf(',')
+    const end = semi !== -1 && (comma === -1 || semi < comma) ? semi : comma
+    const mime = (end !== -1 ? imageUrl.slice(5, end) : '').trim().toLowerCase()
+    const ext = MIME_TO_EXT[mime] ?? 'png'
+    return `transovo-${id}.${ext}`
+  }
+
+  const cleanUrl = imageUrl.split(/[?#]/)[0] ?? ''
+  const match = cleanUrl.match(/\.([a-zA-Z0-9]+)$/)
+  const rawExt = match?.[1]?.toLowerCase()
+  const ext =
+    rawExt === 'jpeg'
+      ? 'jpg'
+      : rawExt && ['png', 'webp', 'jpg', 'gif', 'svg'].includes(rawExt)
+        ? rawExt
+        : 'png'
+  return `transovo-${id}.${ext}`
+}
+
 function sanitizeScope(userScope?: string | null): string {
   const raw = (userScope ?? 'guest').trim()
   const safe = raw.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64)
@@ -92,6 +128,29 @@ export async function loadCreations(userScope?: string | null): Promise<StoredCr
       return []
     }
   }
+}
+
+export async function loadCreationsByIds(
+  ids: string[],
+  userScope?: string | null,
+): Promise<Map<string, StoredCreation>> {
+  const wanted = new Set(ids.filter(Boolean))
+  const result = new Map<string, StoredCreation>()
+  if (wanted.size === 0) return result
+  const all = await loadCreations(userScope)
+  for (const item of all) {
+    if (wanted.has(item.id)) {
+      result.set(item.id, item)
+    }
+  }
+  return result
+}
+
+export async function saveCreation(
+  item: StoredCreation,
+  userScope?: string | null,
+): Promise<StoredCreation[]> {
+  return saveCreations([item], userScope)
 }
 
 export async function saveCreations(

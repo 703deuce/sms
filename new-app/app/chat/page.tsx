@@ -1,6 +1,7 @@
 import type { Metadata } from 'next'
 import { FreeChatShell } from '@/components/free-chat/free-chat-shell'
 import { siteOrigin } from '@/components/marketing/links'
+import { getAuthenticatedUserId } from '@/lib/server/auth/session'
 
 const title = 'Transovo AI — Free Search-Backed Chat'
 const description =
@@ -19,6 +20,7 @@ export const metadata: Metadata = {
   },
 }
 
-export default function FreeChatPage() {
-  return <FreeChatShell />
+export default async function FreeChatPage() {
+  const userId = await getAuthenticatedUserId().catch(() => null)
+  return <FreeChatShell userScope={userId ?? 'guest'} />
 }

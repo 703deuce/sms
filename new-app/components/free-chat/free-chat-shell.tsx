@@ -72,7 +72,8 @@ import {
 } from '@/lib/free-chat-types'
 import type { SourceEvidenceItem } from '@/lib/source-evidence'
 import { hrefs } from '@/components/marketing/links'
-import { saveStudioHandoff } from '@/lib/image-gallery-db'
+import { loadCreationsByIds, saveCreation, saveStudioHandoff } from '@/lib/image-gallery-db'
+import { CustomerSafeImageError, toCustomerSafeImageError } from '@/lib/image-error-copy'
 import { cn } from '@/lib/utils'
 import { useDialogDismiss } from '@/components/free-chat/use-dialog-dismiss'
 
@@ -125,7 +126,8 @@ type ChatMessage = {
   imageProgress?: string
   generatedImage?: {
     id: string
-    dataUrl: string
+    creationId?: string
+    dataUrl?: string
     prompt: string
     transparent: boolean
     width: number
@@ -507,7 +509,7 @@ function ProModeModal({ mode, onClose }: { mode: Exclude<ProMode, null>; onClose
   )
 }
 
-export function FreeChatShell() {
+export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [input, setInput] = useState('')
   const [streaming, setStreaming] = useState(false)
@@ -644,7 +646,9 @@ export function FreeChatShell() {
       setStreaming(false)
       setThreadId(found.id)
       setActiveFreeChatThreadId(found.id)
-      setMessages(found.messages as ChatMessage[])
+      const restored = found.messages as ChatMessage[]
+      setMessages(restored)
+      hydrateThreadImages(restored)
       setServerChatId(found.serverChatId)
       setSelectedResearchMsgId(null)
       setFocusedSourceNumber(null)
@@ -672,6 +676,40 @@ export function FreeChatShell() {
   const abortRef = useRef<AbortController | null>(null)
   const endRef = useRef<HTMLDivElement | null>(null)
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
+  const composerBarRef = useRef<HTMLDivElement | null>(null)
+
+  const hydrateThreadImages = useCallback(
+    (restoredMessages: ChatMessage[]) => {
+      const ids = restoredMessages
+        .map((m) => (m.generatedImage && !m.generatedImage.dataUrl ? m.generatedImage.creationId || m.generatedImage.id : null))
+        .filter((id): id is string => Boolean(id))
+      if (ids.length === 0) return
+      void loadCreationsByIds(ids, userScope).then((foundMap) => {
+        if (foundMap.size === 0) return
+        setMessages((prev) =>
+          prev.map((m) => {
+            if (!m.generatedImage || m.generatedImage.dataUrl) return m
+            const key = m.generatedImage.creationId || m.generatedImage.id
+            const stored = key ? foundMap.get(key) : undefined
+            if (!stored) return m
+            return {
+              ...m,
+              generatedImage: {
+                ...m.generatedImage,
+                id: stored.id,
+                creationId: stored.id,
+                dataUrl: stored.dataUrl,
+                width: m.generatedImage.width || stored.width,
+                height: m.generatedImage.height || stored.height,
+                transparent: m.generatedImage.transparent ?? stored.transparent,
+              },
+            }
+          }),
+        )
+      })
+    },
+    [userScope],
+  )
 
   const hasMessages = messages.length > 0
 
@@ -703,6 +741,24 @@ export function FreeChatShell() {
   useEffect(() => {
     void fetch('/api/free-chat/status', { cache: 'no-store' }).catch(() => {})
   }, [])
+
+  useEffect(() => {
+    if (!hasMessages) return
+    const el = composerBarRef.current
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const root = document.documentElement
+    const sync = () => {
+      const h = Math.ceil(el.getBoundingClientRect().height)
+      if (h > 0) root.style.setProperty('--fc-composer-h', `${h}px`)
+    }
+    sync()
+    const ro = new ResizeObserver(sync)
+    ro.observe(el)
+    return () => {
+      ro.disconnect()
+      root.style.removeProperty('--fc-composer-h')
+    }
+  }, [hasMessages])
 
   useEffect(() => {
     if (hasMessages) {
@@ -853,9 +909,9 @@ export function FreeChatShell() {
           })
           if (!res.ok) {
             const errData = await res.json().catch(() => ({}))
-            throw new Error(errData.error || 'Could not create your image right now.')
+            throw new CustomerSafeImageError(errData.error || 'Could not create your image right now.')
           }
-          if (!res.body) throw new Error('Lost connection to the image studio.')
+          if (!res.body) throw new CustomerSafeImageError('Connection hiccup while rendering your images. Please try again.')
           const reader = res.body.getReader()
           const decoder = new TextDecoder()
           let buffer = ''
@@ -877,6 +933,24 @@ export function FreeChatShell() {
                   patchAssistant((m) => ({ ...m, imageProgress: payload.message }))
                 } else if (ev === 'done' && Array.isArray(payload.images) && payload.images[0]) {
                   const im = payload.images[0]
+                  const creationId = String(im.id || `chat-img-${Date.now()}`)
+                  void saveCreation(
+                    {
+                      id: creationId,
+                      dataUrl: im.dataUrl,
+                      width: Number(im.width) || 1024,
+                      height: Number(im.height) || 1024,
+                      transparent: Boolean(im.transparent),
+                      seed: typeof im.seed === 'number' ? im.seed : 0,
+                      styleId: im.styleId ?? null,
+                      lora: im.lora ?? null,
+                      prompt: typeof im.prompt === 'string' && im.prompt.trim() ? im.prompt : text,
+                      elapsedMs: typeof im.elapsedMs === 'number' ? im.elapsedMs : Number(payload.elapsedMs) || 0,
+                      createdAt: typeof im.createdAt === 'string' ? im.createdAt : new Date().toISOString(),
+                      isEdit: Boolean(im.isEdit),
+                    },
+                    userScope,
+                  )
                   patchAssistant((m) => ({
                     ...m,
                     streaming: false,
@@ -886,16 +960,17 @@ export function FreeChatShell() {
                       ? 'Here is your transparent PNG — ready to drop onto any design or open in Images Studio.'
                       : 'Here is your image — download it as PNG or open it in Images Studio to edit or make variations.',
                     generatedImage: {
-                      id: im.id,
+                      id: creationId,
+                      creationId,
                       dataUrl: im.dataUrl,
                       prompt: text,
                       transparent: Boolean(im.transparent),
-                      width: im.width,
-                      height: im.height,
+                      width: Number(im.width) || 1024,
+                      height: Number(im.height) || 1024,
                     },
                   }))
                 } else if (ev === 'error') {
-                  throw new Error(payload.error || 'Unable to create your image right now.')
+                  throw new CustomerSafeImageError(payload.error || 'Unable to create your image right now.')
                 }
               }
             }
@@ -906,7 +981,7 @@ export function FreeChatShell() {
               ...m,
               streaming: false,
               imageProgress: undefined,
-              error: err instanceof Error ? err.message : 'Unable to create your image right now.',
+              error: toCustomerSafeImageError(err),
             }))
           }
         } finally {
@@ -1088,7 +1163,7 @@ export function FreeChatShell() {
         patchAssistant((m) => (m.streaming ? { ...m, streaming: false } : m))
       }
     },
-    [input, attachments, streaming, webSearch, imageMode, imageTransparent, focus, depth, siteDomain, setServerChatId],
+    [input, attachments, streaming, webSearch, imageMode, imageTransparent, focus, depth, siteDomain, setServerChatId, userScope],
   )
 
   /** Regenerate and Retry share one in-place path: replace this assistant response, never append a duplicate turn. */
@@ -1155,10 +1230,12 @@ export function FreeChatShell() {
     if (!activeId) return
     const found = getFreeChatThread(activeId)
     if (!found || found.messages.length === 0) return
+    const restored = found.messages as ChatMessage[]
     setThreadId(found.id)
-    setMessages(found.messages as ChatMessage[])
+    setMessages(restored)
+    hydrateThreadImages(restored)
     setServerChatId(found.serverChatId)
-  }, [setServerChatId])
+  }, [hydrateThreadImages, setServerChatId])
 
   // /chat?q=... URL query auto-run (normalizes URL immediately so refresh never loops)
   useEffect(() => {
@@ -1693,8 +1770,12 @@ export function FreeChatShell() {
           /* Active Conversation Layout */
           <>
             <div
+              style={{
+                paddingBottom:
+                  'calc(var(--fc-composer-h, 180px) + 32px + env(safe-area-inset-bottom, 0px) + var(--fc-vv-bottom, 0px))',
+              }}
               className={cn(
-                'mx-auto w-full flex-1 px-4 pt-8 pb-44 sm:px-6 lg:px-8',
+                'mx-auto w-full flex-1 px-4 pt-8 sm:px-6 lg:px-8',
                 activeResearchMsg ? 'max-w-[1240px] lg:flex lg:items-start lg:gap-7' : 'max-w-[960px]',
               )}
             >
@@ -1765,7 +1846,7 @@ export function FreeChatShell() {
                             </div>
                           </div>
                         )}
-                        {msg.generatedImage && (
+                        {msg.generatedImage && msg.generatedImage.dataUrl && (
                           <div className="my-3 max-w-md overflow-hidden rounded-2xl border border-border bg-white shadow-sm">
                             <div
                               style={
@@ -1784,6 +1865,9 @@ export function FreeChatShell() {
                               <img
                                 src={msg.generatedImage.dataUrl}
                                 alt={msg.generatedImage.prompt}
+                                onLoad={() => {
+                                  endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
+                                }}
                                 className={cn(
                                   'size-full',
                                   msg.generatedImage.transparent ? 'object-contain p-4' : 'object-cover',
@@ -1905,7 +1989,14 @@ export function FreeChatShell() {
                   </div>
                 ))}
 
-                <div ref={endRef} />
+                <div
+                  ref={endRef}
+                  className="h-px w-full"
+                  style={{
+                    scrollMarginBottom:
+                      'calc(var(--fc-composer-h, 180px) + 28px + env(safe-area-inset-bottom, 0px) + var(--fc-vv-bottom, 0px))',
+                  }}
+                />
               </div>
 
               {activeResearchMsg && (
@@ -1924,7 +2015,10 @@ export function FreeChatShell() {
             </div>
 
             {/* Sticky Bottom Composer */}
-            <div className="pointer-events-none sticky bottom-0 z-30 mt-auto w-full bg-gradient-to-t from-background via-background/95 to-transparent pt-6 pb-[calc(0.75rem+env(safe-area-inset-bottom)+var(--fc-vv-bottom,0px))]">
+            <div
+              ref={composerBarRef}
+              className="pointer-events-none sticky bottom-0 z-30 mt-auto w-full bg-gradient-to-t from-background via-background/95 to-transparent pt-6 pb-[calc(0.75rem+env(safe-area-inset-bottom)+var(--fc-vv-bottom,0px))]"
+            >
               <div
                 className={cn(
                   'mx-auto w-full px-4 sm:px-6 lg:px-8',
