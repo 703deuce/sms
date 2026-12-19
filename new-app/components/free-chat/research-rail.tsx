@@ -65,24 +65,174 @@ function SourceFavicon({ domain }: { domain: string }) {
   )
 }
 
+type BrokenUrlStore = {
+  brokenUrls: Set<string>
+  markBroken: (url: string) => void
+}
+
+/** One broken-URL store per surface, shared with the lightbox it opens. */
+function useBrokenUrls(): BrokenUrlStore {
+  const [brokenUrls, setBrokenUrls] = useState<Set<string>>(() => new Set())
+  const markBroken = useCallback((url: string) => {
+    if (!url) return
+    setBrokenUrls((prev) => {
+      if (prev.has(url)) return prev
+      const next = new Set(prev)
+      next.add(url)
+      return next
+    })
+  }, [])
+  return useMemo(() => ({ brokenUrls, markBroken }), [brokenUrls, markBroken])
+}
+
+function isImageBroken(img: ResearchImageItem, brokenUrls: Set<string>): boolean {
+  return brokenUrls.has(img.thumbnailUrl) || brokenUrls.has(img.url)
+}
+
+type ThumbStatus = 'loading' | 'loaded' | 'failed'
+
+/**
+ * Shared research thumbnail/image for the desktop rail, mobile bar, and lightbox.
+ * - Probes the URL off-DOM with referrerPolicy="no-referrer" (hotlink-protected CDNs reject
+ *   requests that carry our referrer) and only mounts the visible <img> once the probe decoded
+ *   with naturalWidth > 0. A loading or broken image is therefore never in the DOM.
+ * - Failures are detected via the probe's error event, a load with naturalWidth === 0, and the
+ *   probe already being complete (cached failures) — mirrored on the visible <img> via onError,
+ *   onLoad (naturalWidth === 0) and a mount ref check.
+ * - On failure the <img> unmounts immediately and the URL is reported so the owning tile/section
+ *   is removed too.
+ */
+function ResearchThumb({
+  src,
+  alt,
+  className,
+  loading,
+  onBroken,
+}: {
+  src: string
+  alt: string
+  className?: string
+  loading?: 'lazy' | 'eager'
+  onBroken: (url: string) => void
+}) {
+  const ref = useRef<HTMLImageElement | null>(null)
+  const [status, setStatus] = useState<ThumbStatus>('loading')
+  const onBrokenRef = useRef(onBroken)
+  onBrokenRef.current = onBroken
+
+  useEffect(() => {
+    if (!src) {
+      setStatus('failed')
+      onBrokenRef.current(src)
+      return
+    }
+    let cancelled = false
+    setStatus('loading')
+    const probe = new window.Image()
+    probe.referrerPolicy = 'no-referrer'
+    const settle = (ok: boolean) => {
+      if (cancelled) return
+      cancelled = true
+      if (ok) {
+        setStatus('loaded')
+      } else {
+        setStatus('failed')
+        onBrokenRef.current(src)
+      }
+    }
+    probe.onload = () => settle(probe.naturalWidth > 0)
+    probe.onerror = () => settle(false)
+    probe.src = src
+    if (probe.complete) settle(probe.naturalWidth > 0)
+    return () => {
+      cancelled = true
+      probe.onload = null
+      probe.onerror = null
+    }
+  }, [src])
+
+  const failVisible = useCallback(() => {
+    setStatus('failed')
+    onBrokenRef.current(src)
+  }, [src])
+
+  // Belt and braces for the visible element (e.g. evicted from cache and re-fetched).
+  useEffect(() => {
+    const el = ref.current
+    if (status !== 'loaded' || !el || !el.complete) return
+    if (el.naturalWidth === 0) failVisible()
+  }, [status, src, failVisible])
+
+  if (status !== 'loaded') return null
+
+  return (
+    <img
+      ref={ref}
+      src={src}
+      alt={alt}
+      loading={loading}
+      referrerPolicy="no-referrer"
+      onLoad={(e) => {
+        if (e.currentTarget.naturalWidth === 0) failVisible()
+      }}
+      onError={failVisible}
+      className={className}
+    />
+  )
+}
+
 /** Sleek Harbor Lightbox modal for Related Images */
 export function ResearchImageLightbox({
   images,
   index,
   onIndexChange,
   onClose,
+  brokenUrls,
+  onBroken,
 }: {
   images: ResearchImageItem[]
   index: number
   onIndexChange: (next: number) => void
   onClose: () => void
+  brokenUrls: Set<string>
+  onBroken: (url: string) => void
 }) {
   const current = images[index] ?? images[0]
   const [useFallback, setUseFallback] = useState(false)
+  const currentKey = current ? `${current.url}|${current.thumbnailUrl}` : ''
 
   useEffect(() => {
     setUseFallback(false)
-  }, [index])
+  }, [currentKey])
+
+  // If the image being viewed drops out of the list (marked broken), keep the index in range
+  // or close cleanly when nothing viewable remains.
+  useEffect(() => {
+    if (images.length === 0) onClose()
+    else if (index >= images.length) onIndexChange(images.length - 1)
+  }, [images.length, index, onClose, onIndexChange])
+
+  const mainSrc = current ? (useFallback ? current.thumbnailUrl : current.url) : ''
+  const handleMainBroken = useCallback(
+    (url: string) => {
+      if (!current) return
+      const canFallback =
+        !useFallback &&
+        Boolean(current.thumbnailUrl) &&
+        current.thumbnailUrl !== current.url &&
+        !brokenUrls.has(current.thumbnailUrl)
+      if (canFallback) {
+        setUseFallback(true)
+        return
+      }
+      // Primary and fallback both failed: drop this image from every surface.
+      onBroken(url)
+      onBroken(current.thumbnailUrl)
+      onBroken(current.url)
+      if (images.length <= 1) onClose()
+    },
+    [brokenUrls, current, images.length, onBroken, onClose, useFallback],
+  )
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -144,12 +294,11 @@ export function ResearchImageLightbox({
 
         {/* Main Image */}
         <div className="relative flex min-h-[260px] flex-1 items-center justify-center bg-[#f1f5f9] p-4">
-          <img
-            src={useFallback ? current.thumbnailUrl : current.url}
+          <ResearchThumb
+            key={mainSrc}
+            src={mainSrc}
             alt={current.title}
-            onError={() => {
-              if (!useFallback && current.thumbnailUrl !== current.url) setUseFallback(true)
-            }}
+            onBroken={handleMainBroken}
             className="max-h-[60vh] max-w-full rounded-xl object-contain shadow-sm"
           />
           {images.length > 1 && (
@@ -177,7 +326,8 @@ export function ResearchImageLightbox({
         {/* Thumbnail strip */}
         {images.length > 1 && (
           <div className="flex items-center gap-2 overflow-x-auto border-t border-[#edf2f7] bg-white px-4 py-2.5">
-            {images.map((img, i) => (
+            {images.map((img, i) =>
+              brokenUrls.has(img.thumbnailUrl) ? null : (
               <button
                 key={img.url + i}
                 type="button"
@@ -189,9 +339,15 @@ export function ResearchImageLightbox({
                     : 'border-[#e2e8f0] opacity-70 hover:opacity-100',
                 )}
               >
-                <img src={img.thumbnailUrl} alt={img.title} className="size-full object-cover" />
+                <ResearchThumb
+                  src={img.thumbnailUrl}
+                  alt={img.title}
+                  onBroken={onBroken}
+                  className="size-full object-cover"
+                />
               </button>
-            ))}
+              ),
+            )}
           </div>
         )}
       </div>
@@ -334,7 +490,7 @@ export function DesktopResearchRail({
   focusedOverride?: SourceEvidenceItem | null
   focusTick: number
 }) {
-  const [brokenUrls, setBrokenUrls] = useState<Set<string>>(() => new Set())
+  const { brokenUrls, markBroken } = useBrokenUrls()
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null)
   const [expandedSet, setExpandedSet] = useState<Set<number>>(() => new Set([1]))
   const [showAllSources, setShowAllSources] = useState(false)
@@ -343,7 +499,7 @@ export function DesktopResearchRail({
   const cardRefs = useRef<Map<number, HTMLDivElement>>(new Map())
 
   const validImages = useMemo(
-    () => images.filter((img) => !brokenUrls.has(img.thumbnailUrl) && !brokenUrls.has(img.url)),
+    () => images.filter((img) => !isImageBroken(img, brokenUrls)),
     [images, brokenUrls],
   )
   const validVideos = useMemo(
@@ -384,15 +540,6 @@ export function DesktopResearchRail({
       clearTimeout(flashTimer)
     }
   }, [focusedSourceNumber, focusedOverride, focusTick])
-
-  const markBroken = useCallback((url: string) => {
-    setBrokenUrls((prev) => {
-      if (prev.has(url)) return prev
-      const next = new Set(prev)
-      next.add(url)
-      return next
-    })
-  }, [])
 
   const toggleSource = useCallback((num: number) => {
     setExpandedSet((prev) => {
@@ -496,11 +643,11 @@ export function DesktopResearchRail({
                         onClick={() => setLightboxIdx(i)}
                         className="group relative aspect-[4/3] w-full overflow-hidden rounded-xl border border-[#e3ebf4] bg-[#f1f5f9] text-left focus:outline-none focus:ring-2 focus:ring-[#1652f0]/40"
                       >
-                        <img
+                        <ResearchThumb
                           src={img.thumbnailUrl}
                           alt={img.title}
                           loading="lazy"
-                          onError={() => markBroken(img.thumbnailUrl)}
+                          onBroken={markBroken}
                           className="size-full object-cover transition-transform duration-200 group-hover:scale-[1.05]"
                         />
                         {isOverlayTile ? (
@@ -538,11 +685,11 @@ export function DesktopResearchRail({
                       className="group flex items-start gap-2.5 rounded-xl border border-[#e3ebf4] bg-[#f8fafd] p-1.5 transition-all hover:border-[#1652f0]/35 hover:bg-white"
                     >
                       <div className="relative h-14 w-24 shrink-0 overflow-hidden rounded-lg bg-[#0b1f33]/10">
-                        <img
+                        <ResearchThumb
                           src={vid.thumbnailUrl}
                           alt={vid.title}
                           loading="lazy"
-                          onError={() => markBroken(vid.thumbnailUrl)}
+                          onBroken={markBroken}
                           className="size-full object-cover transition-transform duration-200 group-hover:scale-[1.04]"
                         />
                         <span className="absolute inset-0 flex items-center justify-center bg-[#0b1f33]/25">
@@ -621,6 +768,8 @@ export function DesktopResearchRail({
           index={lightboxIdx}
           onIndexChange={setLightboxIdx}
           onClose={() => setLightboxIdx(null)}
+          brokenUrls={brokenUrls}
+          onBroken={markBroken}
         />
       )}
     </>
@@ -640,28 +789,19 @@ export function MobileResearchBar({
   images: ResearchImageItem[]
   videos?: FreeChatVideo[]
 }) {
-  const [brokenUrls, setBrokenUrls] = useState<Set<string>>(() => new Set())
+  const { brokenUrls, markBroken } = useBrokenUrls()
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null)
   const [sheetOpen, setSheetOpen] = useState(false)
   const [expandedSet, setExpandedSet] = useState<Set<number>>(() => new Set([1]))
 
   const validImages = useMemo(
-    () => images.filter((img) => !brokenUrls.has(img.thumbnailUrl) && !brokenUrls.has(img.url)),
+    () => images.filter((img) => !isImageBroken(img, brokenUrls)),
     [images, brokenUrls],
   )
   const validVideos = useMemo(
     () => videos.filter((v) => !brokenUrls.has(v.thumbnailUrl)),
     [videos, brokenUrls],
   )
-
-  const markBroken = useCallback((url: string) => {
-    setBrokenUrls((prev) => {
-      if (prev.has(url)) return prev
-      const next = new Set(prev)
-      next.add(url)
-      return next
-    })
-  }, [])
 
   const toggleSource = useCallback((num: number) => {
     setExpandedSet((prev) => {
@@ -700,11 +840,11 @@ export function MobileResearchBar({
               className="group flex w-44 shrink-0 flex-col overflow-hidden rounded-xl border border-[#dce6f2] bg-white shadow-2xs"
             >
               <div className="relative aspect-video w-full bg-[#0b1f33]/10">
-                <img
+                <ResearchThumb
                   src={vid.thumbnailUrl}
                   alt={vid.title}
                   loading="lazy"
-                  onError={() => markBroken(vid.thumbnailUrl)}
+                  onBroken={markBroken}
                   className="size-full object-cover"
                 />
                 <span className="absolute inset-0 flex items-center justify-center bg-[#0b1f33]/20">
@@ -740,11 +880,11 @@ export function MobileResearchBar({
               onClick={() => setLightboxIdx(i)}
               className="relative h-20 w-28 shrink-0 overflow-hidden rounded-xl border border-[#dce6f2] bg-[#f1f5f9]"
             >
-              <img
+              <ResearchThumb
                 src={img.thumbnailUrl}
                 alt={img.title}
                 loading="lazy"
-                onError={() => markBroken(img.thumbnailUrl)}
+                onBroken={markBroken}
                 className="size-full object-cover"
               />
             </button>
@@ -828,6 +968,8 @@ export function MobileResearchBar({
           index={lightboxIdx}
           onIndexChange={setLightboxIdx}
           onClose={() => setLightboxIdx(null)}
+          brokenUrls={brokenUrls}
+          onBroken={markBroken}
         />
       )}
     </div>

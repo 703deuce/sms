@@ -29,7 +29,6 @@ import {
   Plus,
   RefreshCw,
   Search,
-  ShieldCheck,
   Sparkles,
   Square,
   Video,
@@ -39,11 +38,14 @@ import {
 import { MarketingLogo } from '@/components/marketing/logo'
 import { SidebarTrigger } from '@/components/ui/sidebar'
 import {
+  FREE_CHAT_DELETE_EVENT,
   FREE_CHAT_NEW_EVENT,
   FREE_CHAT_SELECT_EVENT,
+  getActiveFreeChatThreadId,
   getFreeChatThread,
   saveFreeChatThread,
   setActiveFreeChatThreadId,
+  setFreeChatThreadServerChatId,
 } from '@/lib/free-chat-threads'
 import {
   InlineCitationLink,
@@ -72,6 +74,7 @@ import type { SourceEvidenceItem } from '@/lib/source-evidence'
 import { hrefs } from '@/components/marketing/links'
 import { saveStudioHandoff } from '@/lib/image-gallery-db'
 import { cn } from '@/lib/utils'
+import { useDialogDismiss } from '@/components/free-chat/use-dialog-dismiss'
 
 type ActivityStep = {
   id: string
@@ -130,7 +133,7 @@ type ChatMessage = {
   }
 }
 
-type ProMode = 'agent' | 'builder' | 'security' | null
+type ProMode = 'agent' | 'builder' | null
 
 const FOCUS_OPTIONS: Array<{ id: FreeChatFocus; label: string; shortLabel: string; icon: typeof Globe }> = [
   { id: 'web', label: 'Web', shortLabel: 'Web', icon: Globe },
@@ -159,8 +162,8 @@ const STARTER_PROMPTS = [
   },
   {
     tag: 'Write',
-    title: 'Draft a crisp launch post for an AI security product',
-    prompt: 'Write a sharp, Stripe-style 1-page launch announcement for a new zero-trust AI agent security platform.',
+    title: 'Draft a crisp launch post for a new AI assistant feature',
+    prompt: 'Write a sharp, Stripe-style 1-page launch announcement for a new AI assistant feature in a SaaS product.',
   },
   {
     tag: 'Plan',
@@ -196,20 +199,66 @@ const PRO_MODES = {
     cta: 'Open Transovo Builder',
     href: hrefs.app,
   },
-  security: {
-    badge: 'Security',
-    icon: ShieldCheck,
-    title: 'Built-in isolation and zero-trust guardrails',
-    subtitle: 'Every autonomous agent runs inside strict sandboxing with scoped credentials and auditable actions.',
-    bullets: [
-      'Per-customer isolated Linux sandboxes with strict filesystem & egress rules',
-      'Host-only credential vault — secrets never leak into prompts or logs',
-      'Explicit approval gates for sensitive or externally visible actions',
-    ],
-    cta: 'Explore Transovo Security',
-    href: hrefs.app,
-  },
 } as const
+
+type EmptyStatePillar =
+  | { kind: 'modal'; key: string; mode: Exclude<ProMode, null>; icon: typeof Bot; title: string; body: string }
+  | { kind: 'link'; key: string; href: string; icon: typeof Bot; title: string; body: string }
+
+const EMPTY_STATE_PILLARS: EmptyStatePillar[] = [
+  {
+    kind: 'modal',
+    key: 'agent',
+    mode: 'agent',
+    icon: Bot,
+    title: 'The Agent',
+    body: 'Full autonomous execution with its own computer, browser, terminal, files, and tools.',
+  },
+  {
+    kind: 'modal',
+    key: 'builder',
+    mode: 'builder',
+    icon: Hammer,
+    title: 'The Builder',
+    body: 'Production websites and web apps designed with craft, live previews, and instant publishing.',
+  },
+  {
+    kind: 'link',
+    key: 'images',
+    href: hrefs.images,
+    icon: ImageIcon,
+    title: 'Images',
+    body: 'Free image creation and editing in Images Studio, with styles, variations, and transparent PNGs.',
+  },
+]
+
+type FreeChatHistoryTurn = { role: 'user' | 'assistant'; text: string }
+
+/** Regenerate/Retry target: re-answer `userMessageId` and replace `replaceAssistantId` in place. */
+type RegenerateTarget = { replaceAssistantId: string; userMessageId: string }
+
+const HISTORY_MAX_TURNS = 12
+const HISTORY_MAX_CHARS_PER_TURN = 2000
+const HISTORY_MAX_TOTAL_CHARS = 16000
+
+/**
+ * Bounded prior turns for POST /api/free-chat/message (shared FE/BE contract):
+ * last 12 non-empty user/assistant turns before `endIndex`, max 2,000 chars per turn,
+ * max 16,000 chars total (oldest dropped first).
+ */
+function buildBoundedHistory(messages: ChatMessage[], endIndex: number): FreeChatHistoryTurn[] {
+  const prior = messages
+    .slice(0, Math.max(0, endIndex))
+    .filter((m) => (m.role === 'user' || m.role === 'assistant') && !m.error && m.text.trim().length > 0)
+    .map((m) => ({ role: m.role, text: m.text.trim().slice(0, HISTORY_MAX_CHARS_PER_TURN) }))
+  const turns = prior.slice(-HISTORY_MAX_TURNS)
+  let total = turns.reduce((sum, t) => sum + t.text.length, 0)
+  while (turns.length > 0 && total > HISTORY_MAX_TOTAL_CHARS) {
+    total -= turns[0].text.length
+    turns.shift()
+  }
+  return turns
+}
 
 function FreeChatRibbon() {
   return (
@@ -390,6 +439,7 @@ function MarkdownAnswer({
 function ProModeModal({ mode, onClose }: { mode: Exclude<ProMode, null>; onClose: () => void }) {
   const info = PRO_MODES[mode]
   const Icon = info.icon
+  const panelRef = useDialogDismiss<HTMLDivElement>(true, onClose)
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-[#0b1f33]/40 p-4 backdrop-blur-xs"
@@ -399,7 +449,9 @@ function ProModeModal({ mode, onClose }: { mode: Exclude<ProMode, null>; onClose
       onClick={onClose}
     >
       <div
-        className="relative w-full max-w-lg overflow-hidden rounded-2xl border border-border bg-white shadow-[0_24px_64px_-16px_rgba(11,31,51,0.28)]"
+        ref={panelRef}
+        tabIndex={-1}
+        className="relative w-full max-w-lg overflow-hidden rounded-2xl border border-border bg-white shadow-[0_24px_64px_-16px_rgba(11,31,51,0.28)] focus:outline-none"
         onClick={(e) => e.stopPropagation()}
       >
         <div
@@ -476,6 +528,16 @@ export function FreeChatShell() {
   const [focusedOverride, setFocusedOverride] = useState<SourceItem | null>(null)
   const [focusTick, setFocusTick] = useState(0)
   const [threadId, setThreadId] = useState<string>(() => `chat-${Date.now().toString(36)}`)
+  // Server harness chat id for the active thread (DEF-005). The ref keeps async SSE callbacks fresh.
+  const [serverChatId, setServerChatIdState] = useState<string | undefined>(undefined)
+  const serverChatIdRef = useRef<string | undefined>(undefined)
+  const threadIdRef = useRef(threadId)
+  threadIdRef.current = threadId
+  const messagesRef = useRef<ChatMessage[]>([])
+  const setServerChatId = useCallback((next: string | undefined) => {
+    serverChatIdRef.current = next
+    setServerChatIdState(next)
+  }, [])
   const [attachments, setAttachments] = useState<PendingAttachment[]>([])
   const [uploadError, setUploadError] = useState<string | null>(null)
   const [dragOver, setDragOver] = useState(false)
@@ -514,6 +576,8 @@ export function FreeChatShell() {
     })
   }, [])
 
+  messagesRef.current = messages
+
   const removeAttachment = useCallback((id: string) => {
     setAttachments((prev) => {
       const target = prev.find((a) => a.id === id)
@@ -542,8 +606,9 @@ export function FreeChatShell() {
         elapsedMs: m.elapsedMs,
         generatedImage: m.generatedImage,
       })),
+      serverChatId: serverChatIdRef.current,
     })
-  }, [messages, threadId])
+  }, [messages, threadId, serverChatId])
 
   useEffect(() => {
     const onSelect = (ev: Event) => {
@@ -556,28 +621,28 @@ export function FreeChatShell() {
       setThreadId(found.id)
       setActiveFreeChatThreadId(found.id)
       setMessages(found.messages as ChatMessage[])
+      setServerChatId(found.serverChatId)
       setSelectedResearchMsgId(null)
       setFocusedSourceNumber(null)
       setFocusedOverride(null)
     }
     const onNew = () => {
-      abortRef.current?.abort()
-      setStreaming(false)
-      setThreadId(`chat-${Date.now().toString(36)}`)
-      setActiveFreeChatThreadId(null)
-      setMessages([])
-      setInput('')
-      setSelectedResearchMsgId(null)
-      setFocusedSourceNumber(null)
-      setFocusedOverride(null)
-      void fetch('/api/free-chat/reset', { method: 'POST' }).catch(() => {})
+      startFreshThread()
+    }
+    const onDelete = (ev: Event) => {
+      const id = (ev as CustomEvent<{ id?: string }>).detail?.id
+      if (id && id === threadIdRef.current) startFreshThread()
     }
     window.addEventListener(FREE_CHAT_SELECT_EVENT, onSelect)
     window.addEventListener(FREE_CHAT_NEW_EVENT, onNew)
+    window.addEventListener(FREE_CHAT_DELETE_EVENT, onDelete)
     return () => {
       window.removeEventListener(FREE_CHAT_SELECT_EVENT, onSelect)
       window.removeEventListener(FREE_CHAT_NEW_EVENT, onNew)
+      window.removeEventListener(FREE_CHAT_DELETE_EVENT, onDelete)
     }
+    // startFreshThread is stable (defined with useCallback below; referenced only when events fire)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   const abortRef = useRef<AbortController | null>(null)
@@ -637,39 +702,90 @@ export function FreeChatShell() {
     )
   }, [])
 
-  const handleNewChat = useCallback(async () => {
+  /** Single composer reset shared by every New chat path and active-thread deletion. */
+  const resetComposerState = useCallback(() => {
+    setInput('')
+    setImageMode(false)
+    setImageTransparent(false)
+    setAttachments((prev) => {
+      for (const a of prev) if (a.previewUrl) URL.revokeObjectURL(a.previewUrl)
+      return prev.length ? [] : prev
+    })
+    setUploadError(null)
+    if (textareaRef.current) textareaRef.current.style.height = 'auto'
+  }, [])
+
+  /** Start a brand-new empty thread and rotate the server chat id. Used by header, sidebar, and delete. */
+  const startFreshThread = useCallback(() => {
     handleStop()
-    setThreadId(`chat-${Date.now().toString(36)}`)
+    const freshThreadId = `chat-${Date.now().toString(36)}`
+    setThreadId(freshThreadId)
+    threadIdRef.current = freshThreadId
     setActiveFreeChatThreadId(null)
     setMessages([])
-    setInput('')
+    setServerChatId(undefined)
     setSelectedResearchMsgId(null)
     setFocusedSourceNumber(null)
     setFocusedOverride(null)
     setRailCollapsed(false)
-    if (textareaRef.current) textareaRef.current.style.height = 'auto'
-    try {
-      await fetch('/api/free-chat/reset', { method: 'POST' })
-    } catch {
-      /* ignore */
-    }
-  }, [handleStop])
+    resetComposerState()
+    void fetch('/api/free-chat/reset', { method: 'POST' })
+      .then(async (res) => {
+        const data = (await res.json().catch(() => null)) as { chatId?: unknown } | null
+        if (data && typeof data.chatId === 'string' && data.chatId && threadIdRef.current === freshThreadId) {
+          setServerChatId(data.chatId)
+        }
+      })
+      .catch(() => {})
+  }, [handleStop, resetComposerState, setServerChatId])
+
+  const handleNewChat = useCallback(async () => {
+    startFreshThread()
+  }, [startFreshThread])
 
   const sendMessage = useCallback(
-    async (overrideText?: string) => {
-      const rawText = (overrideText ?? input).trim()
-      const currentAttachments = overrideText ? [] : attachments
+    async (overrideText?: string, regenerate?: RegenerateTarget) => {
+      const snapshot = messagesRef.current
+      let regenerateUser: ChatMessage | null = null
+      let regenerateAssistant: ChatMessage | null = null
+      if (regenerate) {
+        regenerateUser = snapshot.find((m) => m.id === regenerate.userMessageId && m.role === 'user') ?? null
+        regenerateAssistant =
+          snapshot.find((m) => m.id === regenerate.replaceAssistantId && m.role === 'assistant') ?? null
+        if (!regenerateUser || !regenerateAssistant) return
+      }
+      const rawText = (regenerateUser ? regenerateUser.text : (overrideText ?? input)).trim()
+      const currentAttachments = overrideText || regenerate ? [] : attachments
       const hasFiles = currentAttachments.length > 0
       if ((!rawText && !hasFiles) || streaming) return
       const text = rawText || 'Please analyze the attached file(s).'
 
+      // Prior turns only: for Regenerate/Retry, strictly before the regenerated user message.
+      const historyEnd = regenerateUser ? snapshot.findIndex((m) => m.id === regenerateUser!.id) : snapshot.length
+      const history = buildBoundedHistory(snapshot, historyEnd)
+      const requestThreadId = threadIdRef.current
+      const requestChatId = serverChatIdRef.current
 
-      setInput('')
+      /** Append a new user+assistant turn, or reset the regenerated assistant in place and drop later turns. */
+      const placeAssistantTurn = (asstMsg: ChatMessage) => {
+        if (!regenerate) {
+          setMessages((prev) => [...prev, userMsg, asstMsg])
+          return
+        }
+        setMessages((prev) => {
+          const idx = prev.findIndex((m) => m.id === regenerate.replaceAssistantId)
+          if (idx === -1) return prev
+          return [...prev.slice(0, idx), asstMsg]
+        })
+      }
+
+
+      if (!regenerate) setInput('')
       setUploadError(null)
-      if (!overrideText && hasFiles) setAttachments([])
+      if (!overrideText && !regenerate && hasFiles) setAttachments([])
       if (textareaRef.current) textareaRef.current.style.height = 'auto'
 
-      const wantsImage = imageMode && !hasFiles
+      const wantsImage = regenerateAssistant ? Boolean(regenerateAssistant.generatedImage) : imageMode && !hasFiles
       const userMsg: ChatMessage = {
         id: `u-${Date.now()}`,
         role: 'user',
@@ -684,7 +800,7 @@ export function FreeChatShell() {
           : undefined,
       }
       if (wantsImage) {
-        const asstId = `a-${Date.now() + 1}`
+        const asstId = regenerate ? regenerate.replaceAssistantId : `a-${Date.now() + 1}`
         const asstMsg: ChatMessage = {
           id: asstId,
           role: 'assistant',
@@ -692,7 +808,7 @@ export function FreeChatShell() {
           imageProgress: 'Setting up your studio…',
           streaming: true,
         }
-        setMessages((prev) => [...prev, userMsg, asstMsg])
+        placeAssistantTurn(asstMsg)
         setStreaming(true)
         const ctrl = new AbortController()
         abortRef.current = ctrl
@@ -775,7 +891,7 @@ export function FreeChatShell() {
         }
         return
       }
-      const asstId = `a-${Date.now() + 1}`
+      const asstId = regenerate ? regenerate.replaceAssistantId : `a-${Date.now() + 1}`
       const asstMsg: ChatMessage = {
         id: asstId,
         role: 'assistant',
@@ -785,7 +901,7 @@ export function FreeChatShell() {
         streaming: true,
       }
 
-      setMessages((prev) => [...prev, userMsg, asstMsg])
+      placeAssistantTurn(asstMsg)
       setStreaming(true)
 
       const ctrl = new AbortController()
@@ -805,6 +921,8 @@ export function FreeChatShell() {
           fd.append('webSearch', String(webSearch))
           try { fd.append('timezone', Intl.DateTimeFormat().resolvedOptions().timeZone || '') } catch {}
           if (focus === 'site') fd.append('siteDomain', sanitizeSiteDomain(siteDomain))
+          if (requestChatId) fd.append('chatId', requestChatId)
+          if (history.length > 0) fd.append('history', JSON.stringify(history))
           for (const a of currentAttachments) fd.append('files', a.file, a.name)
           res = await fetch('/api/free-chat/message', {
             method: 'POST',
@@ -822,6 +940,8 @@ export function FreeChatShell() {
               webSearch,
               timezone: (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || '' } catch { return '' } })(),
               siteDomain: focus === 'site' ? sanitizeSiteDomain(siteDomain) : undefined,
+              chatId: requestChatId || undefined,
+              history: history.length > 0 ? history : undefined,
             }),
             signal: ctrl.signal,
           })
@@ -859,7 +979,11 @@ export function FreeChatShell() {
           }
 
           if (eventName === 'meta') {
-            // unlimited free chat
+            // Remember this thread's server chat id so switching back restores its model memory.
+            if (typeof payload.chatId === 'string' && payload.chatId && threadIdRef.current === requestThreadId) {
+              setServerChatId(payload.chatId)
+              setFreeChatThreadServerChatId(requestThreadId, payload.chatId)
+            }
           } else if (eventName === 'activity') {
             const step = payload as ActivityStep
             patchAssistant((m) => {
@@ -940,7 +1064,20 @@ export function FreeChatShell() {
         patchAssistant((m) => (m.streaming ? { ...m, streaming: false } : m))
       }
     },
-    [input, attachments, streaming, webSearch, imageMode, imageTransparent, focus, depth, siteDomain],
+    [input, attachments, streaming, webSearch, imageMode, imageTransparent, focus, depth, siteDomain, setServerChatId],
+  )
+
+  /** Regenerate and Retry share one in-place path: replace this assistant response, never append a duplicate turn. */
+  const regenerateAssistantResponse = useCallback(
+    (assistantId: string) => {
+      const list = messagesRef.current
+      const idx = list.findIndex((m) => m.id === assistantId)
+      if (idx <= 0 || list[idx].role !== 'assistant') return
+      const prevUser = [...list.slice(0, idx)].reverse().find((m) => m.role === 'user')
+      if (!prevUser || !prevUser.text.trim()) return
+      void sendMessage(undefined, { replaceAssistantId: assistantId, userMessageId: prevUser.id })
+    },
+    [sendMessage],
   )
 
   const handleCopy = useCallback((id: string, text: string) => {
@@ -982,6 +1119,23 @@ export function FreeChatShell() {
     return () => document.removeEventListener('mousedown', onDown)
   }, [focusMenuOpen])
 
+  // Restore the active thread after a reload (DEF-010). Runs in an effect so SSR markup is untouched.
+  // Skipped when /chat?q=... auto-runs a new question, which starts its own conversation.
+  const restoredActiveThreadRef = useRef(false)
+  useEffect(() => {
+    if (restoredActiveThreadRef.current || typeof window === 'undefined') return
+    restoredActiveThreadRef.current = true
+    const q = new URLSearchParams(window.location.search).get('q')?.trim()
+    if (q) return
+    const activeId = getActiveFreeChatThreadId()
+    if (!activeId) return
+    const found = getFreeChatThread(activeId)
+    if (!found || found.messages.length === 0) return
+    setThreadId(found.id)
+    setMessages(found.messages as ChatMessage[])
+    setServerChatId(found.serverChatId)
+  }, [setServerChatId])
+
   // /chat?q=... URL query auto-run (normalizes URL immediately so refresh never loops)
   useEffect(() => {
     if (urlQueryRanRef.current || typeof window === 'undefined') return
@@ -1007,7 +1161,7 @@ export function FreeChatShell() {
   }, [sendMessage])
 
 
-  const composer = (
+  const renderComposer = (compact: boolean) => (
     <div
       onDragOver={(e) => {
         e.preventDefault()
@@ -1159,9 +1313,19 @@ export function FreeChatShell() {
         />
       </div>
 
-      {/* Bottom toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 pb-3 pt-1">
-        <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+      {/* Bottom toolbar: stays on one row when the desktop Research rail narrows the composer (compact). */}
+      <div
+        className={cn(
+          'flex items-center justify-between gap-2 px-3.5 pb-3 pt-1',
+          compact ? 'flex-nowrap' : 'flex-wrap',
+        )}
+      >
+        <div
+          className={cn(
+            'flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground',
+            compact ? 'flex-nowrap overflow-hidden' : 'flex-wrap',
+          )}
+        >
           <input
             ref={fileInputRef}
             type="file"
@@ -1315,12 +1479,14 @@ export function FreeChatShell() {
               <span>{imageTransparent ? 'Transparent PNG on' : 'Transparent PNG'}</span>
             </button>
           )}
-          <span className="hidden sm:inline">
-            {webSearch ? 'Free unlimited chat · Clickable web citations · Enter to send' : 'Free unlimited chat · Direct Muse Ember 1.1 · Enter to send'}
-          </span>
+          {!compact && (
+            <span className="hidden sm:inline">
+              {webSearch ? 'Free unlimited chat · Clickable web citations · Enter to send' : 'Free unlimited chat · Direct Muse Ember 1.1 · Enter to send'}
+            </span>
+          )}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2">
           {streaming ? (
             <button
               type="button"
@@ -1446,7 +1612,7 @@ export function FreeChatShell() {
             </p>
 
             {/* Centered Flagship Composer */}
-            <div className="mt-9 w-full max-w-[960px]">{composer}</div>
+            <div className="mt-9 w-full max-w-[960px]">{renderComposer(false)}</div>
 
             {/* Starter Prompt Chips */}
             <div className="mt-6 grid w-full max-w-[960px] grid-cols-1 gap-2.5 sm:grid-cols-2">
@@ -1470,41 +1636,28 @@ export function FreeChatShell() {
               ))}
             </div>
 
-            {/* 3-Pillar Strip (Stripe-style hairline dividers) */}
+            {/* 3-Pillar Strip (Stripe-style hairline dividers): Agent, Builder, Images */}
             <div className="mt-16 grid w-full max-w-[960px] grid-cols-1 gap-6 border-t border-border pt-10 sm:grid-cols-3">
-              {[
-                {
-                  key: 'agent' as const,
-                  icon: Bot,
-                  title: 'The Agent',
-                  body: 'Full autonomous execution with its own computer, browser, terminal, files, and tools.',
-                },
-                {
-                  key: 'builder' as const,
-                  icon: Hammer,
-                  title: 'The Builder',
-                  body: 'Production websites and web apps designed with craft, live previews, and instant publishing.',
-                },
-                {
-                  key: 'security' as const,
-                  icon: ShieldCheck,
-                  title: 'Security',
-                  body: 'Isolated customer sandboxes, host-only secrets, and strict action guardrails built in.',
-                },
-              ].map((p) => {
+              {EMPTY_STATE_PILLARS.map((p) => {
                 const Icon = p.icon
-                return (
-                  <button
-                    key={p.key}
-                    type="button"
-                    onClick={() => setProModal(p.key)}
-                    className="group flex flex-col items-start rounded-xl p-2 text-left transition-colors hover:bg-[#f6f9fc]"
-                  >
+                const content = (
+                  <>
                     <span className="flex size-9 items-center justify-center rounded-lg bg-[#eaf1ff] text-[#1652f0]">
                       <Icon className="size-4" aria-hidden />
                     </span>
                     <h2 className="mt-3 text-sm font-semibold text-foreground group-hover:text-[#0f3fc4]">{p.title}</h2>
                     <p className="mt-1 text-sm leading-relaxed text-muted-foreground">{p.body}</p>
+                  </>
+                )
+                const className =
+                  'group flex flex-col items-start rounded-xl p-2 text-left transition-colors hover:bg-[#f6f9fc]'
+                return p.kind === 'link' ? (
+                  <Link key={p.key} href={p.href} className={className}>
+                    {content}
+                  </Link>
+                ) : (
+                  <button key={p.key} type="button" onClick={() => setProModal(p.mode)} className={className}>
+                    {content}
                   </button>
                 )
               })}
@@ -1649,11 +1802,7 @@ export function FreeChatShell() {
                               type="button"
                               data-testid="chat-regenerate-btn"
                               disabled={streaming}
-                              onClick={() => {
-                                const idx = messages.findIndex((m) => m.id === msg.id)
-                                const prevUser = idx > 0 ? [...messages.slice(0, idx)].reverse().find((m) => m.role === 'user') : null
-                                if (prevUser?.text) void sendMessage(prevUser.text)
-                              }}
+                              onClick={() => regenerateAssistantResponse(msg.id)}
                               className="inline-flex items-center gap-1.5 rounded-lg border border-[#df1b41]/30 bg-white px-2.5 py-1 text-xs font-medium text-[#0b1f33] hover:bg-[#fef2f2] disabled:opacity-50"
                             >
                               <RefreshCw className="size-3.5" aria-hidden />
@@ -1717,11 +1866,7 @@ export function FreeChatShell() {
                               type="button"
                               data-testid="chat-regenerate-btn"
                               disabled={streaming}
-                              onClick={() => {
-                                const idx = messages.findIndex((m) => m.id === msg.id)
-                                const prevUser = idx > 0 ? [...messages.slice(0, idx)].reverse().find((m) => m.role === 'user') : null
-                                if (prevUser?.text) void sendMessage(prevUser.text)
-                              }}
+                              onClick={() => regenerateAssistantResponse(msg.id)}
                               className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50"
                             >
                               <RefreshCw className="size-3.5" aria-hidden />
@@ -1760,7 +1905,7 @@ export function FreeChatShell() {
                   activeResearchMsg ? 'max-w-[1240px] lg:flex lg:items-end lg:gap-7' : 'max-w-[960px]',
                 )}
               >
-                <div className="pointer-events-auto min-w-0 flex-1">{composer}</div>
+                <div className="pointer-events-auto min-w-0 flex-1">{renderComposer(Boolean(activeResearchMsg && !railCollapsed))}</div>
                 {activeResearchMsg && !railCollapsed && <div className="hidden w-[280px] shrink-0 lg:block" aria-hidden />}
               </div>
             </div>
