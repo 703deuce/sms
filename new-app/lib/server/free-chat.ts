@@ -535,21 +535,81 @@ export function stripStrayPreamble(text: string): string {
   return out
 }
 
+const STEP_STREAM_UNLOCK_CHARS = 320
+
+/**
+ * Structural gate for assistant-stream text deltas:
+ * Holds short per-step text until either the step streams past pre-tool narration length
+ * (>= 320 chars) or `assistant/message` confirms no tool calls occurred in the step.
+ * If a tool call arrives, the buffered pre-tool text is discarded and never emitted to onDelta.
+ */
+export function createStepDeltaGate(unlockChars = STEP_STREAM_UNLOCK_CHARS) {
+  let buffer = ''
+  let unlocked = false
+  let discarded = false
+  return {
+    startStep() {
+      buffer = ''
+      unlocked = false
+      discarded = false
+    },
+    onToolChunk() {
+      discarded = true
+      buffer = ''
+      unlocked = false
+    },
+    onTextDelta(piece: string, toolsRunning: boolean): string | null {
+      if (discarded || !piece) return null
+      buffer += piece
+      if (!toolsRunning && (unlocked || buffer.length >= unlockChars)) {
+        unlocked = true
+        return buffer
+      }
+      return null
+    },
+    onToolCallMessage() {
+      discarded = true
+      buffer = ''
+      unlocked = false
+    },
+    onFinalMessage(text: string): string {
+      discarded = false
+      unlocked = true
+      buffer = text
+      return text
+    },
+    getBuffer(): string {
+      return discarded ? '' : buffer
+    },
+  }
+}
+
 const TRAILING_STOP_WORDS = new Set([
   'and', 'or', 'but', 'of', 'for', 'to', 'in', 'on', 'with', 'the', 'a', 'an',
   'vs', 'versus', 'about', 'into', 'from', 'by', 'at', 'as', 'that', 'which',
 ])
 
 const GENERIC_FOLLOWUP_HEADING_RE =
-  /^(short answer|direct answer|quick answer|bottom line|key takeaways|takeaways|tl;?dr|executive summary|summary|overview|introduction|conclusion|verdict|sources|references|citations|next steps|recommendations?)$/i
+  /^(short answer|direct answer|quick answer|bottom line|key takeaways|takeaways|tl;?dr|executive summary|summary|overview|introduction|conclusion|verdict|sources|references|citations|next steps|recommendations?|at a glance)$/i
+
+const INTERROGATIVE_START_RE =
+  /^(what|how|why|who|when|where|which|do|does|did|is|are|can|could|should|would)\b/i
 
 /** Trim a user query into a grammatically clean subject phrase on word boundaries with no dangling stop-words. */
 export function extractCleanSubject(rawQuery: string, maxLen = 48): string {
-  const cleaned = rawQuery
+  let cleaned = rawQuery
     .trim()
     .replace(/[?!.]+$/, '')
-    .replace(/^(what are |what is |what's |how does |how do |who is |when is |where is |tell me about |explain |compare |latest |current )/i, '')
     .replace(/\s+/g, ' ')
+    .trim()
+
+  // Strip conversational / opinion-seeking question lead-ins (e.g., "What do developers on Reddit say about X").
+  cleaned = cleaned
+    .replace(/^(?:please\s+)?(?:can|could|would)\s+you\s+/i, '')
+    .replace(/^what\s+(?:do|did|are|is)\s+[^?.]{1,75}?\b(?:say|saying|think|thinking|feel|feeling|recommend|recommending|report|reporting)\s+(?:about|of|on|for)\s+/i, '')
+    .replace(/^how\s+(?:do|does|did)\s+[^?.]{1,60}?\b(?:feel|think|view|compare)\s+(?:about|on|to)\s+/i, '')
+    .replace(/^(?:what are |what is |what's |what do |what does |what did |why do |why does |why is |why are |how does |how do |who is |when is |where is |tell me about |explain |compare |latest |current )/i, '')
+    .replace(/^(?:the\s+)?(?:best|top)\s+/i, '')
     .trim()
   if (!cleaned) return ''
 
@@ -620,16 +680,25 @@ export function buildFollowUps(
     out.push(clean)
   }
 
-  // Pull up to 1 specific subtopic from markdown headings in the answer (excluding generic structural headings).
+  const usableSubject = subject.length >= 3 && !INTERROGATIVE_START_RE.test(subject)
+  const maxHeadingChips = usableSubject ? 1 : 3
+
+  // Pull specific subtopic(s) from markdown headings in the answer (excluding generic structural headings).
+  let headingCount = 0
   for (const m of answer.matchAll(/^#{2,3}\s+([^\n#]{4,60})$/gm)) {
-    const heading = m[1].replace(/[*_`]/g, '').replace(/[:\-\u2013\u2014]+$/, '').trim()
+    if (headingCount >= maxHeadingChips) break
+    const heading = m[1]
+      .replace(/[*_`]/g, '')
+      .replace(/^\d+[.)]\s+/, '')
+      .replace(/[:\-\u2013\u2014]+$/, '')
+      .trim()
     if (heading && !GENERIC_FOLLOWUP_HEADING_RE.test(heading)) {
       push(`Tell me more about ${heading}`)
-      break
+      headingCount += 1
     }
   }
 
-  if (subject.length >= 3) {
+  if (usableSubject) {
     if (focus === 'academic') {
       push(`What are the key limitations or open questions around ${subject}?`)
       push(`Summarize the most cited recent studies on ${subject}`)
@@ -1095,6 +1164,7 @@ export async function streamFreeChatTurn(opts: {
   }
 
   const activeTools = new Map<string, FreeChatActivity>()
+  const deltaGate = createStepDeltaGate()
   let liveDraft = ''
   let finalText = ''
   let writingSignaled = false
@@ -1234,19 +1304,22 @@ export async function streamFreeChatTurn(opts: {
       if (frame.type === 'assistant-stream') {
         const fr = frame.frame
         if (fr.type === 'start') {
+          deltaGate.startStep()
+          liveDraft = ''
+        } else if (fr.type === 'chunk' && fr.chunk?.type && String(fr.chunk.type).includes('tool')) {
+          deltaGate.onToolChunk()
           liveDraft = ''
         } else if (fr.type === 'chunk' && fr.chunk?.type === 'text-delta') {
           const piece = String(fr.chunk.text ?? '')
           if (piece) {
-            // Only call it "Writing answer…" for real answer text once every search/fetch has finished.
-            // Before any tool call we cannot tell a preamble from a direct answer, so keep "Thinking…".
-            if (piece.trim() && sawToolCall) {
-              if (toolsRunning()) pendingWritingText = true
-              else scheduleWriting()
-            }
-            liveDraft += piece
-            if (!toolsRunning()) {
-              opts.onDelta(redactSecrets(sawToolCall ? stripStrayPreamble(liveDraft) : liveDraft))
+            const emitText = deltaGate.onTextDelta(piece, toolsRunning())
+            liveDraft = deltaGate.getBuffer()
+            if (emitText !== null) {
+              if (sawToolCall) {
+                if (toolsRunning()) pendingWritingText = true
+                else scheduleWriting()
+              }
+              opts.onDelta(redactSecrets(sawToolCall ? stripStrayPreamble(emitText) : emitText))
             }
           }
         }
@@ -1268,6 +1341,7 @@ export async function streamFreeChatTurn(opts: {
         const calls = blocks.filter((b: any) => b?.type === 'tool-call')
         if (calls.length > 0) {
           sawToolCall = true
+          deltaGate.onToolCallMessage()
           liveDraft = ''
           cancelWritingTimer()
           if (writingSignaled) {
@@ -1331,7 +1405,7 @@ export async function streamFreeChatTurn(opts: {
             opts.onActivity(act)
           }
         } else if (text) {
-          finalText = redactSecrets(text)
+          finalText = redactSecrets(deltaGate.onFinalMessage(text))
           opts.onDelta(finalText)
         }
         continue
