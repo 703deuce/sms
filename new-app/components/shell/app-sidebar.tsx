@@ -85,6 +85,7 @@ import {
   activeAgentNavId,
   activeSidebarId,
   createMenuItems,
+  isFreeChatRoute,
   visibleSidebarNav,
   type SidebarNavGroup,
   type SidebarNavIcon,
@@ -396,7 +397,7 @@ export function AppSidebar({
           </SidebarMenuItem>
         )}
       </SidebarMenu>
-      {testMode && (
+      {testMode && !isFreeChatRoute(pathname ?? '') && (
         <div className="rounded-lg border border-warning/30 bg-warning/10 p-3 text-xs group-data-[collapsible=icon]:hidden">
           <p className="flex items-center gap-1.5 font-medium text-warning">
             <FlaskConical className="size-3.5" />

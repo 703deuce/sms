@@ -1,6 +1,7 @@
 'use client'
 
 import { useMemo, useState } from 'react'
+import { useDialogDismiss } from '@/components/free-chat/use-dialog-dismiss'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import {
@@ -321,6 +322,7 @@ export function ReportArtifactCard({
   const [modalOpen, setModalOpen] = useState(false)
   const [copied, setCopied] = useState(false)
   const [bodyEl, setBodyEl] = useState<HTMLDivElement | null>(null)
+  const modalPanelRef = useDialogDismiss<HTMLDivElement>(modalOpen, () => setModalOpen(false))
 
   const wordCount = useMemo(() => content.trim().split(/\s+/).filter(Boolean).length, [content])
   const readMins = Math.max(1, Math.round(wordCount / 200))
@@ -411,7 +413,9 @@ export function ReportArtifactCard({
           onClick={() => setModalOpen(false)}
         >
           <div
-            className="flex h-full w-full max-w-[780px] flex-col bg-white shadow-[-16px_0_48px_-12px_rgba(11,31,51,0.3)]"
+            ref={modalPanelRef}
+            tabIndex={-1}
+            className="flex h-full w-full max-w-[780px] flex-col bg-white shadow-[-16px_0_48px_-12px_rgba(11,31,51,0.3)] focus:outline-none"
             onClick={(e) => e.stopPropagation()}
           >
             <div

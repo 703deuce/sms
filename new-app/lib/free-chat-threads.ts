@@ -17,6 +17,8 @@ export type FreeChatThread = {
   title: string
   updatedAt: string
   messages: StoredFreeChatMessage[]
+  /** Server harness chat id (from SSE `meta.chatId`) so this thread keeps its own model memory. */
+  serverChatId?: string
 }
 
 const STORAGE_KEY = 'transovo_free_chat_threads_v1'
@@ -24,6 +26,7 @@ const ACTIVE_KEY = 'transovo_free_chat_active_v1'
 export const FREE_CHAT_THREADS_EVENT = 'transovo:free-chat-threads'
 export const FREE_CHAT_SELECT_EVENT = 'transovo:free-chat-select'
 export const FREE_CHAT_NEW_EVENT = 'transovo:free-chat-new'
+export const FREE_CHAT_DELETE_EVENT = 'transovo:free-chat-delete'
 const MAX_THREADS = 40
 
 function emitThreadsChanged() {
@@ -62,7 +65,13 @@ export function saveFreeChatThread(thread: FreeChatThread): void {
         generatedImage: m.generatedImage ? { ...m.generatedImage, dataUrl: undefined } : undefined,
       })),
     }
-    const existing = listFreeChatThreads().filter((t) => t.id !== compact.id)
+    const stored = listFreeChatThreads()
+    // Callers that only update messages must not wipe a previously captured server chat id.
+    if (!compact.serverChatId) {
+      const prevServerChatId = stored.find((t) => t.id === compact.id)?.serverChatId
+      if (prevServerChatId) compact.serverChatId = prevServerChatId
+    }
+    const existing = stored.filter((t) => t.id !== compact.id)
     const next = [compact, ...existing].slice(0, MAX_THREADS)
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next))
     window.localStorage.setItem(ACTIVE_KEY, compact.id)
@@ -81,6 +90,7 @@ export function deleteFreeChatThread(id: string): void {
       window.localStorage.removeItem(ACTIVE_KEY)
     }
     emitThreadsChanged()
+    window.dispatchEvent(new CustomEvent(FREE_CHAT_DELETE_EVENT, { detail: { id } }))
   } catch {
     /* ignore */
   }
@@ -92,6 +102,26 @@ export function getActiveFreeChatThreadId(): string | null {
     return window.localStorage.getItem(ACTIVE_KEY)
   } catch {
     return null
+  }
+}
+
+/** Persist the server chat id for one stored thread without touching its messages or ordering. */
+export function setFreeChatThreadServerChatId(id: string, serverChatId: string | undefined): void {
+  if (typeof window === 'undefined') return
+  try {
+    const threads = listFreeChatThreads()
+    const idx = threads.findIndex((t) => t.id === id)
+    if (idx === -1 || threads[idx].serverChatId === serverChatId) return
+    const next = threads.map((t, i) => {
+      if (i !== idx) return t
+      const copy: FreeChatThread = { ...t }
+      if (serverChatId) copy.serverChatId = serverChatId
+      else delete copy.serverChatId
+      return copy
+    })
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next))
+  } catch {
+    /* ignore storage quota errors */
   }
 }
 
