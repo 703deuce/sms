@@ -475,6 +475,103 @@ function buildFollowUps(
   return out.slice(0, 3)
 }
 
+
+async function runFreeChatVisionTurn(opts: {
+  prompt: string
+  images: PromptImage[]
+  signal: AbortSignal
+  onActivity: (a: FreeChatActivity) => void
+  onDelta: (fullText: string) => void
+}): Promise<string> {
+  opts.onActivity({ id: 'think', kind: 'thinking', label: 'Inspecting your attached image…', done: false })
+
+  const anthropicKey = process.env.ANTHROPIC_API_KEY?.trim()
+  if (anthropicKey) {
+    const contentBlocks: Array<Record<string, unknown>> = [
+      ...opts.images.map((img) => ({
+        type: 'image',
+        source: {
+          type: 'base64',
+          media_type: img.mediaType,
+          data: img.data,
+        },
+      })),
+      { type: 'text', text: opts.prompt },
+    ]
+    const res = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-api-key': anthropicKey,
+        'anthropic-version': '2023-06-01',
+      },
+      body: JSON.stringify({
+        model: 'claude-haiku-4-5-20251001',
+        max_tokens: 1024,
+        system: 'You are Transovo AI, a concise, accurate, helpful assistant. Inspect the attached image(s) carefully and answer the user directly.',
+        messages: [{ role: 'user', content: contentBlocks }],
+      }),
+      signal: opts.signal,
+    })
+    if (res.ok) {
+      const data = (await res.json()) as { content?: Array<{ type?: string; text?: string }> }
+      const text = (data.content ?? [])
+        .filter((b) => b.type === 'text' && typeof b.text === 'string')
+        .map((b) => b.text!)
+        .join('\n')
+        .trim()
+      if (text) {
+        opts.onActivity({ id: 'think', kind: 'thinking', label: 'Inspecting your attached image…', done: true })
+        opts.onDelta(redactSecrets(text))
+        return redactSecrets(text)
+      }
+    }
+  }
+
+  const openaiKey = process.env.OPENAI_API_KEY?.trim()
+  if (openaiKey) {
+    const res = await fetch('https://api.openai.com/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${openaiKey}`,
+      },
+      body: JSON.stringify({
+        model: 'gpt-4o-mini',
+        max_tokens: 1024,
+        messages: [
+          {
+            role: 'system',
+            content: 'You are Transovo AI, a concise, accurate, helpful assistant. Inspect the attached image(s) carefully and answer the user directly.',
+          },
+          {
+            role: 'user',
+            content: [
+              { type: 'text', text: opts.prompt },
+              ...opts.images.map((img) => ({
+                type: 'image_url',
+                image_url: { url: `data:${img.mediaType};base64,${img.data}` },
+              })),
+            ],
+          },
+        ],
+      }),
+      signal: opts.signal,
+    })
+    if (res.ok) {
+      const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> }
+      const text = data.choices?.[0]?.message?.content?.trim() ?? ''
+      if (text) {
+        opts.onActivity({ id: 'think', kind: 'thinking', label: 'Inspecting your attached image…', done: true })
+        opts.onDelta(redactSecrets(text))
+        return redactSecrets(text)
+      }
+    }
+  }
+
+  throw new Error('Image analysis is temporarily unavailable.')
+}
+
 export type FreeChatTextAttachment = {
   name: string
   mimeType: string
@@ -509,6 +606,34 @@ export async function streamFreeChatTurn(opts: {
   const depth: FreeChatDepth = opts.depth ?? 'balanced'
   const siteDomain = focus === 'site' ? sanitizeSiteDomain(opts.siteDomain) : ''
   const startedAt = Date.now()
+
+  // Fast native multimodal path when user attaches image(s): muse-ember-1.1 is text-only,
+  // so route image attachments directly to Claude Haiku 4.5 vision (with OpenAI fallback).
+  if (opts.images && opts.images.length > 0) {
+    const attachmentBlocks = (opts.attachments ?? []).map(
+      (a) => `<attached_file name="${a.name.replace(/"/g, '')}" type="${a.mimeType}">\n${a.text}\n</attached_file>`,
+    )
+    const visionPrompt = attachmentBlocks.length
+      ? `${attachmentBlocks.join('\n\n')}\n\n${opts.message}`
+      : opts.message
+    const answer = await runFreeChatVisionTurn({
+      prompt: visionPrompt,
+      images: opts.images,
+      signal: opts.signal,
+      onActivity: opts.onActivity,
+      onDelta: opts.onDelta,
+    })
+    return {
+      text: answer,
+      sources: [],
+      images: [],
+      videos: [],
+      widget: null,
+      followUps: [],
+      elapsedMs: Date.now() - startedAt,
+    }
+  }
+
   const c = await harness(opts.chatId, { customer: FREE_CHAT_CUSTOMER, main: false })
   if (c.fresh) {
     const created = await c.remote.session.create({ cwd: HOST_JOBS + opts.chatId, sessionId: c.sessionId })
