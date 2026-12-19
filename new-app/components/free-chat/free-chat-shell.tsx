@@ -1317,13 +1317,15 @@ export function FreeChatShell() {
       <div
         className={cn(
           'flex items-center justify-between gap-2 px-3.5 pb-3 pt-1',
-          compact ? 'flex-nowrap' : 'flex-wrap',
+          // Compact (desktop Research rail open) only applies at lg+, where the rail exists.
+          compact ? 'flex-wrap lg:flex-nowrap' : 'flex-wrap',
         )}
       >
         <div
           className={cn(
             'flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground',
-            compact ? 'flex-nowrap overflow-hidden' : 'flex-wrap',
+            // Below lg the mobile Research Bar is inline, so keep wrapping and never clip controls.
+            compact ? 'flex-wrap lg:flex-nowrap lg:overflow-hidden' : 'flex-wrap',
           )}
         >
           <input
