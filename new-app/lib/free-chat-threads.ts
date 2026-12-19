@@ -9,7 +9,7 @@ export type StoredFreeChatMessage = {
   followUps?: string[]
   elapsedMs?: number
   searchCount?: number
-  generatedImage?: { dataUrl?: string; url?: string; prompt?: string; transparent?: boolean; width?: number; height?: number }
+  generatedImage?: { id?: string; creationId?: string; dataUrl?: string; url?: string; prompt?: string; transparent?: boolean; width?: number; height?: number }
 }
 
 export type FreeChatThread = {

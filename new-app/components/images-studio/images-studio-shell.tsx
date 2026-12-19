@@ -4,6 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Check,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
   Download,
   Expand,
@@ -17,6 +19,7 @@ import {
   Wand2,
   X,
 } from 'lucide-react'
+import { toast } from 'sonner'
 import { SidebarTrigger } from '@/components/ui/sidebar'
 import {
   ASPECT_RATIOS,
@@ -34,10 +37,12 @@ import {
 import {
   consumeStudioHandoff,
   deleteCreation,
+  getImageDownloadFilename,
   loadCreations,
   saveCreations,
   type StoredCreation,
 } from '@/lib/image-gallery-db'
+import { CustomerSafeImageError, toCustomerSafeImageError } from '@/lib/image-error-copy'
 import { cn } from '@/lib/utils'
 
 const CHECKERBOARD_STYLE: React.CSSProperties = {
@@ -141,6 +146,7 @@ interface LightboxItem {
   aspectRatio: AspectRatioId
   seed?: number
   elapsedMs?: number
+  isEdit?: boolean
   isCreation: boolean
 }
 
@@ -168,11 +174,32 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
   const [lightboxItem, setLightboxItem] = useState<LightboxItem | null>(null)
   const [lightboxBackdrop, setLightboxBackdrop] = useState<'checker' | 'light' | 'dark'>('checker')
 
+  const [loraScroll, setLoraScroll] = useState({ canLeft: false, canRight: true })
+
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
   const dockRef = useRef<HTMLDivElement | null>(null)
   const resultsRef = useRef<HTMLDivElement | null>(null)
+  const loraStripRef = useRef<HTMLDivElement | null>(null)
   const abortRef = useRef<AbortController | null>(null)
+  const transparentManuallyToggledRef = useRef(false)
+  const creationsRef = useRef<StoredCreation[]>([])
+  const activeResultsRef = useRef<StoredCreation[]>([])
+  const pendingDeletesRef = useRef<
+    Map<
+      string,
+      {
+        item: StoredCreation
+        timerId: number
+        wasInActiveResults: boolean
+        creationsIndex: number
+        activeIndex: number
+      }
+    >
+  >(new Map())
+
+  creationsRef.current = creations
+  activeResultsRef.current = activeResults
 
   const selectedStyle = useMemo(() => getStyleById(selectedStyleId), [selectedStyleId])
   const tabStyles = useMemo(() => getStylesForTab(activeStyleTab), [activeStyleTab])
@@ -230,10 +257,54 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
     el.style.height = String(Math.min(el.scrollHeight, 144)) + 'px'
   }, [prompt])
 
-  const handleSelectStyle = useCallback((style: ImageStylePreset) => {
-    setSelectedStyleId((prev) => (prev === style.id ? null : style.id))
-    setTransparent(Boolean(style.autoTransparent))
+  const syncLoraScroll = useCallback(() => {
+    const el = loraStripRef.current
+    if (!el) return
+    setLoraScroll({
+      canLeft: el.scrollLeft > 4,
+      canRight: el.scrollLeft + el.clientWidth < el.scrollWidth - 4,
+    })
   }, [])
+
+  useEffect(() => {
+    syncLoraScroll()
+    window.addEventListener('resize', syncLoraScroll)
+    return () => window.removeEventListener('resize', syncLoraScroll)
+  }, [syncLoraScroll])
+
+  useEffect(() => {
+    const pendingMap = pendingDeletesRef.current
+    return () => {
+      for (const [id, entry] of pendingMap.entries()) {
+        window.clearTimeout(entry.timerId)
+        void deleteCreation(id, userScope)
+      }
+      pendingMap.clear()
+    }
+  }, [userScope])
+
+  const scrollLoraStrip = useCallback((delta: number) => {
+    loraStripRef.current?.scrollBy({ left: delta, behavior: 'smooth' })
+  }, [])
+
+  const handleSelectStyle = useCallback(
+    (style: ImageStylePreset | null) => {
+      const currentStyle = getStyleById(selectedStyleId)
+      const isClearing = !style || selectedStyleId === style.id
+      if (isClearing) {
+        setSelectedStyleId(null)
+        if (currentStyle?.autoTransparent && !transparentManuallyToggledRef.current) {
+          setTransparent(false)
+        }
+        transparentManuallyToggledRef.current = false
+        return
+      }
+      setSelectedStyleId(style.id)
+      transparentManuallyToggledRef.current = false
+      setTransparent(Boolean(style.autoTransparent))
+    },
+    [selectedStyleId],
+  )
 
   const handleFilePicked = useCallback((file: File | null | undefined) => {
     if (!file) return
@@ -280,6 +351,7 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
 
       setErrorMsg(null)
       setGenerating(true)
+      setProgressPct(0)
       setProgressPct(10)
       setProgressText(
         targetRef
@@ -309,11 +381,11 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
 
         if (!res.ok) {
           const data = await res.json().catch(() => ({}))
-          throw new Error(data.error || 'We ran into a hiccup creating your image. Please try again.')
+          throw new CustomerSafeImageError(data.error || 'We ran into a hiccup creating your image. Please try again.')
         }
 
         const reader = res.body?.getReader()
-        if (!reader) throw new Error('Stream unavailable. Please try again.')
+        if (!reader) throw new CustomerSafeImageError('Connection hiccup while rendering your images. Please try again.')
 
         const decoder = new TextDecoder()
         let buffer = ''
@@ -339,7 +411,9 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
             const payload = JSON.parse(dataStr)
 
             if (eventName === 'progress') {
-              if (typeof payload.progress === 'number') setProgressPct(payload.progress)
+              if (typeof payload.progress === 'number') {
+                setProgressPct((prev) => Math.max(prev, Math.min(100, payload.progress)))
+              }
               if (typeof payload.message === 'string') setProgressText(payload.message)
             } else if (eventName === 'partialImages' && Array.isArray(payload.images)) {
               const mapped: StoredCreation[] = payload.images.map((img: StoredCreation) => ({
@@ -355,7 +429,7 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
               setProgressPct(100)
               setProgressText('Ready in your gallery')
             } else if (eventName === 'error') {
-              throw new Error(payload.error || 'Unable to create your image right now.')
+              throw new CustomerSafeImageError(payload.error || 'Unable to create your image right now.')
             }
           }
         }
@@ -370,7 +444,7 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
         }
       } catch (err) {
         if (err instanceof Error && err.name === 'AbortError') return
-        setErrorMsg(err instanceof Error ? err.message : 'Unable to create your image right now.')
+        setErrorMsg(toCustomerSafeImageError(err))
       } finally {
         setGenerating(false)
       }
@@ -388,6 +462,7 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
       setPrompt(item.prompt)
       setSelectedStyleId(item.styleId)
       if (item.aspectRatio) setAspectRatio(item.aspectRatio)
+      transparentManuallyToggledRef.current = false
       setTransparent(Boolean(item.transparent))
       setReferenceImage(null)
       setLightboxItem(null)
@@ -403,6 +478,7 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
       setPrompt(item.prompt)
       setSelectedStyleId(item.styleId)
       setAspectRatio(nextAspect)
+      transparentManuallyToggledRef.current = false
       setTransparent(nextTransparent)
       setReferenceImage(null)
       setLightboxItem(null)
@@ -410,12 +486,12 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
         prompt: item.prompt,
         styleId: item.styleId,
         aspectRatio: nextAspect,
-        count: 1,
+        count,
         transparent: nextTransparent,
         referenceImage: null,
       })
     },
-    [handleGenerate],
+    [count, handleGenerate],
   )
 
   const handleEditSource = useCallback(
@@ -425,6 +501,7 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
         setReferenceImage(dataUrl)
         setPrompt(item.prompt)
         setSelectedStyleId(item.styleId)
+        transparentManuallyToggledRef.current = false
         setTransparent(Boolean(item.transparent))
         setLightboxItem(null)
         focusDock()
@@ -436,11 +513,60 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
   )
 
   const handleDeleteCreation = useCallback(
-    async (id: string) => {
-      const updated = await deleteCreation(id, userScope)
-      setCreations(updated)
+    (id: string) => {
+      if (pendingDeletesRef.current.has(id)) return
+      const creationsIndex = creationsRef.current.findIndex((x) => x.id === id)
+      const activeIndex = activeResultsRef.current.findIndex((x) => x.id === id)
+      const item =
+        (creationsIndex !== -1 ? creationsRef.current[creationsIndex] : null) ??
+        (activeIndex !== -1 ? activeResultsRef.current[activeIndex] : null)
+      if (!item) return
+
+      setCreations((prev) => prev.filter((x) => x.id !== id))
       setActiveResults((prev) => prev.filter((x) => x.id !== id))
       setLightboxItem((prev) => (prev?.id === id ? null : prev))
+
+      const timerId = window.setTimeout(() => {
+        pendingDeletesRef.current.delete(id)
+        void deleteCreation(id, userScope)
+      }, 5000)
+
+      pendingDeletesRef.current.set(id, {
+        item,
+        timerId,
+        wasInActiveResults: activeIndex !== -1,
+        creationsIndex,
+        activeIndex,
+      })
+
+      toast('Deleted', {
+        duration: 5000,
+        action: {
+          label: 'Undo',
+          onClick: () => {
+            const pending = pendingDeletesRef.current.get(id)
+            if (!pending) return
+            window.clearTimeout(pending.timerId)
+            pendingDeletesRef.current.delete(id)
+            setCreations((prev) => {
+              if (prev.some((x) => x.id === id)) return prev
+              const next = [...prev]
+              const insertAt = Math.max(0, Math.min(pending.creationsIndex, next.length))
+              next.splice(insertAt, 0, pending.item)
+              return next
+            })
+            if (pending.wasInActiveResults) {
+              setActiveResults((prev) => {
+                if (prev.some((x) => x.id === id)) return prev
+                const next = [...prev]
+                const insertAt = Math.max(0, Math.min(pending.activeIndex, next.length))
+                next.splice(insertAt, 0, pending.item)
+                return next
+              })
+            }
+          },
+        },
+      })
     },
     [userScope],
   )
@@ -479,6 +605,7 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
       aspectRatio: inferAspectRatio(item.width, item.height),
       seed: item.seed,
       elapsedMs: item.elapsedMs,
+      isEdit: item.isEdit,
       isCreation: true,
     })
   }, [])
@@ -499,30 +626,28 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
       />
 
       <header className="sticky top-0 z-30 border-b border-border/60 bg-background/85 backdrop-blur-xl backdrop-saturate-150">
-        <div className="mx-auto flex h-14 max-w-[1440px] items-center justify-between gap-2 px-3 sm:px-6">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <SidebarTrigger className="md:hidden" />
-            <div className="flex min-w-0 items-center gap-2">
+        <div className="mx-auto flex h-14 max-w-[1440px] items-center justify-between gap-2 px-4 sm:px-6">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2.5">
+            <SidebarTrigger className="lg:hidden" />
+            <div className="flex items-center gap-1.5 sm:gap-2">
               <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#1652f0]/10 text-[#1652f0]">
                 <Sparkles className="h-3.5 w-3.5" />
               </div>
-              <div className="min-w-0">
-                <h1 className="truncate text-[15px] font-semibold tracking-[-0.02em] text-foreground">
-                  Images Studio
-                </h1>
-              </div>
+              <h1 className="whitespace-nowrap text-[15px] font-semibold tracking-[-0.02em] text-foreground">
+                Images<span className="hidden sm:inline"> Studio</span>
+              </h1>
             </div>
           </div>
 
           <nav
             aria-label="Gallery view"
-            className="flex items-center rounded-full border border-border/80 bg-muted/50 p-0.5"
+            className="flex shrink-0 items-center rounded-full border border-border/80 bg-muted/50 p-0.5"
           >
             <button
               type="button"
               onClick={() => setViewMode('explore')}
               className={cn(
-                'rounded-full px-3 py-1 text-xs font-medium transition-all sm:px-3.5',
+                'shrink-0 whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-medium transition-all sm:px-3.5',
                 viewMode === 'explore'
                   ? 'bg-background text-foreground shadow-xs'
                   : 'text-muted-foreground hover:text-foreground',
@@ -534,13 +659,15 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
               type="button"
               onClick={() => setViewMode('creations')}
               className={cn(
-                'flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-all sm:px-3.5',
+                'flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-medium transition-all sm:gap-1.5 sm:px-3.5',
                 viewMode === 'creations'
                   ? 'bg-background text-foreground shadow-xs'
                   : 'text-muted-foreground hover:text-foreground',
               )}
             >
-              <span>My Creations</span>
+              <span>
+                <span className="hidden sm:inline">My </span>Creations
+              </span>
               {creations.length > 0 && (
                 <span className="rounded-full bg-[#1652f0]/12 px-1.5 py-0.2 text-[10px] font-semibold text-[#1652f0]">
                   {creations.length}
@@ -552,7 +679,8 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-border/80 bg-background px-3 py-1.5 text-xs font-medium text-foreground shadow-2xs transition hover:border-[#1652f0]/40 hover:bg-accent/50"
+            aria-label="Upload to Edit"
+            className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-border/80 bg-background px-2.5 py-1.5 text-xs font-medium text-foreground shadow-2xs transition hover:border-[#1652f0]/40 hover:bg-accent/50 sm:px-3"
           >
             <Upload className="h-3.5 w-3.5 text-[#1652f0]" />
             <span className="hidden sm:inline">Upload to Edit</span>
@@ -560,7 +688,7 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
         </div>
       </header>
 
-      <main className="mx-auto flex w-full max-w-[1440px] flex-1 flex-col gap-8 px-3 pt-6 pb-20 sm:px-6 sm:pt-8">
+      <main className="mx-auto flex w-full max-w-[1440px] flex-1 flex-col gap-8 px-4 pt-6 pb-20 sm:px-6 sm:pt-8">
         <section className="mx-auto w-full max-w-4xl space-y-5">
           <div className="space-y-1.5 text-center">
             <div className="inline-flex items-center gap-1.5 rounded-full border border-[#1652f0]/20 bg-[#1652f0]/[0.06] px-3 py-1 text-[11px] font-medium text-[#1652f0]">
@@ -624,6 +752,7 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
                 <textarea
                   ref={textareaRef}
                   value={prompt}
+                  maxLength={2000}
                   onChange={(e) => setPrompt(e.target.value)}
                   onKeyDown={(e) => {
                     if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !generating) {
@@ -634,11 +763,21 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
                   rows={2}
                   placeholder={
                     selectedStyle
-                      ? 'Describe your ' + selectedStyle.name.toLowerCase() + '… e.g. "' + selectedStyle.samplePrompt + '"'
+                      ? 'Describe your ' + selectedStyle.name + '… e.g. "' + selectedStyle.samplePrompt + '"'
                       : 'Describe the artwork, logo, portrait, or scene you want to create…'
                   }
                   className="w-full resize-none bg-transparent px-1.5 py-1 text-[15px] leading-relaxed text-foreground placeholder:text-muted-foreground/70 focus:outline-none"
                 />
+                {prompt.length > 1500 && (
+                  <div
+                    className={cn(
+                      'px-1.5 text-right text-[11px] tabular-nums',
+                      prompt.length >= 1900 ? 'font-medium text-amber-600' : 'text-muted-foreground',
+                    )}
+                  >
+                    {prompt.length.toLocaleString()} / 2,000
+                  </div>
+                )}
               </div>
 
               <div className="flex shrink-0 items-center justify-end gap-2">
@@ -673,7 +812,7 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
                       {selectedStyle.name}
                       <button
                         type="button"
-                        onClick={() => setSelectedStyleId(null)}
+                        onClick={() => handleSelectStyle(null)}
                         aria-label="Clear selected style"
                         className="ml-0.5 rounded-full hover:bg-[#1652f0]/15"
                       >
@@ -694,7 +833,44 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
                 </button>
               </div>
 
-              <div className="flex gap-2 overflow-x-auto pb-1 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+              <div className="relative">
+                {loraScroll.canLeft && (
+                  <>
+                    <div
+                      aria-hidden
+                      className="pointer-events-none absolute inset-y-0 left-0 z-10 w-10 bg-gradient-to-r from-card via-card/85 to-transparent"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => scrollLoraStrip(-260)}
+                      aria-label="Scroll styles left"
+                      className="absolute top-1/2 left-1 z-20 hidden h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full border border-border/80 bg-background/95 text-foreground shadow-sm backdrop-blur-sm transition hover:bg-background md:flex"
+                    >
+                      <ChevronLeft className="h-4 w-4" />
+                    </button>
+                  </>
+                )}
+                {loraScroll.canRight && (
+                  <>
+                    <div
+                      aria-hidden
+                      className="pointer-events-none absolute inset-y-0 right-0 z-10 w-12 bg-gradient-to-l from-card via-card/85 to-transparent"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => scrollLoraStrip(260)}
+                      aria-label="Scroll styles right"
+                      className="absolute top-1/2 right-1 z-20 hidden h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full border border-border/80 bg-background/95 text-foreground shadow-sm backdrop-blur-sm transition hover:bg-background md:flex"
+                    >
+                      <ChevronRight className="h-4 w-4" />
+                    </button>
+                  </>
+                )}
+                <div
+                  ref={loraStripRef}
+                  onScroll={syncLoraScroll}
+                  className="flex gap-2 overflow-x-auto pb-1 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                >
                 {LORA_STYLES.map((style) => {
                   const active = selectedStyleId === style.id
                   return (
@@ -734,6 +910,7 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
                     </button>
                   )
                 })}
+                </div>
               </div>
 
               {styleDrawerOpen && (
@@ -848,7 +1025,10 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
 
                 <button
                   type="button"
-                  onClick={() => setTransparent((v) => !v)}
+                  onClick={() => {
+                    transparentManuallyToggledRef.current = true
+                    setTransparent((v) => !v)
+                  }}
                   aria-pressed={transparent}
                   className={cn(
                     'inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition',
@@ -897,7 +1077,7 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
           </div>
         </section>
 
-        {activeResults.length > 0 && (
+        {viewMode === 'explore' && activeResults.length > 0 && (
           <section ref={resultsRef} aria-label="Latest creations" className="space-y-3">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
@@ -943,7 +1123,7 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
                       transparent: item.transparent,
                     })
                   }
-                  onDelete={() => void handleDeleteCreation(item.id)}
+                  onDelete={() => handleDeleteCreation(item.id)}
                 />
               ))}
             </div>
@@ -958,7 +1138,12 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
                   Editorial Showcase
                 </h3>
                 <p className="text-xs text-muted-foreground">
-                  Hover any artwork to use its prompt, remix instantly, or open in Edit mode.
+                  <span className="[@media(hover:none)]:hidden">
+                    Hover any artwork to use its prompt, remix instantly, or open in Edit mode.
+                  </span>
+                  <span className="hidden [@media(hover:none)]:inline">
+                    Tap any artwork to preview, use its prompt, remix, or open in Edit mode.
+                  </span>
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
@@ -1079,7 +1264,7 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
                         transparent: item.transparent,
                       })
                     }
-                    onDelete={() => void handleDeleteCreation(item.id)}
+                    onDelete={() => handleDeleteCreation(item.id)}
                   />
                 ))}
               </div>
@@ -1157,6 +1342,11 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
                       Transparent PNG
                     </span>
                   )}
+                  {lightboxItem.isEdit && (
+                    <span className="rounded-full border border-[#1652f0]/25 bg-[#1652f0]/[0.06] px-2 py-0.5 text-[10px] font-medium text-[#1652f0]">
+                      Edited
+                    </span>
+                  )}
                 </div>
 
                 {lightboxItem.title && (
@@ -1186,7 +1376,34 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
                   {typeof lightboxItem.seed === 'number' && (
                     <div>
                       <div className="text-[10px] text-muted-foreground">Seed</div>
-                      <div className="font-mono text-[11px] text-foreground">{lightboxItem.seed}</div>
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-mono text-[11px] text-foreground">{lightboxItem.seed}</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const targetSeed = lightboxItem.seed
+                            setPrompt(lightboxItem.prompt)
+                            setSelectedStyleId(lightboxItem.styleId)
+                            setAspectRatio(lightboxItem.aspectRatio)
+                            transparentManuallyToggledRef.current = false
+                            setTransparent(Boolean(lightboxItem.transparent))
+                            setReferenceImage(null)
+                            setLightboxItem(null)
+                            void handleGenerate({
+                              prompt: lightboxItem.prompt,
+                              styleId: lightboxItem.styleId,
+                              aspectRatio: lightboxItem.aspectRatio,
+                              count,
+                              transparent: Boolean(lightboxItem.transparent),
+                              referenceImage: null,
+                              seed: targetSeed,
+                            })
+                          }}
+                          className="rounded-full border border-border/80 bg-background px-1.5 py-0.2 text-[10px] font-medium text-[#1652f0] transition hover:border-[#1652f0]/40 hover:bg-[#1652f0]/[0.06]"
+                        >
+                          Reuse seed
+                        </button>
+                      </div>
                     </div>
                   )}
                   {typeof lightboxItem.elapsedMs === 'number' && lightboxItem.elapsedMs > 0 && (
@@ -1251,7 +1468,7 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
                   onClick={() =>
                     triggerDownload(
                       lightboxItem.imageUrl,
-                      'transovo-' + lightboxItem.id + '.' + (lightboxItem.transparent ? 'png' : 'webp'),
+                      getImageDownloadFilename(lightboxItem.id, lightboxItem.imageUrl),
                     )
                   }
                   className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-border bg-background px-3 py-2 text-xs font-semibold text-foreground transition hover:bg-muted"
@@ -1259,6 +1476,16 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
                   <Download className="h-3.5 w-3.5" />
                   Download
                 </button>
+                {lightboxItem.isCreation && (
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteCreation(lightboxItem.id)}
+                    className="col-span-2 inline-flex items-center justify-center gap-1.5 rounded-xl border border-red-200 bg-red-50/70 px-3 py-2 text-xs font-semibold text-red-700 transition hover:bg-red-100"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Delete creation
+                  </button>
+                )}
               </div>
             </div>
           </div>
@@ -1328,7 +1555,7 @@ function MasonryShowcaseCard({
           </span>
         </div>
 
-        <div className="absolute inset-x-0 bottom-0 flex flex-col justify-end bg-gradient-to-t from-slate-950/90 via-slate-950/55 to-transparent p-3 pt-12 opacity-0 transition-opacity duration-200 group-hover:opacity-100 focus-within:opacity-100">
+        <div className="absolute inset-x-0 bottom-0 flex flex-col justify-end bg-gradient-to-t from-slate-950/90 via-slate-950/55 to-transparent p-3 pt-12 opacity-0 transition-opacity duration-200 group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:hidden">
           <p className="mb-2.5 line-clamp-2 text-xs leading-snug text-white/95">{item.prompt}</p>
           <div className="flex flex-wrap items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
             <button
@@ -1357,15 +1584,55 @@ function MasonryShowcaseCard({
             </button>
             <button
               type="button"
-              onClick={() =>
-                triggerDownload(item.imageUrl, 'transovo-' + item.id + '.' + (item.transparent ? 'png' : 'webp'))
-              }
+              onClick={() => triggerDownload(item.imageUrl, getImageDownloadFilename(item.id, item.imageUrl))}
               title="Download"
               className="inline-flex h-6.5 w-6.5 items-center justify-center rounded-full border border-white/25 bg-white/15 text-white backdrop-blur-md transition hover:bg-white/25"
             >
               <Download className="h-3 w-3" />
             </button>
           </div>
+        </div>
+
+        <div
+          className="absolute right-2.5 bottom-2.5 hidden items-center gap-1 rounded-full border border-white/20 bg-slate-950/75 p-1 backdrop-blur-md [@media(hover:none)]:flex"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <button
+            type="button"
+            onClick={onUsePrompt}
+            aria-label="Use prompt"
+            title="Use prompt"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-white/95 text-slate-900"
+          >
+            <Sparkles className="h-3.5 w-3.5 text-[#1652f0]" />
+          </button>
+          <button
+            type="button"
+            onClick={onRemix}
+            aria-label="Remix"
+            title="Remix"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-[#1652f0] text-white"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={onEdit}
+            aria-label="Edit this image"
+            title="Edit this image"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-white/15 text-white"
+          >
+            <Pencil className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => triggerDownload(item.imageUrl, getImageDownloadFilename(item.id, item.imageUrl))}
+            aria-label="Download"
+            title="Download"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-white/15 text-white"
+          >
+            <Download className="h-3.5 w-3.5" />
+          </button>
         </div>
       </div>
     </article>
@@ -1427,7 +1694,7 @@ function MasonryCreationCard({
           )}
         </div>
 
-        <div className="absolute inset-x-0 bottom-0 flex flex-col justify-end bg-gradient-to-t from-slate-950/90 via-slate-950/55 to-transparent p-3 pt-12 opacity-0 transition-opacity duration-200 group-hover:opacity-100 focus-within:opacity-100">
+        <div className="absolute inset-x-0 bottom-0 flex flex-col justify-end bg-gradient-to-t from-slate-950/90 via-slate-950/55 to-transparent p-3 pt-12 opacity-0 transition-opacity duration-200 group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:hidden">
           <p className="mb-2.5 line-clamp-2 text-xs leading-snug text-white/95">{item.prompt}</p>
           <div className="flex flex-wrap items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
             <button
@@ -1456,7 +1723,7 @@ function MasonryCreationCard({
             </button>
             <button
               type="button"
-              onClick={() => triggerDownload(item.dataUrl, 'transovo-' + item.id + '.png')}
+              onClick={() => triggerDownload(item.dataUrl, getImageDownloadFilename(item.id, item.dataUrl))}
               title="Download"
               className="inline-flex h-6.5 w-6.5 items-center justify-center rounded-full border border-white/25 bg-white/15 text-white backdrop-blur-md transition hover:bg-white/25"
             >
@@ -1471,6 +1738,48 @@ function MasonryCreationCard({
               <Trash2 className="h-3 w-3" />
             </button>
           </div>
+        </div>
+
+        <div
+          className="absolute right-2.5 bottom-2.5 hidden items-center gap-1 rounded-full border border-white/20 bg-slate-950/75 p-1 backdrop-blur-md [@media(hover:none)]:flex"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <button
+            type="button"
+            onClick={onRemix}
+            aria-label="Remix"
+            title="Remix"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-[#1652f0] text-white"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={onEdit}
+            aria-label="Edit"
+            title="Edit"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-white/15 text-white"
+          >
+            <Pencil className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => triggerDownload(item.dataUrl, getImageDownloadFilename(item.id, item.dataUrl))}
+            aria-label="Download"
+            title="Download"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-white/15 text-white"
+          >
+            <Download className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={onDelete}
+            aria-label="Delete"
+            title="Delete"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-red-500/85 text-white"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+          </button>
         </div>
       </div>
     </article>
