@@ -875,10 +875,31 @@ export function FreeChatShell() {
   )
 
   const handleCopy = useCallback((id: string, text: string) => {
-    void navigator.clipboard.writeText(text).then(() => {
+    const markCopied = () => {
       setCopiedId(id)
       setTimeout(() => setCopiedId((cur) => (cur === id ? null : cur)), 1800)
-    })
+    }
+    const fallbackCopy = () => {
+      try {
+        const el = document.createElement('textarea')
+        el.value = text
+        el.setAttribute('readonly', '')
+        el.style.position = 'fixed'
+        el.style.opacity = '0'
+        document.body.appendChild(el)
+        el.select()
+        document.execCommand('copy')
+        document.body.removeChild(el)
+        markCopied()
+      } catch {
+        // Ignore clipboard denial in restricted contexts
+      }
+    }
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(text).then(markCopied).catch(fallbackCopy)
+    } else {
+      fallbackCopy()
+    }
   }, [])
   // Close Focus menu on outside click
   useEffect(() => {

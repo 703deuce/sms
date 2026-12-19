@@ -50,20 +50,18 @@ function HighlightedQuote({ excerpt, highlight }: { excerpt: string; highlight?:
 }
 
 function SourceFavicon({ domain }: { domain: string }) {
-  const [failed, setFailed] = useState(false)
-  if (!domain || failed) {
+  const clean = (domain || '').replace(/^www\./i, '').trim()
+  if (!clean) {
     return <Globe className="size-3.5 shrink-0 text-[#64748b]" aria-hidden />
   }
+  const initial = clean[0]?.toUpperCase() || 'W'
   return (
-    <img
-      src={`https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=32`}
-      alt=""
-      width={14}
-      height={14}
-      loading="lazy"
-      onError={() => setFailed(true)}
-      className="size-3.5 shrink-0 rounded-[3px] object-contain"
-    />
+    <span
+      aria-hidden
+      className="inline-flex size-3.5 shrink-0 items-center justify-center rounded-[3px] bg-[#eaf1ff] text-[9px] font-bold leading-none text-[#0f3fc4]"
+    >
+      {initial}
+    </span>
   )
 }
 
