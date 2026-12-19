@@ -837,6 +837,9 @@ export async function streamFreeChatTurn(opts: {
   }, HARD_TURN_TIMEOUT_MS)
 
   const sourcesByUrl = new Map<string, FreeChatSource>()
+  // Server-side calculate tool calls made by the harness (Live web search ON), surfaced in done.calculations.
+  const harnessCalculations: CalculationRecord[] = []
+  const harnessCalcCalls = new Map<string, string>()
   // Every captured passage per URL (search snippet AND fetched body), never mixed across URLs.
   const rawPassagesByUrl = new Map<string, string[]>()
   const toolCallUrls = new Map<string, string>()
@@ -996,7 +999,7 @@ export async function streamFreeChatTurn(opts: {
   const hasUploads = attachmentBlocks.length > 0 || (opts.images?.length ?? 0) > 0
   const harnessClock = buildClockLine(opts.timezone)
   const harnessMathRule =
-    'MATH RULE (zero exceptions): NEVER do ANY math in your head, no matter how trivial or easy it looks — not even 2+2, basic counts, sums, totals, percentages, financial or interest calculations, unit conversions, rounding, or date/time/weekday/interval arithmetic. ALWAYS compute with a real tool (run python3, or date for dates) and report its exact computed result. Use tools for facts you could get wrong: arithmetic, totals, counts, dates, weekdays and time zones (python3, date). Not mental math.'
+    'MATH RULE (zero exceptions): NEVER do ANY math in your head, no matter how trivial or easy it looks — not even 2+2, basic counts, sums, totals, percentages, financial or interest calculations, unit conversions, rounding, or date/time/weekday/interval arithmetic. ALWAYS compute with the server-side calculate tool (JavaScript calculation code) and report its exact computed result. Use tools for facts you could get wrong: arithmetic, totals, counts, dates, weekdays and time zones (python3, date). Not mental math.'
   const basePrompt = `${harnessClock.line}\n[${harnessMathRule}]\n\n${buildFocusedPrompt(opts.message, focus, depth, siteDomain)}`
   const effectivePrompt = hasUploads
     ? [
@@ -1090,6 +1093,14 @@ export async function streamFreeChatTurn(opts: {
                 detail: q || undefined,
                 done: false,
               }
+            } else if (toolName === 'calculate') {
+              harnessCalcCalls.set(callId, String(args.code ?? ''))
+              act = {
+                id: callId,
+                kind: 'thinking',
+                label: 'Calculating on the server…',
+                done: false,
+              }
             } else if (toolName.includes('fetch')) {
               const url = String(args.url ?? '').trim()
               const dom = domainOf(url)
@@ -1125,12 +1136,21 @@ export async function streamFreeChatTurn(opts: {
       if (e.type === 'tool/result') {
         const callId = String(e.data?.message?.toolCallId ?? '')
         const prev = activeTools.get(callId)
+        const isCalc = harnessCalcCalls.has(callId)
+        const calcRaw = isCalc ? contentBlocksText(e.data?.message?.content).trim() : ''
+        if (isCalc) {
+          const ok = !calcRaw.startsWith('Calculation error')
+          harnessCalculations.push({ code: harnessCalcCalls.get(callId) ?? '', ok, result: calcRaw })
+          console.info('[free-chat] harness calculate tool', JSON.stringify({ ok, result: calcRaw.slice(0, 200) }))
+        }
         if (prev) {
-          const doneAct: FreeChatActivity = { ...prev, done: true }
+          const doneAct: FreeChatActivity = isCalc
+            ? { ...prev, label: calcRaw.startsWith('Calculation error') ? 'Calculation tool returned an error' : 'Calculated on the server: ' + calcRaw.replace(/\s+/g, ' ').slice(0, 60), done: true }
+            : { ...prev, done: true }
           activeTools.set(callId, doneAct)
           opts.onActivity(doneAct)
         }
-        const raw = contentBlocksText(e.data?.message?.content)
+        const raw = isCalc ? '' : contentBlocksText(e.data?.message?.content)
         if (raw) {
           captureToolPassages(raw, toolCallUrls.get(callId))
           addSources(extractSourcesFromText(raw))
@@ -1255,5 +1275,6 @@ export async function streamFreeChatTurn(opts: {
     widget: resolvedWidget,
     followUps,
     elapsedMs: Date.now() - startedAt,
+    calculations: harnessCalculations,
   }
 }
