@@ -80,15 +80,32 @@ function opaquePaths(v: unknown, depth = 0): unknown {
  * service and its data stay untouched on the server so it can be restored for the owner's own account later.
  */
 const HIDDEN_CUSTOMER_AGENT_IDS = new Set(['admin'])
-function hideOwnerAgents(path: string[] | undefined, text: string): string {
+async function customerDefaultAgentId(): Promise<string> {
+  try {
+    const res = await runnerFetch('/gb14/agents', { timeoutMs: 8_000 })
+    if (!res.ok) return ''
+    const doc = (await res.json()) as { items?: Array<{ id?: string; is_default?: boolean }> }
+    const items = (doc.items ?? []).filter((a) => !HIDDEN_CUSTOMER_AGENT_IDS.has(String(a?.id ?? '')))
+    return items.find((a) => a?.is_default && a.id)?.id ?? items.find((a) => a?.id)?.id ?? ''
+  } catch {
+    return ''
+  }
+}
+
+async function hideOwnerAgents(path: string[] | undefined, text: string): Promise<string> {
   if (!path || path[0] !== 'agents' || !(path.length === 1 || (path.length === 2 && path[1] === 'conversation-map'))) return text
   try {
     const doc = JSON.parse(text) as { items?: Array<{ id?: string; is_default?: boolean }>; default_id?: string }
     if (!doc || typeof doc !== 'object') return text
     if (Array.isArray(doc.items)) doc.items = doc.items.filter((a) => !HIDDEN_CUSTOMER_AGENT_IDS.has(String(a?.id ?? '')))
     if (doc.default_id && HIDDEN_CUSTOMER_AGENT_IDS.has(doc.default_id)) {
-      const next = doc.items?.find((a) => a?.is_default && a.id) ?? doc.items?.find((a) => a?.id)
-      doc.default_id = next?.id ?? ''
+      if (Array.isArray(doc.items)) {
+        const next = doc.items.find((a) => a?.is_default && a.id) ?? doc.items.find((a) => a?.id)
+        doc.default_id = next?.id ?? ''
+      } else {
+        // conversation-map carries no agent list: resolve the customer default from the agents list.
+        doc.default_id = await customerDefaultAgentId()
+      }
     }
     if (Array.isArray(doc.items) && doc.default_id) {
       for (const a of doc.items) if (a && 'is_default' in a) a.is_default = a.id === doc.default_id
@@ -101,7 +118,7 @@ function hideOwnerAgents(path: string[] | undefined, text: string): string {
 
 async function relay(res: Response, opaque = false, path?: string[]): Promise<Response> {
   let text = await res.text()
-  if (res.ok && (res.headers.get('Content-Type') || '').includes('json')) text = hideOwnerAgents(path, text)
+  if (res.ok && (res.headers.get('Content-Type') || '').includes('json')) text = await hideOwnerAgents(path, text)
   if (opaque && (res.headers.get('Content-Type') || '').includes('json')) {
     try {
       text = JSON.stringify(opaquePaths(JSON.parse(text)))
