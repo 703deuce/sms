@@ -237,9 +237,28 @@ export function sourceAuthority(domain: string, url = ''): number {
   return 0
 }
 
-export function rankSources<T extends { domain: string; url: string }>(list: T[]): T[] {
+const DISCUSSION_DOMAINS = [
+  'reddit.com', 'news.ycombinator.com', 'stackexchange.com', 'stackoverflow.com', 'lobste.rs', 'lemmy.world', 'quora.com',
+]
+const DISCUSSION_SCRAPER_HINTS = ['sentinel-team.org', 'trustmebro.reviews']
+const VIDEO_DOMAINS = ['youtube.com', 'youtu.be', 'vimeo.com']
+const ACADEMIC_DOMAINS = ['arxiv.org', 'ar5iv.labs.arxiv.org', 'pubmed.ncbi.nlm.nih.gov', 'nature.com', 'sciencedirect.com', 'springer.com', 'ieee.org', 'acm.org', 'biorxiv.org', 'medrxiv.org']
+
+export function rankSources<T extends { domain: string; url: string }>(list: T[], focus?: FreeChatFocus): T[] {
   return list
-    .map((s, i) => ({ s, i, score: sourceAuthority(s.domain, s.url) }))
+    .map((s, i) => {
+      let score = sourceAuthority(s.domain, s.url)
+      const d = s.domain.toLowerCase().replace(/^www\./, '')
+      if (focus === 'discussions') {
+        if (DISCUSSION_DOMAINS.some((b) => hostMatches(d, b))) score += 4
+        if (DISCUSSION_SCRAPER_HINTS.some((h) => d.includes(h))) score -= 2
+      } else if (focus === 'videos') {
+        if (VIDEO_DOMAINS.some((b) => hostMatches(d, b))) score += 4
+      } else if (focus === 'academic') {
+        if (ACADEMIC_DOMAINS.some((b) => hostMatches(d, b)) || d.endsWith('.edu')) score += 4
+      }
+      return { s, i, score }
+    })
     .sort((a, b) => b.score - a.score || a.i - b.i)
     .map((x) => x.s)
 }
@@ -724,7 +743,7 @@ export async function streamFreeChatTurn(opts: {
   const toolCallUrls = new Map<string, string>()
   let lastSnapshot = ''
   const rankedSources = () =>
-    rankSources([...sourcesByUrl.values()])
+    rankSources([...sourcesByUrl.values()], focus)
       .slice(0, FREE_CHAT_MAX_SOURCES)
       .map((s) => ({ ...s, title: normalizeSourceTitle(s.title, s.url, s.domain) }))
   const addSources = (list: FreeChatSource[]) => {
