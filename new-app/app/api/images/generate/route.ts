@@ -8,6 +8,12 @@ import {
   type MingLoraId,
 } from '@/lib/image-styles'
 import { getAuthenticatedUserId } from '@/lib/server/auth/session'
+import { postprocessTransparentPng } from '@/lib/server/images/alpha-postprocess'
+import {
+  buildBatchProgressSteps,
+  createMonotonicProgressController,
+  sanitizeImageError,
+} from '@/lib/server/images/stream-helpers'
 
 export const runtime = 'nodejs'
 export const maxDuration = 300
@@ -186,6 +192,8 @@ async function callMingBatch(params: {
     steps: 12,
     transparent: Boolean(params.transparent),
     format: 'png',
+    width: params.width,
+    height: params.height,
   }
 
   if (params.lora) {
@@ -197,9 +205,6 @@ async function callMingBatch(params: {
 
   if (isEdit && params.referenceImageBase64) {
     payload.image_b64 = stripDataUrlPrefix(params.referenceImageBase64)
-  } else {
-    payload.width = params.width
-    payload.height = params.height
   }
 
   if (typeof params.seed === 'number' && Number.isFinite(params.seed)) {
@@ -251,7 +256,7 @@ async function callMingBatch(params: {
   }
 }
 
-function mapImages(
+async function mapImages(
   rawImages: MingImageRaw[],
   meta: {
     transparent: boolean
@@ -261,22 +266,37 @@ function mapImages(
     elapsedMs: number
     isEdit: boolean
   },
-): GeneratedImageItem[] {
+): Promise<GeneratedImageItem[]> {
   const now = new Date().toISOString()
-  return rawImages.map((img, i) => ({
-    id: `img-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 7)}`,
-    dataUrl: `data:${img.mime || 'image/png'};base64,${img.b64}`,
-    width: img.width,
-    height: img.height,
-    transparent: meta.transparent,
-    seed: img.seed,
-    styleId: meta.styleId,
-    lora: meta.lora,
-    prompt: meta.prompt,
-    elapsedMs: meta.elapsedMs,
-    createdAt: now,
-    isEdit: meta.isEdit,
-  }))
+  return Promise.all(
+    rawImages.map(async (img, i) => {
+      let b64 = img.b64
+      let mime = img.mime || 'image/png'
+      if (meta.transparent) {
+        try {
+          const processed = await postprocessTransparentPng(Buffer.from(img.b64, 'base64'))
+          b64 = processed.buffer.toString('base64')
+          mime = 'image/png'
+        } catch (err) {
+          console.error('[api/images/generate] transparent postprocess failed, using raw PNG:', err)
+        }
+      }
+      return {
+        id: `img-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 7)}`,
+        dataUrl: `data:${mime};base64,${b64}`,
+        width: img.width,
+        height: img.height,
+        transparent: meta.transparent,
+        seed: img.seed,
+        styleId: meta.styleId,
+        lora: meta.lora,
+        prompt: meta.prompt,
+        elapsedMs: meta.elapsedMs,
+        createdAt: now,
+        isEdit: meta.isEdit,
+      }
+    }),
+  )
 }
 
 export async function POST(req: NextRequest) {
@@ -355,16 +375,15 @@ export async function POST(req: NextRequest) {
           signal: req.signal,
         })
         totalElapsed += res.elapsedMs
-        allImages.push(
-          ...mapImages(res.images, {
-            transparent,
-            styleId: style?.id ?? null,
-            lora: res.lora,
-            prompt,
-            elapsedMs: res.elapsedMs,
-            isEdit,
-          }),
-        )
+        const mapped = await mapImages(res.images, {
+          transparent,
+          styleId: style?.id ?? null,
+          lora: res.lora,
+          prompt,
+          elapsedMs: res.elapsedMs,
+          isEdit,
+        })
+        allImages.push(...mapped)
       }
 
       return NextResponse.json({
@@ -375,14 +394,14 @@ export async function POST(req: NextRequest) {
         lora: activeLora,
       })
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Unable to create your image right now.'
-      return NextResponse.json({ error: msg }, { status: 502 })
+      console.error('[api/images/generate] sync request failed:', err)
+      return NextResponse.json({ error: sanitizeImageError(err) }, { status: 502 })
     } finally {
       slot.release()
     }
   }
 
-  // SSE streaming response with smooth plain-language progress narration (zero polling)
+  // SSE streaming response with strictly monotonic progress narration & keepalives (zero polling)
   const encoder = new TextEncoder()
   let ticker: ReturnType<typeof setInterval> | null = null
   const stream = new ReadableStream({
@@ -394,50 +413,43 @@ export async function POST(req: NextRequest) {
           /* client disconnected */
         }
       }
+      const sendKeepalive = () => {
+        try {
+          controller.enqueue(encoder.encode(': keepalive\n\n'))
+        } catch {
+          /* client disconnected */
+        }
+      }
 
       const startedAt = Date.now()
-      const stages = isEdit
-        ? [
-            { progress: 15, message: 'Preparing your reference image…' },
-            { progress: 42, message: 'Applying your creative edits…' },
-            { progress: 74, message: transparent ? 'Refining crisp details & transparency…' : 'Refining crisp details & lighting…' },
-            { progress: 90, message: 'Finishing touches…' },
-          ]
-        : requestedCount === 1
-          ? [
-              { progress: 14, message: activeLora ? `Loading ${style?.name ?? 'custom'} style model…` : 'Setting up your studio…' },
-              { progress: 45, message: style ? `Composing your ${style.name} concept…` : 'Composing your concept…' },
-              { progress: 76, message: transparent ? 'Refining crisp details & transparency…' : 'Refining crisp details & lighting…' },
-              { progress: 90, message: 'Polishing your artwork…' },
-            ]
-          : [
-              { progress: 12, message: activeLora ? `Loading ${style?.name ?? 'custom'} style model…` : 'Setting up your studio…' },
-              { progress: 38, message: `Composing ${requestedCount} concepts…` },
-              { progress: 68, message: transparent ? 'Refining crisp details & transparency…' : 'Refining lighting, color & crisp detail…' },
-              { progress: 88, message: 'Preparing your gallery…' },
-            ]
-
-      let stageIdx = 0
-      send('progress', { stage: 'setup', progress: stages[0].progress, message: stages[0].message })
+      const progressCtrl = createMonotonicProgressController((payload) => {
+        send('progress', payload)
+      })
 
       ticker = setInterval(() => {
-        stageIdx = Math.min(stageIdx + 1, stages.length - 1)
-        const s = stages[stageIdx]
-        send('progress', { stage: 'working', progress: s.progress, message: s.message })
+        const result = progressCtrl.tick()
+        if (result === 'keepalive') {
+          sendKeepalive()
+        }
       }, 6500)
 
       try {
         const batches = requestedCount === 8 ? [4, 4] : [requestedCount]
         const allImages: GeneratedImageItem[] = []
+        let lastBatchImages: GeneratedImageItem[] = []
 
         for (let b = 0; b < batches.length; b++) {
-          if (b === 1) {
-            send('progress', {
-              stage: 'batch2',
-              progress: 58,
-              message: 'First 4 ready — composing 4 more concepts…',
-            })
-          }
+          progressCtrl.setSteps(
+            buildBatchProgressSteps({
+              isEdit,
+              requestedCount,
+              batchIndex: b,
+              totalBatches: batches.length,
+              transparent,
+              styleName: style?.name ?? null,
+              activeLora,
+            }),
+          )
 
           const batchRes = await callMingBatch({
             endpoint,
@@ -454,7 +466,7 @@ export async function POST(req: NextRequest) {
             signal: req.signal,
           })
 
-          const mapped = mapImages(batchRes.images, {
+          const mapped = await mapImages(batchRes.images, {
             transparent,
             styleId: style?.id ?? null,
             lora: batchRes.lora,
@@ -463,16 +475,27 @@ export async function POST(req: NextRequest) {
             isEdit,
           })
           allImages.push(...mapped)
+          lastBatchImages = mapped
 
           if (batches.length > 1 && b === 0) {
-            send('partialImages', { images: mapped, completed: allImages.length, total: requestedCount })
+            send('partialImages', {
+              images: mapped,
+              batchIndex: 0,
+              completed: allImages.length,
+              total: requestedCount,
+            })
+            progressCtrl.emit('batch1-done', 50, 'First 4 ready — composing 4 more concepts…')
           }
         }
 
         if (ticker) clearInterval(ticker)
-        send('progress', { stage: 'saving', progress: 98, message: 'Saving to your gallery…' })
+        progressCtrl.emit('saving', 98, 'Saving to your gallery…')
+
+        const isIncremental = batches.length > 1
         send('done', {
-          images: allImages,
+          images: isIncremental ? lastBatchImages : allImages,
+          incremental: isIncremental,
+          total: allImages.length,
           elapsedMs: Date.now() - startedAt,
           transparent,
           styleId: style?.id ?? null,
@@ -480,8 +503,8 @@ export async function POST(req: NextRequest) {
         })
       } catch (err) {
         if (ticker) clearInterval(ticker)
-        const msg = err instanceof Error ? err.message : 'Unable to create your image right now.'
-        send('error', { error: msg })
+        console.error('[api/images/generate] SSE stream failed:', err)
+        send('error', { error: sanitizeImageError(err) })
       } finally {
         if (ticker) clearInterval(ticker)
         slot.release()
