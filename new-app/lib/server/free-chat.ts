@@ -475,6 +475,149 @@ function buildFollowUps(
   return out.slice(0, 3)
 }
 
+
+export type FreeChatMediaAttachment = {
+  kind: 'image' | 'video' | 'audio'
+  name: string
+  mimeType: string
+  data: string // base64
+}
+
+function audioFormatFromMime(mimeType: string, name: string): string {
+  const m = mimeType.toLowerCase()
+  if (m.includes('wav')) return 'wav'
+  if (m.includes('mpeg') || m.includes('mp3')) return 'mp3'
+  if (m.includes('ogg')) return 'ogg'
+  if (m.includes('flac')) return 'flac'
+  if (m.includes('webm')) return 'webm'
+  if (m.includes('mp4') || m.includes('m4a') || m.includes('aac')) return 'mp4'
+  const ext = name.split('.').pop()?.toLowerCase() || ''
+  if (['wav', 'mp3', 'ogg', 'flac', 'webm', 'm4a', 'aac'].includes(ext)) return ext === 'm4a' ? 'mp4' : ext
+  return 'wav'
+}
+
+async function runMuseEmberMultimodalTurn(opts: {
+  prompt: string
+  media: FreeChatMediaAttachment[]
+  signal: AbortSignal
+  onActivity: (a: FreeChatActivity) => void
+  onDelta: (fullText: string) => void
+}): Promise<string> {
+  const apiKey = process.env.MUSE_EMBER_API_KEY?.trim()
+  if (!apiKey) {
+    throw new Error('MUSE_EMBER_API_KEY is not configured on this server.')
+  }
+
+  const hasAudio = opts.media.some((m) => m.kind === 'audio')
+  const hasVideo = opts.media.some((m) => m.kind === 'video')
+  const label = hasVideo
+    ? 'Inspecting your attached video with Muse Ember 1.1…'
+    : hasAudio
+      ? 'Listening to your attached audio with Muse Ember 1.1…'
+      : 'Inspecting your attached image with Muse Ember 1.1…'
+
+  opts.onActivity({ id: 'think', kind: 'thinking', label, done: false })
+
+  if (hasAudio && !hasVideo) {
+    // Verified 200 OK format for Muse Ember 1.1 audio: /v1/chat/completions with input_audio
+    const contentParts: Array<Record<string, unknown>> = [
+      { type: 'text', text: opts.prompt },
+      ...opts.media.map((m) =>
+        m.kind === 'audio'
+          ? {
+              type: 'input_audio',
+              input_audio: { data: m.data, format: audioFormatFromMime(m.mimeType, m.name) },
+            }
+          : {
+              type: 'image_url',
+              image_url: { url: `data:${m.mimeType};base64,${m.data}` },
+            },
+      ),
+    ]
+    const res = await fetch('https://api.meta.ai/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        model: 'muse-ember-1.1',
+        reasoning_effort: 'low',
+        max_tokens: 2048,
+        messages: [
+          {
+            role: 'system',
+            content: 'You are Transovo AI powered by Muse Ember 1.1. Inspect the attached media carefully and answer the user directly and concisely.',
+          },
+          { role: 'user', content: contentParts },
+        ],
+      }),
+      signal: opts.signal,
+    })
+    if (!res.ok) {
+      throw new Error(`Muse Ember 1.1 audio error (${res.status})`)
+    }
+    const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> }
+    const text = redactSecrets(data.choices?.[0]?.message?.content?.trim() ?? '')
+    if (!text) throw new Error('Muse Ember 1.1 returned an empty response.')
+    opts.onActivity({ id: 'think', kind: 'thinking', label, done: true })
+    opts.onDelta(text)
+    return text
+  }
+
+  // Verified 200 OK format for Muse Ember 1.1 image & video: /v1/responses with input_image & input_file
+  const contentParts: Array<Record<string, unknown>> = [
+    { type: 'input_text', text: opts.prompt },
+    ...opts.media.map((m) =>
+      m.kind === 'image'
+        ? {
+            type: 'input_image',
+            image_url: `data:${m.mimeType};base64,${m.data}`,
+          }
+        : {
+            type: 'input_file',
+            filename: m.name,
+            file_data: `data:${m.mimeType};base64,${m.data}`,
+          },
+    ),
+  ]
+
+  const res = await fetch('https://api.meta.ai/v1/responses', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${apiKey}`,
+    },
+    body: JSON.stringify({
+      model: 'muse-ember-1.1',
+      store: false,
+      reasoning: { effort: 'low' },
+      max_output_tokens: 2048,
+      instructions: 'You are Transovo AI powered by Muse Ember 1.1. Inspect the attached media carefully and answer the user directly and concisely.',
+      input: [{ role: 'user', content: contentParts }],
+    }),
+    signal: opts.signal,
+  })
+  if (!res.ok) {
+    throw new Error(`Muse Ember 1.1 multimodal error (${res.status})`)
+  }
+  const data = (await res.json()) as {
+    output?: Array<{ type?: string; content?: Array<{ type?: string; text?: string }> }>
+  }
+  const text = redactSecrets(
+    (data.output ?? [])
+      .filter((item) => item.type === 'message')
+      .flatMap((item) => item.content ?? [])
+      .map((c) => c.text ?? '')
+      .join('\n')
+      .trim(),
+  )
+  if (!text) throw new Error('Muse Ember 1.1 returned an empty response.')
+  opts.onActivity({ id: 'think', kind: 'thinking', label, done: true })
+  opts.onDelta(text)
+  return text
+}
+
 export type FreeChatTextAttachment = {
   name: string
   mimeType: string
@@ -488,6 +631,7 @@ export async function streamFreeChatTurn(opts: {
   depth?: FreeChatDepth
   siteDomain?: string
   images?: PromptImage[]
+  media?: FreeChatMediaAttachment[]
   attachments?: FreeChatTextAttachment[]
   signal: AbortSignal
   onActivity: (a: FreeChatActivity) => void
@@ -509,6 +653,42 @@ export async function streamFreeChatTurn(opts: {
   const depth: FreeChatDepth = opts.depth ?? 'balanced'
   const siteDomain = focus === 'site' ? sanitizeSiteDomain(opts.siteDomain) : ''
   const startedAt = Date.now()
+
+  // Native Muse Ember 1.1 multimodal path for uploaded video, audio, and images
+  const allMedia: FreeChatMediaAttachment[] = [
+    ...(opts.media ?? []),
+    ...(opts.images ?? []).map((img) => ({
+      kind: 'image' as const,
+      name: img.name || 'image.png',
+      mimeType: img.mediaType,
+      data: img.data,
+    })),
+  ]
+  if (allMedia.length > 0 && (process.env.MUSE_EMBER_API_KEY?.trim() || allMedia.some((m) => m.kind !== 'image'))) {
+    const attachmentBlocks = (opts.attachments ?? []).map(
+      (a) => `<attached_file name="${a.name.replace(/"/g, '')}" type="${a.mimeType}">\n${a.text}\n</attached_file>`,
+    )
+    const mediaPrompt = attachmentBlocks.length
+      ? `${attachmentBlocks.join('\n\n')}\n\n${opts.message}`
+      : opts.message
+    const answer = await runMuseEmberMultimodalTurn({
+      prompt: mediaPrompt,
+      media: allMedia,
+      signal: opts.signal,
+      onActivity: opts.onActivity,
+      onDelta: opts.onDelta,
+    })
+    return {
+      text: answer,
+      sources: [],
+      images: [],
+      videos: [],
+      widget: null,
+      followUps: [],
+      elapsedMs: Date.now() - startedAt,
+    }
+  }
+
   const c = await harness(opts.chatId, { customer: FREE_CHAT_CUSTOMER, main: false })
   if (c.fresh) {
     const created = await c.remote.session.create({ cwd: HOST_JOBS + opts.chatId, sessionId: c.sessionId })

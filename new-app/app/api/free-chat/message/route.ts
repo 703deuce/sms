@@ -11,6 +11,7 @@ import {
   recordTurnUsage,
   setSessionCookie,
   streamFreeChatTurn,
+  type FreeChatMediaAttachment,
   type FreeChatTextAttachment,
 } from '@/lib/server/free-chat'
 import type { PromptImage } from '@/lib/server/agent-lab-harness'
@@ -24,11 +25,15 @@ const ENC = new TextEncoder()
 const VALID_FOCUS = new Set<FreeChatFocus>(['web', 'discussions', 'academic', 'videos', 'site'])
 const VALID_DEPTH = new Set<FreeChatDepth>(['speed', 'balanced', 'deep'])
 const MAX_UPLOAD_FILES = 5
-const MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+const MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024
+const MAX_AUDIO_BYTES = 15 * 1024 * 1024
+const MAX_VIDEO_BYTES = 20 * 1024 * 1024
 const MAX_FILE_TEXT_CHARS = 24_000
 const MAX_TOTAL_TEXT_CHARS = 48_000
 const IMAGE_MIME_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif'])
+const VIDEO_EXTS = new Set(['mp4', 'webm', 'mov', 'm4v', 'mpeg', 'mpg', 'avi'])
+const AUDIO_EXTS = new Set(['wav', 'mp3', 'm4a', 'ogg', 'flac', 'aac'])
 const TEXT_EXTENSIONS = new Set([
   'txt', 'md', 'markdown', 'csv', 'tsv', 'json', 'jsonl', 'xml', 'yaml', 'yml',
   'html', 'htm', 'css', 'scss', 'js', 'mjs', 'cjs', 'ts', 'tsx', 'jsx',
@@ -82,6 +87,7 @@ export async function POST(request: NextRequest) {
 
   let body: { message?: unknown; focus?: unknown; depth?: unknown; siteDomain?: unknown } = {}
   const uploadedImages: PromptImage[] = []
+  const uploadedMedia: FreeChatMediaAttachment[] = []
   const uploadedAttachments: FreeChatTextAttachment[] = []
 
   const contentType = request.headers.get('content-type') || ''
@@ -106,7 +112,7 @@ export async function POST(request: NextRequest) {
     for (const f of rawFiles) {
       const safeName = (f.name || 'attachment').slice(0, 120)
       if (f.size > MAX_UPLOAD_BYTES) {
-        return Response.json({ error: `"${safeName}" exceeds the 10 MB file limit.` }, { status: 400 })
+        return Response.json({ error: `"${safeName}" exceeds the 20 MB upload limit.` }, { status: 400 })
       }
       const ext = fileExt(safeName)
       const mime = (f.type || '').toLowerCase()
@@ -126,6 +132,18 @@ export async function POST(request: NextRequest) {
           data: buf.toString('base64'),
           name: safeName,
         })
+      } else if (mime.startsWith('video/') || VIDEO_EXTS.has(ext)) {
+        if (f.size > MAX_VIDEO_BYTES) {
+          return Response.json({ error: `Video "${safeName}" exceeds the 20 MB video limit.` }, { status: 400 })
+        }
+        const mediaMime = mime.startsWith('video/') ? mime : ext === 'mov' ? 'video/quicktime' : `video/${ext === 'm4v' ? 'mp4' : ext}`
+        uploadedMedia.push({ kind: 'video', name: safeName, mimeType: mediaMime, data: buf.toString('base64') })
+      } else if (mime.startsWith('audio/') || AUDIO_EXTS.has(ext)) {
+        if (f.size > MAX_AUDIO_BYTES) {
+          return Response.json({ error: `Audio "${safeName}" exceeds the 15 MB audio limit.` }, { status: 400 })
+        }
+        const mediaMime = mime.startsWith('audio/') ? mime : ext === 'mp3' ? 'audio/mpeg' : ext === 'm4a' ? 'audio/mp4' : `audio/${ext}`
+        uploadedMedia.push({ kind: 'audio', name: safeName, mimeType: mediaMime, data: buf.toString('base64') })
       } else if (mime === 'application/pdf' || ext === 'pdf') {
         const extracted = await extractPdfText(buf)
         const clipped = (extracted || '[PDF had no extractable text layer]').slice(
@@ -141,7 +159,7 @@ export async function POST(request: NextRequest) {
         uploadedAttachments.push({ name: safeName, mimeType: mime || 'text/plain', text: clipped || '[Empty file]' })
       } else {
         return Response.json(
-          { error: `Unsupported file type for "${safeName}". Upload images (PNG, JPG, WebP, GIF), PDFs, or text/CSV/JSON/code files.` },
+          { error: `Unsupported file type for "${safeName}". Upload images, videos (MP4/WebM/MOV), audio (WAV/MP3/M4A/OGG), PDFs, or text/CSV/JSON/code files.` },
           { status: 400 },
         )
       }
@@ -154,7 +172,7 @@ export async function POST(request: NextRequest) {
     }
   }
 
-  const hasAttachments = uploadedImages.length > 0 || uploadedAttachments.length > 0
+  const hasAttachments = uploadedImages.length > 0 || uploadedMedia.length > 0 || uploadedAttachments.length > 0
   const raw =
     typeof body.message === 'string' && body.message.trim()
       ? body.message.trim()
@@ -259,6 +277,7 @@ export async function POST(request: NextRequest) {
         depth,
         siteDomain,
         images: uploadedImages.length ? uploadedImages : undefined,
+        media: uploadedMedia.length ? uploadedMedia : undefined,
         attachments: uploadedAttachments.length ? uploadedAttachments : undefined,
         signal: streamAbort.signal,
         onActivity: (activity) => send('activity', activity),

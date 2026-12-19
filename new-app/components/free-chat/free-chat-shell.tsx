@@ -32,6 +32,7 @@ import {
   Sparkles,
   Square,
   Video,
+  Volume2,
   X,
 } from 'lucide-react'
 import { MarketingLogo } from '@/components/marketing/logo'
@@ -83,7 +84,7 @@ type SourceItem = SourceEvidenceItem
 
 type ChatAttachmentBadge = {
   name: string
-  isImage: boolean
+  kind: 'image' | 'video' | 'audio' | 'file'
   previewUrl?: string
   sizeLabel: string
 }
@@ -92,7 +93,7 @@ type PendingAttachment = {
   id: string
   file: File
   name: string
-  isImage: boolean
+  kind: 'image' | 'video' | 'audio' | 'file'
   previewUrl?: string
   sizeLabel: string
 }
@@ -493,16 +494,19 @@ export function FreeChatShell() {
           break
         }
         const isImage = file.type.startsWith('image/') || /\.(png|jpe?g|webp|gif)$/i.test(file.name)
-        const maxBytes = isImage ? 5 * 1024 * 1024 : 10 * 1024 * 1024
+        const isVideo = !isImage && (file.type.startsWith('video/') || /\.(mp4|webm|mov|m4v|mpeg|mpg|avi)$/i.test(file.name))
+        const isAudio = !isImage && !isVideo && (file.type.startsWith('audio/') || /\.(wav|mp3|m4a|ogg|flac|aac)$/i.test(file.name))
+        const kind: PendingAttachment['kind'] = isImage ? 'image' : isVideo ? 'video' : isAudio ? 'audio' : 'file'
+        const maxBytes = isImage ? 5 * 1024 * 1024 : isVideo ? 20 * 1024 * 1024 : isAudio ? 15 * 1024 * 1024 : 10 * 1024 * 1024
         if (file.size > maxBytes) {
-          setUploadError(`"${file.name}" is too large (max ${isImage ? '5 MB for images' : '10 MB'}).`)
+          setUploadError(`"${file.name}" is too large (max ${Math.round(maxBytes / (1024 * 1024))} MB).`)
           continue
         }
         next.push({
           id: `att-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
           file,
           name: file.name || (isImage ? 'pasted-image.png' : 'attachment.txt'),
-          isImage,
+          kind,
           previewUrl: isImage ? URL.createObjectURL(file) : undefined,
           sizeLabel: formatAttachmentSize(file.size),
         })
@@ -690,7 +694,7 @@ export function FreeChatShell() {
         attachments: hasFiles
           ? currentAttachments.map((a) => ({
               name: a.name,
-              isImage: a.isImage,
+              kind: a.kind,
               previewUrl: a.previewUrl,
               sizeLabel: a.sizeLabel,
             }))
@@ -1113,8 +1117,12 @@ export function FreeChatShell() {
               key={att.id}
               className="inline-flex items-center gap-2 rounded-xl border border-[#dce6fb] bg-[#f5f8ff] py-1 pr-1.5 pl-2 text-xs text-[#0b1f33]"
             >
-              {att.isImage && att.previewUrl ? (
+              {att.kind === 'image' && att.previewUrl ? (
                 <img src={att.previewUrl} alt={att.name} className="size-7 rounded-md object-cover" />
+              ) : att.kind === 'video' ? (
+                <Video className="size-4 shrink-0 text-[#1652f0]" aria-hidden />
+              ) : att.kind === 'audio' ? (
+                <Volume2 className="size-4 shrink-0 text-[#1652f0]" aria-hidden />
               ) : (
                 <FileText className="size-4 shrink-0 text-[#1652f0]" aria-hidden />
               )}
@@ -1182,7 +1190,7 @@ export function FreeChatShell() {
             ref={fileInputRef}
             type="file"
             multiple
-            accept="image/*,.pdf,.txt,.md,.csv,.tsv,.json,.xml,.yaml,.yml,.html,.css,.js,.ts,.tsx,.jsx,.py,.sql,.log"
+            accept="image/*,video/*,audio/*,.pdf,.txt,.md,.csv,.tsv,.json,.xml,.yaml,.yml,.html,.css,.js,.ts,.tsx,.jsx,.py,.sql,.log"
             data-testid="chat-file-input"
             className="hidden"
             onChange={(e) => {
@@ -1196,7 +1204,7 @@ export function FreeChatShell() {
             onClick={() => fileInputRef.current?.click()}
             disabled={rateLimited || streaming}
             aria-label="Attach files or images"
-            title="Attach files or images (PDF, CSV, TXT, code, PNG/JPG/WebP)"
+            title="Attach images, video, audio, PDFs, or text/CSV/code files"
             className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-[#f8fafc] px-2.5 text-xs font-medium text-[#334155] transition-all hover:border-[#1652f0]/35 hover:text-[#0f3fc4] disabled:opacity-50"
           >
             <Paperclip className="size-3.5" aria-hidden />
@@ -1552,8 +1560,12 @@ export function FreeChatShell() {
                                   key={`${att.name}-${idx}`}
                                   className="inline-flex items-center gap-2 rounded-xl border border-[#cfe0fb] bg-white px-2.5 py-1.5 text-xs text-[#0b1f33]"
                                 >
-                                  {att.isImage && att.previewUrl ? (
+                                  {att.kind === 'image' && att.previewUrl ? (
                                     <img src={att.previewUrl} alt={att.name} className="size-10 rounded-md object-cover" />
+                                  ) : att.kind === 'video' ? (
+                                    <Video className="size-4 shrink-0 text-[#1652f0]" aria-hidden />
+                                  ) : att.kind === 'audio' ? (
+                                    <Volume2 className="size-4 shrink-0 text-[#1652f0]" aria-hidden />
                                   ) : (
                                     <FileText className="size-4 shrink-0 text-[#1652f0]" aria-hidden />
                                   )}
