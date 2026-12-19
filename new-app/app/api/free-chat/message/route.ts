@@ -84,7 +84,7 @@ async function extractPdfText(buf: Buffer): Promise<string> {
 export async function POST(request: NextRequest) {
   const { session, ip } = getOrCreateSession(request)
 
-  let body: { message?: unknown; focus?: unknown; depth?: unknown; siteDomain?: unknown; webSearch?: unknown } = {}
+  let body: { message?: unknown; focus?: unknown; depth?: unknown; siteDomain?: unknown; webSearch?: unknown; timezone?: unknown } = {}
   const uploadedImages: PromptImage[] = []
   const uploadedMedia: FreeChatMediaAttachment[] = []
   const uploadedAttachments: FreeChatTextAttachment[] = []
@@ -103,6 +103,7 @@ export async function POST(request: NextRequest) {
       depth: form.get('depth') ?? 'balanced',
       siteDomain: form.get('siteDomain') ?? '',
       webSearch: form.get('webSearch') ?? 'true',
+      timezone: form.get('timezone') ?? '',
     }
     const rawFiles = form.getAll('files').filter((v): v is File => v instanceof File && v.size > 0)
     if (rawFiles.length > MAX_UPLOAD_FILES) {
@@ -200,6 +201,7 @@ export async function POST(request: NextRequest) {
   const siteDomain = focus === 'site' && typeof body.siteDomain === 'string' ? sanitizeSiteDomain(body.siteDomain) : ''
 
   const webSearch = body.webSearch === false || body.webSearch === 'false' ? false : true
+  const timezone = typeof body.timezone === 'string' ? body.timezone.trim().slice(0, 64) : ''
   const { session: updatedSession } = recordTurnUsage(session, ip)
 
   const streamAbort = new AbortController()
@@ -263,6 +265,7 @@ export async function POST(request: NextRequest) {
         depth,
         siteDomain,
         webSearch,
+        timezone,
         images: uploadedImages.length ? uploadedImages : undefined,
         media: uploadedMedia.length ? uploadedMedia : undefined,
         attachments: uploadedAttachments.length ? uploadedAttachments : undefined,
@@ -287,6 +290,7 @@ export async function POST(request: NextRequest) {
             widget: result.widget,
             followUps: result.followUps,
             elapsedMs: result.elapsedMs,
+            calculations: result.calculations ?? [],
             used: updatedSession.used,
             unlimited: true,
           })

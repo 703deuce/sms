@@ -803,6 +803,7 @@ export function FreeChatShell() {
           fd.append('focus', focus)
           fd.append('depth', depth)
           fd.append('webSearch', String(webSearch))
+          try { fd.append('timezone', Intl.DateTimeFormat().resolvedOptions().timeZone || '') } catch {}
           if (focus === 'site') fd.append('siteDomain', sanitizeSiteDomain(siteDomain))
           for (const a of currentAttachments) fd.append('files', a.file, a.name)
           res = await fetch('/api/free-chat/message', {
@@ -819,6 +820,7 @@ export function FreeChatShell() {
               focus,
               depth,
               webSearch,
+              timezone: (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || '' } catch { return '' } })(),
               siteDomain: focus === 'site' ? sanitizeSiteDomain(siteDomain) : undefined,
             }),
             signal: ctrl.signal,

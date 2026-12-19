@@ -6,6 +6,13 @@ import { redactSecrets } from '@/lib/server/agent-lab'
 import { addPassage, buildSourceEvidence, extractSourcesWithSnippets, numberInlineCitations } from '@/lib/source-evidence'
 import { fetchRelatedImages, type FreeChatImage } from '@/lib/server/free-chat-images'
 import { fetchRelatedVideos } from '@/lib/server/free-chat-videos'
+import {
+  buildClockLine,
+  CALCULATE_TOOL_DESCRIPTION,
+  NO_MENTAL_MATH_RULE,
+  runCalculation,
+  type CalculationRecord,
+} from '@/lib/server/free-chat-calc'
 import { resolveInstantWidget } from '@/lib/server/free-chat-widgets'
 import {
   sanitizeSiteDomain,
@@ -515,12 +522,27 @@ function audioFormatFromMime(mimeType: string, name: string): string {
   return 'wav'
 }
 
+const MAX_CALC_ROUNDS = 5
+
+function buildChatSystemPrompt(clockLine: string, mediaCount: number): string {
+  const mediaLine = mediaCount > 0
+    ? ' Inspect the attached media carefully and answer the user directly and concisely.'
+    : ' Answer the user directly and concisely.'
+  return [
+    'You are Transovo AI powered by Muse Ember 1.1.' + mediaLine,
+    clockLine,
+    NO_MENTAL_MATH_RULE,
+  ].join('\n\n')
+}
+
 async function runMuseEmberMultimodalTurn(opts: {
   prompt: string
   media: FreeChatMediaAttachment[]
+  systemPrompt: string
   signal: AbortSignal
   onActivity: (a: FreeChatActivity) => void
   onDelta: (fullText: string) => void
+  calculations: CalculationRecord[]
 }): Promise<string> {
   const apiKey = process.env.MUSE_EMBER_API_KEY?.trim()
   if (!apiKey) {
@@ -551,8 +573,39 @@ async function runMuseEmberMultimodalTurn(opts: {
 
   opts.onActivity({ id: 'think', kind: 'thinking', label, done: false })
 
+  const execCalc = async (rawArgs: string): Promise<string> => {
+    let code = ''
+    try {
+      const parsed = JSON.parse(rawArgs || '{}') as { code?: unknown }
+      code = typeof parsed.code === 'string' ? parsed.code : ''
+    } catch {
+      code = rawArgs || ''
+    }
+    const id = `calc-${opts.calculations.length + 1}`
+    opts.onActivity({ id, kind: 'thinking', label: 'Calculating on the server…', done: false })
+    const rec = await runCalculation(code, opts.signal)
+    opts.calculations.push(rec)
+    console.info('[free-chat] calculate tool', JSON.stringify({ ok: rec.ok, code: rec.code.slice(0, 300), result: rec.result.slice(0, 300) }))
+    opts.onActivity({ id, kind: 'thinking', label: rec.ok ? `Calculated on the server: ${rec.result.slice(0, 60)}` : 'Calculation tool returned an error', done: true })
+    return rec.result
+  }
+
+  const finish = (text: string): string => {
+    const clean = redactSecrets(text.trim())
+    if (!clean) throw new Error('Muse Ember 1.1 returned an empty response.')
+    opts.onActivity({ id: 'think', kind: 'thinking', label, done: true })
+    opts.onDelta(clean)
+    return clean
+  }
+
+  const codeParam = {
+    type: 'object',
+    properties: { code: { type: 'string', description: 'JavaScript calculation code; a single expression, or multi-line code using return or print(...).' } },
+    required: ['code'],
+  }
+
   if (hasAudio && !hasVideo) {
-    // Verified 200 OK format for Muse Ember 1.1 audio: /v1/chat/completions with input_audio
+    // Verified 200 OK format for Muse Ember 1.1 audio: /v1/chat/completions with input_audio (+ tools)
     const contentParts: Array<Record<string, unknown>> = [
       { type: 'text', text: opts.prompt },
       ...opts.media.map((m) =>
@@ -567,35 +620,52 @@ async function runMuseEmberMultimodalTurn(opts: {
             },
       ),
     ]
-    const res = await fetch(`${relayBase}/v1/chat/completions`, {
-      method: 'POST',
-      headers: relayHeaders,
-      body: JSON.stringify({
-        model: 'muse-ember-1.1',
-        reasoning_effort: 'low',
-        max_tokens: 16384,
-        messages: [
-          {
-            role: 'system',
-            content: 'You are Transovo AI powered by Muse Ember 1.1. Inspect the attached media carefully and answer the user directly and concisely.',
-          },
-          { role: 'user', content: contentParts },
-        ],
-      }),
-      signal: opts.signal,
-    })
-    if (!res.ok) {
-      throw new Error(`Muse Ember 1.1 audio error (${res.status})`)
+    const messages: Array<Record<string, unknown>> = [
+      { role: 'system', content: opts.systemPrompt },
+      { role: 'user', content: contentParts },
+    ]
+    for (let round = 0; round <= MAX_CALC_ROUNDS; round++) {
+      const allowTools = round < MAX_CALC_ROUNDS
+      const res = await fetch(`${relayBase}/v1/chat/completions`, {
+        method: 'POST',
+        headers: relayHeaders,
+        body: JSON.stringify({
+          model: 'muse-ember-1.1',
+          reasoning_effort: 'low',
+          max_tokens: 16384,
+          tools: [{ type: 'function', function: { name: 'calculate', description: CALCULATE_TOOL_DESCRIPTION, parameters: codeParam } }],
+          ...(allowTools ? {} : { tool_choice: 'none' }),
+          messages,
+        }),
+        signal: opts.signal,
+      })
+      if (!res.ok) {
+        throw new Error(`Muse Ember 1.1 audio error (${res.status})`)
+      }
+      const data = (await res.json()) as {
+        choices?: Array<{
+          message?: {
+            content?: string | null
+            tool_calls?: Array<{ id: string; type?: string; function?: { name?: string; arguments?: string } }>
+          }
+        }>
+      }
+      const msg = data.choices?.[0]?.message
+      const calls = (msg?.tool_calls ?? []).filter((c) => c.function?.name === 'calculate')
+      if (allowTools && calls.length > 0) {
+        messages.push({ role: 'assistant', content: msg?.content ?? '', tool_calls: msg?.tool_calls })
+        for (const c of msg?.tool_calls ?? []) {
+          const out = c.function?.name === 'calculate' ? await execCalc(c.function?.arguments ?? '') : 'Unknown tool.'
+          messages.push({ role: 'tool', tool_call_id: c.id, content: out })
+        }
+        continue
+      }
+      return finish(msg?.content?.trim() ?? '')
     }
-    const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> }
-    const text = redactSecrets(data.choices?.[0]?.message?.content?.trim() ?? '')
-    if (!text) throw new Error('Muse Ember 1.1 returned an empty response.')
-    opts.onActivity({ id: 'think', kind: 'thinking', label, done: true })
-    opts.onDelta(text)
-    return text
+    throw new Error('Muse Ember 1.1 did not finish the calculation.')
   }
 
-  // Verified 200 OK format for Muse Ember 1.1 image & video: /v1/responses with input_image & input_file
+  // Verified 200 OK format for Muse Ember 1.1 text/image/video: /v1/responses with input_image & input_file (+ tools)
   const contentParts: Array<Record<string, unknown>> = [
     { type: 'input_text', text: opts.prompt },
     ...opts.media.map((m) =>
@@ -612,37 +682,59 @@ async function runMuseEmberMultimodalTurn(opts: {
     ),
   ]
 
-  const res = await fetch(`${relayBase}/v1/responses`, {
-    method: 'POST',
-    headers: relayHeaders,
-    body: JSON.stringify({
-      model: 'muse-ember-1.1',
-      store: false,
-      reasoning: { effort: 'low' },
-      max_output_tokens: 16384,
-      instructions: 'You are Transovo AI powered by Muse Ember 1.1. Inspect the attached media carefully and answer the user directly and concisely.',
-      input: [{ role: 'user', content: contentParts }],
-    }),
-    signal: opts.signal,
-  })
-  if (!res.ok) {
-    throw new Error(`Muse Ember 1.1 multimodal error (${res.status})`)
-  }
-  const data = (await res.json()) as {
-    output?: Array<{ type?: string; content?: Array<{ type?: string; text?: string }> }>
-  }
-  const text = redactSecrets(
-    (data.output ?? [])
+  const input: Array<Record<string, unknown>> = [{ role: 'user', content: contentParts }]
+  for (let round = 0; round <= MAX_CALC_ROUNDS; round++) {
+    const allowTools = round < MAX_CALC_ROUNDS
+    const res = await fetch(`${relayBase}/v1/responses`, {
+      method: 'POST',
+      headers: relayHeaders,
+      body: JSON.stringify({
+        model: 'muse-ember-1.1',
+        store: false,
+        reasoning: { effort: 'low' },
+        max_output_tokens: 16384,
+        instructions: opts.systemPrompt,
+        tools: [{ type: 'function', name: 'calculate', description: CALCULATE_TOOL_DESCRIPTION, parameters: codeParam }],
+        ...(allowTools ? {} : { tool_choice: 'none' }),
+        input,
+      }),
+      signal: opts.signal,
+    })
+    if (!res.ok) {
+      throw new Error(`Muse Ember 1.1 multimodal error (${res.status})`)
+    }
+    const data = (await res.json()) as {
+      output?: Array<{
+        type?: string
+        call_id?: string
+        name?: string
+        arguments?: string
+        content?: Array<{ type?: string; text?: string }>
+      }>
+    }
+    const output = data.output ?? []
+    const calls = output.filter((o) => o.type === 'function_call' && o.name === 'calculate')
+    if (allowTools && calls.length > 0) {
+      for (const o of output) {
+        if (o.type === 'function_call') {
+          input.push({ type: 'function_call', call_id: o.call_id, name: o.name, arguments: o.arguments })
+        }
+      }
+      for (const c of calls) {
+        const out = await execCalc(c.arguments ?? '')
+        input.push({ type: 'function_call_output', call_id: c.call_id, output: out })
+      }
+      continue
+    }
+    const text = output
       .filter((item) => item.type === 'message')
       .flatMap((item) => item.content ?? [])
       .map((c) => c.text ?? '')
       .join('\n')
-      .trim(),
-  )
-  if (!text) throw new Error('Muse Ember 1.1 returned an empty response.')
-  opts.onActivity({ id: 'think', kind: 'thinking', label, done: true })
-  opts.onDelta(text)
-  return text
+      .trim()
+    return finish(text)
+  }
+  throw new Error('Muse Ember 1.1 did not finish the calculation.')
 }
 
 export type FreeChatTextAttachment = {
@@ -658,6 +750,7 @@ export async function streamFreeChatTurn(opts: {
   depth?: FreeChatDepth
   siteDomain?: string
   webSearch?: boolean
+  timezone?: string
   images?: PromptImage[]
   media?: FreeChatMediaAttachment[]
   attachments?: FreeChatTextAttachment[]
@@ -676,6 +769,7 @@ export async function streamFreeChatTurn(opts: {
   widget: FreeChatWidget | null
   followUps: string[]
   elapsedMs: number
+  calculations?: CalculationRecord[]
 }> {
   const focus: FreeChatFocus = opts.focus ?? 'web'
   const depth: FreeChatDepth = opts.depth ?? 'balanced'
@@ -702,12 +796,16 @@ export async function streamFreeChatTurn(opts: {
     const mediaPrompt = attachmentBlocks.length
       ? `${attachmentBlocks.join('\n\n')}\n\n${opts.message}`
       : opts.message
+    const clock = buildClockLine(opts.timezone)
+    const calculations: CalculationRecord[] = []
     const answer = await runMuseEmberMultimodalTurn({
       prompt: mediaPrompt,
       media: allMedia,
+      systemPrompt: buildChatSystemPrompt(clock.line, allMedia.length),
       signal: opts.signal,
       onActivity: opts.onActivity,
       onDelta: opts.onDelta,
+      calculations,
     })
     return {
       text: answer,
@@ -717,6 +815,7 @@ export async function streamFreeChatTurn(opts: {
       widget: null,
       followUps: [],
       elapsedMs: Date.now() - startedAt,
+      calculations,
     }
   }
 
@@ -895,7 +994,10 @@ export async function streamFreeChatTurn(opts: {
     (a) => `<attached_file name="${a.name.replace(/"/g, '')}" type="${a.mimeType}">\n${a.text}\n</attached_file>`,
   )
   const hasUploads = attachmentBlocks.length > 0 || (opts.images?.length ?? 0) > 0
-  const basePrompt = buildFocusedPrompt(opts.message, focus, depth, siteDomain)
+  const harnessClock = buildClockLine(opts.timezone)
+  const harnessMathRule =
+    'MATH RULE (zero exceptions): NEVER do ANY math in your head, no matter how trivial or easy it looks — not even 2+2, basic counts, sums, totals, percentages, financial or interest calculations, unit conversions, rounding, or date/time/weekday/interval arithmetic. ALWAYS compute with a real tool (run python3, or date for dates) and report its exact computed result. Use tools for facts you could get wrong: arithmetic, totals, counts, dates, weekdays and time zones (python3, date). Not mental math.'
+  const basePrompt = `${harnessClock.line}\n[${harnessMathRule}]\n\n${buildFocusedPrompt(opts.message, focus, depth, siteDomain)}`
   const effectivePrompt = hasUploads
     ? [
         attachmentBlocks.length > 0
