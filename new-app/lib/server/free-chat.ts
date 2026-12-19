@@ -363,7 +363,7 @@ function buildFocusedPrompt(
   const directives: string[] = []
 
   if (focus === 'discussions') {
-    directives.push('You MUST search community discussions and forums using site:reddit.com or site:news.ycombinator.com or forum queries, and cite real community discussion threads.')
+    directives.push('You MUST run at least one search with site:reddit.com AND search community forums (such as site:news.ycombinator.com or Stack Exchange), and cite real Reddit (reddit.com/r/...) and community discussion threads.')
   } else if (focus === 'academic') {
     directives.push('You MUST search peer-reviewed research and academic sources using site:arxiv.org, site:pubmed.ncbi.nlm.nih.gov, site:nature.com, or site:.edu, and cite scholarly/academic pages.')
   } else if (focus === 'videos') {
@@ -522,11 +522,13 @@ async function runMuseEmberMultimodalTurn(opts: {
 
   const hasAudio = opts.media.some((m) => m.kind === 'audio')
   const hasVideo = opts.media.some((m) => m.kind === 'video')
-  const label = hasVideo
-    ? 'Inspecting your attached video with Muse Ember 1.1…'
-    : hasAudio
-      ? 'Listening to your attached audio with Muse Ember 1.1…'
-      : 'Inspecting your attached image with Muse Ember 1.1…'
+  const label = opts.media.length === 0
+    ? 'Answering directly with Muse Ember 1.1…'
+    : hasVideo
+      ? 'Inspecting your attached video with Muse Ember 1.1…'
+      : hasAudio
+        ? 'Listening to your attached audio with Muse Ember 1.1…'
+        : 'Inspecting your attached image with Muse Ember 1.1…'
 
   opts.onActivity({ id: 'think', kind: 'thinking', label, done: false })
 
@@ -636,6 +638,7 @@ export async function streamFreeChatTurn(opts: {
   focus?: FreeChatFocus
   depth?: FreeChatDepth
   siteDomain?: string
+  webSearch?: boolean
   images?: PromptImage[]
   media?: FreeChatMediaAttachment[]
   attachments?: FreeChatTextAttachment[]
@@ -670,7 +673,10 @@ export async function streamFreeChatTurn(opts: {
       data: img.data,
     })),
   ]
-  if (allMedia.length > 0 && (process.env.MUSE_EMBER_API_KEY?.trim() || allMedia.some((m) => m.kind !== 'image'))) {
+  if (
+    (allMedia.length > 0 && (process.env.MUSE_EMBER_API_KEY?.trim() || allMedia.some((m) => m.kind !== 'image'))) ||
+    (opts.webSearch === false && Boolean(process.env.MUSE_EMBER_API_KEY?.trim()))
+  ) {
     const attachmentBlocks = (opts.attachments ?? []).map(
       (a) => `<attached_file name="${a.name.replace(/"/g, '')}" type="${a.mimeType}">\n${a.text}\n</attached_file>`,
     )
@@ -1080,6 +1086,29 @@ export async function streamFreeChatTurn(opts: {
   }
   if (videoSearchPromise && relatedVideos.length === 0) {
     await Promise.race([videoSearchPromise, new Promise((r) => setTimeout(r, 450))])
+  }
+  if (relatedVideos.length === 0 && finalSources.length > 0) {
+    const fallbackVids: FreeChatVideo[] = []
+    const seenVid = new Set<string>()
+    for (const src of finalSources) {
+      if (fallbackVids.length >= 4) break
+      const ytMatch = src.url.match(/(?:youtube\.com\/(?:watch\?v=|shorts\/|embed\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/)
+      if (ytMatch) {
+        const id = ytMatch[1]
+        if (seenVid.has(id)) continue
+        seenVid.add(id)
+        fallbackVids.push({
+          title: src.title || 'YouTube video',
+          url: `https://www.youtube.com/watch?v=${id}`,
+          thumbnailUrl: `https://i.ytimg.com/vi/${id}/hqdefault.jpg`,
+          domain: 'youtube.com',
+        })
+      }
+    }
+    if (fallbackVids.length > 0) {
+      relatedVideos = fallbackVids
+      opts.onVideos?.(fallbackVids)
+    }
   }
   if (relatedImages.length === 0 && finalSources.length > 0 && sawToolCall) {
     const ogFallback = await Promise.race([

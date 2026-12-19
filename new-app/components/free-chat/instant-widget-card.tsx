@@ -89,10 +89,31 @@ export function InstantWidgetCard({ widget }: { widget: FreeChatWidget }) {
 
   if (widget.kind === 'calculator') {
     const copy = () => {
-      void navigator.clipboard.writeText(widget.result).then(() => {
+      const done = () => {
         setCopied(true)
         setTimeout(() => setCopied(false), 1600)
-      })
+      }
+      const fallback = () => {
+        try {
+          const ta = document.createElement('textarea')
+          ta.value = widget.result
+          ta.setAttribute('readonly', '')
+          ta.style.position = 'fixed'
+          ta.style.opacity = '0'
+          document.body.appendChild(ta)
+          ta.select()
+          document.execCommand('copy')
+          ta.remove()
+          done()
+        } catch {
+          // ignore
+        }
+      }
+      if (navigator.clipboard?.writeText) {
+        navigator.clipboard.writeText(widget.result).then(done).catch(fallback)
+      } else {
+        fallback()
+      }
     }
     return (
       <div

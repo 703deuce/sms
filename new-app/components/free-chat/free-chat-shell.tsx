@@ -27,6 +27,7 @@ import {
   MessageSquareText,
   Paperclip,
   Plus,
+  RefreshCw,
   Search,
   ShieldCheck,
   Sparkles,
@@ -458,11 +459,9 @@ export function FreeChatShell() {
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [input, setInput] = useState('')
   const [streaming, setStreaming] = useState(false)
-  const [remaining, setRemaining] = useState<number>(5)
-  const [limit, setLimit] = useState<number>(5)
+  const [webSearch, setWebSearch] = useState(true)
   const [proModal, setProModal] = useState<ProMode>(null)
   const [copiedId, setCopiedId] = useState<string | null>(null)
-  const [rateLimited, setRateLimited] = useState(false)
   const [imageMode, setImageMode] = useState(false)
   const [imageTransparent, setImageTransparent] = useState(false)
   const [focus, setFocus] = useState<FreeChatFocus>('web')
@@ -613,16 +612,7 @@ export function FreeChatShell() {
   )
 
   useEffect(() => {
-    void fetch('/api/free-chat/status', { cache: 'no-store' })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => {
-        if (d && typeof d.remaining === 'number') {
-          setRemaining(d.remaining)
-          setLimit(d.limit ?? 5)
-          setRateLimited(d.remaining <= 0)
-        }
-      })
-      .catch(() => {})
+    void fetch('/api/free-chat/status', { cache: 'no-store' }).catch(() => {})
   }, [])
 
   useEffect(() => {
@@ -659,11 +649,7 @@ export function FreeChatShell() {
     setRailCollapsed(false)
     if (textareaRef.current) textareaRef.current.style.height = 'auto'
     try {
-      const r = await fetch('/api/free-chat/reset', { method: 'POST' })
-      if (r.ok) {
-        const d = await r.json()
-        if (typeof d.remaining === 'number') setRemaining(d.remaining)
-      }
+      await fetch('/api/free-chat/reset', { method: 'POST' })
     } catch {
       /* ignore */
     }
@@ -676,10 +662,7 @@ export function FreeChatShell() {
       const hasFiles = currentAttachments.length > 0
       if ((!rawText && !hasFiles) || streaming) return
       const text = rawText || 'Please analyze the attached file(s).'
-      if (rateLimited || remaining <= 0) {
-        setRateLimited(true)
-        return
-      }
+
 
       setInput('')
       setUploadError(null)
@@ -819,6 +802,7 @@ export function FreeChatShell() {
           fd.append('message', text)
           fd.append('focus', focus)
           fd.append('depth', depth)
+          fd.append('webSearch', String(webSearch))
           if (focus === 'site') fd.append('siteDomain', sanitizeSiteDomain(siteDomain))
           for (const a of currentAttachments) fd.append('files', a.file, a.name)
           res = await fetch('/api/free-chat/message', {
@@ -886,10 +870,7 @@ export function FreeChatShell() {
           }
 
           if (eventName === 'meta') {
-            if (typeof payload.remaining === 'number') {
-              setRemaining(payload.remaining)
-              setLimit(payload.limit ?? 5)
-            }
+            // unlimited free chat
           } else if (eventName === 'activity') {
             const step = payload as ActivityStep
             patchAssistant((m) => {
@@ -925,10 +906,6 @@ export function FreeChatShell() {
               patchAssistant((m) => ({ ...m, text: payload.text }))
             }
           } else if (eventName === 'done') {
-            if (typeof payload.remaining === 'number') {
-              setRemaining(payload.remaining)
-              if (payload.remaining <= 0) setRateLimited(true)
-            }
             patchAssistant((m) => ({
               ...m,
               text: typeof payload.text === 'string' && payload.text ? payload.text : m.text,
@@ -974,7 +951,7 @@ export function FreeChatShell() {
         patchAssistant((m) => (m.streaming ? { ...m, streaming: false } : m))
       }
     },
-    [input, attachments, streaming, rateLimited, remaining, imageMode, imageTransparent, focus, depth, siteDomain],
+    [input, attachments, streaming, webSearch, imageMode, imageTransparent, focus, depth, siteDomain],
   )
 
   const handleCopy = useCallback((id: string, text: string) => {
@@ -1102,10 +1079,23 @@ export function FreeChatShell() {
         </div>
 
         <div className="flex items-center gap-2 text-xs text-muted-foreground">
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-[#f6f9fc] px-2.5 py-1 text-[11px] font-medium text-[#4a5d73]">
-            <span className="size-1.5 rounded-full bg-[#0e8a5f]" />
-            Live web search
-          </span>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={webSearch}
+            data-testid="live-web-search-toggle"
+            onClick={() => setWebSearch((v) => !v)}
+            title={webSearch ? 'Click to turn off live web search for direct answers' : 'Click to turn on live web search'}
+            className={cn(
+              'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors',
+              webSearch
+                ? 'bg-[#eaf7f1] text-[#0e6b4a] hover:bg-[#dbf2e7]'
+                : 'bg-[#f1f5f9] text-[#64748b] hover:bg-[#e2e8f0]',
+            )}
+          >
+            <span className={cn('size-1.5 rounded-full', webSearch ? 'bg-[#0e8a5f]' : 'bg-[#94a3b8]')} />
+            {webSearch ? 'Live web search' : 'Web search off'}
+          </button>
         </div>
       </div>
 
@@ -1148,7 +1138,6 @@ export function FreeChatShell() {
           ref={textareaRef}
           rows={hasMessages ? 1 : 2}
           value={input}
-          disabled={rateLimited}
           onChange={(e) => {
             setInput(e.target.value)
             autoResize()
@@ -1172,9 +1161,7 @@ export function FreeChatShell() {
             }
           }}
           placeholder={
-            rateLimited
-              ? 'Free daily limit reached — sign up to keep going with unlimited Chat, Agent & Builder'
-              : imageMode
+            imageMode
                 ? 'Describe the image or transparent logo you want to create…'
                 : 'Ask anything — compare products, research live facts, draft, or plan…'
           }
@@ -1202,7 +1189,7 @@ export function FreeChatShell() {
             type="button"
             data-testid="chat-attach-btn"
             onClick={() => fileInputRef.current?.click()}
-            disabled={rateLimited || streaming}
+            disabled={streaming}
             aria-label="Attach files or images"
             title="Attach images, video, audio, PDFs, or text/CSV/code files"
             className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-[#f8fafc] px-2.5 text-xs font-medium text-[#334155] transition-all hover:border-[#1652f0]/35 hover:text-[#0f3fc4] disabled:opacity-50"
@@ -1339,13 +1326,9 @@ export function FreeChatShell() {
               <span>{imageTransparent ? 'Transparent PNG on' : 'Transparent PNG'}</span>
             </button>
           )}
-          {remaining <= 3 && !rateLimited ? (
-            <span>
-              <strong className="font-medium text-foreground">{remaining}</strong> of {limit} free messages left today
-            </span>
-          ) : (
-            <span className="hidden sm:inline">Answers with clickable web citations · Enter to send</span>
-          )}
+          <span className="hidden sm:inline">
+            {webSearch ? 'Free unlimited chat · Clickable web citations · Enter to send' : 'Free unlimited chat · Direct Muse Ember 1.1 · Enter to send'}
+          </span>
         </div>
 
         <div className="flex items-center gap-2">
@@ -1363,7 +1346,7 @@ export function FreeChatShell() {
             <button
               type="button"
               onClick={() => void sendMessage()}
-              disabled={(!input.trim() && attachments.length === 0) || rateLimited}
+              disabled={!input.trim() && attachments.length === 0}
               aria-label="Send message"
               className="inline-flex size-9 items-center justify-center rounded-xl bg-[#1652f0] text-white shadow-xs transition-all duration-200 hover:bg-[#0f3fc4] disabled:cursor-not-allowed disabled:bg-[#d5dfea] disabled:text-white"
             >
@@ -1671,8 +1654,22 @@ export function FreeChatShell() {
                           </div>
                         )}
                         {msg.error ? (
-                          <div className="rounded-xl border border-[#df1b41]/25 bg-[#df1b41]/5 px-4 py-3 text-sm text-[#0b1f33]">
-                            {msg.error}
+                          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#df1b41]/25 bg-[#df1b41]/5 px-4 py-3 text-sm text-[#0b1f33]">
+                            <span>{msg.error}</span>
+                            <button
+                              type="button"
+                              data-testid="chat-regenerate-btn"
+                              disabled={streaming}
+                              onClick={() => {
+                                const idx = messages.findIndex((m) => m.id === msg.id)
+                                const prevUser = idx > 0 ? [...messages.slice(0, idx)].reverse().find((m) => m.role === 'user') : null
+                                if (prevUser?.text) void sendMessage(prevUser.text)
+                              }}
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-[#df1b41]/30 bg-white px-2.5 py-1 text-xs font-medium text-[#0b1f33] hover:bg-[#fef2f2] disabled:opacity-50"
+                            >
+                              <RefreshCw className="size-3.5" aria-hidden />
+                              Retry
+                            </button>
                           </div>
                         ) : msg.text ? (
                           <MarkdownAnswer
@@ -1697,7 +1694,7 @@ export function FreeChatShell() {
                                 <button
                                   key={q}
                                   type="button"
-                                  disabled={streaming || rateLimited}
+                                  disabled={streaming}
                                   onClick={() => void sendMessage(q)}
                                   className="group flex items-center justify-between gap-3 rounded-xl border border-[#e2ebf5] bg-[#f8fafd] px-3.5 py-2.5 text-left text-[13.5px] font-medium text-[#0b1f33] transition-all hover:border-[#1652f0]/35 hover:bg-[#f2f6ff] hover:text-[#0f3fc4] disabled:cursor-not-allowed disabled:opacity-50"
                                 >
@@ -1727,6 +1724,20 @@ export function FreeChatShell() {
                                 </>
                               )}
                             </button>
+                            <button
+                              type="button"
+                              data-testid="chat-regenerate-btn"
+                              disabled={streaming}
+                              onClick={() => {
+                                const idx = messages.findIndex((m) => m.id === msg.id)
+                                const prevUser = idx > 0 ? [...messages.slice(0, idx)].reverse().find((m) => m.role === 'user') : null
+                                if (prevUser?.text) void sendMessage(prevUser.text)
+                              }}
+                              className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50"
+                            >
+                              <RefreshCw className="size-3.5" aria-hidden />
+                              Regenerate
+                            </button>
                           </div>
                         )}
                       </div>
@@ -1734,33 +1745,6 @@ export function FreeChatShell() {
                   </div>
                 ))}
 
-                {/* Upgrade Handoff Card when rate-limited */}
-                {rateLimited && (
-                  <div className="overflow-hidden rounded-2xl border border-[#1652f0]/25 bg-white shadow-[0_12px_36px_-16px_rgba(22,82,240,0.2)]">
-                    <div
-                      className="h-1.5 w-full"
-                      style={{ background: 'linear-gradient(120deg, #1e3a8a 0%, #2563eb 35%, #38bdf8 68%, #2dd4bf 100%)' }}
-                    />
-                    <div className="p-6">
-                      <h3 className="text-xl font-light tracking-[-0.02em] text-foreground">
-                        Ready for unlimited Chat, Agent, and Builder?
-                      </h3>
-                      <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">
-                        You&apos;ve used your 5 free messages for today. Create your Transovo account to keep chatting
-                        and unlock the autonomous Agent, Website &amp; App Builder, and Security sandbox.
-                      </p>
-                      <div className="mt-5 flex flex-wrap items-center gap-3">
-                        <Link
-                          href={hrefs.app}
-                          className="group inline-flex h-10 items-center gap-2 rounded-lg bg-[#1652f0] px-5 text-sm font-medium text-white shadow-sm transition-all hover:bg-[#0f3fc4]"
-                        >
-                          Get started with Transovo
-                          <ArrowRight className="size-4 transition-transform group-hover:translate-x-0.5" aria-hidden />
-                        </Link>
-                      </div>
-                    </div>
-                  </div>
-                )}
                 <div ref={endRef} />
               </div>
 

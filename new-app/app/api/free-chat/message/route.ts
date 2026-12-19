@@ -5,7 +5,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import {
-  FREE_CHAT_DAILY_LIMIT,
   FREE_CHAT_MAX_CHARS,
   getOrCreateSession,
   recordTurnUsage,
@@ -83,9 +82,9 @@ async function extractPdfText(buf: Buffer): Promise<string> {
 }
 
 export async function POST(request: NextRequest) {
-  const { session, ip, remaining } = getOrCreateSession(request)
+  const { session, ip } = getOrCreateSession(request)
 
-  let body: { message?: unknown; focus?: unknown; depth?: unknown; siteDomain?: unknown } = {}
+  let body: { message?: unknown; focus?: unknown; depth?: unknown; siteDomain?: unknown; webSearch?: unknown } = {}
   const uploadedImages: PromptImage[] = []
   const uploadedMedia: FreeChatMediaAttachment[] = []
   const uploadedAttachments: FreeChatTextAttachment[] = []
@@ -103,6 +102,7 @@ export async function POST(request: NextRequest) {
       focus: form.get('focus') ?? 'web',
       depth: form.get('depth') ?? 'balanced',
       siteDomain: form.get('siteDomain') ?? '',
+      webSearch: form.get('webSearch') ?? 'true',
     }
     const rawFiles = form.getAll('files').filter((v): v is File => v instanceof File && v.size > 0)
     if (rawFiles.length > MAX_UPLOAD_FILES) {
@@ -199,21 +199,8 @@ export async function POST(request: NextRequest) {
       : 'balanced'
   const siteDomain = focus === 'site' && typeof body.siteDomain === 'string' ? sanitizeSiteDomain(body.siteDomain) : ''
 
-  if (remaining <= 0) {
-    const res = Response.json(
-      {
-        error: 'You have used all 5 free messages for today. Sign up to unlock unlimited Chat, the autonomous Agent, and Builder.',
-        code: 'RATE_LIMITED',
-        remaining: 0,
-        limit: FREE_CHAT_DAILY_LIMIT,
-      },
-      { status: 429 },
-    )
-    setSessionCookie(res, session)
-    return res
-  }
-
-  const { session: updatedSession, remaining: nextRemaining } = recordTurnUsage(session, ip)
+  const webSearch = body.webSearch === false || body.webSearch === 'false' ? false : true
+  const { session: updatedSession } = recordTurnUsage(session, ip)
 
   const streamAbort = new AbortController()
   const onReqAbort = () => streamAbort.abort()
@@ -266,8 +253,7 @@ export async function POST(request: NextRequest) {
       send('meta', {
         chatId: updatedSession.chatId,
         used: updatedSession.used,
-        remaining: nextRemaining,
-        limit: FREE_CHAT_DAILY_LIMIT,
+        unlimited: true,
       })
 
       void streamFreeChatTurn({
@@ -276,6 +262,7 @@ export async function POST(request: NextRequest) {
         focus,
         depth,
         siteDomain,
+        webSearch,
         images: uploadedImages.length ? uploadedImages : undefined,
         media: uploadedMedia.length ? uploadedMedia : undefined,
         attachments: uploadedAttachments.length ? uploadedAttachments : undefined,
@@ -301,8 +288,7 @@ export async function POST(request: NextRequest) {
             followUps: result.followUps,
             elapsedMs: result.elapsedMs,
             used: updatedSession.used,
-            remaining: nextRemaining,
-            limit: FREE_CHAT_DAILY_LIMIT,
+            unlimited: true,
           })
           close()
         })
