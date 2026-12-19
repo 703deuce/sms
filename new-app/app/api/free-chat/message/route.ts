@@ -20,7 +20,7 @@ import type { PromptImage } from '@/lib/server/agent-lab-harness'
 import { sanitizeSiteDomain, type FreeChatDepth, type FreeChatFocus } from '@/lib/free-chat-types'
 
 export const dynamic = 'force-dynamic'
-export const maxDuration = 120
+export const maxDuration = 180
 
 const execFileAsync = promisify(execFile)
 const ENC = new TextEncoder()
@@ -234,7 +234,7 @@ export async function POST(request: NextRequest) {
         }
       }
 
-      const keepalive = setInterval(() => send('ping', {}), 15_000)
+      const keepalive = setInterval(() => send('ping', {}), 10_000)
 
       let pendingDelta: string | null = null
       let deltaTimer: ReturnType<typeof setTimeout> | undefined
@@ -303,6 +303,8 @@ export async function POST(request: NextRequest) {
             followUps: result.followUps,
             elapsedMs: result.elapsedMs,
             calculations: result.calculations ?? [],
+            searchCount: result.searchCount ?? 0,
+            fetchCount: result.fetchCount ?? 0,
             used: updatedSession.used,
             unlimited: true,
           })

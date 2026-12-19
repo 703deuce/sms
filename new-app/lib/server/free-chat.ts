@@ -30,14 +30,201 @@ export const FREE_CHAT_COOKIE = 'tv_fc_v1'
 export const FREE_CHAT_CUSTOMER = 'free-chat'
 
 const HOST_JOBS = '/opt/agent/workspace/jobs/'
-const TURN_TIMEOUT_SPEED_MS = 45_000
-const TURN_TIMEOUT_BALANCED_MS = 75_000
-const TURN_TIMEOUT_DEEP_MS = 105_000
+export interface LayeredTimeouts {
+  researchSoftCapMs: number
+  streamIdleTimeoutMs: number
+  turnCeilingMs: number
+}
+
+export const PARTIAL_PRESERVE_MIN_CHARS = 80
+export const SSE_KEEPALIVE_INTERVAL_MS = 10_000
+
+export const EVIDENCE_CAPS: Record<FreeChatDepth, number> = {
+  speed: 24_000,
+  balanced: 48_000,
+  deep: 80_000,
+}
+
+const RESEARCH_SOFT_CAP_SPEED_MS = 12_000
+const RESEARCH_SOFT_CAP_BALANCED_MS = 25_000
+const RESEARCH_SOFT_CAP_DEEP_MS = 50_000
+const STREAM_IDLE_TIMEOUT_MS = 25_000
+const TURN_TIMEOUT_SPEED_MS = 65_000
+const TURN_TIMEOUT_BALANCED_MS = 110_000
+const TURN_TIMEOUT_DEEP_MS = 155_000
+
+export function resolveLayeredTimeouts(focus: FreeChatFocus, depth: FreeChatDepth): LayeredTimeouts {
+  if (depth === 'speed') {
+    return {
+      researchSoftCapMs: RESEARCH_SOFT_CAP_SPEED_MS,
+      streamIdleTimeoutMs: STREAM_IDLE_TIMEOUT_MS,
+      turnCeilingMs: TURN_TIMEOUT_SPEED_MS,
+    }
+  }
+  if (depth === 'deep' || focus === 'discussions') {
+    return {
+      researchSoftCapMs: RESEARCH_SOFT_CAP_DEEP_MS,
+      streamIdleTimeoutMs: STREAM_IDLE_TIMEOUT_MS,
+      turnCeilingMs: TURN_TIMEOUT_DEEP_MS,
+    }
+  }
+  return {
+    researchSoftCapMs: RESEARCH_SOFT_CAP_BALANCED_MS,
+    streamIdleTimeoutMs: STREAM_IDLE_TIMEOUT_MS,
+    turnCeilingMs: TURN_TIMEOUT_BALANCED_MS,
+  }
+}
 
 export function resolveTurnTimeoutMs(focus: FreeChatFocus, depth: FreeChatDepth): number {
-  if (depth === 'speed') return TURN_TIMEOUT_SPEED_MS
-  if (depth === 'deep' || focus === 'discussions') return TURN_TIMEOUT_DEEP_MS
-  return TURN_TIMEOUT_BALANCED_MS
+  return resolveLayeredTimeouts(focus, depth).turnCeilingMs
+}
+
+/** Trim a partial streamed response cleanly at the last complete sentence/paragraph boundary without discarding >= 80 chars. */
+export function finalizePartialText(raw: string): string {
+  const trimmed = raw.trim()
+  if (trimmed.length < PARTIAL_PRESERVE_MIN_CHARS) return ''
+  // Already ends cleanly on terminal punctuation or code block
+  if (/[.!?]["'\)\]]*$|```$/.test(trimmed)) return trimmed
+  const lastBreak = Math.max(
+    trimmed.lastIndexOf('\n\n'),
+    trimmed.lastIndexOf('. '),
+    trimmed.lastIndexOf('! '),
+    trimmed.lastIndexOf('? '),
+  )
+  if (lastBreak >= Math.floor(trimmed.length * 0.55)) {
+    const cut = trimmed.slice(0, lastBreak + 1).trim()
+    if (cut.length >= PARTIAL_PRESERVE_MIN_CHARS) return cut
+  }
+  return trimmed
+}
+
+/** Section 7 sentence-boundary chunker (1,200 chars with 150-char overlap). */
+export function chunkEvidenceText(text: string, maxChars = 1200, overlapChars = 150): string[] {
+  const clean = text.replace(/\s+/g, ' ').trim()
+  if (!clean) return []
+  if (clean.length <= maxChars) return [clean]
+  const out: string[] = []
+  let start = 0
+  while (start < clean.length) {
+    let end = Math.min(clean.length, start + maxChars)
+    if (end < clean.length) {
+      const slice = clean.slice(start, end)
+      const boundary = Math.max(slice.lastIndexOf('. '), slice.lastIndexOf('! '), slice.lastIndexOf('? '))
+      if (boundary > Math.floor(maxChars * 0.5)) {
+        end = start + boundary + 1
+      }
+    }
+    const piece = clean.slice(start, end).trim()
+    if (piece) out.push(piece)
+    if (end >= clean.length) break
+    start = Math.max(start + 1, end - overlapChars)
+  }
+  return out
+}
+
+/** Section 7 3-strike / 60s circuit breaker for /rank_chunks silent fallback to lead truncation. */
+export function createRankCircuitBreaker(maxFailures = 3, openMs = 60_000, nowFn: () => number = () => Date.now()) {
+  let failures = 0
+  let openUntil = 0
+  return {
+    isOpen(): boolean {
+      const now = nowFn()
+      if (openUntil > now) return true
+      if (openUntil !== 0 && openUntil <= now) {
+        openUntil = 0
+        failures = 0
+      }
+      return false
+    },
+    recordSuccess(): void {
+      failures = 0
+      openUntil = 0
+    },
+    recordFailure(): void {
+      failures += 1
+      if (failures >= maxFailures) {
+        openUntil = nowFn() + openMs
+      }
+    },
+    getState() {
+      return { failures, openUntil }
+    },
+  }
+}
+
+/** Pre-warmed :6203 session pool (3-5 idle sessions, 5-min TTL, strict per-user isolation: popped once, never reused). */
+export interface WarmSessionEntry {
+  sessionId: string
+  createdAt: number
+}
+
+export function createWarmSessionPool(opts: {
+  targetSize?: number
+  maxSize?: number
+  ttlMs?: number
+  createSession: (sessionId: string) => Promise<boolean>
+  nowFn?: () => number
+}) {
+  const targetSize = opts.targetSize ?? 3
+  const maxSize = opts.maxSize ?? 5
+  const ttlMs = opts.ttlMs ?? 5 * 60_000
+  const nowFn = opts.nowFn ?? (() => Date.now())
+  const idle: WarmSessionEntry[] = []
+  let warming = 0
+
+  const pruneExpired = () => {
+    const cutoff = nowFn() - ttlMs
+    for (let i = idle.length - 1; i >= 0; i--) {
+      if (idle[i].createdAt < cutoff) idle.splice(i, 1)
+    }
+  }
+
+  const replenish = () => {
+    pruneExpired()
+    const needed = Math.min(maxSize, targetSize) - (idle.length + warming)
+    for (let i = 0; i < needed; i++) {
+      warming += 1
+      const sid = crypto.randomUUID()
+      void opts
+        .createSession(sid)
+        .then((ok) => {
+          if (ok && idle.length < maxSize) {
+            idle.push({ sessionId: sid, createdAt: nowFn() })
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          warming = Math.max(0, warming - 1)
+        })
+    }
+  }
+
+  return {
+    acquire(): string | null {
+      pruneExpired()
+      const entry = idle.shift() ?? null
+      replenish()
+      return entry ? entry.sessionId : null
+    },
+    replenish,
+    size(): number {
+      pruneExpired()
+      return idle.length
+    },
+  }
+}
+
+let globalWarmSessionPool: ReturnType<typeof createWarmSessionPool> | null = null
+function getGlobalWarmSessionPool(remoteCreate: (sessionId: string) => Promise<boolean>) {
+  if (!globalWarmSessionPool) {
+    globalWarmSessionPool = createWarmSessionPool({
+      targetSize: 3,
+      maxSize: 5,
+      ttlMs: 5 * 60_000,
+      createSession: remoteCreate,
+    })
+  }
+  return globalWarmSessionPool
 }
 
 export type FreeChatHistoryItem = {
@@ -1032,6 +1219,8 @@ export async function streamFreeChatTurn(opts: {
   followUps: string[]
   elapsedMs: number
   calculations?: CalculationRecord[]
+  searchCount?: number
+  fetchCount?: number
 }> {
   const focus: FreeChatFocus = opts.focus ?? 'web'
   const depth: FreeChatDepth = opts.depth ?? 'balanced'
@@ -1083,10 +1272,21 @@ export async function streamFreeChatTurn(opts: {
   }
 
   const c = await harness(opts.chatId, { customer: FREE_CHAT_CUSTOMER, main: false })
+  let activeSessionId = c.sessionId
   if (c.fresh) {
-    const created = await c.remote.session.create({ cwd: HOST_JOBS + opts.chatId, sessionId: c.sessionId })
-    if (!created?.ok) {
-      throw new Error(created?.error?.message || 'Could not start free chat session')
+    const pool = getGlobalWarmSessionPool(async (sid) => {
+      const res = await c.remote.session.create({ cwd: HOST_JOBS + sid, sessionId: sid }).catch(() => null)
+      return Boolean(res?.ok)
+    })
+    const warmId = pool.acquire()
+    if (warmId) {
+      activeSessionId = warmId
+    } else {
+      const created = await c.remote.session.create({ cwd: HOST_JOBS + opts.chatId, sessionId: c.sessionId })
+      if (!created?.ok) {
+        throw new Error(created?.error?.message || 'Could not start free chat session')
+      }
+      pool.replenish()
     }
   }
 
@@ -1094,11 +1294,44 @@ export async function streamFreeChatTurn(opts: {
   const onParentAbort = () => turnAbort.abort()
   opts.signal.addEventListener('abort', onParentAbort, { once: true })
 
-  const turnTimeoutMs = resolveTurnTimeoutMs(focus, depth)
-  const hardTimer = setTimeout(() => {
-    void c.remote.session.cancel({ sessionId: c.sessionId }).catch(() => {})
+  const layeredTimeouts = resolveLayeredTimeouts(focus, depth)
+  let timedOutReason: 'ceiling' | 'idle' | null = null
+  let synthesisStarted = false
+  let streamIdleTimer: ReturnType<typeof setTimeout> | undefined
+  let researchSoftTimer: ReturnType<typeof setTimeout> | undefined
+
+  const cancelSessionOnTimeout = (reason: 'ceiling' | 'idle') => {
+    timedOutReason = reason
+    void c.remote.session.cancel({ sessionId: activeSessionId }).catch(() => {})
     turnAbort.abort()
-  }, turnTimeoutMs)
+  }
+
+  const disarmResearchSoftTimer = () => {
+    if (researchSoftTimer) {
+      clearTimeout(researchSoftTimer)
+      researchSoftTimer = undefined
+    }
+  }
+
+  const bumpStreamIdleTimer = () => {
+    if (!synthesisStarted) {
+      synthesisStarted = true
+      disarmResearchSoftTimer()
+    }
+    if (streamIdleTimer) clearTimeout(streamIdleTimer)
+    streamIdleTimer = setTimeout(() => cancelSessionOnTimeout('idle'), layeredTimeouts.streamIdleTimeoutMs)
+  }
+
+  // Soft research timer: if no synthesis tokens arrive by researchSoftCapMs + 15s grace, stop waiting so fallback synthesis can run
+  researchSoftTimer = setTimeout(() => {
+    if (!synthesisStarted) {
+      cancelSessionOnTimeout('idle')
+    }
+  }, layeredTimeouts.researchSoftCapMs + 15_000)
+
+  const hardTimer = setTimeout(() => {
+    cancelSessionOnTimeout('ceiling')
+  }, layeredTimeouts.turnCeilingMs)
 
   const sourcesByUrl = new Map<string, FreeChatSource>()
   // Server-side calculate tool calls made by the harness (Live web search ON), surfaced in done.calculations.
@@ -1167,6 +1400,8 @@ export async function streamFreeChatTurn(opts: {
   const deltaGate = createStepDeltaGate()
   let liveDraft = ''
   let finalText = ''
+  let searchCount = 0
+  let fetchCount = 0
   let writingSignaled = false
   let sawTurnStart = false
   let sawToolCall = false
@@ -1253,7 +1488,7 @@ export async function streamFreeChatTurn(opts: {
 
   // Open push stream BEFORE sending prompt so zero events or deltas can be missed.
   const follow = c.remote.session.follow(
-    { address: { kind: 'session', sessionId: c.sessionId }, assistantStream: true, activate: true, maxMessages: 1 },
+    { address: { kind: 'session', sessionId: activeSessionId }, assistantStream: true, activate: true, maxMessages: 1 },
     turnAbort.signal,
   )
 
@@ -1271,7 +1506,8 @@ export async function streamFreeChatTurn(opts: {
           .map((h) => `${h.role === 'user' ? 'User' : 'Assistant'}: ${h.text}`)
           .join('\n')}\n]\n\n`
       : ''
-  const basePrompt = `${harnessClock.line}\n[${harnessMathRule}]\n\n${priorContextBlock}${buildFocusedPrompt(opts.message, focus, depth, siteDomain)}`
+  const modeMetaHeader = `[free-chat-meta:${JSON.stringify({ mode: depth })}]`
+  const basePrompt = `${modeMetaHeader}\n${harnessClock.line}\n[${harnessMathRule}]\n\n${priorContextBlock}${buildFocusedPrompt(opts.message, focus, depth, siteDomain)}`
   const effectivePrompt = hasUploads
     ? [
         attachmentBlocks.length > 0
@@ -1286,7 +1522,7 @@ export async function streamFreeChatTurn(opts: {
         .join('\n\n')
     : basePrompt
   const promptPromise = c.remote.session.prompt({
-    sessionId: c.sessionId,
+    sessionId: activeSessionId,
     content: [{ type: 'text', text: effectivePrompt }, ...(opts.images ?? [])],
     requestId,
     mode: 'queue',
@@ -1315,6 +1551,7 @@ export async function streamFreeChatTurn(opts: {
             const emitText = deltaGate.onTextDelta(piece, toolsRunning())
             liveDraft = deltaGate.getBuffer()
             if (emitText !== null) {
+              bumpStreamIdleTimer()
               if (sawToolCall) {
                 if (toolsRunning()) pendingWritingText = true
                 else scheduleWriting()
@@ -1361,6 +1598,7 @@ export async function streamFreeChatTurn(opts: {
             const toolName = String(b.name ?? '')
             let act: FreeChatActivity
             if (toolName.includes('search')) {
+              searchCount += 1
               const q = String(args.query ?? args.q ?? '').trim()
               startImageSearch(q || opts.message)
               startVideoSearch(q || opts.message)
@@ -1380,6 +1618,7 @@ export async function streamFreeChatTurn(opts: {
                 done: false,
               }
             } else if (toolName.includes('fetch')) {
+              fetchCount += 1
               const url = String(args.url ?? '').trim()
               const dom = domainOf(url)
               act = {
@@ -1448,13 +1687,66 @@ export async function streamFreeChatTurn(opts: {
     }
   } finally {
     cancelWritingTimer()
+    disarmResearchSoftTimer()
+    if (streamIdleTimer) clearTimeout(streamIdleTimer)
     clearTimeout(hardTimer)
     opts.signal.removeEventListener('abort', onParentAbort)
     turnAbort.abort()
   }
 
   const rawAnswer = (finalText || redactSecrets(liveDraft)).trim()
-  const answer = stripStrayPreamble(rawAnswer)
+  let answer = stripStrayPreamble(rawAnswer)
+
+  // Pillar C: NEVER discard >= 80 chars of streamed synthesis on timeout/idle — trim cleanly and finalize.
+  if (timedOutReason && answer.length >= PARTIAL_PRESERVE_MIN_CHARS) {
+    answer = finalizePartialText(answer)
+    opts.onDelta(answer)
+  }
+
+  // Pillar C: If :6203 stalled with 0 (or <80 chars) synthesis tokens and client is still connected,
+  // silently synthesize directly with Muse Ember 1.1 from buffered sources (or direct retry) on the same SSE stream.
+  if (answer.length < PARTIAL_PRESERVE_MIN_CHARS && !opts.signal.aborted) {
+    const fbController = new AbortController()
+    const onFbParentAbort = () => fbController.abort()
+    opts.signal.addEventListener('abort', onFbParentAbort, { once: true })
+    const fbTimer = setTimeout(() => fbController.abort(), 25_000)
+    try {
+      const bufferedSources = rankedSources()
+      const evidenceLines: string[] = []
+      let evidenceBudget = Math.min(18_000, EVIDENCE_CAPS[depth])
+      for (const s of bufferedSources) {
+        const passages = rawPassagesByUrl.get(normalizeSourceUrl(s.url)) ?? []
+        const excerpt = (passages.join(' ') || s.excerpt || '').replace(/\s+/g, ' ').trim().slice(0, 1400)
+        const line = `- [${s.title}](${s.url}): ${excerpt || s.domain}`
+        if (evidenceBudget - line.length < 0) break
+        evidenceLines.push(line)
+        evidenceBudget -= line.length
+      }
+      const fallbackPrompt =
+        evidenceLines.length > 0
+          ? `Answer the user's question directly and thoroughly using the verified web evidence below. Cite sources inline as [Title](URL).\n\nUser question: ${opts.message}\n\nVerified web evidence:\n${evidenceLines.join('\n')}`
+          : opts.message
+      const fallbackSystem = buildChatSystemPrompt(harnessClock.line, 0)
+      const fbAnswer = await runMuseEmberMultimodalTurn({
+        prompt: fallbackPrompt,
+        media: [],
+        history: opts.history,
+        systemPrompt: fallbackSystem,
+        signal: fbController.signal,
+        onActivity: opts.onActivity,
+        onDelta: opts.onDelta,
+        calculations: harnessCalculations,
+      })
+      if (fbAnswer.trim()) {
+        answer = fbAnswer.trim()
+      }
+    } catch (fbErr) {
+      console.warn('[free-chat] silent fallback synthesis failed:', fbErr instanceof Error ? fbErr.message : String(fbErr))
+    } finally {
+      clearTimeout(fbTimer)
+      opts.signal.removeEventListener('abort', onFbParentAbort)
+    }
+  }
   if (answer) {
     addSources(extractSourcesFromText(answer))
   }
@@ -1545,5 +1837,7 @@ export async function streamFreeChatTurn(opts: {
     followUps,
     elapsedMs: Date.now() - startedAt,
     calculations: harnessCalculations,
+    searchCount,
+    fetchCount,
   }
 }
