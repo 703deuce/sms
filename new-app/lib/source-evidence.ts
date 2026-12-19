@@ -78,6 +78,18 @@ function decodeEntities(s: string): string {
     })
 }
 
+/** Visible-name fallback for an empty-label markdown link: the last URL path segment as words. */
+function linkSlugText(href: string): string {
+  const path = href.split(/[?#]/)[0].replace(/\/+$/, '')
+  const seg = path.split('/').filter(Boolean).pop() ?? ''
+  if (!seg || /^https?:$/i.test(seg) || /\.[a-z]{2,5}$/i.test(seg) || !/[a-z]/i.test(seg)) return ' '
+  try {
+    return ' ' + decodeURIComponent(seg).replace(/[-_]+/g, ' ') + ' '
+  } catch {
+    return ' ' + seg.replace(/[-_]+/g, ' ') + ' '
+  }
+}
+
 /**
  * Clean raw markdown / HTML text into readable verbatim prose while preserving exact
  * wording, numbers, and punctuation. Line breaks become sentence boundaries (" . ")
@@ -90,8 +102,12 @@ export function cleanPassageText(raw: string): string {
     .replace(/<script[\s\S]*?<\/script>/gi, ' ')
     .replace(/<style[\s\S]*?<\/style>/gi, ' ')
     .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
-    // [label](anything) -> label (absolute, relative, anchors)
-    .replace(/\[([^\]\n]*)\]\([^)\n]*\)/g, '$1')
+    // [label](anything) -> label (absolute, relative, anchors).
+    // Empty-label links (e.g. icon/logo links [](/payment-methods/bancontact)) carry their visible
+    // name only in the URL slug; use that slug text so the page's own wording is not lost.
+    .replace(/\[([^\]\n]*)\]\(([^)\n]*)\)/g, (_m, label: string, href: string) =>
+      label.trim() ? label : linkSlugText(href),
+    )
     // reference-style [label][id] -> label
     .replace(/\[([^\]\n]+)\]\[[^\]\n]*\]/g, '$1')
     .replace(/https?:\/\/\S+/g, ' ')
@@ -262,6 +278,15 @@ function buildExcerpt(sentences: string[], idx: number, maxExcerptChars: number)
   return excerpt
 }
 
+/** A short heading/card-title line (no sentence punctuation, at most 6 words). */
+function isLabelSentence(s: string | undefined): boolean {
+  if (!s) return false
+  const t = s.trim()
+  if (!t || t.length > 48 || /[.!?,;:]$/.test(t.replace(/\s*\.$/, ''))) return false
+  const words = t.replace(/\s*\.$/, '').split(/\s+/).filter(Boolean)
+  return words.length >= 1 && words.length <= 6 && /[a-z]{3}/i.test(t)
+}
+
 function neutralPreview(passages: string[], maxChars = 420): string | undefined {
   for (const p of passages) {
     const sentences = splitIntoSentences(p).filter((s) => s.length >= 30 && /[a-z]{3}/.test(s))
@@ -293,6 +318,7 @@ export function matchEvidenceForClaim(
   const claimHasHardFacts = claim.percents.size + claim.money.size + claim.years.size + claim.numbers.size > 0
 
   let best: { sentences: string[]; idx: number; score: number; ok: boolean } | null = null
+  const labelHelped = new Set<string>()
 
   for (const passage of passages) {
     const sentences = splitIntoSentences(passage)
@@ -300,6 +326,9 @@ export function matchEvidenceForClaim(
       const s = sentences[i]
       if (s.length < 12 && sentences.length > 1) continue
       const f = extractFacts(s)
+      // A short label line right above (e.g. a card title "Flexible payouts" before
+      // "Choose when and in which currency you want to settle.") is part of the same verbatim
+      // passage: count its wording for word-overlap claims and keep it in the excerpt/highlight.
       const pHit = countIn(claim.percents, f.percents)
       const mHit = countIn(claim.money, f.money)
       const yHit = countIn(claim.years, f.years)
@@ -333,6 +362,17 @@ export function matchEvidenceForClaim(
       } else {
         const denom = Math.max(1, Math.min(claim.words.size, 8))
         ok = wHit >= 3 && wHit / denom >= 0.5
+        // Sentence alone is close but its card title / heading line carries the rest of the wording
+        // ("Flexible payouts" + "Choose when and in which currency you want to settle.").
+        if (!ok && wHit >= 3 && wHit / denom >= 0.4 && i > 0 && isLabelSentence(sentences[i - 1])) {
+          const withLabel = new Set(f.words)
+          for (const w of extractFacts(sentences[i - 1]).words) withLabel.add(w)
+          const wlHit = countIn(claim.words, withLabel)
+          if (wlHit / denom >= 0.5) {
+            ok = true
+            labelHelped.add(s)
+          }
+        }
       }
 
       // A quoted phrase in the claim must actually appear in the highlighted sentence.
@@ -364,7 +404,14 @@ export function matchEvidenceForClaim(
   }
 
   if (best && best.ok) {
-    const highlight = best.sentences[best.idx].slice(0, 340).trim()
+    const labelIdx =
+      labelHelped.has(best.sentences[best.idx]) && best.idx > 0 && isLabelSentence(best.sentences[best.idx - 1])
+        ? best.idx - 1
+        : -1
+    const highlight = (labelIdx >= 0
+      ? best.sentences[labelIdx].replace(/[\s.]+$/, '') + '. ' + best.sentences[best.idx]
+      : best.sentences[best.idx]
+    ).slice(0, 340).trim()
     const sentences = best.sentences[best.idx].length > 340
       ? best.sentences.map((x, j) => (j === best!.idx ? highlight : x))
       : best.sentences
@@ -750,7 +797,7 @@ export function extractTurnEvidence(
     .sort((a, b) => (citedNorms.has(b[0]) ? 1 : 0) - (citedNorms.has(a[0]) ? 1 : 0))
     .slice(0, maxSources)
 
-  return entries.map(([, entry]) => {
+  const items: SourceEvidenceItem[] = entries.map(([, entry]) => {
     const ev = buildSourceEvidence(entry.url, entry.passages, answerText)
     return {
       title: entry.title,
@@ -763,6 +810,8 @@ export function extractTurnEvidence(
       claims: ev.claims,
     }
   })
+  // Strict Citation Gate: only sources that keep >= 1 verified inline citation in this answer.
+  return enforceStrictVerifiedCitations(answerText, items, maxSources).sources
 }
 
 // ---------------------------------------------------------------------------
@@ -885,3 +934,176 @@ export function numberInlineCitations(answer: string, sources: { url: string }[]
     .join('')
 }
 
+
+// ---------------------------------------------------------------------------
+// Strict Citation Gate (Tony's #1 citation rule, Dec 19 2026)
+// Anything numbered must have a verified matching line from that exact URL.
+// Unverified inline citations are removed (prose untouched); sources with zero
+// remaining verified inline citations are dropped; the rest are renumbered [1]..[k].
+// ---------------------------------------------------------------------------
+
+export type StrictCitationSource = {
+  url: string
+  claims?: Record<string, ClaimEvidence>
+  excerpt?: string
+  highlight?: string
+  fragmentUrl?: string
+  verified?: boolean
+}
+
+/** A claim counts as verified only with verified: true plus a non-empty highlight, excerpt and text-fragment URL. */
+export function isVerifiedClaimEvidence(c: ClaimEvidence | undefined | null): c is ClaimEvidence {
+  return Boolean(
+    c &&
+      c.verified === true &&
+      typeof c.highlight === 'string' &&
+      c.highlight.trim() &&
+      typeof c.excerpt === 'string' &&
+      c.excerpt.trim() &&
+      typeof c.fragmentUrl === 'string' &&
+      c.fragmentUrl.includes('#:~:text='),
+  )
+}
+
+const STRICT_LINK = /(!?)\[([^\]\n]{0,200})\]\((https?:\/\/[^\s)]+)\)/g
+const STRICT_BARE = /(?<![\]\)!])\[(\d{1,2}(?:\s*,\s*\d{1,2})*)\](?!\()/g
+
+function tidyAfterCitationRemoval(s: string): string {
+  return s
+    .replace(/(\S)[ \t]+([,.;:!?])(?=\s|$)/g, '$1$2')
+    .replace(/(\S)[ \t]+([,.;:!?])(?=[ \t])/g, '$1$2')
+    .replace(/([^\s|])[ \t]{2,}(?=\S)/g, '$1 ')
+    .replace(/[ \t]+\|/g, ' |')
+    .replace(/\|[ \t]+/g, '| ')
+}
+
+/**
+ * Enforce the strict citation rule on a final answer.
+ *
+ * `answer` is the answer with inline citation links (model-style [Title](url) or numbered [N](url)).
+ * `sources` carry per-claim evidence (claims keyed by claimKey) built from the same answer text.
+ * Returns the answer with every unverified inline citation removed, the filtered sources (only
+ * sources that keep >= 1 verified inline citation, each verified with only its verified claims),
+ * and the text renumbered so [N] equals the 1-based index in the returned sources.
+ */
+export function enforceStrictVerifiedCitations<T extends StrictCitationSource>(
+  answer: string,
+  sources: T[],
+  maxSources = Number.POSITIVE_INFINITY,
+): { text: string; sources: T[] } {
+  if (!answer) return { text: answer, sources: [] }
+  const byKey = new Map<string, T>()
+  for (const s of sources) {
+    const k = normalizeEvidenceUrl(s.url)
+    if (!byKey.has(k)) byKey.set(k, s)
+  }
+
+  // Pass 1: decide each inline citation occurrence (outside fenced code) and record kept URLs in order.
+  type Decision = { keep: boolean; key: string }
+  const decisions: Decision[] = []
+  const keptOrder: string[] = []
+  const parts = answer.split(/(```[\s\S]*?```)/g)
+  parts.forEach((part, pi) => {
+    if (pi % 2 === 1) return
+    for (const m of part.matchAll(STRICT_LINK)) {
+      if (m[1] === '!') continue // image
+      const url = m[3].replace(/[),.;\]]+$/, '')
+      const key = normalizeEvidenceUrl(url)
+      const src = byKey.get(key)
+      let keep = false
+      if (src?.claims) {
+        const claim = cleanPassageText(stripCitations(segmentClaimBefore(part, m.index ?? 0)))
+        const k = claimKey(claim)
+        // Exact citing-sentence key only: a missing key means this occurrence was never verified.
+        keep = Boolean(k) && isVerifiedClaimEvidence(src.claims[k])
+      }
+      decisions.push({ keep, key })
+      if (keep && !keptOrder.includes(key)) keptOrder.push(key)
+    }
+  })
+
+  const finalKeys = keptOrder.slice(0, Math.max(0, maxSources))
+  const numberByKey = new Map(finalKeys.map((k, i) => [k, i + 1]))
+
+  // Bare [N] groups: map the model's own numbering (numeric link labels) to URLs.
+  const modelNumberToKey = new Map<string, string>()
+  for (const m of answer.matchAll(STRICT_LINK)) {
+    const label = m[2].trim()
+    if (/^\d{1,2}$/.test(label)) {
+      const key = normalizeEvidenceUrl(m[3].replace(/[),.;\]]+$/, ''))
+      if (!modelNumberToKey.has(label)) modelNumberToKey.set(label, key)
+    }
+  }
+
+  let di = 0
+  const outParts = parts.map((part, pi) => {
+    if (pi % 2 === 1) return part
+    let out = part.replace(STRICT_LINK, (full, bang: string, label: string, rawUrl: string) => {
+      if (bang === '!') return full
+      const d = decisions[di++]
+      const url = rawUrl.replace(/[),.;\]]+$/, '')
+      if (!d || !d.keep) return ''
+      const n = numberByKey.get(d.key)
+      if (!n) {
+        // Verified but beyond the source cap: keep it as an unnumbered plain source link label
+        // (never an out-of-range numbered pill, never silently dropped although verified).
+        const cleanLabel = label.trim()
+        return cleanLabel && !/^\d{1,2}$/.test(cleanLabel) ? `[${cleanLabel}](${url})` : ''
+      }
+      return `[${n}](${url})`
+    })
+    out = out.replace(STRICT_BARE, (full, group: string) => {
+      const nums = group.split(',').map((x) => x.trim())
+      const mapped = nums.map((n) => modelNumberToKey.get(n)).filter((k): k is string => Boolean(k))
+      if (!mapped.length) return full
+      const resolved = mapped
+        .map((k) => numberByKey.get(k))
+        .filter((n): n is number => typeof n === 'number')
+      return [...new Set(resolved)].map((n) => `[${n}](${byKey.get(finalKeys[n - 1])!.url})`).join('')
+    })
+    return tidyAfterCitationRemoval(out)
+  })
+
+  const finalSources: T[] = finalKeys.map((key) => {
+    const src = byKey.get(key)!
+    const verifiedClaims: Record<string, ClaimEvidence> = {}
+    for (const [k, c] of Object.entries(src.claims ?? {})) {
+      if (isVerifiedClaimEvidence(c)) verifiedClaims[k] = c
+    }
+    const first = Object.values(verifiedClaims)[0]
+    const sourceLevelOk = isVerifiedClaimEvidence({
+      verified: src.verified === true,
+      highlight: src.highlight,
+      excerpt: src.excerpt,
+      fragmentUrl: src.fragmentUrl,
+    })
+    const pick = sourceLevelOk
+      ? { excerpt: src.excerpt, highlight: src.highlight, fragmentUrl: src.fragmentUrl }
+      : { excerpt: first?.excerpt, highlight: first?.highlight, fragmentUrl: first?.fragmentUrl }
+    return {
+      ...src,
+      excerpt: pick.excerpt,
+      highlight: pick.highlight,
+      fragmentUrl: pick.fragmentUrl,
+      verified: true,
+      claims: verifiedClaims,
+    }
+  })
+
+  return { text: outParts.join(''), sources: finalSources }
+}
+
+/** Remove every inline web citation link from streaming text (citations appear only after the strict gate, in `done`). */
+export function stripStreamingCitationLinks(text: string): string {
+  if (!text) return text
+  const parts = text.split(/(```[\s\S]*?```)/g)
+  const out = parts.map((part, pi) => {
+    if (pi % 2 === 1) return part
+    let s = part.replace(STRICT_LINK, (full, bang: string) => (bang === '!' ? full : ''))
+    // Hide a trailing, not-yet-complete citation link while it streams in.
+    s = s.replace(/!?\[[^\]\n]{0,200}\](?:\([^)\n]*)?$/, (full) => (full.startsWith('!') ? full : ''))
+    s = s.replace(/!?\[[^\]\n]{0,200}$/, (full) => (full.startsWith('!') ? full : ''))
+    return tidyAfterCitationRemoval(s)
+  })
+  return out.join('')
+}

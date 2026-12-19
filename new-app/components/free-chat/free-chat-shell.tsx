@@ -1121,7 +1121,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
             patchAssistant((m) => ({
               ...m,
               text: typeof payload.text === 'string' && payload.text ? payload.text : m.text,
-              sources: Array.isArray(payload.sources) && payload.sources.length ? payload.sources : m.sources,
+              sources: Array.isArray(payload.sources) ? payload.sources : m.sources,
               images: Array.isArray(payload.images) && payload.images.length ? payload.images : m.images,
               videos: Array.isArray(payload.videos) && payload.videos.length ? payload.videos : m.videos,
               widget: payload.widget ?? m.widget,

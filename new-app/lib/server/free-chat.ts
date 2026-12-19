@@ -3,7 +3,13 @@ import crypto from 'node:crypto'
 import type { NextRequest, NextResponse } from 'next/server'
 import { harness } from '@/lib/server/agent-lab-harness'
 import { redactSecrets } from '@/lib/server/agent-lab'
-import { addPassage, buildSourceEvidence, extractSourcesWithSnippets, numberInlineCitations } from '@/lib/source-evidence'
+import {
+  addPassage,
+  buildSourceEvidence,
+  enforceStrictVerifiedCitations,
+  extractSourcesWithSnippets,
+  stripStreamingCitationLinks,
+} from '@/lib/source-evidence'
 import { fetchRelatedImages, filterValidMedia, type FreeChatImage } from '@/lib/server/free-chat-images'
 import { fetchRelatedVideos } from '@/lib/server/free-chat-videos'
 import {
@@ -676,6 +682,11 @@ function buildFocusedPrompt(
     directives.push('Keep research tightly bounded (at most 3–4 focused searches), finish searching within 25 seconds, and synthesize a clear, complete answer with inline citations.')
   }
 
+  // Strict citation rule (Tony, Dec 19 2026): full natural summaries/synthesis stay welcome; only the
+  // placement of citation links is constrained. The server strips any citation that is not verified.
+  directives.push(
+    "CITATION RULE: Write your normal, full, helpful summary, explanation, and analysis freely, including context and synthesis in your own words without citations. Only attach an inline citation link [Title](URL) to a sentence when that specific sentence or claim comes directly from a verbatim line in that exact URL's retrieved text. Any citation that cannot be matched to a verbatim line from its URL will be removed automatically, so never cite a source for a sentence it does not directly support.",
+  )
   if (directives.length === 0) return message
   return `[Search preferences: ${directives.join(' ')}]\n\n${message}`
 }
@@ -996,7 +1007,7 @@ async function runMuseEmberMultimodalTurn(opts: {
     const clean = redactSecrets(text.trim())
     if (!clean) throw new Error('Muse Ember 1.1 returned an empty response.')
     opts.onActivity({ id: 'think', kind: 'thinking', label, done: true })
-    opts.onDelta(clean)
+    opts.onDelta(stripStreamingCitationLinks(clean))
     return clean
   }
 
@@ -1556,7 +1567,7 @@ export async function streamFreeChatTurn(opts: {
                 if (toolsRunning()) pendingWritingText = true
                 else scheduleWriting()
               }
-              opts.onDelta(redactSecrets(sawToolCall ? stripStrayPreamble(emitText) : emitText))
+              opts.onDelta(stripStreamingCitationLinks(redactSecrets(sawToolCall ? stripStrayPreamble(emitText) : emitText)))
             }
           }
         }
@@ -1645,7 +1656,7 @@ export async function streamFreeChatTurn(opts: {
           }
         } else if (text) {
           finalText = redactSecrets(deltaGate.onFinalMessage(text))
-          opts.onDelta(finalText)
+          opts.onDelta(stripStreamingCitationLinks(finalText))
         }
         continue
       }
@@ -1700,7 +1711,7 @@ export async function streamFreeChatTurn(opts: {
   // Pillar C: NEVER discard >= 80 chars of streamed synthesis on timeout/idle — trim cleanly and finalize.
   if (timedOutReason && answer.length >= PARTIAL_PRESERVE_MIN_CHARS) {
     answer = finalizePartialText(answer)
-    opts.onDelta(answer)
+    opts.onDelta(stripStreamingCitationLinks(answer))
   }
 
   // Pillar C: If :6203 stalled with 0 (or <80 chars) synthesis tokens and client is still connected,
@@ -1724,7 +1735,7 @@ export async function streamFreeChatTurn(opts: {
       }
       const fallbackPrompt =
         evidenceLines.length > 0
-          ? `Answer the user's question directly and thoroughly using the verified web evidence below. Cite sources inline as [Title](URL).\n\nUser question: ${opts.message}\n\nVerified web evidence:\n${evidenceLines.join('\n')}`
+          ? `Answer the user's question directly and thoroughly using the verified web evidence below. Cite sources inline as [Title](URL), but only on sentences whose specific claim comes directly from a verbatim line in that exact URL's evidence; write your normal full summary and explanation freely and leave synthesis or context sentences uncited rather than attaching a citation that the evidence does not directly support.\n\nUser question: ${opts.message}\n\nVerified web evidence:\n${evidenceLines.join('\n')}`
           : opts.message
       const fallbackSystem = buildChatSystemPrompt(harnessClock.line, 0)
       const fbAnswer = await runMuseEmberMultimodalTurn({
@@ -1750,9 +1761,25 @@ export async function streamFreeChatTurn(opts: {
   if (answer) {
     addSources(extractSourcesFromText(answer))
   }
-  // Strictly enforce FREE_CHAT_MAX_SOURCES = 8: prioritize inline-cited URLs first, then backfill from rankedSources().
-  const baseSources = selectFinalSources(answer, rankedSources(), sourcesByUrl)
-  const finalSources: FreeChatSource[] = baseSources.map((src) => {
+  // Evidence for every URL cited inline anywhere in the answer (before the 8-source cap), so the strict
+  // citation gate below can keep verified citations that would otherwise fall outside the first 8.
+  const candidateSources: FreeChatSource[] = []
+  const candidateSeen = new Set<string>()
+  for (const m of answer.matchAll(/\[[^\]\n]{0,200}\]\((https?:\/\/[^\s)]+)\)/g)) {
+    const url = m[1].replace(/[),.;\]]+$/, '')
+    const key = normalizeSourceUrl(url)
+    if (candidateSeen.has(key)) continue
+    const domain = domainOf(url)
+    if (!domain || domain === '127.0.0.1' || domain === 'localhost') continue
+    candidateSeen.add(key)
+    const known = sourcesByUrl.get(key)
+    candidateSources.push(
+      known
+        ? { ...known, title: normalizeSourceTitle(known.title, known.url, known.domain) }
+        : { title: normalizeSourceTitle(domain, url, domain), url, domain },
+    )
+  }
+  const evidencedSources: FreeChatSource[] = candidateSources.map((src) => {
     const key = normalizeSourceUrl(src.url)
     const passages = rawPassagesByUrl.get(key) ?? []
     const ev = buildSourceEvidence(src.url, passages, answer)
@@ -1767,7 +1794,18 @@ export async function streamFreeChatTurn(opts: {
       claims: ev.claims,
     }
   })
-  const numberedAnswer = numberInlineCitations(answer, finalSources)
+  // Strict Citation Gate (Tony's #1 citation rule): only inline citations whose citing sentence has a
+  // verified verbatim match (verified: true + highlight + excerpt + fragmentUrl) in that exact URL stay
+  // numbered; unverified citation tokens are removed with the prose untouched; sources with zero
+  // remaining verified citations are dropped; the rest are renumbered [1]..[k] (max 8 sources).
+  const strict = enforceStrictVerifiedCitations(answer, evidencedSources, FREE_CHAT_MAX_SOURCES)
+  const finalSources: FreeChatSource[] = strict.sources
+  const numberedAnswer = strict.text
+  // Final streamed snapshot carries the same strictly verified text + sources as the done event.
+  if (answer) {
+    opts.onDelta(numberedAnswer)
+    opts.onSources(finalSources)
+  }
   opts.onActivity({ id: 'think', kind: 'thinking', label: 'Understanding your question…', done: true })
   if (writingSignaled) {
     const count = finalSources.length

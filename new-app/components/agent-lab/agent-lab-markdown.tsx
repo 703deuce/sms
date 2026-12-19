@@ -5,7 +5,7 @@ import remarkGfm from 'remark-gfm'
 import rehypeHighlight from 'rehype-highlight'
 import { cn } from '@/lib/utils'
 import { InlineCitationLink, SourceEvidenceProvider } from '@/components/shared/source-evidence'
-import type { SourceEvidenceItem } from '@/lib/source-evidence'
+import { enforceStrictVerifiedCitations, type SourceEvidenceItem } from '@/lib/source-evidence'
 import './agent-lab-markdown.css'
 
 export function AgentMarkdown({
@@ -17,8 +17,14 @@ export function AgentMarkdown({
   sources?: SourceEvidenceItem[]
   className?: string
 }) {
+  // Strict Citation Gate (Tony's #1 citation rule): an inline citation renders only when its citing
+  // sentence has a verified verbatim match in that exact URL; unverified citation links are removed
+  // and the remaining verified citations are numbered [1]..[k] by the sources list.
+  const strict = sources ? enforceStrictVerifiedCitations(text, sources) : null
+  const shownText = strict ? strict.text : text
+  const shownSources = strict ? strict.sources : sources
   return (
-    <SourceEvidenceProvider sources={sources}>
+    <SourceEvidenceProvider sources={shownSources}>
       <div className={cn('agent-md', className)}>
         <ReactMarkdown
           remarkPlugins={[remarkGfm]}
