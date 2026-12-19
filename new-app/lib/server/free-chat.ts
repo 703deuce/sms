@@ -4,7 +4,7 @@ import type { NextRequest, NextResponse } from 'next/server'
 import { harness } from '@/lib/server/agent-lab-harness'
 import { redactSecrets } from '@/lib/server/agent-lab'
 import { addPassage, buildSourceEvidence, extractSourcesWithSnippets, numberInlineCitations } from '@/lib/source-evidence'
-import { fetchRelatedImages, type FreeChatImage } from '@/lib/server/free-chat-images'
+import { fetchRelatedImages, filterValidMedia, type FreeChatImage } from '@/lib/server/free-chat-images'
 import { fetchRelatedVideos } from '@/lib/server/free-chat-videos'
 import {
   buildClockLine,
@@ -30,7 +30,86 @@ export const FREE_CHAT_COOKIE = 'tv_fc_v1'
 export const FREE_CHAT_CUSTOMER = 'free-chat'
 
 const HOST_JOBS = '/opt/agent/workspace/jobs/'
-const HARD_TURN_TIMEOUT_MS = 55_000
+const TURN_TIMEOUT_SPEED_MS = 45_000
+const TURN_TIMEOUT_BALANCED_MS = 75_000
+const TURN_TIMEOUT_DEEP_MS = 105_000
+
+export function resolveTurnTimeoutMs(focus: FreeChatFocus, depth: FreeChatDepth): number {
+  if (depth === 'speed') return TURN_TIMEOUT_SPEED_MS
+  if (depth === 'deep' || focus === 'discussions') return TURN_TIMEOUT_DEEP_MS
+  return TURN_TIMEOUT_BALANCED_MS
+}
+
+export type FreeChatHistoryItem = {
+  role: 'user' | 'assistant'
+  text: string
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const MAX_HISTORY_MESSAGES = 12
+const MAX_HISTORY_MSG_CHARS = 2_000
+const MAX_HISTORY_TOTAL_CHARS = 16_000
+
+export function isValidUuid(raw: unknown): raw is string {
+  return typeof raw === 'string' && UUID_RE.test(raw.trim())
+}
+
+/**
+ * Derive a deterministic, visitor-scoped harness session UUID from (session.vid, clientChatId)
+ * so switching saved threads resumes the thread's real server session with strict per-user isolation.
+ */
+export function deriveScopedChatId(vid: string, clientChatId: string): string {
+  const digest = crypto
+    .createHmac('sha256', hmacSecret())
+    .update(`fc-thread:${vid}:${clientChatId.trim().toLowerCase()}`)
+    .digest()
+  // Format first 16 bytes as RFC-4122 UUID (version 5 / variant 10xx)
+  digest[6] = (digest[6] & 0x0f) | 0x50
+  digest[8] = (digest[8] & 0x3f) | 0x80
+  const hex = digest.subarray(0, 16).toString('hex')
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`
+}
+
+/** Bound and sanitize client-supplied conversation history (accepting either `text` or `content`). */
+export function sanitizeHistory(raw: unknown): FreeChatHistoryItem[] {
+  let arr: unknown = raw
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim()
+    if (!trimmed) return []
+    try {
+      arr = JSON.parse(trimmed)
+    } catch {
+      return []
+    }
+  }
+  if (!Array.isArray(arr)) return []
+
+  const cleaned: FreeChatHistoryItem[] = []
+  for (const item of arr) {
+    if (!item || typeof item !== 'object') continue
+    const rec = item as Record<string, unknown>
+    const role = rec.role === 'user' || rec.role === 'assistant' ? rec.role : null
+    if (!role) continue
+    const rawText = typeof rec.text === 'string' ? rec.text : typeof rec.content === 'string' ? rec.content : ''
+    const text = rawText.replace(/\u0000/g, '').trim().slice(0, MAX_HISTORY_MSG_CHARS)
+    if (!text) continue
+    cleaned.push({ role, text })
+  }
+
+  // Keep the most recent turns within both message-count and total-char caps.
+  const recent = cleaned.slice(-MAX_HISTORY_MESSAGES)
+  const bounded: FreeChatHistoryItem[] = []
+  let totalChars = 0
+  for (let i = recent.length - 1; i >= 0; i--) {
+    const item = recent[i]
+    const remaining = MAX_HISTORY_TOTAL_CHARS - totalChars
+    if (remaining <= 0) break
+    const clipped = item.text.length > remaining ? item.text.slice(0, remaining) : item.text
+    bounded.unshift({ role: item.role, text: clipped })
+    totalChars += clipped.length
+  }
+  return bounded
+}
 
 export type FreeChatSession = {
   vid: string
@@ -369,11 +448,15 @@ export function extractSourcesFromText(text: string): FreeChatSource[] {
   return found
 }
 
-function contentBlocksText(content: unknown): string {
+export function contentBlocksText(content: unknown): string {
   if (typeof content === 'string') return content
   if (!Array.isArray(content)) return ''
   return content
-    .filter((b: any) => b && (b.type === 'text' || typeof b.text === 'string'))
+    .filter((b: any) => {
+      if (!b || typeof b !== 'object') return false
+      if (b.type === 'reasoning' || b.type === 'thinking') return false
+      return b.type === 'text' || (b.type === undefined && typeof b.text === 'string')
+    })
     .map((b: any) => String(b.text ?? ''))
     .join('\n')
 }
@@ -399,35 +482,100 @@ function buildFocusedPrompt(
   }
 
   if (depth === 'speed') {
-    directives.push('Keep research ultra-fast (at most 1 concise search if web facts are needed) and give a crisp, direct answer.')
-  } else if (depth === 'deep') {
-    directives.push('Perform thorough multi-angle web research across multiple authoritative sources and synthesize a comprehensive, well-structured answer with inline citations.')
+    directives.push('Keep research ultra-fast (at most 1–2 concise searches if web facts are needed), stop searching within 20 seconds, and give a crisp, direct answer.')
+  } else if (depth === 'deep' || focus === 'discussions') {
+    directives.push('Perform thorough multi-angle web research (at most 5 web_search calls and 2 web_fetch calls), finish all searches within 40 seconds, and immediately synthesize a comprehensive, well-structured answer with inline citations.')
+  } else {
+    directives.push('Keep research tightly bounded (at most 3–4 focused searches), finish searching within 25 seconds, and synthesize a clear, complete answer with inline citations.')
   }
 
   if (directives.length === 0) return message
   return `[Search preferences: ${directives.join(' ')}]\n\n${message}`
 }
 
-/** Strip stray agent tool-preamble lines ("Let me search for that...") that sometimes leak ahead of the real answer. */
-function stripStrayPreamble(text: string): string {
-  const trimmed = text.trim()
-  if (!trimmed) return ''
-  const paras = trimmed.split(/\n\n+/)
-  if (paras.length <= 1) return trimmed
-  const first = paras[0].trim()
-  if (
-    first.length < 180 &&
-    /^(let me |i'll |i will |searching |looking up |checking |one moment|hold on|sure,? let me)/i.test(first) &&
-    !first.includes('http') &&
-    !/\[\d+\]/.test(first)
-  ) {
-    return paras.slice(1).join('\n\n').trim()
+const STRAY_PREAMBLE_RE =
+  /^(let me |i'll |i will |searching |looking up |checking |verifying |synthesizing |analyzing |gathering |reviewing |one moment|hold on|sure,? let me)/i
+
+/** Strip stray agent tool/planning preamble paragraphs that sometimes leak ahead of the real answer. */
+export function stripStrayPreamble(text: string): string {
+  let out = text.trim()
+  if (!out) return ''
+  for (let i = 0; i < 3; i++) {
+    const paras = out.split(/\n\n+/)
+    if (paras.length > 1) {
+      const first = paras[0].trim()
+      if (
+        first.length < 240 &&
+        STRAY_PREAMBLE_RE.test(first) &&
+        !first.includes('http') &&
+        !/\[\d+\]/.test(first)
+      ) {
+        out = paras.slice(1).join('\n\n').trim()
+        continue
+      }
+    }
+    const nl = out.indexOf('\n')
+    if (nl > 0) {
+      const firstLine = out.slice(0, nl).trim()
+      const rest = out.slice(nl + 1).trim()
+      if (
+        rest &&
+        firstLine.length < 240 &&
+        STRAY_PREAMBLE_RE.test(firstLine) &&
+        !firstLine.includes('http') &&
+        !/\[\d+\]/.test(firstLine) &&
+        /^(#{1,3}\s|\*\*|Short answer|Bottom line)/i.test(rest)
+      ) {
+        out = rest
+        continue
+      }
+    }
+    break
   }
-  return trimmed
+  return out
+}
+
+const TRAILING_STOP_WORDS = new Set([
+  'and', 'or', 'but', 'of', 'for', 'to', 'in', 'on', 'with', 'the', 'a', 'an',
+  'vs', 'versus', 'about', 'into', 'from', 'by', 'at', 'as', 'that', 'which',
+])
+
+const GENERIC_FOLLOWUP_HEADING_RE =
+  /^(short answer|direct answer|quick answer|bottom line|key takeaways|takeaways|tl;?dr|executive summary|summary|overview|introduction|conclusion|verdict|sources|references|citations|next steps|recommendations?)$/i
+
+/** Trim a user query into a grammatically clean subject phrase on word boundaries with no dangling stop-words. */
+export function extractCleanSubject(rawQuery: string, maxLen = 48): string {
+  const cleaned = rawQuery
+    .trim()
+    .replace(/[?!.]+$/, '')
+    .replace(/^(what are |what is |what's |how does |how do |who is |when is |where is |tell me about |explain |compare |latest |current )/i, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (!cleaned) return ''
+
+  let phrase = cleaned
+  if (phrase.length > maxLen) {
+    const cut = phrase.slice(0, maxLen)
+    const lastSpace = cut.lastIndexOf(' ')
+    phrase = lastSpace >= 12 ? cut.slice(0, lastSpace) : cut
+  }
+
+  // Strip trailing punctuation and iteratively strip dangling conjunctions/prepositions.
+  let words = phrase.replace(/[,;:\-\u2013\u2014]+$/, '').trim().split(/\s+/).filter(Boolean)
+  while (words.length > 0) {
+    const last = words[words.length - 1].replace(/[,;:\-\u2013\u2014]+$/, '')
+    if (!last || TRAILING_STOP_WORDS.has(last.toLowerCase())) {
+      words.pop()
+      continue
+    }
+    words[words.length - 1] = last
+    break
+  }
+  return words.join(' ').trim()
 }
 
 /** Generate 3 concise, relevant clickable follow-up questions for researched answers. */
-function buildFollowUps(
+export function buildFollowUps(
   userQuery: string,
   answer: string,
   sources: FreeChatSource[],
@@ -459,12 +607,7 @@ function buildFollowUps(
     ]
   }
 
-  // Extract a clean short subject from the user's question
-  const subject = q
-    .replace(/^(what are |what is |what's |how does |how do |who is |when is |where is |tell me about |explain |compare |latest |current )/i, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 44)
+  const subject = extractCleanSubject(q)
 
   const out: string[] = []
   const seen = new Set<string>()
@@ -477,25 +620,27 @@ function buildFollowUps(
     out.push(clean)
   }
 
-  // Pull up to 1 subtopic from markdown headings in the answer
+  // Pull up to 1 specific subtopic from markdown headings in the answer (excluding generic structural headings).
   for (const m of answer.matchAll(/^#{2,3}\s+([^\n#]{4,60})$/gm)) {
-    const heading = m[1].replace(/[*_`]/g, '').trim()
-    if (heading && !/^(summary|overview|sources|references|conclusion)$/i.test(heading)) {
+    const heading = m[1].replace(/[*_`]/g, '').replace(/[:\-\u2013\u2014]+$/, '').trim()
+    if (heading && !GENERIC_FOLLOWUP_HEADING_RE.test(heading)) {
       push(`Tell me more about ${heading}`)
       break
     }
   }
 
-  if (focus === 'academic') {
-    push(`What are the key limitations or open questions around ${subject}?`)
-    push(`Summarize the most cited recent studies on ${subject}`)
-  } else if (focus === 'discussions') {
-    push(`What are the most common pros and cons people report for ${subject}?`)
-    push(`What alternatives do people recommend instead of ${subject}?`)
-  } else {
-    push(`How does ${subject} compare to the top alternatives?`)
-    push(`What are the latest pricing, specs, or release details for ${subject}?`)
-    push(`What are the main pros, cons, and trade-offs of ${subject}?`)
+  if (subject.length >= 3) {
+    if (focus === 'academic') {
+      push(`What are the key limitations or open questions around ${subject}?`)
+      push(`Summarize the most cited recent studies on ${subject}`)
+    } else if (focus === 'discussions') {
+      push(`What are the most common pros and cons people report for ${subject}?`)
+      push(`What alternatives do people recommend instead of ${subject}?`)
+    } else {
+      push(`How does ${subject} compare to the top alternatives?`)
+      push(`What are the latest pricing, specs, or release details for ${subject}?`)
+      push(`What are the main pros, cons, and trade-offs of ${subject}?`)
+    }
   }
 
   return out.slice(0, 3)
@@ -538,6 +683,7 @@ function buildChatSystemPrompt(clockLine: string, mediaCount: number): string {
 async function runMuseEmberMultimodalTurn(opts: {
   prompt: string
   media: FreeChatMediaAttachment[]
+  history?: FreeChatHistoryItem[]
   systemPrompt: string
   signal: AbortSignal
   onActivity: (a: FreeChatActivity) => void
@@ -622,6 +768,7 @@ async function runMuseEmberMultimodalTurn(opts: {
     ]
     const messages: Array<Record<string, unknown>> = [
       { role: 'system', content: opts.systemPrompt },
+      ...(opts.history ?? []).map((h) => ({ role: h.role, content: h.text })),
       { role: 'user', content: contentParts },
     ]
     for (let round = 0; round <= MAX_CALC_ROUNDS; round++) {
@@ -682,7 +829,13 @@ async function runMuseEmberMultimodalTurn(opts: {
     ),
   ]
 
-  const input: Array<Record<string, unknown>> = [{ role: 'user', content: contentParts }]
+  const input: Array<Record<string, unknown>> = [
+    ...(opts.history ?? []).map((h) => ({
+      role: h.role,
+      content: [{ type: h.role === 'assistant' ? 'output_text' : 'input_text', text: h.text }],
+    })),
+    { role: 'user', content: contentParts },
+  ]
   for (let round = 0; round <= MAX_CALC_ROUNDS; round++) {
     const allowTools = round < MAX_CALC_ROUNDS
     const res = await fetch(`${relayBase}/v1/responses`, {
@@ -737,6 +890,45 @@ async function runMuseEmberMultimodalTurn(opts: {
   throw new Error('Muse Ember 1.1 did not finish the calculation.')
 }
 
+/**
+ * Select at most FREE_CHAT_MAX_SOURCES (8) sources: prioritize URLs cited inline in the answer
+ * (in order of appearance), then backfill remaining slots from the authority-ranked list.
+ */
+export function selectFinalSources(
+  answer: string,
+  ranked: FreeChatSource[],
+  sourcesByUrl: Map<string, FreeChatSource>,
+): FreeChatSource[] {
+  const selected: FreeChatSource[] = []
+  const seen = new Set<string>()
+
+  for (const m of answer.matchAll(/\[([^\]\n]{1,160})\]\((https?:\/\/[^\s)]+)\)/g)) {
+    if (selected.length >= FREE_CHAT_MAX_SOURCES) break
+    const url = m[2].replace(/[),.;\]]+$/, '')
+    const key = normalizeSourceUrl(url)
+    if (seen.has(key)) continue
+    const domain = domainOf(url)
+    if (!domain || domain === '127.0.0.1' || domain === 'localhost') continue
+    seen.add(key)
+    const known = sourcesByUrl.get(key)
+    selected.push(
+      known
+        ? { ...known, title: normalizeSourceTitle(known.title, known.url, known.domain) }
+        : { title: normalizeSourceTitle(m[1].trim() || domain, url, domain), url, domain },
+    )
+  }
+
+  for (const src of ranked) {
+    if (selected.length >= FREE_CHAT_MAX_SOURCES) break
+    const key = normalizeSourceUrl(src.url)
+    if (seen.has(key)) continue
+    seen.add(key)
+    selected.push(src)
+  }
+
+  return selected.slice(0, FREE_CHAT_MAX_SOURCES)
+}
+
 export type FreeChatTextAttachment = {
   name: string
   mimeType: string
@@ -746,6 +938,7 @@ export type FreeChatTextAttachment = {
 export async function streamFreeChatTurn(opts: {
   chatId: string
   message: string
+  history?: FreeChatHistoryItem[]
   focus?: FreeChatFocus
   depth?: FreeChatDepth
   siteDomain?: string
@@ -801,6 +994,7 @@ export async function streamFreeChatTurn(opts: {
     const answer = await runMuseEmberMultimodalTurn({
       prompt: mediaPrompt,
       media: allMedia,
+      history: opts.history,
       systemPrompt: buildChatSystemPrompt(clock.line, allMedia.length),
       signal: opts.signal,
       onActivity: opts.onActivity,
@@ -831,10 +1025,11 @@ export async function streamFreeChatTurn(opts: {
   const onParentAbort = () => turnAbort.abort()
   opts.signal.addEventListener('abort', onParentAbort, { once: true })
 
+  const turnTimeoutMs = resolveTurnTimeoutMs(focus, depth)
   const hardTimer = setTimeout(() => {
     void c.remote.session.cancel({ sessionId: c.sessionId }).catch(() => {})
     turnAbort.abort()
-  }, HARD_TURN_TIMEOUT_MS)
+  }, turnTimeoutMs)
 
   const sourcesByUrl = new Map<string, FreeChatSource>()
   // Server-side calculate tool calls made by the harness (Live web search ON), surfaced in done.calculations.
@@ -1000,7 +1195,13 @@ export async function streamFreeChatTurn(opts: {
   const harnessClock = buildClockLine(opts.timezone)
   const harnessMathRule =
     'MATH RULE (zero exceptions): NEVER do ANY math in your head, no matter how trivial or easy it looks — not even 2+2, basic counts, sums, totals, percentages, financial or interest calculations, unit conversions, rounding, or date/time/weekday/interval arithmetic. ALWAYS compute with the server-side calculate tool (JavaScript calculation code) and report its exact computed result. Use tools for facts you could get wrong: arithmetic, totals, counts, dates, weekdays and time zones (python3, date). Not mental math.'
-  const basePrompt = `${harnessClock.line}\n[${harnessMathRule}]\n\n${buildFocusedPrompt(opts.message, focus, depth, siteDomain)}`
+  const priorContextBlock =
+    c.fresh && opts.history && opts.history.length > 0
+      ? `[Prior conversation context from this saved thread:\n${opts.history
+          .map((h) => `${h.role === 'user' ? 'User' : 'Assistant'}: ${h.text}`)
+          .join('\n')}\n]\n\n`
+      : ''
+  const basePrompt = `${harnessClock.line}\n[${harnessMathRule}]\n\n${priorContextBlock}${buildFocusedPrompt(opts.message, focus, depth, siteDomain)}`
   const effectivePrompt = hasUploads
     ? [
         attachmentBlocks.length > 0
@@ -1044,7 +1245,9 @@ export async function streamFreeChatTurn(opts: {
               else scheduleWriting()
             }
             liveDraft += piece
-            opts.onDelta(redactSecrets(liveDraft))
+            if (!toolsRunning()) {
+              opts.onDelta(redactSecrets(sawToolCall ? stripStrayPreamble(liveDraft) : liveDraft))
+            }
           }
         }
         continue
@@ -1065,6 +1268,7 @@ export async function streamFreeChatTurn(opts: {
         const calls = blocks.filter((b: any) => b?.type === 'tool-call')
         if (calls.length > 0) {
           sawToolCall = true
+          liveDraft = ''
           cancelWritingTimer()
           if (writingSignaled) {
             // A tool started after some text streamed: that text was a preamble, so retract "Writing answer…".
@@ -1176,24 +1380,12 @@ export async function streamFreeChatTurn(opts: {
   }
 
   const rawAnswer = (finalText || redactSecrets(liveDraft)).trim()
-  const answer = sawToolCall ? stripStrayPreamble(rawAnswer) : rawAnswer
+  const answer = stripStrayPreamble(rawAnswer)
   if (answer) {
     addSources(extractSourcesFromText(answer))
   }
-  // Start from the ranked list, then make sure every URL the answer cites inline is present,
-  // even if ranking pushed it past the display cap — otherwise its citation has no evidence.
-  const baseSources = rankedSources()
-  const presentKeys = new Set(baseSources.map((x) => normalizeSourceUrl(x.url)))
-  for (const m of answer.matchAll(/\[([^\]\n]{1,160})\]\((https?:\/\/[^\s)]+)\)/g)) {
-    const url = m[2].replace(/[),.;\]]+$/, '')
-    const key = normalizeSourceUrl(url)
-    if (presentKeys.has(key)) continue
-    const known = sourcesByUrl.get(key)
-    const domain = domainOf(url)
-    if (!domain) continue
-    presentKeys.add(key)
-    baseSources.push(known ?? { title: normalizeSourceTitle(m[1].trim() || domain, url, domain), url, domain })
-  }
+  // Strictly enforce FREE_CHAT_MAX_SOURCES = 8: prioritize inline-cited URLs first, then backfill from rankedSources().
+  const baseSources = selectFinalSources(answer, rankedSources(), sourcesByUrl)
   const finalSources: FreeChatSource[] = baseSources.map((src) => {
     const key = normalizeSourceUrl(src.url)
     const passages = rawPassagesByUrl.get(key) ?? []
@@ -1247,8 +1439,11 @@ export async function streamFreeChatTurn(opts: {
       }
     }
     if (fallbackVids.length > 0) {
-      relatedVideos = fallbackVids
-      opts.onVideos?.(fallbackVids)
+      const validFallbackVids = await filterValidMedia(fallbackVids, (v) => v.thumbnailUrl, 4)
+      if (validFallbackVids.length > 0) {
+        relatedVideos = validFallbackVids
+        opts.onVideos?.(validFallbackVids)
+      }
     }
   }
   if (relatedImages.length === 0 && finalSources.length > 0 && sawToolCall) {

@@ -860,16 +860,25 @@ export function numberInlineCitations(answer: string, sources: { url: string }[]
   return parts
     .map((part, i) => {
       if (i % 2 === 1) return part
-      let out = part.replace(INLINE_CITE, (full, _label: string, rawUrl: string) => {
+      let out = part.replace(INLINE_CITE, (_full, label: string, rawUrl: string) => {
         const url = rawUrl.replace(/[),.;\]]+$/, '')
         const idx = indexByKey.get(normalizeEvidenceUrl(url))
-        return idx ? `[${idx}](${url})` : full
+        if (idx) return `[${idx}](${url})`
+        // URL fell outside the capped source list: never emit an out-of-range [9]+ citation pill.
+        const cleanLabel = label.trim()
+        return /^\d{1,2}$/.test(cleanLabel) ? '' : cleanLabel
       })
       out = out.replace(BARE_CITE_GROUP, (full, group: string) => {
         const nums = group.split(',').map((x) => x.trim())
-        const resolved = nums.map((n) => modelNumberToIndex.get(n))
-        if (resolved.some((x) => !x)) return full
-        return resolved.map((idx) => `[${idx}](${sources[(idx as number) - 1].url})`).join('')
+        const resolved = nums
+          .map((n) => modelNumberToIndex.get(n))
+          .filter((idx): idx is number => typeof idx === 'number' && idx >= 1 && idx <= sources.length)
+        if (resolved.length > 0) {
+          return [...new Set(resolved)].map((idx) => `[${idx}](${sources[idx - 1].url})`).join('')
+        }
+        // Strip out-of-range bare citation numbers (e.g. [9] when sources.length <= 8).
+        if (nums.every((n) => /^\d{1,2}$/.test(n) && Number(n) > sources.length)) return ''
+        return full
       })
       return out
     })

@@ -5,9 +5,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import {
+  deriveScopedChatId,
   FREE_CHAT_MAX_CHARS,
   getOrCreateSession,
+  isValidUuid,
   recordTurnUsage,
+  sanitizeHistory,
   setSessionCookie,
   streamFreeChatTurn,
   type FreeChatMediaAttachment,
@@ -17,7 +20,7 @@ import type { PromptImage } from '@/lib/server/agent-lab-harness'
 import { sanitizeSiteDomain, type FreeChatDepth, type FreeChatFocus } from '@/lib/free-chat-types'
 
 export const dynamic = 'force-dynamic'
-export const maxDuration = 60
+export const maxDuration = 120
 
 const execFileAsync = promisify(execFile)
 const ENC = new TextEncoder()
@@ -84,7 +87,7 @@ async function extractPdfText(buf: Buffer): Promise<string> {
 export async function POST(request: NextRequest) {
   const { session, ip } = getOrCreateSession(request)
 
-  let body: { message?: unknown; focus?: unknown; depth?: unknown; siteDomain?: unknown; webSearch?: unknown; timezone?: unknown } = {}
+  let body: { message?: unknown; chatId?: unknown; history?: unknown; focus?: unknown; depth?: unknown; siteDomain?: unknown; webSearch?: unknown; timezone?: unknown } = {}
   const uploadedImages: PromptImage[] = []
   const uploadedMedia: FreeChatMediaAttachment[] = []
   const uploadedAttachments: FreeChatTextAttachment[] = []
@@ -99,6 +102,8 @@ export async function POST(request: NextRequest) {
     }
     body = {
       message: form.get('message') ?? '',
+      chatId: form.get('chatId') ?? '',
+      history: form.get('history') ?? '',
       focus: form.get('focus') ?? 'web',
       depth: form.get('depth') ?? 'balanced',
       siteDomain: form.get('siteDomain') ?? '',
@@ -203,6 +208,12 @@ export async function POST(request: NextRequest) {
   const webSearch = body.webSearch === false || body.webSearch === 'false' ? false : true
   const timezone = typeof body.timezone === 'string' ? body.timezone.trim().slice(0, 64) : ''
   const { session: updatedSession } = recordTurnUsage(session, ip)
+  const clientChatId = isValidUuid(body.chatId) ? body.chatId.trim().toLowerCase() : null
+  const effectiveClientChatId = clientChatId ?? updatedSession.chatId
+  const scopedHarnessChatId = clientChatId
+    ? deriveScopedChatId(updatedSession.vid, clientChatId)
+    : updatedSession.chatId
+  const boundedHistory = sanitizeHistory(body.history)
 
   const streamAbort = new AbortController()
   const onReqAbort = () => streamAbort.abort()
@@ -253,14 +264,15 @@ export async function POST(request: NextRequest) {
       }
 
       send('meta', {
-        chatId: updatedSession.chatId,
+        chatId: effectiveClientChatId,
         used: updatedSession.used,
         unlimited: true,
       })
 
       void streamFreeChatTurn({
-        chatId: updatedSession.chatId,
+        chatId: scopedHarnessChatId,
         message: raw,
+        history: boundedHistory.length ? boundedHistory : undefined,
         focus,
         depth,
         siteDomain,

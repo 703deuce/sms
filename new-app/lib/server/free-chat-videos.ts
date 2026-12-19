@@ -1,11 +1,13 @@
-import type { FreeChatVideo } from '@/lib/free-chat-types'
 import { domainOfUrl } from '@/lib/source-evidence'
+import type { FreeChatVideo } from '@/lib/free-chat-types'
+import { filterValidMedia } from '@/lib/server/free-chat-images'
 
-const MAX_RELATED_VIDEOS = 4
 const VIDEO_SEARCH_TIMEOUT_MS = 3200
+const MAX_RELATED_VIDEOS = 4
+const MAX_VIDEO_CANDIDATES = 8
 
-function decodeHtml(s: string): string {
-  return s
+function decodeHtml(raw: string): string {
+  return raw
     .replace(/&quot;/g, '"')
     .replace(/&amp;/g, '&')
     .replace(/&#39;|&apos;/g, "'")
@@ -13,12 +15,25 @@ function decodeHtml(s: string): string {
     .replace(/&gt;/g, '>')
 }
 
+function sanitizeQuery(raw: string): string {
+  return raw
+    .replace(/https?:\/\/\S+/g, ' ')
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 120)
+}
+
+/**
+ * Fetch up to 4 related videos (primarily YouTube) for the Research rail,
+ * validating every thumbnail URL before returning so zero broken thumbnails reach the client.
+ */
 export async function fetchRelatedVideos(opts: {
   query: string
   signal?: AbortSignal
 }): Promise<FreeChatVideo[]> {
-  const q = opts.query.trim()
-  if (!q) return []
+  const q = sanitizeQuery(opts.query)
+  if (!q || q.length < 3) return []
 
   const ctrl = new AbortController()
   const timer = setTimeout(() => ctrl.abort(), VIDEO_SEARCH_TIMEOUT_MS)
@@ -26,27 +41,29 @@ export async function fetchRelatedVideos(opts: {
   opts.signal?.addEventListener('abort', onAbort, { once: true })
 
   try {
-    const url = `https://www.bing.com/videos/search?q=${encodeURIComponent(q)}&qft=+filterui:msite-youtube.com&FORM=HDRSC4`
-    const res = await fetch(url, {
+    const endpoint =
+      'https://www.bing.com/videos/asyncv2?q=' +
+      encodeURIComponent(q + ' site:youtube.com') +
+      '&async=content&first=1&count=12&adlt=moderate'
+    const res = await fetch(endpoint, {
       signal: ctrl.signal,
       headers: {
         'User-Agent':
-          'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
         Accept: 'text/html,application/xhtml+xml',
         'Accept-Language': 'en-US,en;q=0.9',
       },
-      cache: 'no-store',
     })
     if (!res.ok) return []
     const html = await res.text()
-    const results: FreeChatVideo[] = []
+    const candidates: FreeChatVideo[] = []
     const seen = new Set<string>()
 
     // Bing video cards embed JSON metadata in vrhm="{&quot;...&quot;}"
     const vrhmRe = /vrhm="(\{&quot;[^"]+\})"/g
     let m: RegExpExecArray | null
     while ((m = vrhmRe.exec(html)) !== null) {
-      if (results.length >= MAX_RELATED_VIDEOS) break
+      if (candidates.length >= MAX_VIDEO_CANDIDATES) break
       let parsed: Record<string, unknown>
       try {
         parsed = JSON.parse(decodeHtml(m[1]))
@@ -76,7 +93,7 @@ export async function fetchRelatedVideos(opts: {
         'Related video'
       const duration = typeof parsed.du === 'string' ? parsed.du.trim() : undefined
       const channel = typeof parsed.p === 'string' ? decodeHtml(parsed.p).trim() : undefined
-      results.push({
+      candidates.push({
         title,
         url: watchUrl,
         thumbnailUrl: thumb,
@@ -86,7 +103,7 @@ export async function fetchRelatedVideos(opts: {
       })
     }
 
-    return results
+    return await filterValidMedia(candidates, (v) => v.thumbnailUrl, MAX_RELATED_VIDEOS, opts.signal)
   } catch {
     return []
   } finally {
