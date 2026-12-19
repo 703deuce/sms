@@ -2360,9 +2360,15 @@ function PublishSheet({ chat, app, entry, version, pubState, onClose, onAsk, onP
         body: JSON.stringify({ chat, action: 'publish', app: app ?? undefined }),
       })
       if (r.ok) {
-        onPublished({ version: Math.max(1, version), at: Date.now(), slug: liveSlug })
-        setSent(true)
-        return
+        // Dec 18 2026: a 200 from the 1-click route only means the preview answered; it does not publish. Only treat it
+        // as published when the preview gateway actually stamped it (always-on). Otherwise fall through to the agent,
+        // which runs `preview --publish` and stamps the registry, so the state is true on every browser.
+        const data = (await r.json().catch(() => null)) as { preview?: { published?: { at?: string | null } | null } | null } | null
+        if (data?.preview?.published?.at) {
+          onPublished({ version: Math.max(1, version), at: Date.now(), slug: liveSlug })
+          setSent(true)
+          return
+        }
       }
     } catch {}
     finally {
