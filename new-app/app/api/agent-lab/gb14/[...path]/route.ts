@@ -74,8 +74,34 @@ function opaquePaths(v: unknown, depth = 0): unknown {
   return o
 }
 
-async function relay(res: Response, opaque = false): Promise<Response> {
+/**
+ * John, Dec 19 2026: the owner's Admin agent is not a customer agent. Hide it from the customer agents list and, when it
+ * is the stored default, make the first remaining customer agent (QA Customer Agent) the default. The Admin row, its
+ * service and its data stay untouched on the server so it can be restored for the owner's own account later.
+ */
+const HIDDEN_CUSTOMER_AGENT_IDS = new Set(['admin'])
+function hideOwnerAgents(path: string[] | undefined, text: string): string {
+  if (!path || path[0] !== 'agents' || !(path.length === 1 || (path.length === 2 && path[1] === 'conversation-map'))) return text
+  try {
+    const doc = JSON.parse(text) as { items?: Array<{ id?: string; is_default?: boolean }>; default_id?: string }
+    if (!doc || typeof doc !== 'object') return text
+    if (Array.isArray(doc.items)) doc.items = doc.items.filter((a) => !HIDDEN_CUSTOMER_AGENT_IDS.has(String(a?.id ?? '')))
+    if (doc.default_id && HIDDEN_CUSTOMER_AGENT_IDS.has(doc.default_id)) {
+      const next = doc.items?.find((a) => a?.is_default && a.id) ?? doc.items?.find((a) => a?.id)
+      doc.default_id = next?.id ?? ''
+    }
+    if (Array.isArray(doc.items) && doc.default_id) {
+      for (const a of doc.items) if (a && 'is_default' in a) a.is_default = a.id === doc.default_id
+    }
+    return JSON.stringify(doc)
+  } catch {
+    return text
+  }
+}
+
+async function relay(res: Response, opaque = false, path?: string[]): Promise<Response> {
   let text = await res.text()
+  if (res.ok && (res.headers.get('Content-Type') || '').includes('json')) text = hideOwnerAgents(path, text)
   if (opaque && (res.headers.get('Content-Type') || '').includes('json')) {
     try {
       text = JSON.stringify(opaquePaths(JSON.parse(text)))
@@ -99,7 +125,7 @@ export async function GET(request: Request, ctx: { params: Promise<{ path?: stri
     }
     const res = await runnerFetch(url, { timeoutMs: 30_000 })
     logRunner('GET', url, res.status)
-    return relay(res, true)
+    return relay(res, true, path)
   } catch (err) {
     console.error(`[agent-lab gb14] GET /api/agent-lab/gb14/${pathLabel(path)} failed`, err)
     return agentLabErrorResponse(err)

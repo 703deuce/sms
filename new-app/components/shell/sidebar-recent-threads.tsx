@@ -89,10 +89,10 @@ export function SidebarRecentThreads() {
       const convData = (await convRes.json()) as { conversations?: AgentConv[] }
       const mapData = mapRes.ok
         ? ((await mapRes.json()) as { map?: Record<string, string>; default_id?: string })
-        : { map: {}, default_id: 'admin' }
-      const targetAgent = currentAgentId || mapData.default_id || 'admin'
+        : { map: {}, default_id: '' }
+      const targetAgent = currentAgentId || mapData.default_id || ''
       const cmap = mapData.map || {}
-      const defId = mapData.default_id || 'admin'
+      const defId = mapData.default_id || ''
       const filtered = (convData.conversations ?? []).filter(
         (c) => (cmap[c.id] ?? defId) === targetAgent,
       )

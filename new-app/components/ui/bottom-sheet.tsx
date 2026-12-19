@@ -35,15 +35,23 @@ const sheetHistory = (() => {
       if (stack.length && !hasEntry) push()
     })
   }
+  let entryUrl = ''
+  // Set when a link inside a sheet is clicked: that click navigates, so closing the sheet must not step back in history.
+  let linkNavAt = 0
+  const href = () => window.location.pathname + window.location.search
   const push = () => {
     try {
       window.history.pushState({ ...(window.history.state ?? {}), __sheet: true }, '')
       hasEntry = true
+      entryUrl = href()
     } catch {
       /* history unavailable */
     }
   }
   return {
+    linkNavigated() {
+      linkNavAt = Date.now()
+    },
     open(entry: { close: () => void }) {
       if (!listening) {
         window.addEventListener('popstate', onPop)
@@ -60,6 +68,19 @@ const sheetHistory = (() => {
         if (stack.length || !hasEntry) return
         hasEntry = false
         if (window.history.state?.__sheet) {
+          // A link inside the sheet navigated (e.g. picking another agent in "Switch agent"): Next replaced this entry with the
+          // new address. Going back here would undo that navigation and snap the customer back to the previous agent.
+          if (href() !== entryUrl || Date.now() - linkNavAt < 1500) {
+            linkNavAt = 0
+            try {
+              const st = { ...(window.history.state as Record<string, unknown>) }
+              delete st.__sheet
+              window.history.replaceState(st, '')
+            } catch {
+              /* history unavailable */
+            }
+            return
+          }
           ignorePops++
           window.history.back()
         }
@@ -159,7 +180,19 @@ export function BottomSheet({
   }
 
   return createPortal(
-    <div className="fixed inset-0" style={{ zIndex }} data-bottom-sheet={testId ?? ''}>
+    <div
+      className="fixed inset-0"
+      style={{ zIndex }}
+      data-bottom-sheet={testId ?? ''}
+      onClickCapture={(e) => {
+        const a = (e.target as HTMLElement | null)?.closest?.('a[href]') as HTMLAnchorElement | null
+        if (!a || a.target === '_blank' || a.hasAttribute('download')) return
+        const dest = new URL(a.href, window.location.href)
+        if (dest.origin !== window.location.origin) return
+        if (dest.pathname + dest.search === window.location.pathname + window.location.search) return
+        sheetHistory.linkNavigated()
+      }}
+    >
       <button
         type="button"
         aria-label="Close"

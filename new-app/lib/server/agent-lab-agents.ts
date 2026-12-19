@@ -44,16 +44,16 @@ export async function fetchAllAgents(): Promise<{ items: TeammateSummary[]; defa
       timeoutMs: 5_000,
     })
     return {
-      items: (d.items ?? []).map((a) => ({
+      items: (d.items ?? []).filter((a) => a.id !== 'admin').map((a) => ({
         id: a.id,
         name: a.name || a.id,
         role: a.role || '',
         is_default: Boolean(a.is_default),
       })),
-      default_id: d.default_id || 'admin',
+      default_id: d.default_id && d.default_id !== 'admin' ? d.default_id : ((d.items ?? []).find((a) => a.id !== 'admin')?.id ?? ''),
     }
   } catch {
-    return { items: [], default_id: 'admin' }
+    return { items: [], default_id: '' }
   }
 }
 

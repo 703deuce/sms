@@ -2183,11 +2183,16 @@ export function AgentLabChat() {
   function switchToAgent(a: TeamAgent) {
     setAgentId(a.id)
     setActiveId(a.conversation_id ?? null)
+    setItems([])
+    setStatus('idle')
     const url = new URL(window.location.href)
     url.searchParams.set('agent', a.id)
-    if (a.conversation_id) url.searchParams.set('c', a.conversation_id)
-    else url.searchParams.delete('c')
+    url.searchParams.delete('c')
     url.searchParams.delete('new')
+    // Leave appliedParams as it was: until useSearchParams catches up with the new address, the address effect sees
+    // "unchanged" and keeps the agent just picked instead of re-opening the previous one.
+    openedFor.current = `a:${a.id}`
+    freshChat.current = false
     window.history.replaceState(null, '', url.toString())
     window.dispatchEvent(new CustomEvent(AGENT_THREADS_CHANGED_EVENT))
   }
@@ -2600,7 +2605,7 @@ export function AgentLabChat() {
               </Button>
             </div>
           </div>
-          <div className="relative flex min-h-[4.75rem] shrink-0 flex-wrap items-center gap-1.5 border-b border-border/80 bg-background/90 px-2 py-2 backdrop-blur max-md:hidden md:px-4">
+          <div className="relative z-30 flex min-h-[4.75rem] shrink-0 flex-wrap items-center gap-1.5 border-b border-border/80 bg-background/90 px-2 py-2 backdrop-blur max-md:hidden md:px-4">
             <Button size="icon" variant="ghost" className="size-11 shrink-0 md:hidden" aria-label="Agents" onClick={() => setMobileAgents(true)}>
               <Menu className="size-5" />
             </Button>
