@@ -818,6 +818,7 @@ export function FreeChatShell() {
               message: text,
               focus,
               depth,
+              webSearch,
               siteDomain: focus === 'site' ? sanitizeSiteDomain(siteDomain) : undefined,
             }),
             signal: ctrl.signal,
