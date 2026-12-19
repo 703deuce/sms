@@ -13,6 +13,45 @@
       }
     }
   </script>
+  <!-- COS-194: asset de-duplication + preload so the 3D village assembles fast on mobile & desktop.
+       Every town .glb references the same external Textures/colormap.png; the browser re-fetches it for
+       each model (max-age=0), which serialized ~40 requests and kept "Assembling 3D village…" up 12-20s.
+       This shares one in-flight/finished response per static asset URL. Same bytes, same models. -->
+  <script>
+  (function () {
+    try {
+      var cache = new Map();
+      var origFetch = window.fetch;
+      if (typeof origFetch !== 'function') return;
+      var ASSET = /(^|\/)assets\/models\/.*\.(png|jpe?g|webp|glb|gltf|bin)(\?|$)/i;
+      window.fetch = function (input, init) {
+        var url = typeof input === 'string' ? input : (input && input.url) || '';
+        var method = (init && init.method) || (input && input.method) || 'GET';
+        if (String(method).toUpperCase() === 'GET' && ASSET.test(url)) {
+          var key;
+          try { key = new URL(url, location.href).href; } catch (e) { return origFetch.call(this, input, init); }
+          if (!cache.has(key)) {
+            var pending = origFetch.call(window, key, { credentials: 'same-origin' }).then(function (r) {
+              if (!r.ok) cache.delete(key);
+              return r.arrayBuffer().then(function (buf) { return { r: r, buf: buf }; });
+            });
+            pending.catch(function () { cache.delete(key); });
+            cache.set(key, pending);
+          }
+          return cache.get(key).then(function (e) {
+            return new Response(e.buf.slice(0), { status: e.r.status, statusText: e.r.statusText, headers: e.r.headers });
+          });
+        }
+        return origFetch.call(this, input, init);
+      };
+      var pre = ['town/Textures/colormap.png','town/fountain-round-detail','town/stall-red','town/stall-green','town/stall-bench','town/cart','nature/sign','town/lantern','town/wall-door','town/wall-window-shutters','town/wall','town/roof-gable-detail','town/chimney','town/wall-wood-door','town/wall-wood-window-round','town/wall-wood','town/roof-high-gable','town/banner-green','town/banner-red','nature/log_stack','town/planks','town/windmill','nature/bridge_wood','nature/campfire_logs','nature/rock_largeA','nature/rock_smallA','nature/tree_oak','nature/tree_detailed','nature/tree_pineTallA','nature/tree_pineRoundA','nature/plant_bushDetailed','nature/plant_bush','nature/flower_redA','nature/flower_yellowA','nature/flower_purpleA'];
+      pre.forEach(function (rel) {
+        var u = new URL('./assets/models/' + (/\.png$/.test(rel) ? rel : rel + '.glb'), location.href).href;
+        window.fetch(u).catch(function () {});
+      });
+    } catch (e) { /* never block the viewer */ }
+  })();
+  </script>
 </head>
 <body>
   <div id="app">
@@ -138,5 +177,255 @@
   </div>
 
   <script type="module" src="./app.js"></script>
+
+  <!-- COS-194: graceful fallback if the 3D village cannot start (WebGL unavailable / load failure) -->
+  <div id="world-fallback" class="world-fallback" role="alert" hidden>
+    <div class="world-fallback-card">
+      <strong id="world-fallback-title">The 3D village couldn't start</strong>
+      <p id="world-fallback-msg">Your browser or device couldn't load the 3D view. The village story, feed and ledger are still available.</p>
+      <div class="world-fallback-actions">
+        <button id="world-fallback-retry" type="button">Try again</button>
+        <button id="world-fallback-feed" type="button">Open Story &amp; Live Feed</button>
+      </div>
+    </div>
+  </div>
+
+  <style>
+    .world-fallback { position: absolute; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; padding: 20px; background: rgba(226, 240, 250, 0.72); }
+    .world-fallback[hidden] { display: none; }
+    .world-fallback-card { max-width: 340px; width: 100%; padding: 18px 18px 16px; border-radius: 18px; background: #fff; border: 1px solid rgba(15,23,42,0.10); box-shadow: 0 12px 32px rgba(15,23,42,0.14); text-align: center; color: #0F172A; font-size: 13px; }
+    .world-fallback-card strong { display: block; font-size: 15px; margin-bottom: 6px; }
+    .world-fallback-card p { margin: 0 0 12px; color: #475569; line-height: 1.45; }
+    .world-fallback-actions { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
+    .world-fallback-actions button { appearance: none; border-radius: 999px; padding: 8px 14px; font: inherit; font-weight: 650; cursor: pointer; border: 1px solid rgba(15,23,42,0.12); background: #F1F5F9; color: #0F172A; }
+    .world-fallback-actions button#world-fallback-retry { background: #2563EB; border-color: #2563EB; color: #fff; }
+
+    /* COS-194: compact mobile HUD (<= 640px). Keeps the 3D village the star of the phone screen. */
+    .wm-bar, .wm-sheet-close { display: none; }
+    @media (max-width: 640px) {
+      .camera-strip { flex-wrap: nowrap !important; justify-content: flex-start !important; overflow-x: auto !important; -webkit-overflow-scrolling: touch; }
+      .camera-strip .cam-btn { flex: 0 0 auto; }
+      .camera-strip { gap: 2px; padding: 3px; }
+      .camera-strip .cam-btn { padding: 5px 7px; font-size: 11px; }
+      .wm-chip { padding: 5px 7px; }
+
+      .wm-bar {
+        display: flex; align-items: center; gap: 6px; width: 100%; box-sizing: border-box;
+        padding: 5px 6px 5px 8px; border-radius: 999px;
+        background: var(--surface, rgba(255,255,255,0.86)); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+        border: 1px solid var(--border, rgba(15,23,42,0.08)); box-shadow: var(--shadow-md, 0 6px 18px rgba(15,23,42,0.08));
+        overflow: hidden;
+      }
+      .wm-chips { display: flex; align-items: center; gap: 5px; flex: 1 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+      .wm-chips::-webkit-scrollbar { display: none; }
+      .wm-chip {
+        appearance: none; border: 1px solid var(--border, rgba(15,23,42,0.08)); background: var(--surface-soft, rgba(241,245,249,0.9));
+        color: var(--text, #0F172A); font: inherit; font-size: 11px; font-weight: 650; line-height: 1;
+        display: inline-flex; align-items: center; gap: 4px; padding: 5px 8px; border-radius: 999px; white-space: nowrap; flex: 0 0 auto; cursor: pointer;
+        max-width: 150px; overflow: hidden; text-overflow: ellipsis;
+      }
+      .wm-chip.wm-season { background: linear-gradient(135deg, #2563EB, #6366F1); border-color: transparent; color: #fff; }
+      .wm-chip.wm-twist { background: rgba(245, 158, 11, 0.12); border-color: rgba(217, 119, 6, 0.28); color: #92400E; }
+      .wm-chip.wm-contest { background: rgba(37, 99, 235, 0.10); border-color: rgba(37, 99, 235, 0.25); color: #1D4ED8; }
+      .wm-toggle {
+        appearance: none; flex: 0 0 auto; border: none; background: rgba(15,23,42,0.06); color: var(--text, #0F172A);
+        font: inherit; font-size: 11px; font-weight: 700; padding: 5px 9px; border-radius: 999px; cursor: pointer; white-space: nowrap;
+      }
+      .dock-wrap:not(.wm-open) > #v3-season-strip,
+      .dock-wrap:not(.wm-open) > #v35-live-strip { display: none !important; }
+
+      .dock-wrap.wm-open > #v3-season-strip,
+      .dock-wrap.wm-open > #v35-live-strip {
+        max-height: 42vh; overflow-y: auto !important; overflow-x: hidden !important;
+      }
+      .dock-wrap.wm-open .wm-toggle { background: #0F172A; color: #fff; }
+
+      /* Speech bubbles: compact + single line on phones so 16 inhabitants don't pile up */
+      .cube-speech { max-width: 124px; padding: 4px 7px; border-radius: 10px; }
+      .cube-speech-text { font-size: 10px; line-height: 1.25; -webkit-line-clamp: 1; }
+      .cube-nametag { padding: 2.5px 7px; font-size: 10.5px; }
+      .cube-label.wm-hide-speech .cube-speech { display: none; }
+      .cube-label.wm-hide-all { visibility: hidden; pointer-events: none; }
+      #zones-layer .zone-tag.wm-zone-hidden { visibility: hidden; }
+    }
+  </style>
+
+  <script>
+  (function () {
+    var toast = document.getElementById('loading-toast');
+    var canvas = document.getElementById('world-canvas');
+    var fb = document.getElementById('world-fallback');
+    var done = function () { return toast && toast.classList.contains('done'); };
+    var failed = false;
+    function showFallback(title, msg) {
+      if (!fb || done()) return;
+      failed = true;
+      if (title) document.getElementById('world-fallback-title').textContent = title;
+      if (msg) document.getElementById('world-fallback-msg').textContent = msg;
+      fb.hidden = false;
+      if (toast) toast.classList.add('done');
+    }
+    function hideFallback() { if (fb) fb.hidden = true; }
+    document.getElementById('world-fallback-retry').addEventListener('click', function () { location.reload(); });
+    document.getElementById('world-fallback-feed').addEventListener('click', function () {
+      hideFallback();
+      var b = document.getElementById('mobile-feed-fab');
+      if (b && getComputedStyle(b).display !== 'none') { b.click(); return; }
+      var t = document.querySelector('.tab-btn[data-drawer="feed"]');
+      if (t) t.click();
+    });
+    if (toast) new MutationObserver(function () { if (done() && !failed) hideFallback(); }).observe(toast, { attributes: true, attributeFilter: ['class'] });
+
+    // WebGL support probe (does not touch the viewer's own context)
+    var webglOk = true;
+    try {
+      var probe = document.createElement('canvas');
+      webglOk = !!(window.WebGLRenderingContext && (probe.getContext('webgl2') || probe.getContext('webgl') || probe.getContext('experimental-webgl')));
+    } catch (e) { webglOk = false; }
+    if (!webglOk) {
+      showFallback('3D view not supported here', 'This browser or device has WebGL turned off or unavailable, so the 3D village cannot be drawn. The village story, feed and ledger are still available.');
+    }
+    if (canvas) canvas.addEventListener('webglcontextlost', function () {
+      setTimeout(function () {
+        var lost = false;
+        try { var gl = canvas.getContext('webgl2') || canvas.getContext('webgl'); lost = !gl || gl.isContextLost(); } catch (e) { lost = true; }
+        if (lost) { failed = false; if (toast) toast.classList.remove('done'); showFallback('The 3D view was interrupted', 'The graphics context was lost. Tap Try again to reload the village.'); }
+      }, 1500);
+    });
+    window.addEventListener('error', function (ev) {
+      var m = String((ev && (ev.message || (ev.error && ev.error.message))) || '');
+      if (/webgl|three|module/i.test(m) && !done()) showFallback();
+    });
+    window.addEventListener('unhandledrejection', function (ev) {
+      var m = String((ev && ev.reason && (ev.reason.message || ev.reason)) || '');
+      if (/webgl|context/i.test(m) && !done()) showFallback();
+    });
+    // Watchdog: never leave "Assembling 3D village…" forever on a blank canvas.
+    var started = Date.now();
+    var wd = setInterval(function () {
+      if (done() && !failed) { clearInterval(wd); return; }
+      if (!done() && Date.now() - started > 25000) { clearInterval(wd); showFallback('The 3D village is taking too long', 'The village scene did not finish loading. Tap Try again, or open the Story & Live Feed.'); }
+    }, 1000);
+
+    /* ---------- Compact mobile HUD ---------- */
+    var mq = window.matchMedia('(max-width: 640px)');
+    var dock = document.getElementById('dock-wrap');
+    var season = document.getElementById('v3-season-strip');
+    var live = document.getElementById('v35-live-strip');
+    var bar = null, chips = null, toggle = null, open = false;
+
+    function txt(el) { return el ? (el.textContent || '').replace(/\s+/g, ' ').trim() : ''; }
+    function buildBar() {
+      if (bar || !dock) return;
+      bar = document.createElement('div');
+      bar.className = 'wm-bar';
+      bar.setAttribute('role', 'group');
+      bar.setAttribute('aria-label', 'Village season, twist and contest summary');
+      chips = document.createElement('div');
+      chips.className = 'wm-chips';
+      toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.className = 'wm-toggle';
+      toggle.setAttribute('aria-expanded', 'false');
+      toggle.textContent = 'Details ▴';
+      toggle.addEventListener('click', function () { setOpen(!open); });
+      bar.appendChild(chips);
+      bar.appendChild(toggle);
+      dock.insertBefore(bar, dock.firstChild);
+    }
+    function setOpen(v) {
+      open = v;
+      if (!dock) return;
+      dock.classList.toggle('wm-open', open);
+      if (toggle) { toggle.setAttribute('aria-expanded', open ? 'true' : 'false'); toggle.textContent = open ? 'Hide ▾' : 'Details ▴'; }
+      scheduleDeclutter();
+    }
+    function chip(cls, label, title, onTap) {
+      var c = document.createElement('button');
+      c.type = 'button';
+      c.className = 'wm-chip ' + cls;
+      c.textContent = label;
+      if (title) c.title = title;
+      c.addEventListener('click', onTap || function () { setOpen(!open); });
+      return c;
+    }
+    var lastSig = '';
+    function refreshBar() {
+      if (!mq.matches) return;
+      buildBar();
+      if (!bar) return;
+      var parts = [];
+      var kicker = txt(season && season.querySelector('.v3-season-kicker'));
+      var stitle = txt(season && season.querySelector('.v3-season-title'));
+      var domain = txt(season && season.querySelector('.v3-season-domain'));
+      var cd = txt(season && season.querySelector('.v3-countdown'));
+      if (kicker && season && !season.classList.contains('hidden')) parts.push({ cls: 'wm-season', label: kicker, title: (stitle ? stitle + ' — ' : '') + (domain ? domain + ' — ' : '') + 'tap for season details' });
+      if (live && !live.classList.contains('hidden')) {
+        var goalPill = live.querySelector('.v35-strip-pill');
+        if (goalPill) parts.push({ cls: 'wm-goal', label: txt(goalPill).replace('Open World', 'Open'), title: goalPill.getAttribute('title') || txt(goalPill) });
+        var tw = live.querySelector('.v35-pill-twist');
+        if (tw) parts.push({ cls: 'wm-twist', label: '⚡ Twist', title: tw.getAttribute('title') || '' });
+        var ct = live.querySelector('.v35-pill-contest');
+        if (ct) parts.push({ cls: 'wm-contest', label: '🏁 Contest', title: ct.getAttribute('title') || '' });
+      }
+      var sig = JSON.stringify(parts);
+      if (sig === lastSig) return;
+      lastSig = sig;
+      chips.innerHTML = '';
+      parts.forEach(function (p) { chips.appendChild(chip(p.cls, p.label, p.title)); });
+    }
+    if (dock) {
+      var mo = new MutationObserver(function () { refreshBar(); scheduleDeclutter(); });
+      mo.observe(dock, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class'] });
+    }
+    if (mq.addEventListener) mq.addEventListener('change', function () { refreshBar(); scheduleDeclutter(); });
+
+    /* ---------- Mobile speech-bubble declutter (runs after the viewer's own layout each frame) ---------- */
+    var labelsLayer = document.getElementById('labels-layer');
+    var pending = false;
+    function rectOf(el) { var r = el.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom, w: r.width, h: r.height }; }
+    function overlaps(a, b, pad) { pad = pad || 0; return a.l < b.r + pad && a.r > b.l - pad && a.t < b.b + pad && a.b > b.t - pad; }
+    function visible(el) { var cs = getComputedStyle(el); return cs.opacity !== '0' && cs.visibility !== 'hidden' && cs.display !== 'none'; }
+    function declutter() {
+      pending = false;
+      if (!labelsLayer) return;
+      var labels = Array.prototype.slice.call(labelsLayer.querySelectorAll('.cube-label'));
+      labels.forEach(function (l) { l.classList.remove('wm-hide-speech', 'wm-hide-all'); });
+      if (!mq.matches) return;
+      var obstacles = [];
+      ['.topbar', '.camera-strip', '#mobile-feed-fab', '#dock-wrap', '.drawer:not(.hidden)'].forEach(function (sel) {
+        var el = document.querySelector(sel);
+        if (el && visible(el)) { var r = rectOf(el); if (r.w > 0 && r.h > 0) obstacles.push(r); }
+      });
+      var zones = Array.prototype.slice.call(document.querySelectorAll('#zones-layer .zone-tag'));
+      zones.forEach(function (z) { z.classList.remove('wm-zone-hidden'); });
+      var vis = labels.filter(function (l) { return visible(l); });
+      // Lower labels (closer to camera / lower on screen) keep their speech first.
+      vis.sort(function (a, b) { return rectOf(b).b - rectOf(a).b; });
+      var kept = [];
+      vis.forEach(function (l) {
+        var r = rectOf(l);
+        var clash = obstacles.some(function (o) { return overlaps(r, o, 2); }) || kept.some(function (k) { return overlaps(r, k, 3); });
+        if (clash && l.querySelector('.cube-speech')) {
+          l.classList.add('wm-hide-speech');
+          r = rectOf(l);
+          clash = obstacles.some(function (o) { return overlaps(r, o, 2); }) || kept.some(function (k) { return overlaps(r, k, 3); });
+        }
+        if (clash) { l.classList.add('wm-hide-all'); return; }
+        kept.push(r);
+      });
+      zones.forEach(function (z) {
+        if (!visible(z)) return;
+        var zr = rectOf(z);
+        if (kept.some(function (k) { return overlaps(zr, k, 2); }) || obstacles.some(function (o) { return overlaps(zr, o, 0); })) z.classList.add('wm-zone-hidden');
+      });
+    }
+    function scheduleDeclutter() { if (!pending) { pending = true; requestAnimationFrame(declutter); } }
+    function loop() { if (mq.matches) declutter(); requestAnimationFrame(loop); }
+    requestAnimationFrame(loop);
+
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', refreshBar); else refreshBar();
+  })();
+  </script>
 </body>
 </html>
