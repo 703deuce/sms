@@ -390,6 +390,16 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
         const decoder = new TextDecoder()
         let buffer = ''
         let finalImages: StoredCreation[] = []
+        // Batch-1 images streamed via partialImages (8x); merged on an incremental done (DEF-08).
+        const partialImages: StoredCreation[] = []
+        const dedupeById = (items: StoredCreation[]) => {
+          const seen = new Set<string>()
+          return items.filter((img) => {
+            if (seen.has(img.id)) return false
+            seen.add(img.id)
+            return true
+          })
+        }
 
         while (true) {
           const { done, value } = await reader.read()
@@ -420,12 +430,15 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
                 ...img,
                 referenceImageUrl: targetRef,
               }))
-              setActiveResults((prev) => [...mapped, ...prev].slice(0, 8))
+              partialImages.splice(0, partialImages.length, ...dedupeById([...partialImages, ...mapped]))
+              setActiveResults((prev) => dedupeById([...mapped, ...prev]).slice(0, 8))
             } else if (eventName === 'done' && Array.isArray(payload.images)) {
-              finalImages = payload.images.map((img: StoredCreation) => ({
+              const doneImages: StoredCreation[] = payload.images.map((img: StoredCreation) => ({
                 ...img,
                 referenceImageUrl: targetRef,
               }))
+              finalImages =
+                payload.incremental === true ? dedupeById([...partialImages, ...doneImages]) : doneImages
               setProgressPct(100)
               setProgressText('Ready in your gallery')
             } else if (eventName === 'error') {
