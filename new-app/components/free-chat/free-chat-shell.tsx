@@ -824,20 +824,6 @@ export function FreeChatShell() {
           })
         }
 
-        if (res.status === 429) {
-          const data = await res.json().catch(() => ({}))
-          setRemaining(0)
-          setRateLimited(true)
-          patchAssistant((m) => ({
-            ...m,
-            streaming: false,
-            activities: [],
-            error: data.error || 'Daily free limit reached. Upgrade to unlock unlimited Chat, Agent, Builder, and Security.',
-          }))
-          setStreaming(false)
-          return
-        }
-
         if (!res.ok || !res.body) {
           const data = await res.json().catch(() => ({}))
           patchAssistant((m) => ({
