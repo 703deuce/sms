@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import ReactMarkdown from 'react-markdown'
+import { MarkdownTableScroll } from '@/components/free-chat/markdown-table-scroll'
 import remarkGfm from 'remark-gfm'
 import {
   ArrowRight,
@@ -457,9 +458,9 @@ function MarkdownAnswer({
                   </InlineCitationLink>
                 ),
                 table: ({ children }) => (
-                  <div className="fc-md-table">
+                  <MarkdownTableScroll>
                     <table>{children}</table>
-                  </div>
+                  </MarkdownTableScroll>
                 ),
               }}
             >
