@@ -382,3 +382,109 @@ export function toVisualEditRequest(
     rebuild: true,
   }
 }
+
+/** Customer-safe hint shown when a section has no source-mapped file, so no request that would 400 is sent. */
+export const REORDER_NEEDS_SELECTION = 'Select a section in the preview to save reordering'
+
+export type SectionSource = { file: string | null; elementId: string | null; line?: number; col?: number }
+
+export type ReorderSection = {
+  id: string
+  label: string
+  selector: string
+  file: string | null
+  elementId: string | null
+  line?: number
+  col?: number
+}
+
+/** Source mapping of one preview element: file from source.src (or the loc prefix), id from source/attrs, line/col from data-transovo-loc. */
+export function sectionSourceOf(el: SelectedElement | null | undefined): SectionSource {
+  const loc = splitLoc(el?.attrs?.['data-transovo-loc'] ?? null)
+  const file = el?.source?.src ?? loc.file ?? null
+  const elementId = el?.attrs?.id ?? el?.source?.id ?? null
+  return {
+    file: file && file.trim() ? file : null,
+    elementId,
+    ...(loc.line !== undefined ? { line: loc.line, col: loc.col } : {}),
+  }
+}
+
+function sectionLabel(el: SelectedElement, index: number): string {
+  const text = (el.text ?? '').trim()
+  if (text) return text.length > 40 ? text.slice(0, 40) + '…' : text
+  const id = el.attrs?.id
+  return id ? el.tag + ' #' + id : el.tag + ' ' + (index + 1)
+}
+
+function toSection(el: SelectedElement, index: number): ReorderSection {
+  const src = sectionSourceOf(el)
+  return { id: el.selector || 'section-' + index, label: sectionLabel(el, index), selector: el.selector, ...src }
+}
+
+/**
+ * Sections the reorder list can move, taken from preview metadata:
+ * - a selected container with 2+ source-mapped children -> those children (siblings of each other)
+ * - a selected source-mapped element -> that element (moved among its own siblings with up/down)
+ * - otherwise -> [] (the UI asks the customer to select a section).
+ */
+export function sectionsFromPreview(activeEl: SelectedElement | null): ReorderSection[] {
+  if (!activeEl) return []
+  const kids = (activeEl.children ?? []).filter((c) => !!sectionSourceOf(c).file)
+  if (kids.length >= 2) return kids.map(toSection)
+  return sectionSourceOf(activeEl).file ? [toSection(activeEl, 0)] : []
+}
+
+export type ReorderStepRequest = VisualEditRequest & { action: 'reorder'; file: string }
+
+/**
+ * Plan the POST bodies for moving the section at fromIndex to toIndex.
+ * launcher-rs swaps the target with the sibling at targetIndex, and a list move shifts the items in between, so the move is
+ * split into |to - from| adjacent swaps. Each step targets the dragged section itself (same file/elementId/line/col), which
+ * stays identifiable after every swap. Returns [] when the dragged section has no source file (caller shows the hint).
+ */
+export function planReorderRequests(
+  sections: readonly ReorderSection[],
+  fromIndex: number,
+  toIndex: number,
+  viewport: 'desktop' | 'tablet' | 'mobile' = 'desktop',
+  app?: string | null,
+): ReorderStepRequest[] {
+  const dragged = sections[fromIndex]
+  if (!dragged || !dragged.file || fromIndex === toIndex || toIndex < 0 || toIndex >= sections.length) return []
+  const dir = toIndex > fromIndex ? 1 : -1
+  const steps: ReorderStepRequest[] = []
+  for (let i = fromIndex; i !== toIndex; i += dir) {
+    steps.push({
+      action: 'reorder',
+      file: dragged.file,
+      ...(app ? { app } : {}),
+      ...(dragged.line !== undefined ? { line: dragged.line, col: dragged.col } : {}),
+      ...(dragged.elementId ? { elementId: dragged.elementId } : {}),
+      viewport: viewport === 'mobile' ? 'mobile' : 'desktop',
+      value: { targetIndex: i + dir },
+      rebuild: true,
+    })
+  }
+  return steps
+}
+
+/** One adjacent move of a single selected section among its siblings (direction, since sibling indexes are unknown). */
+export function planSingleSectionMove(
+  section: ReorderSection,
+  direction: 'up' | 'down',
+  viewport: 'desktop' | 'tablet' | 'mobile' = 'desktop',
+  app?: string | null,
+): ReorderStepRequest[] {
+  if (!section.file) return []
+  return [{
+    action: 'reorder',
+    file: section.file,
+    ...(app ? { app } : {}),
+    ...(section.line !== undefined ? { line: section.line, col: section.col } : {}),
+    ...(section.elementId ? { elementId: section.elementId } : {}),
+    viewport: viewport === 'mobile' ? 'mobile' : 'desktop',
+    value: { direction },
+    rebuild: true,
+  }]
+}

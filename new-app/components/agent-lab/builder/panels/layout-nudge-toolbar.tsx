@@ -3,7 +3,7 @@
 /**
  * BLD-FEAT-019: Responsive Drag-to-Reorder & Mobile-Safe Visual Nudge / Spacing Handles.
  */
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   AlignCenter,
   AlignLeft,
@@ -26,8 +26,13 @@ import {
   buildResponsiveLayoutClasses,
   buildVisualEditPatch,
   clampNudgeOffset,
-  reorderSiblings,
   toVisualEditRequest,
+  planReorderRequests,
+  planSingleSectionMove,
+  reorderSiblings as reorderSections,
+  sectionsFromPreview,
+  REORDER_NEEDS_SELECTION,
+  type ReorderSection,
   type SelectedElement,
   type VisualAlign,
   type VisualEditPatchPayload,
@@ -37,14 +42,7 @@ import {
 import { HarborPulseDot } from '../harbor-ui'
 import { cn } from '@/lib/utils'
 
-type SectionSlot = { id: string; label: string; selector: string }
-
-const DEFAULT_SLOTS: SectionSlot[] = [
-  { id: 'hero', label: 'Hero Section', selector: 'section:nth-of-type(1)' },
-  { id: 'features', label: 'Features / Services Grid', selector: 'section:nth-of-type(2)' },
-  { id: 'showcase', label: 'Showcase / Social Proof', selector: 'section:nth-of-type(3)' },
-  { id: 'cta', label: 'Call to Action & Footer', selector: 'section:nth-of-type(4)' },
-]
+type SectionSlot = ReorderSection
 
 function nextSpacingStep(current: number, dir: -1 | 1): number {
   const idx = TAILWIND_SPACING_STEPS.findIndex((s) => s >= current)
@@ -71,11 +69,15 @@ export function LayoutNudgeToolbar({
   onSaved?: () => void
 }) {
   const [layout, setLayout] = useState<VisualLayoutState>(DEFAULT_VISUAL_LAYOUT)
-  const [slots, setSlots] = useState<SectionSlot[]>(DEFAULT_SLOTS)
+  const previewSections = useMemo(() => sectionsFromPreview(activeEl), [activeEl])
+  const [slots, setSlots] = useState<SectionSlot[]>(previewSections)
+  useEffect(() => {
+    setSlots(previewSections)
+  }, [previewSections])
   const [dragIdx, setDragIdx] = useState<number | null>(null)
   const [overIdx, setOverIdx] = useState<number | null>(null)
-  const [history, setHistory] = useState<{ layout: VisualLayoutState; slots: SectionSlot[] }[]>([])
-  const [redoStack, setRedoStack] = useState<{ layout: VisualLayoutState; slots: SectionSlot[] }[]>([])
+  const [history, setHistory] = useState<{ layout: VisualLayoutState; slots: SectionSlot[]; steps: number }[]>([])
+  const [redoStack, setRedoStack] = useState<{ layout: VisualLayoutState; slots: SectionSlot[]; steps: number }[]>([])
   const [serverHistory, setServerHistory] = useState<{ canUndo: boolean; canRedo: boolean }>({ canUndo: false, canRedo: false })
   const [saving, setSaving] = useState(false)
   const [statusMsg, setStatusMsg] = useState<string | null>(null)
@@ -91,7 +93,7 @@ export function LayoutNudgeToolbar({
       pushUndo = true,
     ) => {
       if (pushUndo) {
-        setHistory((h) => [...h.slice(-24), { layout, slots }])
+        setHistory((h) => [...h.slice(-24), { layout, slots, steps: 1 }])
         setRedoStack([])
       }
       setLayout(nextLayout)
@@ -131,17 +133,19 @@ export function LayoutNudgeToolbar({
   const runHistory = useCallback(
     async (action: 'undo' | 'redo') => {
       if (running || saving) return
+      // A multi-position drag is several adjacent swaps on the server, so undo/redo replays the same number of steps.
+      const repeats = Math.max(1, (action === 'undo' ? history[history.length - 1]?.steps : redoStack[redoStack.length - 1]?.steps) ?? 1)
       if (action === 'undo' && history.length) {
         const prev = history[history.length - 1]
         setHistory((h) => h.slice(0, -1))
-        setRedoStack((r) => [...r, { layout, slots }])
+        setRedoStack((r) => [...r, { layout, slots, steps: prev.steps }])
         setLayout(prev.layout)
         setSlots(prev.slots)
         onApplyLive?.(buildVisualEditPatch(activeEl, 'spacing', prev.layout))
       } else if (action === 'redo' && redoStack.length) {
         const next = redoStack[redoStack.length - 1]
         setRedoStack((r) => r.slice(0, -1))
-        setHistory((h) => [...h, { layout, slots }])
+        setHistory((h) => [...h, { layout, slots, steps: next.steps }])
         setLayout(next.layout)
         setSlots(next.slots)
         onApplyLive?.(buildVisualEditPatch(activeEl, 'spacing', next.layout))
@@ -151,13 +155,18 @@ export function LayoutNudgeToolbar({
       setSaving(true)
       setStatusMsg(null)
       try {
-        const res = await fetch(endpoint, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ action, ...(app ? { app } : {}), viewport: viewport === 'mobile' ? 'mobile' : 'desktop', rebuild: true }),
-        })
-        const data = (await res.json().catch(() => null)) as { ok?: boolean; canUndo?: boolean; canRedo?: boolean } | null
-        if (res.ok && data?.ok !== false) {
+        let res: Response | null = null
+        let data: { ok?: boolean; canUndo?: boolean; canRedo?: boolean } | null = null
+        for (let i = 0; i < repeats; i++) {
+          res = await fetch(endpoint, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ action, ...(app ? { app } : {}), viewport: viewport === 'mobile' ? 'mobile' : 'desktop', rebuild: i === repeats - 1 }),
+          })
+          data = (await res.json().catch(() => null)) as { ok?: boolean; canUndo?: boolean; canRedo?: boolean } | null
+          if (!res.ok || data?.ok === false) break
+        }
+        if (res && res.ok && data?.ok !== false) {
           setServerHistory({ canUndo: data?.canUndo ?? false, canRedo: data?.canRedo ?? false })
           setStatusMsg(action === 'undo' ? 'Undid the last layout change' : 'Redid the layout change')
           onSaved?.()
@@ -191,8 +200,8 @@ export function LayoutNudgeToolbar({
 
   const resetPosition = useCallback(() => {
     if (running) return
-    void commitPatch('reset', DEFAULT_VISUAL_LAYOUT, DEFAULT_SLOTS)
-  }, [commitPatch, running])
+    void commitPatch('reset', DEFAULT_VISUAL_LAYOUT, slots)
+  }, [commitPatch, running, slots])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -224,14 +233,47 @@ export function LayoutNudgeToolbar({
     void commitPatch('nudge', next, slots)
   }
 
-  const moveSlot = (fromIndex: number, toIndex: number) => {
-    if (fromIndex === toIndex || toIndex < 0 || toIndex >= slots.length) return
-    const nextSlots = reorderSiblings(slots, fromIndex, toIndex)
-    void commitPatch('reorder', layout, nextSlots, {
-      fromIndex,
-      toIndex,
-      direction: toIndex < fromIndex ? 'up' : 'down',
-    })
+  /**
+   * Move a source-mapped section. Never posts without a file (the backend answers 400 "file is required").
+   * Multi-position moves become sequential adjacent swaps of the dragged section; stops at the first failure.
+   */
+  const moveSlot = async (fromIndex: number, toIndex: number, edge?: 'up' | 'down') => {
+    if (running || saving) return
+    const single = slots.length === 1
+    if (!single && (fromIndex === toIndex || toIndex < 0 || toIndex >= slots.length)) return
+    const dragged = slots[fromIndex]
+    let bodies = single ? [] : planReorderRequests(slots, fromIndex, toIndex, viewport, app)
+    if (single && edge) bodies = dragged ? planSingleSectionMove(dragged, edge, viewport, app) : []
+    if (!bodies.length) {
+      if (!dragged?.file) setStatusMsg(REORDER_NEEDS_SELECTION)
+      return
+    }
+    const nextSlots = single ? slots : reorderSections(slots, fromIndex, toIndex)
+    setHistory((h) => [...h.slice(-24), { layout, slots, steps: bodies.length }])
+    setRedoStack([])
+    setSlots(nextSlots)
+    onApplyLive?.(buildVisualEditPatch(activeEl, 'reorder', { ...layout, fromIndex, toIndex, direction: toIndex < fromIndex ? 'up' : 'down' }))
+    setSaving(true)
+    setStatusMsg(null)
+    try {
+      type StepResult = { ok?: boolean; canUndo?: boolean; canRedo?: boolean }
+      let last: StepResult | null = null
+      for (const body of bodies) {
+        const res = await fetch(endpoint, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+        last = (await res.json().catch(() => null)) as StepResult | null
+        if (!res.ok || last?.ok === false) {
+          setStatusMsg('Shown in preview only — we could not save this new section order to your site. Try again.')
+          return
+        }
+      }
+      setServerHistory({ canUndo: last?.canUndo ?? true, canRedo: last?.canRedo ?? false })
+      setStatusMsg('Saved to your site')
+      onSaved?.()
+    } catch {
+      setStatusMsg('Shown in preview only — we could not save this new section order to your site. Try again.')
+    } finally {
+      setSaving(false)
+    }
   }
 
   const generatedClasses = buildResponsiveLayoutClasses(layout)
@@ -289,6 +331,16 @@ export function LayoutNudgeToolbar({
           </span>
           <span className="text-[11px] text-slate-400">Flex / Grid flow</span>
         </div>
+        {slots.length === 0 && (
+          <p className="rounded-xl border border-dashed border-slate-200 bg-slate-50/60 px-2.5 py-2 text-[11px] text-slate-500" data-testid="builder-reorder-hint">
+            {REORDER_NEEDS_SELECTION}
+          </p>
+        )}
+        {slots.length === 1 && (
+          <p className="text-[11px] text-slate-500" data-testid="builder-reorder-single-hint">
+            Use the arrows to move the selected section among its neighbours. Select the surrounding container to drag several sections.
+          </p>
+        )}
         <div className="space-y-1" data-testid="builder-reorder-list">
           {slots.map((slot, idx) => (
             <div key={slot.id} className="relative">
@@ -330,8 +382,8 @@ export function LayoutNudgeToolbar({
                 <div className="flex shrink-0 items-center gap-0.5">
                   <button
                     type="button"
-                    disabled={idx === 0 || running}
-                    onClick={() => moveSlot(idx, idx - 1)}
+                    disabled={(slots.length > 1 && idx === 0) || running || saving}
+                    onClick={() => moveSlot(idx, idx - 1, 'up')}
                     aria-label={'Move ' + slot.label + ' up'}
                     className="inline-flex size-7 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-30 max-md:min-h-11 max-md:min-w-11"
                   >
@@ -339,8 +391,8 @@ export function LayoutNudgeToolbar({
                   </button>
                   <button
                     type="button"
-                    disabled={idx === slots.length - 1 || running}
-                    onClick={() => moveSlot(idx, idx + 1)}
+                    disabled={(slots.length > 1 && idx === slots.length - 1) || running || saving}
+                    onClick={() => moveSlot(idx, idx + 1, 'down')}
                     aria-label={'Move ' + slot.label + ' down'}
                     className="inline-flex size-7 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-30 max-md:min-h-11 max-md:min-w-11"
                   >
