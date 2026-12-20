@@ -457,7 +457,7 @@ export function AppSidebar({
     <Sidebar collapsible={collapsible} className="border-r border-sidebar-border" data-testid="app-sidebar" data-collapsible-mode={collapsible}>
       <SidebarHeader className="gap-2 p-2">
         {/* Brand (Tony t2751u): "Transovo AI" wordmark when open, the "T" monogram when collapsed to icons. */}
-        <a href="/app" aria-label="Transovo AI home" className="flex h-8 items-center rounded-md px-2 max-md:h-11 max-md:min-h-11 outline-none focus-visible:ring-3 focus-visible:ring-ring/50 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0">
+        <a href="/app" aria-label="Transovo AI home" className="flex h-8 items-center rounded-md px-2 max-md:min-w-11 max-md:h-11 max-md:min-h-11 outline-none focus-visible:ring-3 focus-visible:ring-ring/50 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0">
           <Wordmark className="text-[1.15rem] group-data-[collapsible=icon]:hidden" />
           <LogoMark className="hidden size-7 shrink-0 group-data-[collapsible=icon]:grid" />
         </a>

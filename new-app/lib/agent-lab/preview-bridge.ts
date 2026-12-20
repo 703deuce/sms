@@ -158,3 +158,162 @@ export function buildContext(c: BuilderContext): BuilderContext | null {
   if (!c.selected.length && !c.logs.length && !c.viewDescription) return null
   return { ...c, selected: c.selected.slice(0, 5), logs: c.logs.slice(-40) }
 }
+
+/** BLD-FEAT-019: Responsive Drag-to-Reorder & Mobile-Safe Visual Nudge / Spacing Handles */
+export type VisualLayoutAction = 'reorder' | 'spacing' | 'nudge' | 'align' | 'reset'
+export type VisualAlign = 'left' | 'center' | 'right'
+
+export const TAILWIND_SPACING_STEPS = [0, 1, 2, 3, 4, 6, 8, 10, 12, 16, 20, 24] as const
+export type TailwindSpacingStep = (typeof TAILWIND_SPACING_STEPS)[number]
+
+export type VisualLayoutState = {
+  align: VisualAlign | null
+  marginTop: number
+  marginBottom: number
+  paddingX: number
+  paddingY: number
+  gap: number
+  /** Desktop-scoped md:translate-x-[...px] offset (resets to 0 on mobile) */
+  nudgeX: number
+  /** Desktop-scoped md:translate-y-[...px] offset (resets to 0 on mobile) */
+  nudgeY: number
+}
+
+export const DEFAULT_VISUAL_LAYOUT: VisualLayoutState = {
+  align: null,
+  marginTop: 0,
+  marginBottom: 0,
+  paddingX: 0,
+  paddingY: 0,
+  gap: 0,
+  nudgeX: 0,
+  nudgeY: 0,
+}
+
+export type VisualEditPatchPayload = {
+  file: string | null
+  elementId: string | null
+  selector: string
+  dataTransovoLoc: string | null
+  action: VisualLayoutAction
+  value: {
+    fromIndex?: number
+    toIndex?: number
+    direction?: 'up' | 'down'
+    align?: VisualAlign | null
+    marginTop?: number
+    marginBottom?: number
+    paddingX?: number
+    paddingY?: number
+    gap?: number
+    nudgeX?: number
+    nudgeY?: number
+    classes: string[]
+  }
+}
+
+/** Clamp relative nudge to clean 4px steps; on mobile, horizontal nudge is strictly 0 to guarantee 0px overflow. */
+export function clampNudgeOffset(
+  px: number,
+  axis: 'x' | 'y',
+  viewport: 'desktop' | 'tablet' | 'mobile' = 'desktop',
+): number {
+  if (!Number.isFinite(px)) return 0
+  if (viewport === 'mobile' && axis === 'x') return 0
+  const max = viewport === 'mobile' ? 16 : 64
+  const clamped = Math.max(-max, Math.min(max, px))
+  return Math.round(clamped / 4) * 4
+}
+
+/** Snap a numeric spacing value to the closest valid Tailwind spacing step. */
+export function snapTailwindSpacing(step: number): TailwindSpacingStep {
+  let best: TailwindSpacingStep = 0
+  let bestDist = Infinity
+  for (const s of TAILWIND_SPACING_STEPS) {
+    const d = Math.abs(s - step)
+    if (d < bestDist) {
+      best = s
+      bestDist = d
+    }
+  }
+  return best
+}
+
+/**
+ * Generate mobile-safe responsive Tailwind classes for alignment, spacing, and desktop-scoped (md:) visual nudge.
+ * Strictly NEVER emits position:absolute or raw pixel top/left coordinates.
+ */
+export function buildResponsiveLayoutClasses(state: Partial<VisualLayoutState>): string[] {
+  const out: string[] = []
+  if (state.align === 'left') out.push('text-left')
+  else if (state.align === 'center') out.push('text-center', 'mx-auto')
+  else if (state.align === 'right') out.push('text-right', 'ml-auto')
+
+  if (state.marginTop && state.marginTop > 0) out.push(`mt-${snapTailwindSpacing(state.marginTop)}`)
+  if (state.marginBottom && state.marginBottom > 0) out.push(`mb-${snapTailwindSpacing(state.marginBottom)}`)
+  if (state.paddingX && state.paddingX > 0) out.push(`px-${snapTailwindSpacing(state.paddingX)}`)
+  if (state.paddingY && state.paddingY > 0) out.push(`py-${snapTailwindSpacing(state.paddingY)}`)
+  if (state.gap && state.gap > 0) out.push(`gap-${snapTailwindSpacing(state.gap)}`)
+
+  const nx = clampNudgeOffset(state.nudgeX ?? 0, 'x', 'desktop')
+  const ny = clampNudgeOffset(state.nudgeY ?? 0, 'y', 'desktop')
+  if (nx !== 0) out.push(`md:translate-x-[${nx}px]`)
+  if (ny !== 0) out.push(`md:translate-y-[${ny}px]`)
+
+  return out
+}
+
+/** Pure immutable sibling reorder for flex/grid sections and cards. */
+export function reorderSiblings<T>(items: readonly T[], fromIndex: number, toIndex: number): T[] {
+  if (
+    fromIndex === toIndex ||
+    fromIndex < 0 ||
+    toIndex < 0 ||
+    fromIndex >= items.length ||
+    toIndex >= items.length
+  ) {
+    return [...items]
+  }
+  const next = [...items]
+  const [moved] = next.splice(fromIndex, 1)
+  next.splice(toIndex, 0, moved)
+  return next
+}
+
+/** Build the deterministic AST patch payload for POST /api/builder/projects/:id/visual-edit (oxc_parser in launcher-rs). */
+export function buildVisualEditPatch(
+  el: SelectedElement | null,
+  action: VisualLayoutAction,
+  state: Partial<VisualLayoutState> & { fromIndex?: number; toIndex?: number; direction?: 'up' | 'down' },
+): VisualEditPatchPayload {
+  const loc = el?.attrs?.['data-transovo-loc'] ?? null
+  return {
+    file: el?.source?.src ?? null,
+    elementId: el?.source?.id ?? el?.attrs?.id ?? null,
+    selector: el?.selector ?? 'section',
+    dataTransovoLoc: loc,
+    action,
+    value: {
+      ...(state.fromIndex !== undefined ? { fromIndex: state.fromIndex } : {}),
+      ...(state.toIndex !== undefined ? { toIndex: state.toIndex } : {}),
+      ...(state.direction ? { direction: state.direction } : {}),
+      ...(action === 'align' || action === 'reset' ? { align: state.align ?? null } : {}),
+      ...(action === 'spacing' || action === 'reset'
+        ? {
+            marginTop: state.marginTop ?? 0,
+            marginBottom: state.marginBottom ?? 0,
+            paddingX: state.paddingX ?? 0,
+            paddingY: state.paddingY ?? 0,
+            gap: state.gap ?? 0,
+          }
+        : {}),
+      ...(action === 'nudge' || action === 'reset'
+        ? {
+            nudgeX: clampNudgeOffset(state.nudgeX ?? 0, 'x', 'desktop'),
+            nudgeY: clampNudgeOffset(state.nudgeY ?? 0, 'y', 'desktop'),
+          }
+        : {}),
+      classes: action === 'reset' ? [] : buildResponsiveLayoutClasses(state),
+    },
+  }
+}

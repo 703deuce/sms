@@ -1,7 +1,8 @@
 'use client'
+import { HarborPulseDot } from './harbor-ui'
 
 import { useCallback, useEffect, useState } from 'react'
-import { AlertTriangle, CheckCircle2, Loader2, Search, XCircle } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, Search, XCircle } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import type { SeoReport } from '@/lib/agent-lab/builder'
 
@@ -40,7 +41,7 @@ export function SeoPane({ chat, app, version, running, onFix, onReport }: { chat
       <div className="flex items-center gap-2">
         <Search className="size-4 text-muted-foreground" />
         <span className="font-medium">Search and share check</span>
-        {busy ? <Loader2 className="size-4 animate-spin text-muted-foreground" /> : null}
+        {busy ? <HarborPulseDot /> : null}
         <Button type="button" size="sm" variant="outline" className="ml-auto" onClick={() => void run()} disabled={busy} data-builder="seo-run">Check again</Button>
       </div>
       <p className="-mt-1.5 text-xs text-muted-foreground" data-builder="seo-teach">

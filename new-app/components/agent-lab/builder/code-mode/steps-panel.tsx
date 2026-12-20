@@ -1,4 +1,5 @@
 'use client'
+import { HarborPulseDot } from '../harbor-ui'
 
 /**
  * Item 4 (Cursor/Lovable: revert to any step inside a run). Before every step of a run the harness plugin dsh-agentlab/builder-steps
@@ -7,7 +8,7 @@
  * own hand edits, item 11), then restores on a second click as a NEW version (nothing is lost; History keeps the state before).
  * Refreshed when the page opens and when a run starts or ends (pushed `running`); no polling.
  */
-import { AlertTriangle, ChevronDown, ChevronRight, Loader2, RotateCcw } from 'lucide-react'
+import { AlertTriangle, ChevronDown, ChevronRight, RotateCcw } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { RedoNote, useRedo } from './redo'
@@ -136,7 +137,7 @@ export function StepsPanel({ chat, running, onRestored }: { chat: string; runnin
           ) : null}
           <div className="flex gap-2 pt-2">
             <Button type="button" size="sm" className="h-7" disabled={busy || running} onClick={() => void restore()} data-restore-step-confirm>
-              {busy ? <Loader2 className="size-3.5 animate-spin" /> : <RotateCcw className="size-3.5" />} Restore
+              {busy ? <HarborPulseDot /> : <RotateCcw className="size-3.5" />} Restore
             </Button>
             <Button type="button" size="sm" variant="ghost" className="h-7" onClick={() => setConfirm(null)}>Cancel</Button>
           </div>

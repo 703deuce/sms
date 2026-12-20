@@ -1,4 +1,5 @@
 'use client'
+import { HarborPulseDot } from '../harbor-ui'
 
 /**
  * Quick edit (Lovable item 2): a small change to ONE selected element without a full agent turn. The launcher asks Ember once for
@@ -7,7 +8,7 @@
  * agent is working, the same text goes to the agent as a normal message with its context. Undo is per file and compare-and-swap:
  * it only happens while the file is still exactly what the quick edit wrote.
  */
-import { Loader2, Undo2, Zap } from 'lucide-react'
+import { Undo2, Zap } from 'lucide-react'
 import { useCallback, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import type { SelectedElement } from '@/lib/agent-lab/preview-bridge'
@@ -82,7 +83,7 @@ export function useQuickEdit({ chat, app, onApplied, toAgent }: { chat: string; 
 export function QuickEditButton({ qe, disabled, onClick }: { qe: ReturnType<typeof useQuickEdit>; disabled: boolean; onClick: () => void }) {
   return (
     <Button type="button" variant="ghost" size="icon" aria-label="Quick edit the selected element" title="Quick edit: change just this element now, without a full agent turn" onClick={onClick} disabled={disabled || qe.busy} data-builder="quick-edit">
-      {qe.busy ? <Loader2 className="size-4 animate-spin" /> : <Zap className="size-4" />}
+      {qe.busy ? <HarborPulseDot /> : <Zap className="size-4" />}
     </Button>
   )
 }

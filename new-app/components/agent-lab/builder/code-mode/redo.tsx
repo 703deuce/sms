@@ -1,11 +1,12 @@
 'use client'
+import { HarborPulseDot } from '../harbor-ui'
 
 /**
  * Item 11 (Cursor's review UX): Redo after an Undo or a restore. The page takes each app's current commit right before the action
  * (`heads`); Redo puts exactly that back as a new commit (launcher builder_lc `redo`, compare-and-swap: refused when anything
  * else changed since, so it never overwrites newer work) and reopens the review entries the undo settled.
  */
-import { Loader2, Redo2, X } from 'lucide-react'
+import { Redo2, X } from 'lucide-react'
 import { useCallback, useState } from 'react'
 import type { ReviewKey } from '@/lib/agent-lab/builder-code'
 import { codeAction } from './api'
@@ -52,7 +53,7 @@ export function RedoNote({ r }: { r: ReturnType<typeof useRedo> }) {
       {r.err ? <span className="min-w-0 flex-1 text-destructive">{r.err}</span> : null}
       {r.offer ? (
         <button type="button" disabled={r.busy} className="inline-flex items-center gap-1 rounded px-2 py-0.5 font-medium hover:bg-muted disabled:opacity-50" onClick={() => void r.redo()} data-review="redo">
-          {r.busy ? <Loader2 className="size-3 animate-spin" /> : <Redo2 className="size-3" />} Redo
+          {r.busy ? <HarborPulseDot /> : <Redo2 className="size-3" />} Redo
         </button>
       ) : null}
       <button type="button" aria-label="Dismiss" className="rounded p-0.5 hover:bg-muted" onClick={r.dismiss}><X className="size-3" /></button>

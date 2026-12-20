@@ -1,6 +1,7 @@
 'use client'
+import { HarborPulseDot } from '../harbor-ui'
 
-import { Check, Loader2, Undo2 } from 'lucide-react'
+import { Check, Undo2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { cn } from '@/lib/utils'
 import { hunkSettled, type ChangesState, type FileDiff } from '@/lib/agent-lab/builder-code'
@@ -31,7 +32,7 @@ export function DiffView({
     }
   }, [chat, seq, index, commit?.app, commit?.commit, commit?.path])
   if (err) return <p className="px-3 py-2 text-xs text-muted-foreground">{err}</p>
-  if (!diff) return <p className="px-3 py-2 text-xs text-muted-foreground"><Loader2 className="mr-1 inline size-3 animate-spin" />Loading the change…</p>
+  if (!diff) return <p className="px-3 py-2 text-xs text-muted-foreground"><HarborPulseDot />Loading the change…</p>
   if (diff.kind !== 'text' || !diff.hunks?.length) return <p className="px-3 py-2 text-xs text-muted-foreground">No line-by-line view for this file (binary or very large).</p>
   return (
     <div className="space-y-2 py-1" data-builder="diff">

@@ -1,4 +1,5 @@
 'use client'
+import { HarborPulseDot } from '../harbor-ui'
 
 /**
  * Cursor-style changed-files bar (Tony t2404u): the agent's edits are already applied; this bar stays above the chat input across
@@ -11,7 +12,7 @@
  * with key hints (J / K move, Y keep, N undo while the bar has focus) and "Review next file"; Undo all asks for a second click;
  * Redo after any Undo (exactly what was undone comes back, refused if anything else changed since); counts refresh after each.
  */
-import { Check, ChevronDown, ChevronLeft, ChevronRight, FileCode, Loader2, Undo2 } from 'lucide-react'
+import { Check, ChevronDown, ChevronLeft, ChevronRight, FileCode, Undo2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { pendingFiles, reviewStats, type ChangesState, type PendingFile } from '@/lib/agent-lab/builder-code'
 import { codeAction } from './api'
@@ -99,7 +100,7 @@ export function ChangedFilesBar({ chat, state, running, refresh, onChanged }: { 
           <span className="text-muted-foreground" data-review="stats" title="Files the last change touched: kept, undone, total">
             · {stats.kept} kept{stats.undone ? ` · ${stats.undone} undone` : ''} · {stats.total} total
           </span>
-          {busy ? <Loader2 className="size-3.5 animate-spin text-muted-foreground" /> : null}
+          {busy ? <HarborPulseDot /> : null}
           <span className="ml-auto flex items-center gap-1">
             <span className="inline-flex items-center rounded border border-border bg-background" data-review="stepper">
               <button type="button" aria-label="Previous file (K)" className="rounded-l px-1 py-0.5 hover:bg-muted" onClick={() => go(-1)}><ChevronLeft className="size-3" /></button>
