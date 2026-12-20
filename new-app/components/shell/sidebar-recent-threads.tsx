@@ -264,7 +264,7 @@ export function SidebarRecentThreads() {
                   title="Search chats (⌘K)"
                   aria-label="Search chats"
                   data-testid="sidebar-search-chats-btn"
-                  className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground transition hover:bg-sidebar-accent hover:text-sidebar-foreground"
+                  className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground transition hover:bg-sidebar-accent hover:text-sidebar-foreground max-md:size-11"
                 >
                   <Search className="size-3.5" />
                 </button>
@@ -277,7 +277,7 @@ export function SidebarRecentThreads() {
                 }}
                 title="New chat"
                 aria-label="New chat"
-                className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground transition hover:bg-sidebar-accent hover:text-sidebar-foreground"
+                className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground transition hover:bg-sidebar-accent hover:text-sidebar-foreground max-md:size-11"
               >
                 <Plus className="size-3.5" />
               </button>
@@ -311,14 +311,14 @@ export function SidebarRecentThreads() {
                               }}
                               onBlur={() => commitRename(t.id)}
                               aria-label="Rename chat"
-                              className="h-7 min-w-0 flex-1 rounded-md border border-[#1652f0]/40 bg-white px-2 text-xs text-[#0b1f33] focus:outline-none"
+                              className="h-7 min-w-0 flex-1 rounded-md border border-[#1652f0]/40 bg-white px-2 text-xs text-[#0b1f33] focus:outline-none max-md:h-11"
                             />
                             <button
                               type="button"
                               onMouseDown={(e) => e.preventDefault()}
                               onClick={() => commitRename(t.id)}
                               aria-label="Save name"
-                              className="inline-flex size-6 shrink-0 items-center justify-center rounded-md bg-[#1652f0] text-white"
+                              className="inline-flex size-6 shrink-0 items-center justify-center rounded-md bg-[#1652f0] text-white max-md:size-11"
                             >
                               <Check className="size-3" />
                             </button>
@@ -331,7 +331,7 @@ export function SidebarRecentThreads() {
                                 requestSelectFreeChatThread(t.id)
                                 closePhone()
                               }}
-                              className="h-8 min-w-0 flex-1 gap-2 rounded-md pr-7 pl-2.5 text-xs font-medium text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-foreground data-[active=true]:bg-sidebar-accent data-[active=true]:text-sidebar-foreground"
+                              className="h-8 min-w-0 flex-1 gap-2 rounded-md pr-7 pl-2.5 max-md:h-11 max-md:pr-11 text-xs font-medium text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-foreground data-[active=true]:bg-sidebar-accent data-[active=true]:text-sidebar-foreground"
                             >
                               {t.pinned ? (
                                 <Pin className="size-3 shrink-0 text-[#1652f0]" />
@@ -351,7 +351,7 @@ export function SidebarRecentThreads() {
                                 e.stopPropagation()
                                 setMenuOpenId((cur) => (cur === t.id ? null : t.id))
                               }}
-                              className="absolute right-1 inline-flex size-6 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity hover:bg-sidebar-accent hover:text-sidebar-foreground group-hover/row:opacity-100 focus-visible:opacity-100"
+                              className="absolute right-1 inline-flex size-6 items-center justify-center rounded-md text-muted-foreground opacity-0 max-md:size-11 transition-opacity hover:bg-sidebar-accent hover:text-sidebar-foreground group-hover/row:opacity-100 focus-visible:opacity-100"
                             >
                               <MoreHorizontal className="size-3.5" />
                             </button>
@@ -361,12 +361,12 @@ export function SidebarRecentThreads() {
                         {menuOpenId === t.id && (
                           <div
                             onClick={(e) => e.stopPropagation()}
-                            className="absolute top-8 right-1 z-40 w-36 overflow-hidden rounded-xl border border-[#dce5f0] bg-white p-1 shadow-[0_12px_28px_-10px_rgba(11,31,51,0.22)]"
+                            className="absolute top-8 right-1 z-40 w-36 max-md:top-11 overflow-hidden rounded-xl border border-[#dce5f0] bg-white p-1 shadow-[0_12px_28px_-10px_rgba(11,31,51,0.22)]"
                           >
                             <button
                               type="button"
                               onClick={() => startRename(t)}
-                              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-[#334155] hover:bg-[#f2f6ff] hover:text-[#0f3fc4]"
+                              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium max-md:min-h-11 text-[#334155] hover:bg-[#f2f6ff] hover:text-[#0f3fc4]"
                             >
                               <Pencil className="size-3.5" />
                               <span>Rename</span>
@@ -377,7 +377,7 @@ export function SidebarRecentThreads() {
                                 setFreeChatThreadPinned(t.id, !t.pinned)
                                 setMenuOpenId(null)
                               }}
-                              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-[#334155] hover:bg-[#f2f6ff] hover:text-[#0f3fc4]"
+                              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium max-md:min-h-11 text-[#334155] hover:bg-[#f2f6ff] hover:text-[#0f3fc4]"
                             >
                               {t.pinned ? <PinOff className="size-3.5" /> : <Pin className="size-3.5" />}
                               <span>{t.pinned ? 'Unpin' : 'Pin to top'}</span>
@@ -385,7 +385,7 @@ export function SidebarRecentThreads() {
                             <button
                               type="button"
                               onClick={() => handleDeleteWithUndo(t)}
-                              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-[#df1b41] hover:bg-[#fef2f2]"
+                              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium max-md:min-h-11 text-[#df1b41] hover:bg-[#fef2f2]"
                             >
                               <Trash2 className="size-3.5" />
                               <span>Delete</span>
@@ -452,7 +452,7 @@ export function SidebarRecentThreads() {
                   type="button"
                   onClick={() => setAllOpen(false)}
                   aria-label="Close all chats"
-                  className="rounded-lg p-1 text-muted-foreground hover:bg-muted"
+                  className="rounded-lg p-1 text-muted-foreground hover:bg-muted max-md:inline-flex max-md:size-11 max-md:items-center max-md:justify-center"
                 >
                   <X className="size-4" />
                 </button>
@@ -468,14 +468,14 @@ export function SidebarRecentThreads() {
                     placeholder="Search chats…"
                     aria-label="Filter recent chats"
                     data-testid="recent-chats-filter-input"
-                    className="w-full bg-transparent text-xs text-[#0b1f33] placeholder:text-[#64748b] focus:outline-none"
+                    className="w-full bg-transparent text-xs text-[#0b1f33] placeholder:text-[#64748b] focus:outline-none max-md:min-h-11"
                   />
                   {searchQuery && (
                     <button
                       type="button"
                       onClick={() => setSearchQuery('')}
                       aria-label="Clear filter"
-                      className="text-[#64748b] hover:text-[#0b1f33]"
+                      className="text-[#64748b] hover:text-[#0b1f33] max-md:inline-flex max-md:size-11 max-md:items-center max-md:justify-center"
                     >
                       <X className="size-3.5" />
                     </button>
@@ -504,7 +504,7 @@ export function SidebarRecentThreads() {
                                 setAllOpen(false)
                                 closePhone()
                               }}
-                              className="min-w-0 flex-1 text-left"
+                              className="min-w-0 flex-1 text-left max-md:min-h-11"
                             >
                               <p className="flex items-center gap-1.5 truncate text-sm font-medium text-foreground">
                                 {t.pinned && <Pin className="size-3 shrink-0 text-[#1652f0]" />}
@@ -518,7 +518,7 @@ export function SidebarRecentThreads() {
                               type="button"
                               onClick={() => setFreeChatThreadPinned(t.id, !t.pinned)}
                               aria-label={t.pinned ? 'Unpin chat' : 'Pin chat'}
-                              className="rounded-md p-1.5 text-muted-foreground opacity-70 hover:bg-[#eaf1ff] hover:text-[#0f3fc4]"
+                              className="rounded-md p-1.5 text-muted-foreground opacity-70 hover:bg-[#eaf1ff] hover:text-[#0f3fc4] max-md:inline-flex max-md:size-11 max-md:items-center max-md:justify-center"
                             >
                               {t.pinned ? <PinOff className="size-3.5" /> : <Pin className="size-3.5" />}
                             </button>
@@ -526,7 +526,7 @@ export function SidebarRecentThreads() {
                               type="button"
                               onClick={() => handleDeleteWithUndo(t)}
                               aria-label="Delete chat"
-                              className="rounded-md p-1.5 text-muted-foreground opacity-70 hover:bg-destructive/10 hover:text-destructive"
+                              className="rounded-md p-1.5 text-muted-foreground opacity-70 hover:bg-destructive/10 hover:text-destructive max-md:inline-flex max-md:size-11 max-md:items-center max-md:justify-center"
                             >
                               <Trash2 className="size-3.5" />
                             </button>
@@ -564,7 +564,7 @@ export function SidebarRecentThreads() {
             }}
             title="New thread"
             aria-label="New thread"
-            className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground transition hover:bg-sidebar-accent hover:text-sidebar-foreground"
+            className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground transition hover:bg-sidebar-accent hover:text-sidebar-foreground max-md:size-11"
           >
             <Plus className="size-3.5" />
           </button>
@@ -619,7 +619,7 @@ export function SidebarRecentThreads() {
                 type="button"
                 onClick={() => setAllOpen(false)}
                 aria-label="Close all threads"
-                className="rounded-lg p-1 text-muted-foreground hover:bg-muted"
+                className="rounded-lg p-1 text-muted-foreground hover:bg-muted max-md:inline-flex max-md:size-11 max-md:items-center max-md:justify-center"
               >
                 <X className="size-4" />
               </button>

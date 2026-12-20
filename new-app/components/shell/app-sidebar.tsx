@@ -432,7 +432,7 @@ export function AppSidebar({
             <span>Free Unlimited Images</span>
           </p>
           <p className="mt-1 leading-relaxed text-[#475569]">
-            Build apps &amp; autonomous agents with Transovo Pro{' '}
+            Build apps &amp; autonomous agents with Transovo Builder{' '}
             <span className="inline-block font-semibold text-[#1652f0] transition-transform group-hover:translate-x-0.5">
               →
             </span>

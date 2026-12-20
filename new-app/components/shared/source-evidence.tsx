@@ -511,19 +511,24 @@ export function InlineCitationLink({
         data-citation-number={showNumberPill ? sourceNumber : undefined}
         className={cn(
           showNumberPill
-            ? 'mx-[1.5px] inline-flex h-[18px] min-w-[18px] translate-y-[-1px] items-center justify-center gap-0.5 rounded-[6px] bg-[#e6eeff] px-[5px] align-baseline text-[11px] font-semibold leading-none tabular-nums text-[#0f3fc4] no-underline ring-1 ring-inset ring-[#1652f0]/15 transition-colors hover:bg-[#1652f0] hover:text-white'
+            ? // Mobile (<md): the <a> is a transparent >=44x44 hit box (negative margins keep prose line rhythm);
+              // the crisp 18px pill look lives on the inner [data-citation-badge] span.
+              'group/cite mx-[1.5px] inline-flex items-center justify-center align-baseline no-underline max-md:-mx-[11.5px] max-md:-my-[13px] max-md:min-h-11 max-md:min-w-11 md:h-[18px] md:min-w-[18px] md:translate-y-[-1px] md:gap-0.5 md:rounded-[6px] md:bg-[#e6eeff] md:px-[5px] md:text-[11px] md:font-semibold md:leading-none md:tabular-nums md:text-[#0f3fc4] md:ring-1 md:ring-inset md:ring-[#1652f0]/15 md:transition-colors md:hover:bg-[#1652f0] md:hover:text-white'
             : variant === 'free-chat'
               ? 'inline-flex items-baseline gap-0.5 rounded bg-[#eaf1ff]/85 px-1.5 py-0.5 text-[13px] font-medium text-[#0f3fc4] no-underline transition-colors hover:bg-[#1652f0] hover:text-white'
               : 'inline-flex items-baseline gap-0.5 rounded bg-primary/10 px-1.5 py-0.5 text-[0.9em] font-medium text-primary no-underline transition-colors hover:bg-primary hover:text-primary-foreground',
         )}
       >
         {showNumberPill ? (
-          <>
+          <span
+            data-citation-badge="true"
+            className="inline-flex items-center justify-center gap-0.5 max-md:h-[18px] max-md:min-w-[18px] max-md:translate-y-[-1px] max-md:rounded-[6px] max-md:bg-[#e6eeff] max-md:px-[5px] max-md:text-[11px] max-md:font-semibold max-md:leading-none max-md:tabular-nums max-md:text-[#0f3fc4] max-md:ring-1 max-md:ring-inset max-md:ring-[#1652f0]/15 max-md:transition-colors max-md:group-hover/cite:bg-[#1652f0] max-md:group-hover/cite:text-white md:contents"
+          >
             {isYoutube && <Play className="size-2 shrink-0 fill-current opacity-80" aria-hidden />}
             <span aria-label={'Source ' + sourceNumber + (resolvedSource?.domain ? ' (' + resolvedSource.domain + ')' : '')}>
               {sourceNumber}
             </span>
-          </>
+          </span>
         ) : (
           children
         )}

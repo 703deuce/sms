@@ -30,6 +30,8 @@ const Toaster = ({ ...props }: ToasterProps) => {
       toastOptions={{
         classNames: {
           toast: 'cn-toast',
+          // Mobile touch target: toast close button >= 44x44 (visual stays compact).
+          closeButton: 'max-md:!size-11 max-md:[&>svg]:size-4',
         },
       }}
       {...props}
