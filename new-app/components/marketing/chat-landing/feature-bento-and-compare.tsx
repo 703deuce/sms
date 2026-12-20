@@ -154,7 +154,7 @@ export function ChatFeatureBentoAndCompare() {
                     aria-selected={focusTab === key}
                     onClick={() => setFocusTab(key)}
                     className={cn(
-                      'inline-flex min-h-[44px] items-center rounded-full px-3.5 text-xs font-medium transition-all sm:min-h-[36px]',
+                      'inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full px-3.5 text-xs font-medium transition-all sm:min-h-[36px]',
                       focusTab === key
                         ? 'bg-primary text-white shadow-xs'
                         : 'border border-[#dce6f4] bg-[#f8fbff] text-[#334155] hover:bg-[#eef4ff]',
