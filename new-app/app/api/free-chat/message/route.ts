@@ -283,7 +283,7 @@ export async function POST(request: NextRequest) {
         attachments: uploadedAttachments.length ? uploadedAttachments : undefined,
         signal: streamAbort.signal,
         onActivity: (activity) => send('activity', activity),
-        onSources: (sources) => send('sources', { sources }),
+        onSources: (sources, citations) => send('sources', citations ? { sources, citations } : { sources }),
         onImages: (images) => send('images', { images }),
         onVideos: (videos) => send('videos', { videos }),
         onWidget: (widget) => send('widget', { widget }),
@@ -297,6 +297,7 @@ export async function POST(request: NextRequest) {
           send('done', {
             text: result.text,
             sources: result.sources,
+            citations: result.citations,
             images: result.images,
             videos: result.videos,
             widget: result.widget,

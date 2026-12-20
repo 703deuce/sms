@@ -1351,3 +1351,552 @@ export function stripStreamingCitationLinks(text: string, sources?: CitationTitl
   })
   return out.join('')
 }
+
+// ---------------------------------------------------------------------------
+// Deterministic citationId contract & structural context / verbatim verification
+// ---------------------------------------------------------------------------
+
+export type VerifiedCitation = {
+  citationId: string
+  sourceIndex: number
+  url: string
+  title: string
+  domain: string
+  highlight: string
+  excerpt: string
+  fragmentUrl: string
+  verified: true
+}
+
+export type CitationOccurrence = {
+  occurrenceIndex: number
+  url: string
+  normalizedUrl: string
+  label: string
+  claim: string
+  claimWithContext: string
+  isTableCell: boolean
+  tableRowSubject?: string
+  tableColumnHeader?: string
+}
+
+export type VerbatimVerificationResult = {
+  highlight: string
+  excerpt: string
+  fragmentUrl: string
+  verified: true
+}
+
+function splitMarkdownTableRow(line: string): string[] {
+  const trimmed = line.trim()
+  const inner = trimmed.startsWith('|') ? trimmed.slice(1) : trimmed
+  const body = inner.endsWith('|') && !inner.endsWith('\\|') ? inner.slice(0, -1) : inner
+  const cells: string[] = []
+  let cur = ''
+  for (let i = 0; i < body.length; i++) {
+    if (body[i] === '\\' && i + 1 < body.length && body[i + 1] === '|') {
+      cur += '|'
+      i++
+      continue
+    }
+    if (body[i] === '|') {
+      cells.push(cur.trim())
+      cur = ''
+      continue
+    }
+    cur += body[i]
+  }
+  cells.push(cur.trim())
+  return cells
+}
+
+function isMarkdownTableSeparator(line: string): boolean {
+  const t = line.trim()
+  if (!t.includes('|') || !t.includes('-')) return false
+  const cells = splitMarkdownTableRow(t)
+  return cells.length >= 2 && cells.every((c) => /^:?-{2,}:?$/.test(c.trim()))
+}
+
+function isMarkdownTableRow(line: string): boolean {
+  const t = line.trim()
+  if (!t.startsWith('|')) return false
+  let unescapedPipes = 0
+  for (let i = 0; i < t.length; i++) {
+    if (t[i] === '\\' && i + 1 < t.length) {
+      i++
+      continue
+    }
+    if (t[i] === '|') unescapedPipes++
+  }
+  return unescapedPipes >= 2 && !isMarkdownTableSeparator(t)
+}
+
+function cleanInlineMarkdown(s: string): string {
+  return cleanPassageText(stripCitations(s))
+    .replace(/[*_`~]+/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+function findPrecedingHeading(part: string, offset: number): string {
+  const before = part.slice(0, offset)
+  const lines = before.split(/\r?\n/)
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const m = lines[i].match(/^\s*#{1,4}\s+(.+)$/)
+    if (m) return cleanInlineMarkdown(m[1]).slice(0, 140)
+  }
+  return ''
+}
+
+function extractTableContext(
+  part: string,
+  linkStart: number,
+): { claim: string; claimWithContext: string; rowSubject: string; columnHeader: string } | null {
+  const lineStart = part.lastIndexOf('\n', linkStart - 1) + 1
+  const nextNl = part.indexOf('\n', linkStart)
+  const lineEnd = nextNl >= 0 ? nextNl : part.length
+  const line = part.slice(lineStart, lineEnd)
+  if (!isMarkdownTableRow(line)) return null
+
+  // Determine column index of linkStart on this line
+  const beforeInLine = line.slice(0, Math.max(0, linkStart - lineStart))
+  let pipesBefore = 0
+  for (let i = 0; i < beforeInLine.length; i++) {
+    if (beforeInLine[i] === '\\' && i + 1 < beforeInLine.length) {
+      i++
+      continue
+    }
+    if (beforeInLine[i] === '|') pipesBefore++
+  }
+  const colIdx = Math.max(0, pipesBefore - 1)
+  const rowCells = splitMarkdownTableRow(line)
+
+  // Walk upward to find the table header row above the separator line
+  const beforeLines = part.slice(0, Math.max(0, lineStart - 1)).split(/\r?\n/)
+  let headerCells: string[] = []
+  for (let i = beforeLines.length - 1; i >= 0; i--) {
+    const l = beforeLines[i]
+    if (!l.trim()) break
+    if (isMarkdownTableSeparator(l)) {
+      if (i > 0 && isMarkdownTableRow(beforeLines[i - 1])) {
+        headerCells = splitMarkdownTableRow(beforeLines[i - 1])
+      }
+      break
+    }
+    if (!isMarkdownTableRow(l)) break
+  }
+
+  const rowSubject = cleanInlineMarkdown(rowCells[0] ?? '')
+  const columnHeader = cleanInlineMarkdown(headerCells[colIdx] ?? '')
+  const rawCell = rowCells[colIdx] ?? ''
+  const cellClaim = cleanInlineMarkdown(rawCell)
+
+  const rowPairs: string[] = []
+  for (let c = 0; c < Math.min(rowCells.length, 6); c++) {
+    const val = cleanInlineMarkdown(rowCells[c] ?? '')
+    if (!val) continue
+    const hdr = cleanInlineMarkdown(headerCells[c] ?? '')
+    rowPairs.push(hdr ? `${hdr}: ${val}` : val)
+  }
+
+  const parts: string[] = []
+  if (rowSubject) parts.push(`Subject: ${rowSubject}`)
+  if (columnHeader) parts.push(`Column: ${columnHeader}`)
+  parts.push(`Claim: ${cellClaim || rowSubject}`)
+  if (rowPairs.length > 1) parts.push(`Row: ${rowPairs.join(' | ')}`)
+
+  return {
+    claim: cellClaim || rowSubject,
+    claimWithContext: parts.join(' | '),
+    rowSubject,
+    columnHeader,
+  }
+}
+
+/**
+ * Extract every inline markdown web citation occurrence (outside fenced code) in document order,
+ * with full semantic context:
+ * - For Markdown table cells: includes row first-column subject entity + column header + full row.
+ * - For prose/bullets: includes nearest section heading + preceding paragraph context + citing sentence.
+ */
+export function extractCitationOccurrences(answer: string): CitationOccurrence[] {
+  if (!answer) return []
+  const occurrences: CitationOccurrence[] = []
+  const parts = answer.split(/(^```[\s\S]*?```|```[\s\S]*?```)/gm)
+  const codeParts = answer.split(/(```[\s\S]*?```)/g)
+  let occIdx = 0
+
+  codeParts.forEach((part, pi) => {
+    if (pi % 2 === 1) return
+    for (const m of scanMarkdownWebLinks(part)) {
+      if (m.image) continue
+      const url = m.url.replace(/[),.;\]]+$/, '')
+      const normalizedUrl = normalizeEvidenceUrl(url)
+      const tableCtx = extractTableContext(part, m.start)
+      if (tableCtx) {
+        occurrences.push({
+          occurrenceIndex: occIdx++,
+          url,
+          normalizedUrl,
+          label: m.label,
+          claim: tableCtx.claim,
+          claimWithContext: tableCtx.claimWithContext,
+          isTableCell: true,
+          tableRowSubject: tableCtx.rowSubject || undefined,
+          tableColumnHeader: tableCtx.columnHeader || undefined,
+        })
+        continue
+      }
+
+      const rawSeg = segmentClaimBefore(part, m.start)
+      const claim = cleanInlineMarkdown(rawSeg)
+      const heading = findPrecedingHeading(part, m.start)
+
+      // Preceding paragraph context (up to 320 chars before the citing sentence) to resolve pronouns
+      const paraBreak = part.lastIndexOf('\n\n', Math.max(0, m.start - 1))
+      const paraStart = paraBreak >= 0 ? paraBreak + 2 : 0
+      const rawParaBefore = cleanInlineMarkdown(part.slice(paraStart, m.start))
+      const prevContext =
+        rawParaBefore.length > claim.length + 12
+          ? rawParaBefore.slice(Math.max(0, rawParaBefore.length - claim.length - 320), rawParaBefore.length - claim.length).trim()
+          : ''
+
+      const ctxParts: string[] = []
+      if (heading) ctxParts.push(`Section: ${heading}`)
+      if (prevContext) ctxParts.push(`Context: ${prevContext}`)
+      ctxParts.push(`Claim: ${claim}`)
+
+      occurrences.push({
+        occurrenceIndex: occIdx++,
+        url,
+        normalizedUrl,
+        label: m.label,
+        claim,
+        claimWithContext: ctxParts.join(' | '),
+        isTableCell: false,
+      })
+    }
+  })
+
+  return occurrences
+}
+
+const BOILERPLATE_PHRASES = [
+  'read the full test',
+  'read full review',
+  'read the full review',
+  'click here',
+  'buy now',
+  'shop now',
+  'view deal',
+  'see price',
+  'check price',
+  'sign up now',
+  'subscribe now',
+  'learn more',
+]
+
+function isDisqualifiedQuote(quote: string, claimText?: string): boolean {
+  const q = quote.trim()
+  if (q.length < 16) return true
+  if (/[↓↑→←▼▲►◄]/.test(q)) return true
+  const lower = q.toLowerCase()
+  for (const phrase of BOILERPLATE_PHRASES) {
+    if (lower.includes(phrase)) return true
+  }
+  // Reject bare 1-3 word product labels / headings without a numeric fact or predicate
+  const words = q.split(/\s+/).filter((w) => /[a-z0-9]/i.test(w))
+  const hasMetric = /\d[\d,.]*\s*(?:%|mpg|gb|tb|mhz|ghz|mah|w|wh|kwh|lb|lbs|oz|mm|cm|in|ft|hr|hrs|hours|min|years|yr|l\b)|[$€£]\s*\d/i.test(q)
+  if (words.length < 4 && !hasMetric) return true
+  if (words.length <= 2) return true
+  // Reject question headings when the claim is a declarative statement
+  if (q.endsWith('?') && claimText && !claimText.trim().endsWith('?')) return true
+  return false
+}
+
+function normalizeForVerbatimIndex(raw: string): { norm: string; map: number[] } {
+  let norm = ''
+  const map: number[] = []
+  let lastWasSpace = true
+  for (let i = 0; i < raw.length; i++) {
+    let ch = raw[i]
+    if (ch === '\u2018' || ch === '\u2019' || ch === '\u02bc') ch = "'"
+    else if (ch === '\u201c' || ch === '\u201d') ch = '"'
+    else if (ch === '\u2013' || ch === '\u2014' || ch === '\u2212') ch = '-'
+    else if (ch === '\u00a0') ch = ' '
+    if (/\s/.test(ch)) {
+      if (!lastWasSpace) {
+        norm += ' '
+        map.push(i)
+        lastWasSpace = true
+      }
+      continue
+    }
+    norm += ch.toLowerCase()
+    map.push(i)
+    lastWasSpace = false
+  }
+  if (norm.endsWith(' ')) {
+    norm = norm.slice(0, -1)
+    map.pop()
+  }
+  return { norm, map }
+}
+
+function buildSurroundingExcerpt(passage: string, start: number, end: number): string {
+  const beforeBudget = 160
+  const afterBudget = 180
+  let s = Math.max(0, start - beforeBudget)
+  let e = Math.min(passage.length, end + afterBudget)
+
+  // Snap start forward to a clean sentence or word boundary (never cut mid-word)
+  if (s > 0) {
+    const windowBefore = passage.slice(s, start)
+    const sentMatch = windowBefore.match(/[.!?]\s+(?=[A-Z0-9"'])/)
+    if (sentMatch && sentMatch.index !== undefined) {
+      s = s + sentMatch.index + sentMatch[0].length
+    } else {
+      const sp = passage.indexOf(' ', s)
+      if (sp >= 0 && sp < start) s = sp + 1
+    }
+  }
+
+  // Snap end backward/forward to a clean sentence or word boundary
+  if (e < passage.length) {
+    const windowAfter = passage.slice(end, e)
+    let lastSent = -1
+    const re = /[.!?](?=\s|$)/g
+    let m: RegExpExecArray | null
+    while ((m = re.exec(windowAfter)) !== null) lastSent = m.index + 1
+    if (lastSent > 0) {
+      e = end + lastSent
+    } else {
+      const sp = passage.lastIndexOf(' ', e)
+      if (sp > end) e = sp
+    }
+  }
+
+  const core = passage.slice(s, e).trim()
+  const prefix = s > 0 ? '…' : ''
+  const suffix = e < passage.length ? '…' : ''
+  return `${prefix}${core}${suffix}`
+}
+
+/**
+ * Deterministic anti-hallucination gate: verifies that an AI-returned verbatim quote
+ * actually exists character-for-character (modulo whitespace/smart-quote normalization)
+ * inside THAT exact URL's fetched passages, and extracts the exact verbatim highlight,
+ * clean surrounding excerpt, and valid #:~:text= fragmentUrl.
+ */
+export function verifyVerbatimQuoteInPassages(
+  quote: string,
+  passages: string[],
+  url: string,
+  claimText?: string,
+): VerbatimVerificationResult | null {
+  if (!quote || !passages.length) return null
+  const cleanedQuote = cleanPassageText(quote)
+  if (isDisqualifiedQuote(cleanedQuote, claimText)) return null
+  const { norm: normQuote } = normalizeForVerbatimIndex(cleanedQuote)
+  if (normQuote.length < 16) return null
+
+  // Prefer longer (full-page) passages first so excerpts have rich surrounding context
+  const ordered = [...passages]
+    .map((p) => cleanPassageText(p))
+    .filter((p) => p.length >= 16)
+    .sort((a, b) => b.length - a.length)
+
+  for (const passage of ordered) {
+    const { norm: normPass, map } = normalizeForVerbatimIndex(passage)
+    const idx = normPass.indexOf(normQuote)
+    if (idx < 0) continue
+
+    const origStart = map[idx]
+    const lastNormIdx = idx + normQuote.length - 1
+    const origEnd = (map[lastNormIdx] ?? passage.length - 1) + 1
+    const highlight = passage.slice(origStart, origEnd).trim()
+    if (isDisqualifiedQuote(highlight, claimText)) continue
+
+    const excerpt = buildSurroundingExcerpt(passage, origStart, origEnd)
+    if (!excerpt.includes(highlight)) continue
+
+    const fragmentUrl = buildTextFragmentUrl(url, highlight)
+    if (!fragmentUrl.includes('#:~:text=')) continue
+
+    return {
+      highlight,
+      excerpt,
+      fragmentUrl,
+      verified: true,
+    }
+  }
+
+  return null
+}
+
+/**
+ * Apply per-occurrence verified citations to an answer and produce:
+ * - `text`: markdown with deterministic `[N](#cite-cK)` inline markers (every unverified marker stripped)
+ * - `sources`: only sources with >= 1 surviving verified citation, with `claims` keyed by `citationId`
+ * - `citations`: top-level `Record<citationId, VerifiedCitation>` for 1:1 Front-End lookup
+ */
+export function applyVerifiedCitations<T extends StrictCitationSource>(
+  answer: string,
+  sources: T[],
+  verifiedByOccurrence: Map<number, VerbatimVerificationResult>,
+  maxSources = Number.POSITIVE_INFINITY,
+  maxPerDomain = 2,
+): { text: string; sources: T[]; citations: Record<string, VerifiedCitation> } {
+  if (!answer) return { text: answer, sources: [], citations: {} }
+
+  const byKey = new Map<string, T>()
+  for (const s of sources) {
+    const k = normalizeEvidenceUrl(s.url)
+    if (!byKey.has(k)) byKey.set(k, s)
+  }
+  const titles = titlesByUrlKey(sources)
+
+  // Pass 1: align each markdown web link outside fenced code with its occurrenceIndex
+  type OccDecision = {
+    keep: boolean
+    key: string
+    evidence?: VerbatimVerificationResult
+  }
+  const decisions: OccDecision[] = []
+  const keptOrder: string[] = []
+  const parts = answer.split(/(```[\s\S]*?```)/g)
+  let occIdx = 0
+
+  parts.forEach((part, pi) => {
+    if (pi % 2 === 1) return
+    for (const m of scanMarkdownWebLinks(part)) {
+      if (m.image) continue
+      const url = m.url.replace(/[),.;\]]+$/, '')
+      const key = normalizeEvidenceUrl(url)
+      const ev = verifiedByOccurrence.get(occIdx++)
+      const src = byKey.get(key)
+      const keep = Boolean(src && ev && isVerifiedClaimEvidence(ev))
+      decisions.push({ keep, key, evidence: keep ? ev : undefined })
+    }
+  })
+
+  for (const d of decisions) {
+    if (d.keep && !keptOrder.includes(d.key)) keptOrder.push(d.key)
+  }
+
+  // Respect maxSources and per-domain diversity cap (relaxing only if unique domains < minFloor)
+  const cap = Math.max(0, maxSources)
+  const domainLimit = maxPerDomain > 0 ? maxPerDomain : Number.POSITIVE_INFINITY
+  const finalKeys: string[] = []
+  const skippedForDomain: string[] = []
+  const domainCounts = new Map<string, number>()
+
+  for (const key of keptOrder) {
+    if (finalKeys.length >= cap) break
+    const src = byKey.get(key)
+    const regDom = src ? registrableDomain(src.url) : ''
+    const used = regDom ? (domainCounts.get(regDom) ?? 0) : 0
+    if (regDom && used >= domainLimit) {
+      skippedForDomain.push(key)
+      continue
+    }
+    finalKeys.push(key)
+    if (regDom) domainCounts.set(regDom, used + 1)
+  }
+
+  const minFloor = Math.min(5, cap)
+  if (finalKeys.length < minFloor && skippedForDomain.length > 0) {
+    for (const key of skippedForDomain) {
+      if (finalKeys.length >= minFloor) break
+      finalKeys.push(key)
+    }
+  }
+
+  const numberByKey = new Map(finalKeys.map((k, i) => [k, i + 1]))
+
+  // Track any model-authored numeric labels so stray bare [N] tokens can be stripped cleanly
+  const modelNumericLabels = new Set<string>()
+  for (const m of scanMarkdownWebLinks(answer)) {
+    const label = m.label.trim()
+    if (label.length > 0 && label.length <= 2 && isIntegerCitationLabel(label)) {
+      modelNumericLabels.add(label)
+    }
+  }
+
+  // Pass 2: rewrite answer with deterministic [N](#cite-cK) markers & populate citations + per-source claims
+  const citations: Record<string, VerifiedCitation> = {}
+  const claimsByKey = new Map<string, Record<string, ClaimEvidence>>()
+  let di = 0
+  let citeSeq = 0
+
+  const outParts = parts.map((part, pi) => {
+    if (pi % 2 === 1) return part
+    let out = replaceMarkdownWebLinks(part, (m, full) => {
+      if (m.image) return full
+      const d = decisions[di++]
+      const marker = isCitationMarkerLabel(m.label, m.url, titles)
+      const prose = marker ? '' : visibleLabel(m.label)
+      if (!d || !d.keep || !d.evidence) return prose
+      const n = numberByKey.get(d.key)
+      if (!n) return prose
+      const src = byKey.get(d.key)!
+      const citationId = `c${++citeSeq}`
+      const domain = domainOfUrl(src.url)
+      citations[citationId] = {
+        citationId,
+        sourceIndex: n,
+        url: src.url,
+        title: src.title || domain,
+        domain,
+        highlight: d.evidence.highlight,
+        excerpt: d.evidence.excerpt,
+        fragmentUrl: d.evidence.fragmentUrl,
+        verified: true,
+      }
+      const perSource = claimsByKey.get(d.key) ?? {}
+      perSource[citationId] = {
+        excerpt: d.evidence.excerpt,
+        highlight: d.evidence.highlight,
+        fragmentUrl: d.evidence.fragmentUrl,
+        verified: true,
+      }
+      claimsByKey.set(d.key, perSource)
+      return prose ? `${prose} [${n}](#cite-${citationId})` : `[${n}](#cite-${citationId})`
+    })
+
+    // Strip any stray bare [N] citation tokens that were not verified inline links
+    if (modelNumericLabels.size > 0) {
+      out = out.replace(STRICT_BARE, (full, group: string) => {
+        const nums = group.split(',').map((x: string) => x.trim())
+        if (nums.every((x: string) => modelNumericLabels.has(x))) return ''
+        return full
+      })
+    }
+    return tidyAfterCitationRemoval(out)
+  })
+
+  const finalSources: T[] = finalKeys
+    .filter((key) => {
+      const c = claimsByKey.get(key)
+      return c && Object.keys(c).length > 0
+    })
+    .map((key) => {
+      const src = byKey.get(key)!
+      const verifiedClaims = claimsByKey.get(key)!
+      const first = Object.values(verifiedClaims)[0]
+      return {
+        ...src,
+        excerpt: first.excerpt,
+        highlight: first.highlight,
+        fragmentUrl: first.fragmentUrl,
+        verified: true,
+        claims: verifiedClaims,
+      }
+    })
+
+  return {
+    text: outParts.join('').trimStart(),
+    sources: finalSources,
+    citations,
+  }
+}

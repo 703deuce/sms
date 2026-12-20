@@ -2,7 +2,8 @@ export type StoredFreeChatMessage = {
   id: string
   role: 'user' | 'assistant'
   text: string
-  sources?: Array<{ id?: number; title: string; url: string; domain?: string; snippet?: string; quote?: string }>
+  sources?: Array<{ id?: number; title: string; url: string; domain?: string; snippet?: string; quote?: string; excerpt?: string; highlight?: string; fragmentUrl?: string; verified?: boolean; claims?: Record<string, import('@/lib/source-evidence').ClaimEvidence> }>
+  citations?: Record<string, import('@/lib/source-evidence').VerifiedCitation>
   images?: Array<{ url: string; title?: string; sourceUrl?: string }>
   videos?: Array<{ title: string; url: string; thumbnailUrl: string; domain: string; channel?: string; duration?: string }>
   widget?: import('@/lib/free-chat-types').FreeChatWidget | null

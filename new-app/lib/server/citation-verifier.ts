@@ -1,0 +1,477 @@
+/**
+ * Server-side Muse Ember 1.1 Structured Citation Verifier (Zero-Drift).
+ *
+ * Replaces regex / word-overlap / standalone-number heuristics for Free Chat (/chat) with:
+ *   1. On-demand full-page backfill for cited URLs that only have a short SERP snippet (RC-6).
+ *   2. ONE fast, batched structured JSON call to Muse Ember 1.1 verifying every
+ *      (occurrenceId, claimWithSubjectContext, sourceTitle, sourceUrl, passage) pair.
+ *   3. Strict deterministic substring anti-hallucination gate verifying the returned
+ *      verbatimQuote actually exists inside THAT exact URL's fetched passage.
+ *   4. Deterministic [N](#cite-cK) inline markers + citations map + sources[].claims[citationId].
+ *
+ * Model rule: Muse Ember 1.1 ONLY (never Haiku/Anthropic/OpenAI).
+ */
+
+import {
+  addPassage,
+  applyVerifiedCitations,
+  cleanPassageText,
+  extractCitationOccurrences,
+  normalizeEvidenceUrl,
+  verifyVerbatimQuoteInPassages,
+  type StrictCitationSource,
+  type VerbatimVerificationResult,
+  type VerifiedCitation,
+} from '@/lib/source-evidence'
+
+const VERIFIER_MODEL = 'muse-ember-1.1'
+const VERIFIER_TIMEOUT_MS = 15_000
+const BACKFILL_TIMEOUT_MS = 3_500
+const BACKFILL_MAX_URLS = 6
+const BACKFILL_SNIPPET_THRESHOLD = 600
+const BACKFILL_MAX_BYTES = 250_000
+const VERIFIER_MAX_PASSAGE_CHARS = 6_000
+const VERIFIER_MAX_TOTAL_SOURCE_CHARS = 52_000
+
+export type VerifierPromptSource = {
+  title: string
+  url: string
+  passage: string
+}
+
+export type VerifierPromptClaim = {
+  id: number
+  sourceKey: string
+  claim: string
+}
+
+export type VerifierBatchInput = {
+  sources: Record<string, VerifierPromptSource>
+  claims: VerifierPromptClaim[]
+}
+
+export type VerifierBatchDecision = {
+  verified: boolean
+  verbatimQuote: string
+}
+
+export type CitationVerifierFn = (
+  input: VerifierBatchInput,
+  signal?: AbortSignal,
+) => Promise<Map<number, VerifierBatchDecision>>
+
+function isPublicHttpUrl(rawUrl: string): boolean {
+  try {
+    const u = new URL(rawUrl)
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return false
+    const h = u.hostname.toLowerCase()
+    if (!h || h === 'localhost' || h.endsWith('.local') || h.endsWith('.internal')) return false
+    if (/^127\./.test(h) || /^10\./.test(h) || /^192\.168\./.test(h) || /^169\.254\./.test(h)) return false
+    if (/^172\.(1[6-9]|2\d|3[01])\./.test(h)) return false
+    if (h === '::1' || h.startsWith('fc') || h.startsWith('fd') || h.startsWith('fe80:')) return false
+    return true
+  } catch {
+    return false
+  }
+}
+
+function htmlToCleanText(html: string): string {
+  let s = html
+    .replace(/<(script|style|noscript|svg|nav|header|footer|aside|form|iframe)[^>]*>[\s\S]*?<\/\1>/gi, ' ')
+    .replace(/<!--([\s\S]*?)-->/g, ' ')
+    .replace(/<\/?(?:p|div|li|tr|td|th|h[1-6]|br|section|article|blockquote)[^>]*>/gi, '\n')
+    .replace(/<[^>]+>/g, ' ')
+  s = cleanPassageText(s)
+  return s.slice(0, 40_000)
+}
+
+async function fetchPageText(url: string, parentSignal?: AbortSignal): Promise<string | null> {
+  if (!isPublicHttpUrl(url)) return null
+  const ctrl = new AbortController()
+  const onParent = () => ctrl.abort()
+  parentSignal?.addEventListener('abort', onParent, { once: true })
+  const timer = setTimeout(() => ctrl.abort(), BACKFILL_TIMEOUT_MS)
+  try {
+    const res = await fetch(url, {
+      method: 'GET',
+      redirect: 'follow',
+      signal: ctrl.signal,
+      headers: {
+        'User-Agent':
+          'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+        Accept: 'text/html,text/plain,application/xhtml+xml;q=0.9,*/*;q=0.8',
+        'Accept-Language': 'en-US,en;q=0.9',
+      },
+    })
+    if (!res.ok) return null
+    const ct = (res.headers.get('content-type') || '').toLowerCase()
+    if (ct && !ct.includes('text/html') && !ct.includes('text/plain') && !ct.includes('application/xhtml')) {
+      return null
+    }
+    const reader = res.body?.getReader()
+    if (!reader) {
+      const text = await res.text()
+      const cleaned = ct.includes('text/plain') ? cleanPassageText(text) : htmlToCleanText(text)
+      return cleaned.length >= 200 ? cleaned : null
+    }
+    const chunks: Uint8Array[] = []
+    let total = 0
+    while (total < BACKFILL_MAX_BYTES) {
+      const { done, value } = await reader.read()
+      if (done || !value) break
+      chunks.push(value)
+      total += value.byteLength
+    }
+    void reader.cancel().catch(() => {})
+    const raw = Buffer.concat(chunks.map((c) => Buffer.from(c))).toString('utf8')
+    const cleaned = ct.includes('text/plain') ? cleanPassageText(raw) : htmlToCleanText(raw)
+    if (cleaned.length < 200) return null
+    const headLower = cleaned.slice(0, 400).toLowerCase()
+    if (
+      headLower.includes('access denied') ||
+      headLower.includes('just a moment...') ||
+      headLower.includes('enable javascript and cookies') ||
+      headLower.includes('captcha')
+    ) {
+      return null
+    }
+    return cleaned
+  } catch {
+    return null
+  } finally {
+    clearTimeout(timer)
+    parentSignal?.removeEventListener('abort', onParent)
+  }
+}
+
+/**
+ * RC-6 fix: for cited URLs that only have a short SERP snippet (< 600 chars) in rawPassagesByUrl,
+ * perform a fast bounded parallel HTTP fetch so the AI verifier checks against the real page text.
+ */
+export async function backfillSnippetOnlyPassages(
+  citedUrls: string[],
+  rawPassagesByUrl: Map<string, string[]>,
+  signal?: AbortSignal,
+): Promise<number> {
+  const needsFetch: Array<{ key: string; url: string }> = []
+  const seen = new Set<string>()
+  for (const url of citedUrls) {
+    const key = normalizeEvidenceUrl(url)
+    if (seen.has(key)) continue
+    seen.add(key)
+    const passages = rawPassagesByUrl.get(key) ?? []
+    const longest = passages.reduce((m, p) => Math.max(m, p.length), 0)
+    if (longest < BACKFILL_SNIPPET_THRESHOLD && isPublicHttpUrl(url)) {
+      needsFetch.push({ key, url })
+      if (needsFetch.length >= BACKFILL_MAX_URLS) break
+    }
+  }
+  if (!needsFetch.length || signal?.aborted) return 0
+
+  let fetched = 0
+  await Promise.all(
+    needsFetch.map(async ({ key, url }) => {
+      const text = await fetchPageText(url, signal)
+      if (text) {
+        addPassage(rawPassagesByUrl, key, text)
+        fetched++
+      }
+    }),
+  )
+  return fetched
+}
+
+/**
+ * Select the most relevant verbatim contiguous windows of a source's passage(s) for the verifier
+ * prompt so long 40KB+ pages stay fast and within token budget without breaking verbatim sentences.
+ */
+export function selectVerifierPassage(
+  passages: string[],
+  claimsForUrl: string[],
+  maxChars = VERIFIER_MAX_PASSAGE_CHARS,
+): string {
+  const cleaned = [...passages]
+    .map((p) => cleanPassageText(p))
+    .filter((p) => p.length >= 16)
+    .sort((a, b) => b.length - a.length)
+
+  if (!cleaned.length) return ''
+  const combined = cleaned.join('\n\n')
+  if (combined.length <= maxChars) return combined
+
+  const tokens = new Set<string>()
+  for (const c of claimsForUrl) {
+    for (const t of c.toLowerCase().match(/[a-z0-9][a-z0-9.%$-]{1,}/g) ?? []) {
+      if (t.length >= 3 || /\d/.test(t)) tokens.add(t)
+    }
+  }
+
+  const winSize = 950
+  const step = 750
+  const windows: Array<{ start: number; text: string; score: number }> = []
+  for (let start = 0; start < combined.length; start += step) {
+    let end = Math.min(combined.length, start + winSize)
+    if (end < combined.length) {
+      const sp = combined.indexOf(' ', end)
+      if (sp >= 0 && sp - end < 80) end = sp
+    }
+    let s = start
+    if (s > 0) {
+      const sp = combined.lastIndexOf(' ', s)
+      if (sp >= 0 && s - sp < 80) s = sp + 1
+    }
+    const text = combined.slice(s, end).trim()
+    if (!text) continue
+    const lower = text.toLowerCase()
+    let score = start === 0 ? 1.5 : 0
+    for (const tok of tokens) {
+      if (lower.includes(tok)) score += /\d/.test(tok) ? 3 : 1
+    }
+    windows.push({ start: s, text, score })
+  }
+
+  const ranked = [...windows].sort((a, b) => b.score - a.score)
+  const picked: typeof windows = []
+  let budget = maxChars
+  for (const w of ranked) {
+    if (w.text.length + 6 > budget && picked.length > 0) continue
+    picked.push(w)
+    budget -= w.text.length + 6
+    if (budget < 300) break
+  }
+  picked.sort((a, b) => a.start - b.start)
+  return picked.map((w) => w.text).join('\n...\n')
+}
+
+const VERIFIER_SYSTEM_PROMPT = [
+  'You are a strict, zero-drift factual citation verifier.',
+  'You receive a JSON object containing:',
+  '- "sources": map of sourceKey -> { title, url, passage } (exact text fetched from that URL)',
+  '- "claims": array of { id, sourceKey, claim } (each claim includes its full subject entity, table row/column context, or paragraph context)',
+  '',
+  'For EVERY claim in "claims", decide whether sources[sourceKey].passage GENUINELY PROVES that exact claim for that exact subject entity.',
+  '',
+  'Return strictly valid JSON in this exact shape:',
+  '{"results":[{"id":0,"verified":true,"verbatimQuote":"exact contiguous substring from passage"},{"id":1,"verified":false,"verbatimQuote":""}]}',
+  '',
+  'STRICT RULES:',
+  '1. verified MUST be true ONLY when sources[sourceKey].passage explicitly states the specific fact/claim (entity name, product/model, year, number/metric, attribute, direction) for the EXACT SAME subject entity.',
+  '2. NEVER verify a claim for Entity A using a sentence about Entity B (e.g. Kia Sorento MPG for a Hyundai Santa Fe row, or Fidelity praise for a Vanguard drawback).',
+  '3. NEVER verify a claim using a generic page title, date header, vague meta-description/snippet that does not state the specific claim, FAQ question heading ending in "?", bare product name ("Roborock Q10 S5+"), or UI/CTA button ("$369 Read the full test").',
+  '4. When verified is true, verbatimQuote MUST be copied CHARACTER-FOR-CHARACTER as a single contiguous substring from sources[sourceKey].passage (1 complete readable sentence or fact clause — never paraphrased, never stitched from non-adjacent parts).',
+  '5. When in doubt, or if the passage does not directly prove the claim, set verified: false and verbatimQuote: "".',
+].join('\n')
+
+function parseVerifierJson(raw: string): Map<number, VerifierBatchDecision> {
+  const out = new Map<number, VerifierBatchDecision>()
+  if (!raw) return out
+  let text = raw.trim()
+  const fence = text.match(/```(?:json)?\s*([\s\S]*?)```/i)
+  if (fence) text = fence[1].trim()
+  const firstBrace = text.indexOf('{')
+  const lastBrace = text.lastIndexOf('}')
+  if (firstBrace >= 0 && lastBrace > firstBrace) {
+    text = text.slice(firstBrace, lastBrace + 1)
+  }
+  try {
+    const parsed = JSON.parse(text) as { results?: Array<{ id?: unknown; verified?: unknown; verbatimQuote?: unknown }> }
+    if (!Array.isArray(parsed?.results)) return out
+    for (const item of parsed.results) {
+      const id = typeof item?.id === 'number' ? item.id : Number(item?.id)
+      if (!Number.isInteger(id) || id < 0) continue
+      const verified = item?.verified === true
+      const verbatimQuote = typeof item?.verbatimQuote === 'string' ? item.verbatimQuote.trim() : ''
+      out.set(id, { verified: verified && verbatimQuote.length > 0, verbatimQuote })
+    }
+  } catch {
+    // Fail-closed on malformed JSON
+  }
+  return out
+}
+
+/**
+ * Single batched structured JSON verification call to Muse Ember 1.1.
+ * Fail-closed: if API key is missing, network fails, or call times out, returns an empty map
+ * so zero unverified citations can ever slip through.
+ */
+export async function callMuseEmberCitationVerifier(
+  input: VerifierBatchInput,
+  signal?: AbortSignal,
+): Promise<Map<number, VerifierBatchDecision>> {
+  const apiKey = process.env.MUSE_EMBER_API_KEY?.trim()
+  if (!apiKey || input.claims.length === 0) return new Map()
+
+  const agentLabUrl = process.env.AGENT_LAB_URL?.trim()
+  const relayBase = agentLabUrl ? `http://${new URL(agentLabUrl).hostname}:6295` : 'https://api.meta.ai'
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Authorization: `Bearer ${apiKey}`,
+  }
+  const relayToken = process.env.AGENT_LAB_TOKEN?.trim()
+  if (relayToken && relayBase.includes(':6295')) {
+    headers['X-Relay-Token'] = relayToken
+  }
+
+  const ctrl = new AbortController()
+  const onParent = () => ctrl.abort()
+  signal?.addEventListener('abort', onParent, { once: true })
+  const timer = setTimeout(() => ctrl.abort(), VERIFIER_TIMEOUT_MS)
+
+  try {
+    const res = await fetch(`${relayBase}/v1/chat/completions`, {
+      method: 'POST',
+      headers,
+      signal: ctrl.signal,
+      body: JSON.stringify({
+        model: VERIFIER_MODEL,
+        reasoning_effort: 'low',
+        temperature: 0,
+        max_tokens: 4096,
+        response_format: { type: 'json_object' },
+        messages: [
+          { role: 'system', content: VERIFIER_SYSTEM_PROMPT },
+          { role: 'user', content: JSON.stringify(input) },
+        ],
+      }),
+    })
+    if (!res.ok) {
+      console.warn(`[free-chat] citation-verifier HTTP ${res.status}`)
+      return new Map()
+    }
+    const data = (await res.json()) as {
+      choices?: Array<{ message?: { content?: string | null } }>
+    }
+    const content = data.choices?.[0]?.message?.content ?? ''
+    return parseVerifierJson(content)
+  } catch (err) {
+    if (!signal?.aborted) {
+      console.warn('[free-chat] citation-verifier failed:', err instanceof Error ? err.message : String(err))
+    }
+    return new Map()
+  } finally {
+    clearTimeout(timer)
+    signal?.removeEventListener('abort', onParent)
+  }
+}
+
+export async function verifyFreeChatCitations<T extends StrictCitationSource>(opts: {
+  answer: string
+  candidateSources: T[]
+  rawPassagesByUrl: Map<string, string[]>
+  maxSources: number
+  maxPerDomain?: number
+  signal?: AbortSignal
+  verifierFn?: CitationVerifierFn
+  skipBackfill?: boolean
+}): Promise<{ text: string; sources: T[]; citations: Record<string, VerifiedCitation> }> {
+  const startedAt = Date.now()
+  const occurrences = extractCitationOccurrences(opts.answer)
+  if (!occurrences.length || !opts.candidateSources.length) {
+    return {
+      text: opts.answer,
+      sources: [],
+      citations: {},
+    }
+  }
+
+  const sourceByKey = new Map<string, T>()
+  for (const s of opts.candidateSources) {
+    const k = normalizeEvidenceUrl(s.url)
+    if (!sourceByKey.has(k)) sourceByKey.set(k, s)
+  }
+
+  let backfilled = 0
+  if (!opts.skipBackfill) {
+    backfilled = await backfillSnippetOnlyPassages(
+      occurrences.map((o) => o.url),
+      opts.rawPassagesByUrl,
+      opts.signal,
+    )
+  }
+
+  const claimsByUrlKey = new Map<string, string[]>()
+  for (const occ of occurrences) {
+    const list = claimsByUrlKey.get(occ.normalizedUrl) ?? []
+    list.push(occ.claimWithContext)
+    claimsByUrlKey.set(occ.normalizedUrl, list)
+  }
+
+  const sourceKeyMap = new Map<string, string>()
+  const promptSources: Record<string, VerifierPromptSource> = {}
+  const promptClaims: VerifierPromptClaim[] = []
+  let sourceSeq = 0
+  let totalSourceChars = 0
+
+  const uniqueKeys = [...claimsByUrlKey.keys()]
+  const perSourceBudget = Math.max(
+    1800,
+    Math.min(VERIFIER_MAX_PASSAGE_CHARS, Math.floor(VERIFIER_MAX_TOTAL_SOURCE_CHARS / Math.max(1, uniqueKeys.length))),
+  )
+
+  for (const urlKey of uniqueKeys) {
+    const src = sourceByKey.get(urlKey)
+    const passages = opts.rawPassagesByUrl.get(urlKey) ?? []
+    if (!src || !passages.length) continue
+    const passage = selectVerifierPassage(passages, claimsByUrlKey.get(urlKey) ?? [], perSourceBudget)
+    if (!passage) continue
+    if (totalSourceChars + passage.length > VERIFIER_MAX_TOTAL_SOURCE_CHARS && sourceSeq > 0) continue
+    const sKey = `s${++sourceSeq}`
+    sourceKeyMap.set(urlKey, sKey)
+    promptSources[sKey] = {
+      title: src.title || src.url,
+      url: src.url,
+      passage,
+    }
+    totalSourceChars += passage.length
+  }
+
+  for (const occ of occurrences) {
+    const sKey = sourceKeyMap.get(occ.normalizedUrl)
+    if (!sKey) continue
+    promptClaims.push({
+      id: occ.occurrenceIndex,
+      sourceKey: sKey,
+      claim: occ.claimWithContext,
+    })
+  }
+
+  const verifier = opts.verifierFn ?? callMuseEmberCitationVerifier
+  const aiDecisions =
+    promptClaims.length > 0 ? await verifier({ sources: promptSources, claims: promptClaims }, opts.signal) : new Map()
+
+  const verifiedByOccurrence = new Map<number, VerbatimVerificationResult>()
+  let aiVerifiedCount = 0
+  for (const occ of occurrences) {
+    const decision = aiDecisions.get(occ.occurrenceIndex)
+    if (!decision?.verified || !decision.verbatimQuote) continue
+    aiVerifiedCount++
+    const passages = opts.rawPassagesByUrl.get(occ.normalizedUrl) ?? []
+    const checked = verifyVerbatimQuoteInPassages(decision.verbatimQuote, passages, occ.url, occ.claim)
+    if (checked) {
+      verifiedByOccurrence.set(occ.occurrenceIndex, checked)
+    }
+  }
+
+  const applied = applyVerifiedCitations(
+    opts.answer,
+    opts.candidateSources,
+    verifiedByOccurrence,
+    opts.maxSources,
+    opts.maxPerDomain ?? 2,
+  )
+
+  console.info(
+    '[free-chat] citation-verifier',
+    JSON.stringify({
+      occurrences: occurrences.length,
+      backfilled,
+      aiVerified: aiVerifiedCount,
+      verbatimVerified: verifiedByOccurrence.size,
+      emittedCitations: Object.keys(applied.citations).length,
+      finalSources: applied.sources.length,
+      elapsedMs: Date.now() - startedAt,
+    }),
+  )
+
+  return applied
+}

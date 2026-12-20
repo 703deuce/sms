@@ -6,12 +6,12 @@ import { harness } from '@/lib/server/agent-lab-harness'
 import { redactSecrets } from '@/lib/server/agent-lab'
 import {
   addPassage,
-  buildSourceEvidence,
-  enforceStrictVerifiedCitations,
   extractSourcesWithSnippets,
   stripStreamingCitationLinks,
   findMarkdownWebLinks,
+  type VerifiedCitation,
 } from '@/lib/source-evidence'
+import { verifyFreeChatCitations } from '@/lib/server/citation-verifier'
 import { fetchRelatedImages, filterValidMedia, type FreeChatImage } from '@/lib/server/free-chat-images'
 import { fetchRelatedVideos } from '@/lib/server/free-chat-videos'
 import {
@@ -1225,7 +1225,7 @@ export async function streamFreeChatTurn(opts: {
   attachments?: FreeChatTextAttachment[]
   signal: AbortSignal
   onActivity: (a: FreeChatActivity) => void
-  onSources: (s: FreeChatSource[]) => void
+  onSources: (s: FreeChatSource[], citations?: Record<string, VerifiedCitation>) => void
   onImages?: (imgs: FreeChatImage[]) => void
   onVideos?: (videos: FreeChatVideo[]) => void
   onWidget?: (widget: FreeChatWidget) => void
@@ -1233,6 +1233,7 @@ export async function streamFreeChatTurn(opts: {
 }): Promise<{
   text: string
   sources: FreeChatSource[]
+  citations: Record<string, VerifiedCitation>
   images: FreeChatImage[]
   videos: FreeChatVideo[]
   widget: FreeChatWidget | null
@@ -1282,6 +1283,7 @@ export async function streamFreeChatTurn(opts: {
     return {
       text: answer,
       sources: [],
+      citations: {},
       images: [],
       videos: [],
       widget: null,
@@ -1795,32 +1797,22 @@ export async function streamFreeChatTurn(opts: {
         : { title: normalizeSourceTitle(domain, url, domain), url, domain },
     )
   }
-  const evidencedSources: FreeChatSource[] = candidateSources.map((src) => {
-    const key = normalizeSourceUrl(src.url)
-    const passages = rawPassagesByUrl.get(key) ?? []
-    const ev = buildSourceEvidence(src.url, passages, answer)
-    return {
-      title: src.title,
-      url: src.url,
-      domain: src.domain,
-      excerpt: ev.excerpt,
-      highlight: ev.highlight,
-      fragmentUrl: ev.fragmentUrl,
-      verified: ev.verified,
-      claims: ev.claims,
-    }
+  // Zero-Drift Strict Citation Gate (Muse Ember 1.1 batched structured verifier + deterministic
+  // verbatim substring post-check + deterministic [N](#cite-cK) citationId contract).
+  const strict = await verifyFreeChatCitations({
+    answer,
+    candidateSources,
+    rawPassagesByUrl,
+    maxSources,
+    signal: opts.signal,
   })
-  // Strict Citation Gate (Tony's #1 citation rule): only inline citations whose citing sentence has a
-  // verified verbatim match (verified: true + highlight + excerpt + fragmentUrl) in that exact URL stay
-  // numbered; unverified citation tokens are removed with the prose untouched; sources with zero
-  // remaining verified citations are dropped; the rest are renumbered [1]..[k] (max 8 sources).
-  const strict = enforceStrictVerifiedCitations(answer, evidencedSources, maxSources)
   const finalSources: FreeChatSource[] = strict.sources
+  const finalCitations: Record<string, VerifiedCitation> = strict.citations
   const numberedAnswer = strict.text
-  // Final streamed snapshot carries the same strictly verified text + sources as the done event.
+  // Final streamed snapshot carries the same strictly verified text + sources + citations as the done event.
   if (answer) {
     opts.onDelta(numberedAnswer)
-    opts.onSources(finalSources)
+    opts.onSources(finalSources, finalCitations)
   }
   opts.onActivity({ id: 'think', kind: 'thinking', label: 'Understanding your question…', done: true })
   if (writingSignaled) {
@@ -1885,6 +1877,7 @@ export async function streamFreeChatTurn(opts: {
   return {
     text: answer ? numberedAnswer : 'I ran into a brief hiccup finishing that answer. Please try asking again.',
     sources: finalSources,
+    citations: finalCitations,
     images: relatedImages,
     videos: relatedVideos,
     widget: resolvedWidget,
