@@ -224,26 +224,50 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
     }
   }, [userScope])
 
-  // Consume studio handoff OR URL share query params (?prompt=&style=&ratio=&transparent=)
+  const pendingAutorunRef = useRef<{
+    prompt: string
+    styleId: string | null
+    aspectRatio?: AspectRatioId
+    transparent?: boolean
+  } | null>(null)
+
+  // Consume URL query params (?prompt=&style=&ratio=&transparent=&autorun=1&src=) OR studio handoff
   useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const sp = new URLSearchParams(window.location.search)
+      const qPrompt = sp.get('prompt')?.trim().slice(0, 1200) ?? ''
+      const qStyle = sp.get('style')
+      const qRatio = sp.get('ratio') as AspectRatioId | null
+      const qTrans = sp.get('transparent')
+      const qAutorun = sp.get('autorun') === '1'
+      const hasUrlParams = Boolean(qPrompt || qStyle || qRatio || qTrans || qAutorun || sp.get('src') || sp.get('mode'))
+
+      if (hasUrlParams) {
+        const validStyle = qStyle && getStyleById(qStyle) ? qStyle : null
+        const validRatio = qRatio && ASPECT_RATIOS.some((a) => a.id === qRatio) ? qRatio : undefined
+        const validTrans = qTrans === '1' || qTrans === 'true' ? true : undefined
+        if (qPrompt) setPrompt(qPrompt)
+        if (validStyle) setSelectedStyleId(validStyle)
+        if (validRatio) setAspectRatio(validRatio)
+        if (validTrans) setTransparent(true)
+        if (qAutorun && qPrompt) {
+          pendingAutorunRef.current = {
+            prompt: qPrompt,
+            styleId: validStyle,
+            aspectRatio: validRatio,
+            transparent: validTrans,
+          }
+        }
+        window.history.replaceState(null, '', '/images')
+        return
+      }
+    }
     const handoff = consumeStudioHandoff()
     if (handoff) {
       if (handoff.prompt) setPrompt(handoff.prompt)
       if (handoff.imageUrl) setReferenceImage(handoff.imageUrl)
       if (typeof handoff.transparent === 'boolean') setTransparent(handoff.transparent)
       if (handoff.styleId) setSelectedStyleId(handoff.styleId)
-      return
-    }
-    if (typeof window !== 'undefined') {
-      const sp = new URLSearchParams(window.location.search)
-      const qPrompt = sp.get('prompt')
-      const qStyle = sp.get('style')
-      const qRatio = sp.get('ratio') as AspectRatioId | null
-      const qTrans = sp.get('transparent')
-      if (qPrompt) setPrompt(qPrompt)
-      if (qStyle && getStyleById(qStyle)) setSelectedStyleId(qStyle)
-      if (qRatio && ASPECT_RATIOS.some((a) => a.id === qRatio)) setAspectRatio(qRatio)
-      if (qTrans === '1' || qTrans === 'true') setTransparent(true)
     }
   }, [])
 
@@ -516,6 +540,18 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
     },
     [aspectRatio, count, heroVisible, prompt, referenceImage, selectedStyleId, transparent, userScope],
   )
+
+  useEffect(() => {
+    const req = pendingAutorunRef.current
+    if (!req) return
+    pendingAutorunRef.current = null
+    void handleGenerate({
+      prompt: req.prompt,
+      styleId: req.styleId,
+      aspectRatio: req.aspectRatio,
+      transparent: req.transparent,
+    })
+  }, [handleGenerate])
 
   const focusActiveComposer = useCallback(() => {
     if (!heroVisible && dockInputRef.current) {

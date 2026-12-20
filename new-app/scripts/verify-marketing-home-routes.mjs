@@ -114,6 +114,9 @@ const ALLOWED_NEW = {
   '/app/agent-lab/call-tracking/install': { file: 'new-app/app/app/agent-lab/call-tracking/install/page.tsx', redirectTo: null },
   '/app/agent-lab/call-tracking/numbers': { file: 'new-app/app/app/agent-lab/call-tracking/numbers/page.tsx', redirectTo: null },
   '/app/agent-lab/call-tracking/settings': { file: 'new-app/app/app/agent-lab/call-tracking/settings/page.tsx', redirectTo: null },
+  '/free-chat': { file: 'new-app/app/(marketing)/free-chat/page.tsx', redirectTo: null },
+  '/ai-images': { file: 'new-app/app/(marketing)/ai-images/page.tsx', redirectTo: null },
+  '/builder': { file: 'new-app/app/(marketing)/builder/page.tsx', redirectTo: null },
 }
 
 

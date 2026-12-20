@@ -79,6 +79,17 @@ export function BuilderHome({
   const [draft, setDraft] = useState('')
   const [files, setFiles] = useState<File[]>([])
   const [planFirst, setPlanFirst] = useState(false)
+  // Public pages 11/10 URL handoff: /app/agent-lab/builder?prompt=...&mode=plan|fast prefills the home composer.
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const sp = new URLSearchParams(window.location.search)
+    if (sp.get('p')) return
+    const qPrompt = sp.get('prompt')?.trim().slice(0, 2000)
+    const qMode = sp.get('mode')
+    if (qPrompt) setDraft(qPrompt)
+    if (qMode === 'fast') setPlanFirst(false)
+    else if (qMode === 'plan') setPlanFirst(true)
+  }, [])
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   const [chipSetIdx, setChipSetIdx] = useState(0)
