@@ -1333,12 +1333,13 @@ export async function streamFreeChatTurn(opts: {
     streamIdleTimer = setTimeout(() => cancelSessionOnTimeout('idle'), layeredTimeouts.streamIdleTimeoutMs)
   }
 
-  // Soft research timer: if no synthesis tokens arrive by researchSoftCapMs + 15s grace, stop waiting so fallback synthesis can run
+  // Soft research timer: allow CPU /rank_chunks + paced search + pre-token reasoning to finish inside turnCeilingMs
+  const researchGraceMs = Math.min(layeredTimeouts.turnCeilingMs - 15_000, layeredTimeouts.researchSoftCapMs + 55_000)
   researchSoftTimer = setTimeout(() => {
     if (!synthesisStarted) {
       cancelSessionOnTimeout('idle')
     }
-  }, layeredTimeouts.researchSoftCapMs + 15_000)
+  }, researchGraceMs)
 
   const hardTimer = setTimeout(() => {
     cancelSessionOnTimeout('ceiling')
