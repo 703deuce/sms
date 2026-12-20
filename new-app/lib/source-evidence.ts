@@ -1342,6 +1342,8 @@ export function stripStreamingCitationLinks(text: string, sources?: CitationTitl
     let s = replaceMarkdownWebLinks(part, (m, full) =>
       m.image ? full : isCitationMarkerLabel(m.label, m.url, titles) ? '' : visibleLabel(m.label),
     )
+    // Hide any trailing inline follow-ups HTML comment while it streams in.
+    s = s.replace(/\n*<!--\s*followups[\s\S]*$/i, '')
     // Hide a trailing, not-yet-complete citation link while it streams in.
     s = s.replace(/!?\[[^\]\n]{0,200}\](?:\([^)\n]*)?$/, (full) => (full.startsWith('!') ? full : ''))
     s = s.replace(/!?\[[^\]\n]{0,200}$/, (full) => (full.startsWith('!') ? full : ''))

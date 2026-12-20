@@ -23,6 +23,7 @@ import {
 } from '@/lib/server/free-chat-calc'
 import { resolveInstantWidget } from '@/lib/server/free-chat-widgets'
 import {
+  normalizeFreeChatDepth,
   sanitizeSiteDomain,
   type FreeChatDepth,
   type FreeChatFocus,
@@ -48,28 +49,21 @@ export const PARTIAL_PRESERVE_MIN_CHARS = 80
 export const SSE_KEEPALIVE_INTERVAL_MS = 10_000
 
 export const EVIDENCE_CAPS: Record<FreeChatDepth, number> = {
-  speed: 24_000,
+  speed: 48_000,
+  standard: 48_000,
   balanced: 48_000,
   deep: 80_000,
 }
 
-const RESEARCH_SOFT_CAP_SPEED_MS = 12_000
-const RESEARCH_SOFT_CAP_BALANCED_MS = 25_000
-const RESEARCH_SOFT_CAP_DEEP_MS = 50_000
+const RESEARCH_SOFT_CAP_BALANCED_MS = 34_000
+const RESEARCH_SOFT_CAP_DEEP_MS = 55_000
 const STREAM_IDLE_TIMEOUT_MS = 25_000
-const TURN_TIMEOUT_SPEED_MS = 65_000
 const TURN_TIMEOUT_BALANCED_MS = 110_000
 const TURN_TIMEOUT_DEEP_MS = 155_000
 
 export function resolveLayeredTimeouts(focus: FreeChatFocus, depth: FreeChatDepth): LayeredTimeouts {
-  if (depth === 'speed') {
-    return {
-      researchSoftCapMs: RESEARCH_SOFT_CAP_SPEED_MS,
-      streamIdleTimeoutMs: STREAM_IDLE_TIMEOUT_MS,
-      turnCeilingMs: TURN_TIMEOUT_SPEED_MS,
-    }
-  }
-  if (depth === 'deep' || focus === 'discussions') {
+  const norm = normalizeFreeChatDepth(depth)
+  if (norm === 'deep' || focus === 'discussions') {
     return {
       researchSoftCapMs: RESEARCH_SOFT_CAP_DEEP_MS,
       streamIdleTimeoutMs: STREAM_IDLE_TIMEOUT_MS,
@@ -469,9 +463,10 @@ export function setSessionCookie(res: NextResponse | Response, session: FreeChat
 }
 
 export const FREE_CHAT_MAX_SOURCES_BY_MODE: Record<FreeChatDepth, number> = {
-  speed: 6,
+  speed: 12,
+  standard: 12,
   balanced: 12,
-  deep: 15,
+  deep: 20,
 }
 export const FREE_CHAT_MAX_SOURCES = 12
 
@@ -686,17 +681,16 @@ function buildFocusedPrompt(
     directives.push(`You MUST include site:${cleanSite} in EVERY web search query and ONLY cite pages hosted on ${cleanSite}.`)
   }
 
-  if (depth === 'speed') {
-    directives.push('Keep research fast (1–2 focused web_search calls and 1–2 web_fetch calls if needed), stop searching within 15 seconds, and synthesize ~5 distinct sources/domains (never collapsing to 1–2 sources unless only 1–2 genuinely exist).')
-  } else if (depth === 'deep' || focus === 'discussions') {
-    directives.push('Perform thorough multi-angle web research (up to 5 web_search rounds and 6–8 web_fetch calls across diverse domains, at most 2 pages per domain), finish searching within 48 seconds, and synthesize up to ~15 distinct sources/domains.')
+  const normDepth = normalizeFreeChatDepth(depth)
+  if (normDepth === 'deep' || focus === 'discussions') {
+    directives.push('Deep tier (20-candidate pool): run up to 5 web_search rounds and web_fetch up to 10 clean readable pages across diverse domains (at most 2 pages per registrable domain), skip any blocked/slow URL immediately without retrying, and synthesize up to 15–20 distinct verified sources within 55 seconds.')
   } else {
-    directives.push('Run 2–3 rounds of focused web_search calls and web_fetch 4–6 pages across diverse domains (at most 2 pages per domain), stop searching within 28 seconds, and synthesize ~10 distinct sources/domains rather than repeating 5–6 quotes from 1–2 pages.')
+    directives.push('Standard tier (10-candidate pool): pull 10 candidates via focused web_search queries and web_fetch clean readable pages across diverse domains (at most 2 pages per registrable domain). Respect site blocks (401/403/429/timeout) — never retry a blocked URL; immediately advance to the next candidate, and if clean readable pages < 4, run a second web_search with refined/alternative terms to backfill fresh unblocked candidates. Synthesize 6–10 distinct verified sources within 34 seconds.')
   }
 
   // Vane-inspired editorial writing + Tony's natural citation density & strict bare [n](URL) contract.
   directives.push(
-    "WRITING & CITATION STYLE: Write cohesive, engaging, journalistic editorial prose with clear narrative flow — an opening direct synthesis, well-structured ## sections with flowing explanatory paragraphs connecting facts across multiple sources, and a brief concluding takeaway. Use Markdown tables only for genuinely tabular side-by-side numeric comparisons, never as a substitute for writing. Every sentence does NOT need a citation: leave connective, framing, and editorial synthesis sentences clean and uncited. Attach citations only to specific factual claims, figures, or quotes directly supported by a verbatim line in that exact URL's retrieved text. Write every fact, rate, fee, name, domain, and page title as plain text, and emit citations strictly as bare numbered markdown links [1](URL), [2](URL) placed right after the claim — never wrap facts, rates, domains, names, or page titles inside [label](URL).",
+    "WRITING & CITATION STYLE: Write cohesive, engaging, journalistic editorial prose with clear narrative flow — an opening direct synthesis, well-structured ## sections with flowing explanatory paragraphs connecting facts across multiple sources, and a brief concluding takeaway. Use Markdown tables only for genuinely tabular side-by-side numeric comparisons, never as a substitute for writing. Every sentence does NOT need a citation: leave connective, framing, and editorial synthesis sentences clean and uncited. Attach citations only to specific factual claims, figures, or quotes directly supported by a verbatim line in that exact URL's retrieved text. Write every fact, rate, fee, name, domain, and page title as plain text, and emit citations strictly as bare numbered markdown links [1](URL), [2](URL) placed right after the claim — never wrap facts, rates, domains, names, or page titles inside [label](URL). At the very end of every researched answer, emit 3 specific, natural follow-up questions tailored to the user question and your answer on a single final line: <!-- followups: [\"Question 1?\", \"Question 2?\", \"Question 3?\"] -->",
   )
   if (directives.length === 0) return message
   return `[Search preferences: ${directives.join(' ')}]\n\n${message}`
@@ -844,12 +838,29 @@ export function extractCleanSubject(rawQuery: string, maxLen = 48): string {
 }
 
 /** Generate 3 concise, relevant clickable follow-up questions for researched answers. */
+/** Structurally extract and strip a trailing <!-- followups: [...] --> JSON array emitted by the model. */
+export function extractInlineFollowUps(raw: string): { cleanAnswer: string; followUps: string[] } {
+  if (!raw) return { cleanAnswer: raw, followUps: [] }
+  const re = /\n*<!--\s*followups\s*:\s*(\[[\s\S]*?\])\s*-->\s*$/i
+  const m = raw.match(re)
+  if (!m) return { cleanAnswer: raw, followUps: [] }
+  let followUps: string[] = []
+  try {
+    const parsed = JSON.parse(m[1])
+    if (Array.isArray(parsed)) {
+      followUps = parsed.filter((x): x is string => typeof x === 'string').map((x) => x.trim()).filter(Boolean).slice(0, 3)
+    }
+  } catch {}
+  return { cleanAnswer: raw.slice(0, m.index).trimEnd(), followUps }
+}
+
 export function buildFollowUps(
   userQuery: string,
   answer: string,
   sources: FreeChatSource[],
   focus: FreeChatFocus,
   widget: FreeChatWidget | null,
+  inlineFollowUps?: string[],
 ): string[] {
   if (sources.length === 0 && !widget) return []
   const q = userQuery.trim().replace(/[?!.]+$/, '').trim()
@@ -876,48 +887,34 @@ export function buildFollowUps(
     ]
   }
 
-  const subject = extractCleanSubject(q)
-
   const out: string[] = []
   const seen = new Set<string>()
   const push = (item: string) => {
     const clean = item.trim()
-    if (!clean || clean.length > 128) return
+    if (!clean || clean.length < 8 || clean.length > 128) return
     const key = clean.toLowerCase()
     if (seen.has(key)) return
     seen.add(key)
     out.push(clean)
   }
 
-  const usableSubject = subject.length >= 3 && !INTERROGATIVE_START_RE.test(subject)
-  const maxHeadingChips = usableSubject ? 1 : 3
-
-  // Pull specific subtopic(s) from markdown headings in the answer (excluding generic structural headings).
-  let headingCount = 0
-  for (const m of answer.matchAll(/^#{2,3}\s+([^\n#]{4,60})$/gm)) {
-    if (headingCount >= maxHeadingChips) break
-    const heading = m[1]
-      .replace(/[*_`]/g, '')
-      .replace(/^\d+[.)]\s+/, '')
-      .replace(/[:\-\u2013\u2014]+$/, '')
-      .trim()
-    if (heading && !GENERIC_FOLLOWUP_HEADING_RE.test(heading)) {
-      push(`Tell me more about ${heading}`)
-      headingCount += 1
-    }
+  // Prefer model-authored contextual follow-ups grounded in the exact turn.
+  if (inlineFollowUps && inlineFollowUps.length > 0) {
+    for (const item of inlineFollowUps) push(item)
   }
 
-  if (usableSubject) {
-    if (focus === 'academic') {
-      push(`What are the key limitations or open questions around ${subject}?`)
-      push(`Summarize the most cited recent studies on ${subject}`)
-    } else if (focus === 'discussions') {
-      push(`What are the most common pros and cons people report for ${subject}?`)
-      push(`What alternatives do people recommend instead of ${subject}?`)
-    } else {
-      push(`How does ${subject} compare to the top alternatives?`)
-      push(`What are the latest pricing, specs, or release details for ${subject}?`)
-      push(`What are the main pros, cons, and trade-offs of ${subject}?`)
+  // Fallback only to actual non-generic section headings from the answer itself (never generic product-review templates).
+  if (out.length < 3) {
+    for (const m of answer.matchAll(/^#{2,3}\s+([^\n#]{4,60})$/gm)) {
+      if (out.length >= 3) break
+      const heading = m[1]
+        .replace(/[*_`]/g, '')
+        .replace(/^\d+[.)]\s+/, '')
+        .replace(/[:\-\u2013\u2014]+$/, '')
+        .trim()
+      if (heading && !GENERIC_FOLLOWUP_HEADING_RE.test(heading)) {
+        push(`Tell me more about ${heading}`)
+      }
     }
   }
 
@@ -1722,7 +1719,8 @@ export async function streamFreeChatTurn(opts: {
     turnAbort.abort()
   }
 
-  const rawAnswer = (finalText || redactSecrets(liveDraft)).trim()
+  const extractedFu = extractInlineFollowUps((finalText || redactSecrets(liveDraft)).trim())
+  const rawAnswer = extractedFu.cleanAnswer
   let answer = stripStrayPreamble(rawAnswer)
 
   // Pillar C: NEVER discard >= 80 chars of streamed synthesis on timeout/idle — trim cleanly and finalize.
@@ -1882,7 +1880,7 @@ export async function streamFreeChatTurn(opts: {
     }
   }
 
-  const followUps = buildFollowUps(opts.message, answer, finalSources, focus, resolvedWidget)
+  const followUps = buildFollowUps(opts.message, answer, finalSources, focus, resolvedWidget, extractedFu.followUps)
 
   return {
     text: answer ? numberedAnswer : 'I ran into a brief hiccup finishing that answer. Please try asking again.',

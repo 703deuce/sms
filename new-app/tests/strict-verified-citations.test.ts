@@ -1,7 +1,8 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { maxSourcesForDepth } from '../lib/server/free-chat'
+import { buildFollowUps, extractInlineFollowUps, maxSourcesForDepth } from '../lib/server/free-chat'
+import { normalizeFreeChatDepth } from '../lib/free-chat-types'
 import { videoMatchesQuery } from '../lib/server/free-chat-videos'
 import {
   addPassage,
@@ -466,10 +467,15 @@ describe('Strict Citation Gate (structural marker rule: cf0fa932 live edge cases
     expect(code).not.toContain('factSymbol')
   })
 
-  it('enforces mode-aware source caps (speed=6, balanced=12, deep=15) and retains >8 verified sources', () => {
-    expect(maxSourcesForDepth('speed')).toBe(6)
+  it('enforces 2-tier source caps (speed/standard/balanced=12, deep=20) and retains >8 verified sources', () => {
+    expect(normalizeFreeChatDepth('speed')).toBe('balanced')
+    expect(normalizeFreeChatDepth('standard')).toBe('balanced')
+    expect(normalizeFreeChatDepth('balanced')).toBe('balanced')
+    expect(normalizeFreeChatDepth('deep')).toBe('deep')
+    expect(maxSourcesForDepth('speed')).toBe(12)
+    expect(maxSourcesForDepth('standard')).toBe(12)
     expect(maxSourcesForDepth('balanced')).toBe(12)
-    expect(maxSourcesForDepth('deep')).toBe(15)
+    expect(maxSourcesForDepth('deep')).toBe(20)
 
     const sources = Array.from({ length: 14 }, (_, idx) => {
       const n = idx + 1
@@ -551,8 +557,23 @@ describe('Strict Citation Gate (structural marker rule: cf0fa932 live edge cases
     expect(out.text).toContain('Stripe Instant Payouts carry a 1% fee for eligible accounts.')
     expect(assertEveryNumberedCitationVerified(out.text, out.sources)).toBe(7)
   })
-  it('filters unrelated foreign/off-topic videos via structural query-token overlap', () => {
+  it('filters unrelated foreign/off-topic videos and Shorts via structural rules', () => {
     expect(videoMatchesQuery('best carry-on suitcase under $300 Delta United', 'Två sekunder från att betala för mycket | Bästa.nu', 'Bästa.nu')).toBe(false)
-    expect(videoMatchesQuery('best carry-on suitcase under $300 Delta United', 'Best Carry-On Luggage for 2026: Travelpro vs Away vs Monos', 'Pack Hacker')).toBe(true)
+    expect(videoMatchesQuery('best neighborhoods to stay in Lisbon for a first-time 4-day trip', 'Padhai karne ke liye Time hi kaha hai 🤧🤣 #shorts #funny #comedy #time', 'ShortsFun', 'https://www.youtube.com/shorts/abc12345678')).toBe(false)
+    expect(videoMatchesQuery('best neighborhoods to stay in Lisbon for a first-time 4-day trip', 'Where to Stay in Lisbon: Best Neighborhoods for First-Time Visitors', 'Portugal Guide', 'https://www.youtube.com/watch?v=abc12345678')).toBe(true)
+    expect(videoMatchesQuery('best carry-on suitcase under $300 Delta United', 'Best Carry-On Suitcase for Delta & United: Travelpro vs Monos', 'Pack Hacker', 'https://www.youtube.com/watch?v=def12345678')).toBe(true)
+  })
+
+  it('extracts contextual inline follow-ups and never emits generic product-review templates', () => {
+    const raw = '## Alfama vs Baixa\nAlfama is historic.\n\n<!-- followups: ["Which Lisbon neighborhood is quietest at night?", "How much is a metro pass in Lisbon?", "Best day trips from Lisbon by train?"] -->'
+    const extracted = extractInlineFollowUps(raw)
+    expect(extracted.cleanAnswer).toBe('## Alfama vs Baixa\nAlfama is historic.')
+    expect(extracted.followUps).toHaveLength(3)
+    const chips = buildFollowUps('best neighborhoods to stay in Lisbon', extracted.cleanAnswer, [{ title: 'Lisbon', url: 'https://example.com', domain: 'example.com' }], 'web', null, extracted.followUps)
+    expect(chips[0]).toBe('Which Lisbon neighborhood is quietest at night?')
+    // Fallback without inline follow-ups uses headings only — never "latest pricing, specs, or release details"
+    const fallbackChips = buildFollowUps('best neighborhoods to stay in Lisbon', '## Alfama vs Baixa\nAlfama is historic.', [{ title: 'Lisbon', url: 'https://example.com', domain: 'example.com' }], 'web', null)
+    expect(fallbackChips).toEqual(['Tell me more about Alfama vs Baixa'])
+    expect(fallbackChips.join(' ')).not.toContain('latest pricing, specs')
   })
 })

@@ -17,7 +17,7 @@ import {
   type FreeChatTextAttachment,
 } from '@/lib/server/free-chat'
 import type { PromptImage } from '@/lib/server/agent-lab-harness'
-import { sanitizeSiteDomain, type FreeChatDepth, type FreeChatFocus } from '@/lib/free-chat-types'
+import { normalizeFreeChatDepth, sanitizeSiteDomain, type FreeChatDepth, type FreeChatFocus } from '@/lib/free-chat-types'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 180
@@ -25,7 +25,7 @@ export const maxDuration = 180
 const execFileAsync = promisify(execFile)
 const ENC = new TextEncoder()
 const VALID_FOCUS = new Set<FreeChatFocus>(['web', 'discussions', 'academic', 'videos', 'site'])
-const VALID_DEPTH = new Set<FreeChatDepth>(['speed', 'balanced', 'deep'])
+const VALID_DEPTH = new Set<FreeChatDepth>(['speed', 'standard', 'balanced', 'deep'])
 const MAX_UPLOAD_FILES = 5
 const MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024
@@ -200,8 +200,8 @@ export async function POST(request: NextRequest) {
       ? (body.focus as FreeChatFocus)
       : 'web'
   const depth: FreeChatDepth =
-    typeof body.depth === 'string' && VALID_DEPTH.has(body.depth as FreeChatDepth)
-      ? (body.depth as FreeChatDepth)
+    typeof body.depth === 'string' && VALID_DEPTH.has(body.depth.trim().toLowerCase() as FreeChatDepth)
+      ? normalizeFreeChatDepth(body.depth)
       : 'balanced'
   const siteDomain = focus === 'site' && typeof body.siteDomain === 'string' ? sanitizeSiteDomain(body.siteDomain) : ''
 

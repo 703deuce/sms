@@ -1,5 +1,11 @@
 export type FreeChatFocus = 'web' | 'discussions' | 'academic' | 'videos' | 'site'
-export type FreeChatDepth = 'speed' | 'balanced' | 'deep'
+export type FreeChatDepth = 'speed' | 'standard' | 'balanced' | 'deep'
+export type NormalizedFreeChatDepth = 'balanced' | 'deep'
+
+export function normalizeFreeChatDepth(raw: unknown): NormalizedFreeChatDepth {
+  if (typeof raw === 'string' && raw.trim().toLowerCase() === 'deep') return 'deep'
+  return 'balanced'
+}
 
 export type FreeChatVideo = {
   title: string

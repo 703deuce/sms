@@ -31,22 +31,47 @@ function sanitizeQuery(raw: string): string {
 
 const VIDEO_STOPWORDS = new Set([
   'about', 'after', 'before', 'being', 'between', 'could', 'does', 'doing', 'every',
-  'first', 'from', 'have', 'into', 'just', 'like', 'make', 'more', 'most', 'much',
+  'first', 'from', 'have', 'into', 'just', 'like', 'make', 'making', 'more', 'most', 'much',
   'need', 'only', 'other', 'over', 'right', 'should', 'some', 'such', 'than', 'that',
   'their', 'them', 'then', 'there', 'these', 'they', 'this', 'those', 'under', 'very',
   'want', 'what', 'when', 'where', 'which', 'while', 'will', 'with', 'would', 'your',
   'best', 'good', 'worth', 'actually', 'really', 'compare', 'comparison', 'versus',
+  'time', 'days', 'trip', 'year', 'guide', 'tips', 'review', 'reviews', '2025', '2026', '2027',
+  'stay', 'visit', 'using', 'take', 'taking', 'cost', 'price', 'money', 'funny', 'comedy', 'shorts',
 ])
 
-/** Structural token overlap check so unrelated foreign/ad videos are dropped. */
-export function videoMatchesQuery(query: string, title: string, channel?: string): boolean {
-  const qTokens = query
-    .toLowerCase()
-    .split(/[^a-z0-9]+/)
-    .filter((w) => w.length >= 4 && !VIDEO_STOPWORDS.has(w))
+const NON_LATIN_SCRIPT_RE = /[\u0400-\u052F\u0600-\u06FF\u0900-\u097F\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]/
+
+/**
+ * Structural video relevance filter:
+ * - Drops YouTube Shorts (/shorts/ URLs or #shorts tag)
+ * - Drops non-Latin-script titles when the user query is Latin-script
+ * - Requires >=2 distinct non-stopword query tokens when the query has >=2 distinctive tokens
+ */
+export function videoMatchesQuery(query: string, title: string, channel?: string, url?: string): boolean {
+  if (url && url.toLowerCase().includes('/shorts/')) return false
+  const hayRaw = `${title} ${channel ?? ''}`
+  if (/#shorts\b/i.test(hayRaw)) return false
+  const queryIsLatin = !NON_LATIN_SCRIPT_RE.test(query)
+  if (queryIsLatin && NON_LATIN_SCRIPT_RE.test(title)) return false
+
+  const qTokens = [
+    ...new Set(
+      query
+        .toLowerCase()
+        .split(/[^a-z0-9]+/)
+        .filter((w) => w.length >= 4 && !VIDEO_STOPWORDS.has(w)),
+    ),
+  ]
   if (qTokens.length === 0) return true
-  const hay = `${title} ${channel ?? ''}`.toLowerCase()
-  return qTokens.some((tok) => hay.includes(tok))
+  const hayWords = new Set(hayRaw.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean))
+  const hayLower = hayRaw.toLowerCase()
+  let hits = 0
+  for (const tok of qTokens) {
+    if (hayWords.has(tok) || (tok.length >= 5 && hayLower.includes(tok))) hits += 1
+  }
+  const required = qTokens.length >= 2 ? 2 : 1
+  return hits >= required
 }
 
 export async function fetchRelatedVideos(opts: {
@@ -96,7 +121,7 @@ export async function fetchRelatedVideos(opts: {
         (typeof parsed.murl === 'string' && parsed.murl.trim()) ||
         (typeof parsed.purl === 'string' && parsed.purl.trim()) ||
         ''
-      if (!/^https?:\/\//i.test(watchUrl)) continue
+      if (!/^https?:\/\//i.test(watchUrl) || watchUrl.toLowerCase().includes('/shorts/')) continue
       const dedupeKey = watchUrl.toLowerCase()
       if (seen.has(dedupeKey)) continue
 
@@ -115,7 +140,7 @@ export async function fetchRelatedVideos(opts: {
         'Related video'
       const duration = typeof parsed.du === 'string' ? parsed.du.trim() : undefined
       const channel = typeof parsed.p === 'string' ? decodeHtml(parsed.p).trim() : undefined
-      if (!videoMatchesQuery(q, title, channel)) continue
+      if (!videoMatchesQuery(q, title, channel, watchUrl)) continue
       candidates.push({
         title,
         url: watchUrl,
