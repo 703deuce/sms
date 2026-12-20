@@ -978,19 +978,16 @@ const STRICT_BARE = /(?<![\]\)!])\[(\d{1,2}(?:\s*,\s*\d{1,2})*)\](?!\()/g
  * empty, a number, a "source" tag, a bare domain/hostname, a domain + short separator tag, or a
  * source/page title (the "[Title](URL)" form the model is told to cite with). Everything else is prose.
  */
-const CHIP_SMALL_WORDS = new Set([
-  'a', 'an', 'the', 'and', 'or', 'of', 'for', 'to', 'in', 'on', 'at', 'by', 'with', 'vs', 'vs.', 'from', 'per',
-  'is', 'are', 'its', 'your', 'you', 'how', 'what', 'who', 'why', 'as', 'into', 'via', '&', '-', '–', '—', '|',
-])
-
 function labelHostForms(rawUrl: string): string[] {
   const host = domainOfUrl(rawUrl.replace(/[),.;\]]+$/, '')).toLowerCase()
   if (!host) return []
   const parts = host.split('.')
   const forms = new Set<string>([host])
-  if (parts.length >= 2) forms.add(parts.slice(-2).join('.'))
-  // registrable name without TLD, e.g. "swipesum" for swipesum.com
-  if (parts.length >= 2) forms.add(parts[parts.length - 2])
+  if (parts.length >= 2) {
+    forms.add(parts.slice(-2).join('.'))
+    // registrable name without TLD, e.g. "swipesum" for swipesum.com
+    forms.add(parts[parts.length - 2])
+  }
   return [...forms]
 }
 
@@ -1010,24 +1007,28 @@ function isCitationChipLabel(label: string, rawUrl: string): boolean {
   const tag = bare.match(/^((?:[a-z0-9-]+\.)+[a-z]{2,})\s*[·•—–|-]+\s*(.{1,30})$/i)
   if (tag && tag[2].trim().split(/\s+/).length <= 4) return true
 
-  // Factual signals: rates, money, percentages, "++" pricing models.
-  const hasFactSymbol = /\d\s*%|%|¢|\$|€|£|\+\+/.test(t)
+  // Everything else is treated as a source/page title (citation chip) UNLESS the label carries a
+  // positive prose signal, so title text is never leaked into the answer.
   const words = t.split(/\s+/).filter(Boolean)
-  const titleSeparators = /\s[|–—-]\s|\||:\s/.test(t)
-  if (hasFactSymbol) {
+  // Headline/title shapes: "Title | Site", "Title - Site", "... : r/sub", "... - YouTube", "... | Hacker News".
+  const headline =
+    /\s\|\s|\|/.test(t) ||
+    /\s[-–—]\s/.test(t) ||
+    /:\s*r\/\w+/i.test(t) ||
+    /\b(?:youtube|hacker news|reddit)\s*$/i.test(t)
+  // Factual signals: rates, money, percentages, "++" pricing models ("2.9% + 30¢", "Interchange++").
+  const factSymbol = /%|¢|\$|€|£|\+\+/.test(t)
+  if (factSymbol) {
     // Page titles can quote a rate too ("Stripe Fee Calculator (2.9% + 30¢): What You Receive").
-    if (titleSeparators || words.length > 8) return true
+    if (headline || /:\s/.test(t) || words.length > 8) return true
     return false
   }
+  if (headline) return true
   // Lowercase-leading labels are sentence fragments ("instant payouts", "funds within minutes").
   if (/^[a-z]/.test(t)) return false
   // Possessive prose ("Stripe's standard pricing").
-  if (/[’']s\s+[a-z]/.test(t) && !titleSeparators) return false
-  // Page/source titles: capitalized words (small connector words allowed).
-  const significant = words.filter((w) => !CHIP_SMALL_WORDS.has(w.toLowerCase()))
-  const capitalized = significant.filter((w) => /^[^a-z]/.test(w.replace(/^["'“‘(\[]+/, '')))
-  if (significant.length === 0) return true
-  return capitalized.length / significant.length >= 0.6
+  if (/[’']s\s+[a-z]/.test(t)) return false
+  return true
 }
 
 function tidyAfterCitationRemoval(s: string): string {

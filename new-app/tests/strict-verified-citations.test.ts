@@ -311,4 +311,27 @@ describe('Strict Citation Gate (prose link labels are preserved)', () => {
     expect(enforceStrictVerifiedCitations(a, []).text).toContain('[2.9% + 30¢](https://verified.example/pricing)')
     expect(stripStreamingCitationLinks(a)).toContain('[2.9% + 30¢](https://verified.example/pricing)')
   })
+
+  it('never leaks sentence-case or headline source titles into the prose', () => {
+    const titles = [
+      'Pricing for supported payment methods - Adyen',
+      'Dispute timeframes',
+      'Receive payouts from Stripe',
+      'Adyen vs Stripe: Features, cost, pricing & more - Wise',
+      'Stripe vs Adyen: At what exact volume does Stripe become an irresponsible choice? : r/fintechdev',
+      'Does anyone here use Adyen? We use Stripe but are starting to consider options t... | Hacker News',
+      'Stripe Fee Calculator (2.9% + 30¢): What You Receive',
+    ]
+    for (const title of titles) {
+      const unver = `Adyen lists fees by payment method [${title}](${uUrl}). Next sentence.`
+      expect(enforceStrictVerifiedCitations(unver, [keyed(unver, uUrl, false)]).text, `unverified title [${title}]`).toBe(
+        'Adyen lists fees by payment method. Next sentence.',
+      )
+      const ok = `Adyen lists fees by payment method [${title}](${vUrl}).`
+      expect(enforceStrictVerifiedCitations(ok, [keyed(ok, vUrl, true)]).text, `verified title [${title}]`).toBe(
+        `Adyen lists fees by payment method [1](${vUrl}).`,
+      )
+      expect(stripStreamingCitationLinks(unver), `streaming title [${title}]`).toBe('Adyen lists fees by payment method. Next sentence.')
+    }
+  })
 })
