@@ -139,6 +139,21 @@ export function ImagesLightbox({
         /* Fallback to remix URL below */
       }
 
+      // The public /images/s/<id> permalink page ships with the BE companion. Until it is
+      // live, never hand the customer a link that 404s: probe it once and fall back to the
+      // remix URL (/images?prompt=&style=&ratio=) which pre-fills the studio composer.
+      if (shareUrl) {
+        try {
+          const target = new URL(shareUrl, window.location.origin)
+          if (target.origin === window.location.origin && target.pathname.startsWith('/images/s/')) {
+            const probe = await fetch(target.pathname + target.search, { method: 'HEAD', cache: 'no-store' })
+            if (probe.status === 404 || probe.status === 410 || probe.status >= 500) shareUrl = null
+          }
+        } catch {
+          shareUrl = null
+        }
+      }
+
       if (!shareUrl) {
         const params = new URLSearchParams()
         params.set('prompt', item.prompt)
