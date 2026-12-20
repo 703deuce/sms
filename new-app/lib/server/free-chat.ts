@@ -10,6 +10,7 @@ import {
   extractYoutubeVideoId,
   stripStreamingCitationLinks,
   findMarkdownWebLinks,
+  normalizeEvidenceUrl,
   type VerifiedCitation,
   type YouTubeCitationMetadata,
 } from '@/lib/source-evidence'
@@ -420,7 +421,14 @@ export function buildToolStartActivity(
  */
 export function buildToolDoneActivity(
   prev: FreeChatActivity,
-  opts?: { isCalc?: boolean; calcRaw?: string; calcOk?: boolean; videoTitle?: string },
+  opts?: {
+    isCalc?: boolean
+    calcRaw?: string
+    calcOk?: boolean
+    videoTitle?: string
+    /** True only when a YouTube transcript with timestamped cues was actually obtained. */
+    transcriptFound?: boolean
+  },
 ): FreeChatActivity {
   if (opts?.isCalc) {
     const raw = (opts.calcRaw ?? '').replace(/\s+/g, ' ').trim()
@@ -443,12 +451,7 @@ export function buildToolDoneActivity(
   if (prev.kind === 'fetch') {
     const isYt = Boolean(prev.detail && extractYoutubeVideoId(prev.detail))
     if (isYt) {
-      const title = opts?.videoTitle ? compactActivityText(opts.videoTitle, 52) : ''
-      return {
-        ...prev,
-        label: title ? `Read YouTube transcript: ${title}` : 'Read YouTube transcript',
-        done: true,
-      }
+      return { ...prev, label: buildYoutubeTranscriptDoneLabel(opts?.transcriptFound === true, opts?.videoTitle), done: true }
     }
     const dom = prev.domain || (prev.detail ? domainOf(prev.detail) : '')
     return {
@@ -458,6 +461,16 @@ export function buildToolDoneActivity(
     }
   }
   return { ...prev, done: true }
+}
+
+/**
+ * UX-006: Completed YouTube transcript step label from the REAL fetch outcome.
+ * Never claims "Read YouTube transcript" when the transcript fetch failed or returned no cues.
+ */
+export function buildYoutubeTranscriptDoneLabel(found: boolean, videoTitle?: string): string {
+  if (!found) return 'No YouTube transcript available'
+  const title = videoTitle ? compactActivityText(videoTitle, 52) : ''
+  return title ? `Read YouTube transcript: ${title}` : 'Read YouTube transcript'
 }
 
 /** UX-006: Real-time citation verification phase activity step. */
@@ -1605,7 +1618,7 @@ export async function streamFreeChatTurn(opts: {
       .then((tr) => {
         if (tr && tr.segments.length > 0 && tr.plainText) {
           youtubeTranscriptsByVideoId.set(vid, tr)
-          addPassage(rawPassagesByUrl, normalizeSourceUrl(rawUrl), tr.plainText)
+          addPassage(rawPassagesByUrl, normalizeSourceUrl(normalizeEvidenceUrl(rawUrl)), tr.plainText)
         }
         return tr
       })
@@ -1838,12 +1851,20 @@ export async function streamFreeChatTurn(opts: {
         if (prev) {
           const fetchedUrl = toolCallUrls.get(callId)
           const ytId = fetchedUrl ? extractYoutubeVideoId(fetchedUrl) : null
-          const ytTitle = ytId ? youtubeTranscriptsByVideoId.get(ytId)?.title : undefined
+          let ytTranscript: YoutubeTranscriptData | undefined
+          if (ytId) {
+            const pending = pendingYtTranscripts.get(ytId)
+            if (!youtubeTranscriptsByVideoId.has(ytId) && pending) {
+              await Promise.race([pending, new Promise((r) => setTimeout(r, 1500))])
+            }
+            ytTranscript = youtubeTranscriptsByVideoId.get(ytId)
+          }
           const doneAct = buildToolDoneActivity(prev, {
             isCalc,
             calcRaw,
             calcOk: !calcRaw.startsWith('Calculation error'),
-            videoTitle: ytTitle,
+            videoTitle: ytTranscript?.title,
+            transcriptFound: Boolean(ytTranscript && ytTranscript.segments.length > 0 && ytTranscript.plainText),
           })
           activeTools.set(callId, doneAct)
           opts.onActivity(doneAct)
@@ -1982,11 +2003,10 @@ export async function streamFreeChatTurn(opts: {
           done: false,
         })
       } else {
-        const title = ev.title ? compactActivityText(ev.title, 52) : ''
         opts.onActivity({
           id,
           kind: 'fetch',
-          label: title ? `Read YouTube transcript: ${title}` : 'Read YouTube transcript',
+          label: buildYoutubeTranscriptDoneLabel(ev.found === true, ev.title),
           detail: ev.url,
           domain: 'youtube.com',
           done: true,

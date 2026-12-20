@@ -492,8 +492,12 @@ export function attachYoutubeTranscriptMetadata(
   transcript: YoutubeTranscriptData,
 ): VerbatimVerificationResult {
   const matched = matchQuoteToYoutubeTimestamp(checked.highlight, transcript.segments)
-  const timestampSec = matched ? matched.startSec : 0
-  const timestampLabel = matched ? matched.timestampLabel : formatYoutubeTimestampLabel(0)
+  // Only a highlight that is actually located in a real transcript cue may be presented as a
+  // timestamped transcript citation. A quote verified against snippet/page text stays a web citation
+  // (never a fabricated 00:00 / &t=0s timestamp).
+  if (!matched) return checked
+  const timestampSec = matched.startSec
+  const timestampLabel = matched.timestampLabel
   const deepLinkUrl = buildYoutubeTimestampUrl(transcript.videoId, timestampSec)
   const fragmentUrl = buildTextFragmentUrl(deepLinkUrl, checked.highlight)
   return {
@@ -569,13 +573,6 @@ export async function verifyFreeChatCitations<T extends StrictCitationSource>(op
           } catch {
             tr = null
           }
-          opts.onYoutubeTranscriptFetch?.({
-            videoId,
-            url: info.url,
-            stage: 'done',
-            title: tr?.title,
-            found: Boolean(tr && tr.segments.length > 0),
-          })
           if (tr && tr.segments.length > 0 && tr.plainText) {
             youtubeTranscripts.set(videoId, tr)
             ytBackfilled++
@@ -607,6 +604,16 @@ export async function verifyFreeChatCitations<T extends StrictCitationSource>(op
       opts.rawPassagesByUrl,
       opts.signal,
     )
+  }
+
+  // UX-006: report the real outcome of every cited YouTube transcript lookup (cached warm fetch or
+  // on-demand fetch); "found" is true only when timestamped cues were actually obtained.
+  if (opts.onYoutubeTranscriptFetch) {
+    for (const [videoId, info] of ytUrlKeysByVideoId) {
+      const tr = youtubeTranscripts.get(videoId)
+      const found = Boolean(tr && tr.segments.length > 0 && tr.plainText)
+      opts.onYoutubeTranscriptFetch({ videoId, url: info.url, stage: 'done', title: found ? tr?.title : undefined, found })
+    }
   }
 
   const claimsByUrlKey = new Map<string, string[]>()

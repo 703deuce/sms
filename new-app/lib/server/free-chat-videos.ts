@@ -191,6 +191,8 @@ export type YoutubeTranscriptData = {
   segments: YoutubeTranscriptSegment[]
   /** Verbatim joined transcript text for Strict Citation Rule verification. */
   plainText: string
+  /** Which caption path served the transcript (diagnostics). */
+  captionSource?: 'innertube_ios' | 'watch_page'
 }
 
 export type YoutubeCaptionTrack = {
@@ -219,7 +221,7 @@ function decodeTranscriptEntities(raw: string): string {
       const code = Number.parseInt(hex, 16)
       return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : ' '
     })
-    .replace(/&#(d+);/g, (_, dec: string) => {
+    .replace(/&#(\d+);/g, (_, dec: string) => {
       const code = Number.parseInt(dec, 10)
       return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : ' '
     })
@@ -375,6 +377,25 @@ export function parseYoutubeXmlTranscript(xml: string): YoutubeTranscriptSegment
       text,
     })
   }
+  if (segments.length === 0) {
+    // srv3 format (ANDROID / some InnerTube clients): <p t="START_MS" d="DUR_MS">text<s t="..">word</s></p>
+    const srv3 = /<p\b([^>]*)>([\s\S]*?)<\/p>/gi
+    while ((m = srv3.exec(xml)) !== null) {
+      if (segments.length >= TRANSCRIPT_MAX_SEGMENTS) break
+      const attrs = m[1] ?? ''
+      const tMatch = attrs.match(/\bt="([^"]+)"/i)
+      const dMatch = attrs.match(/\bd="([^"]+)"/i)
+      const startMs = tMatch ? Number.parseFloat(tMatch[1]) : 0
+      const durMs = dMatch ? Number.parseFloat(dMatch[1]) : 0
+      const text = cleanSegmentText((m[2] ?? '').replace(/<[^>]+>/g, ''))
+      if (!text) continue
+      segments.push({
+        startSec: Number.isFinite(startMs) && startMs >= 0 ? startMs / 1000 : 0,
+        durationSec: Number.isFinite(durMs) && durMs >= 0 ? durMs / 1000 : 0,
+        text,
+      })
+    }
+  }
   segments.sort((a, b) => a.startSec - b.startSec)
   return segments
 }
@@ -479,9 +500,163 @@ export function matchQuoteToYoutubeTimestamp(
   }
 }
 
+type YoutubePlayerCaptionInfo = {
+  title?: string
+  channel?: string
+  tracks: YoutubeCaptionTrack[]
+  playable: boolean
+}
+
+/**
+ * InnerTube iOS client context. YouTube's watch-page timedtext URLs now return HTTP 200 with an
+ * empty body (bot/proof-of-origin gating), while caption baseUrls issued to the iOS client still
+ * serve real JSON3/XML captions. iOS 19.29.1 is rejected with HTTP 400 "Precondition check failed"
+ * (verified live Dec 20 2026), so the current iOS client version is used.
+ */
+const INNERTUBE_IOS_CLIENT_VERSION = '20.10.4'
+const INNERTUBE_IOS_USER_AGENT = 'com.google.ios.youtube/' + INNERTUBE_IOS_CLIENT_VERSION + ' (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)'
+const INNERTUBE_PLAYER_URL = 'https://www.youtube.com/youtubei/v1/player?prettyPrint=false'
+
+function collectCaptionTracks(raw: unknown): YoutubeCaptionTrack[] {
+  const tracks: YoutubeCaptionTrack[] = []
+  if (!Array.isArray(raw)) return tracks
+  for (const t of raw) {
+    if (!t || typeof t !== 'object') continue
+    const rec = t as { baseUrl?: unknown; languageCode?: unknown; kind?: unknown }
+    if (typeof rec.baseUrl === 'string' && /^https:\/\//i.test(rec.baseUrl)) {
+      tracks.push({
+        baseUrl: rec.baseUrl,
+        languageCode: typeof rec.languageCode === 'string' ? rec.languageCode : undefined,
+        kind: typeof rec.kind === 'string' ? rec.kind : undefined,
+      })
+    }
+  }
+  return tracks
+}
+
+/** Extract title, channel and caption tracks from an InnerTube /youtubei/v1/player JSON response. */
+export function extractYoutubeCaptionTracksFromPlayerResponse(payload: unknown): YoutubePlayerCaptionInfo {
+  if (!payload || typeof payload !== 'object') return { tracks: [], playable: false }
+  const data = payload as {
+    playabilityStatus?: { status?: unknown }
+    videoDetails?: { title?: unknown; author?: unknown }
+    captions?: { playerCaptionsTracklistRenderer?: { captionTracks?: unknown } }
+  }
+  const status = typeof data.playabilityStatus?.status === 'string' ? data.playabilityStatus.status : ''
+  return {
+    title: typeof data.videoDetails?.title === 'string' ? data.videoDetails.title.trim() || undefined : undefined,
+    channel: typeof data.videoDetails?.author === 'string' ? data.videoDetails.author.trim() || undefined : undefined,
+    tracks: collectCaptionTracks(data.captions?.playerCaptionsTracklistRenderer?.captionTracks),
+    playable: status === 'OK' || status === '',
+  }
+}
+
+/** Parse a timedtext body (JSON3, <text> XML, or srv3 <p> XML) into timestamped segments. */
+export function parseYoutubeTimedTextBody(body: string): YoutubeTranscriptSegment[] {
+  const trimmed = body.trim()
+  if (!trimmed) return []
+  if (trimmed.startsWith('{')) {
+    try {
+      return parseYoutubeJson3Transcript(JSON.parse(trimmed))
+    } catch {
+      return []
+    }
+  }
+  if (trimmed.includes('<text') || trimmed.includes('<p')) return parseYoutubeXmlTranscript(trimmed)
+  return []
+}
+
+async function fetchCaptionSegments(
+  track: YoutubeCaptionTrack,
+  signal: AbortSignal,
+  headers: Record<string, string>,
+): Promise<YoutubeTranscriptSegment[]> {
+  const attempts: Array<string | null> = ['json3', null]
+  for (const fmt of attempts) {
+    if (signal.aborted) return []
+    try {
+      const u = new URL(track.baseUrl)
+      if (fmt) u.searchParams.set('fmt', fmt)
+      const res = await fetch(u.toString(), { method: 'GET', redirect: 'follow', signal, headers })
+      if (!res.ok) continue
+      const segments = parseYoutubeTimedTextBody(await res.text())
+      if (segments.length > 0) return segments
+    } catch {
+      // try next format
+    }
+  }
+  return []
+}
+
+async function loadCaptionsViaInnerTubeIos(
+  videoId: string,
+  signal: AbortSignal,
+): Promise<YoutubePlayerCaptionInfo & { segments: YoutubeTranscriptSegment[] }> {
+  const headers = { 'User-Agent': INNERTUBE_IOS_USER_AGENT, 'Accept-Language': 'en-US,en;q=0.9' }
+  try {
+    const res = await fetch(INNERTUBE_PLAYER_URL, {
+      method: 'POST',
+      signal,
+      headers: { ...headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        context: {
+          client: {
+            clientName: 'IOS',
+            clientVersion: INNERTUBE_IOS_CLIENT_VERSION,
+            deviceMake: 'Apple',
+            deviceModel: 'iPhone16,2',
+            osName: 'iPhone',
+            osVersion: '18.3.2.22D82',
+            hl: 'en',
+            gl: 'US',
+          },
+        },
+        videoId,
+        contentCheckOk: true,
+        racyCheckOk: true,
+      }),
+    })
+    if (!res.ok) return { tracks: [], playable: false, segments: [] }
+    const info = extractYoutubeCaptionTracksFromPlayerResponse(await res.json())
+    const chosen = pickBestCaptionTrack(info.tracks)
+    const segments = chosen ? await fetchCaptionSegments(chosen, signal, headers) : []
+    return { ...info, segments }
+  } catch {
+    return { tracks: [], playable: false, segments: [] }
+  }
+}
+
+async function loadCaptionsViaWatchPage(
+  videoId: string,
+  signal: AbortSignal,
+): Promise<YoutubePlayerCaptionInfo & { segments: YoutubeTranscriptSegment[] }> {
+  const headers = {
+    'User-Agent':
+      'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+    'Accept-Language': 'en-US,en;q=0.9',
+  }
+  try {
+    const pageRes = await fetch(buildYoutubeTimestampUrl(videoId) + '&hl=en', {
+      method: 'GET',
+      redirect: 'follow',
+      signal,
+      headers,
+    })
+    if (!pageRes.ok) return { tracks: [], playable: false, segments: [] }
+    const info = extractYoutubeCaptionTracksFromHtml(await pageRes.text())
+    const chosen = pickBestCaptionTrack(info.tracks)
+    const segments = chosen ? await fetchCaptionSegments(chosen, signal, headers) : []
+    return { ...info, playable: true, segments }
+  } catch {
+    return { tracks: [], playable: false, segments: [] }
+  }
+}
+
 /**
  * Fetch timed YouTube transcript captions for a video ID or YouTube watch URL.
- * Fail-safe: returns null when captions are unavailable, private, or timeout elapses.
+ * Primary: InnerTube /youtubei/v1/player with the iOS client context (caption URLs serve content).
+ * Fallback: watch-page ytInitialPlayerResponse caption tracks (used only if InnerTube yields nothing).
+ * Fail-safe: returns null when captions are unavailable, private, or the bounded timeout elapses.
  */
 export async function fetchYoutubeTranscript(
   videoIdOrUrl: string,
@@ -496,72 +671,33 @@ export async function fetchYoutubeTranscript(
   opts?.signal?.addEventListener('abort', onAbort, { once: true })
   const timer = setTimeout(() => ctrl.abort(), opts?.timeoutMs ?? TRANSCRIPT_FETCH_TIMEOUT_MS)
 
-  const headers = {
-    'User-Agent':
-      'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-    'Accept-Language': 'en-US,en;q=0.9',
-  }
-
   try {
-    const watchUrl = buildYoutubeTimestampUrl(videoId)
-    const pageRes = await fetch(`${watchUrl}&hl=en`, {
-      method: 'GET',
-      redirect: 'follow',
-      signal: ctrl.signal,
-      headers,
-    })
-    if (!pageRes.ok) return null
-    const html = await pageRes.text()
-    const { title, channel, tracks } = extractYoutubeCaptionTracksFromHtml(html)
-    const chosen = pickBestCaptionTrack(tracks)
-    if (!chosen) return null
-
-    let segments: YoutubeTranscriptSegment[] = []
-    try {
-      const jsonUrl = new URL(chosen.baseUrl)
-      jsonUrl.searchParams.set('fmt', 'json3')
-      const trRes = await fetch(jsonUrl.toString(), {
-        method: 'GET',
-        redirect: 'follow',
-        signal: ctrl.signal,
-        headers,
-      })
-      if (trRes.ok) {
-        const body = await trRes.text()
-        if (body.trim().startsWith('{')) {
-          segments = parseYoutubeJson3Transcript(JSON.parse(body))
-        } else if (body.includes('<text')) {
-          segments = parseYoutubeXmlTranscript(body)
+    let loaded = await loadCaptionsViaInnerTubeIos(videoId, ctrl.signal)
+    let source: 'innertube_ios' | 'watch_page' = 'innertube_ios'
+    if (loaded.segments.length === 0 && !ctrl.signal.aborted) {
+      const fallback = await loadCaptionsViaWatchPage(videoId, ctrl.signal)
+      if (fallback.segments.length > 0 || !loaded.title) {
+        loaded = {
+          ...fallback,
+          title: loaded.title ?? fallback.title,
+          channel: loaded.channel ?? fallback.channel,
         }
-      }
-    } catch {
-      // Fallback to raw caption track URL (XML) below
-    }
-
-    if (segments.length === 0) {
-      const xmlRes = await fetch(chosen.baseUrl, {
-        method: 'GET',
-        redirect: 'follow',
-        signal: ctrl.signal,
-        headers,
-      })
-      if (xmlRes.ok) {
-        segments = parseYoutubeXmlTranscript(await xmlRes.text())
+        source = 'watch_page'
       }
     }
-
-    if (segments.length === 0) return null
-    const { plainText } = buildYoutubeTranscriptPlainText(segments)
+    if (loaded.segments.length === 0) return null
+    const { plainText } = buildYoutubeTranscriptPlainText(loaded.segments)
     if (!plainText) return null
 
     return {
       videoId,
-      title: title || 'YouTube video',
-      channel,
+      title: loaded.title || 'YouTube video',
+      channel: loaded.channel,
       thumbnailUrl: youtubeThumbnailUrl(videoId),
-      watchUrl,
-      segments,
+      watchUrl: buildYoutubeTimestampUrl(videoId),
+      segments: loaded.segments,
       plainText,
+      captionSource: source,
     }
   } catch {
     return null

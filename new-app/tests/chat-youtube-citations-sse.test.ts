@@ -10,15 +10,19 @@ import {
   extractYoutubeCaptionTracksFromHtml,
   matchQuoteToYoutubeTimestamp,
   parseYoutubeJson3Transcript,
+  extractYoutubeCaptionTracksFromPlayerResponse,
+  fetchYoutubeTranscript,
+  parseYoutubeTimedTextBody,
   parseYoutubeXmlTranscript,
   pickBestCaptionTrack,
   type YoutubeTranscriptData,
 } from '@/lib/server/free-chat-videos'
-import { verifyFreeChatCitations, type CitationVerifierFn } from '@/lib/server/citation-verifier'
+import { attachYoutubeTranscriptMetadata, verifyFreeChatCitations, type CitationVerifierFn } from '@/lib/server/citation-verifier'
 import {
   buildToolDoneActivity,
   buildToolStartActivity,
   buildVerifyActivity,
+  buildYoutubeTranscriptDoneLabel,
   compactActivityText,
   type FreeChatSource,
 } from '@/lib/server/free-chat'
@@ -297,7 +301,7 @@ describe('UX-006: Query-aware SSE progress steps from live structured tool signa
     const ytStart = buildToolStartActivity('f2', 'web_fetch', { url: 'https://www.youtube.com/watch?v=abcDEF_12-9' })
     expect(ytStart.label).toBe('Reading YouTube transcript…')
     expect(ytStart.domain).toBe('youtube.com')
-    expect(buildToolDoneActivity(ytStart, { videoTitle: 'Sony WH-1000XM5 vs Bose QC Ultra' }).label).toBe(
+    expect(buildToolDoneActivity(ytStart, { videoTitle: 'Sony WH-1000XM5 vs Bose QC Ultra', transcriptFound: true }).label).toBe(
       'Read YouTube transcript: Sony WH-1000XM5 vs Bose QC Ultra',
     )
   })
@@ -323,5 +327,187 @@ describe('UX-006: Query-aware SSE progress steps from live structured tool signa
     expect(buildVerifyActivity('done', 1).label).toBe('Verified 1 citation')
     expect(buildVerifyActivity('done', 4).label).toBe('Verified 4 citations')
     expect(buildVerifyActivity('done', 0).label).toBe('Checked citations')
+  })
+})
+
+describe('Build Verifier fixes (0cd4be11 HOLD)', () => {
+  const iosPlayerResponse = {
+    playabilityStatus: { status: 'OK' },
+    videoDetails: { videoId: 'jNQXAC9IVRw', title: 'Me at the zoo', author: 'jawed' },
+    captions: {
+      playerCaptionsTracklistRenderer: {
+        captionTracks: [
+          { baseUrl: 'https://www.youtube.com/api/timedtext?v=jNQXAC9IVRw&lang=de', languageCode: 'de' },
+          { baseUrl: 'https://www.youtube.com/api/timedtext?v=jNQXAC9IVRw&lang=en', languageCode: 'en' },
+        ],
+      },
+    },
+  }
+
+  it('Defect 1: extracts caption tracks, title and channel from an InnerTube iOS player response and parses JSON3/XML/srv3 bodies', () => {
+    const info = extractYoutubeCaptionTracksFromPlayerResponse(iosPlayerResponse)
+    expect(info.title).toBe('Me at the zoo')
+    expect(info.channel).toBe('jawed')
+    expect(info.playable).toBe(true)
+    expect(info.tracks).toHaveLength(2)
+    expect(pickBestCaptionTrack(info.tracks)?.languageCode).toBe('en')
+
+    const json3 = parseYoutubeTimedTextBody(
+      JSON.stringify({ events: [{ tStartMs: 1200, dDurationMs: 2160, segs: [{ utf8: 'All right, so here we are, in front of the elephants' }] }] }),
+    )
+    expect(json3).toEqual([{ startSec: 1.2, durationSec: 2.16, text: 'All right, so here we are, in front of the elephants' }])
+
+    const xml = parseYoutubeTimedTextBody('<transcript><text start="12.616" dur="1.751">and that&#8217;s cool</text></transcript>')
+    expect(xml[0].startSec).toBe(12.616)
+    expect(xml[0].text).toBe('and that’s cool')
+
+    const srv3 = parseYoutubeTimedTextBody('<timedtext><body><p t="4220" d="1180">This is a 3.</p><p t="6060" d="900">It<s t="10">&#39;s</s> sloppy</p></body></timedtext>')
+    expect(srv3).toEqual([
+      { startSec: 4.22, durationSec: 1.18, text: 'This is a 3.' },
+      { startSec: 6.06, durationSec: 0.9, text: "It's sloppy" },
+    ])
+    expect(parseYoutubeTimedTextBody('')).toEqual([])
+    expect(extractYoutubeCaptionTracksFromPlayerResponse({ playabilityStatus: { status: 'LOGIN_REQUIRED' } }).tracks).toEqual([])
+  })
+
+  it('Defect 1: fetchYoutubeTranscript uses InnerTube iOS player first and fetches the timedtext from its baseUrl', async () => {
+    const calls: Array<{ url: string; method: string; ua: string }> = []
+    const realFetch = globalThis.fetch
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const headers = (init?.headers ?? {}) as Record<string, string>
+      calls.push({ url, method: init?.method ?? 'GET', ua: headers['User-Agent'] ?? '' })
+      if (url.includes('/youtubei/v1/player')) {
+        return new Response(JSON.stringify(iosPlayerResponse), { status: 200, headers: { 'content-type': 'application/json' } })
+      }
+      if (url.includes('/api/timedtext') && url.includes('lang=en')) {
+        return new Response(
+          JSON.stringify({ events: [{ tStartMs: 1200, dDurationMs: 2000, segs: [{ utf8: 'All right, so here we are, in front of the elephants' }] }] }),
+          { status: 200 },
+        )
+      }
+      return new Response('', { status: 200 })
+    }) as typeof fetch
+    try {
+      const tr = await fetchYoutubeTranscript('jNQXAC9IVRw')
+      expect(tr).not.toBeNull()
+      expect(tr?.captionSource).toBe('innertube_ios')
+      expect(tr?.title).toBe('Me at the zoo')
+      expect(tr?.channel).toBe('jawed')
+      expect(tr?.segments).toHaveLength(1)
+      expect(calls[0].url).toContain('/youtubei/v1/player')
+      expect(calls[0].method).toBe('POST')
+      expect(calls[0].ua.startsWith('com.google.ios.youtube/')).toBe(true)
+      expect(calls.some((c) => c.url.includes('watch?v='))).toBe(false)
+    } finally {
+      globalThis.fetch = realFetch
+    }
+  })
+
+  const transcript: YoutubeTranscriptData = {
+    videoId: 'abcDEF_12-9',
+    title: 'Headphone Review',
+    channel: 'SoundGuys',
+    thumbnailUrl: 'https://i.ytimg.com/vi/abcDEF_12-9/hqdefault.jpg',
+    watchUrl: 'https://www.youtube.com/watch?v=abcDEF_12-9',
+    segments: [
+      { startSec: 84, durationSec: 6, text: 'The Sony WH-1000XM5 reaches 30 hours of continuous playback with active noise cancelling enabled.' },
+    ],
+    plainText: 'The Sony WH-1000XM5 reaches 30 hours of continuous playback with active noise cancelling enabled.',
+  }
+
+  it('Defect 2: a verified YouTube quote from snippet/description text stays a web citation (no youtube_transcript, no fake 00:00)', async () => {
+    const ytUrl = 'https://www.youtube.com/watch?v=abcDEF_12-9'
+    const key = 'https://youtube.com/watch?v=abcDEF_12-9'
+    const snippet = 'Product description: this video covers the carrying case and the included USB-C charging cable in detail.'
+    const answer = 'The video covers the carrying case and the included USB-C charging cable [1](' + ytUrl + ').'
+    const verifier: CitationVerifierFn = async () =>
+      new Map([[0, { verified: true, verbatimQuote: 'covers the carrying case and the included USB-C charging cable' }]])
+    const result = await verifyFreeChatCitations({
+      answer,
+      candidateSources: [{ title: 'Headphone Review', url: ytUrl, domain: 'youtube.com' }] as FreeChatSource[],
+      rawPassagesByUrl: new Map([[key, [snippet]]]),
+      maxSources: 8,
+      skipBackfill: true,
+      verifierFn: verifier,
+      youtubeTranscriptsByVideoId: new Map([['abcDEF_12-9', transcript]]),
+    })
+    expect(result.sources).toHaveLength(1)
+    const c1 = result.citations.c1
+    expect(c1.verified).toBe(true)
+    expect(c1.highlight).toContain('carrying case')
+    expect(c1.sourceType).toBeUndefined()
+    expect(c1.timestampSec).toBeUndefined()
+    expect(c1.timestampLabel).toBeUndefined()
+    expect(c1.url).not.toContain('t=0s')
+    expect(result.sources[0].sourceType).toBeUndefined()
+    expect(result.sources[0].url).not.toContain('t=0s')
+
+    const direct = attachYoutubeTranscriptMetadata(
+      { highlight: 'covers the carrying case', excerpt: snippet, fragmentUrl: ytUrl + '#:~:text=covers', verified: true },
+      transcript,
+    )
+    expect(direct.sourceType).toBeUndefined()
+    expect(direct.url).toBeUndefined()
+  })
+
+  it('Defect 2: a quote that is genuinely in a transcript cue still gets the timestamped transcript citation', async () => {
+    const ytUrl = 'https://www.youtube.com/watch?v=abcDEF_12-9'
+    const answer = 'Sony lasts 30 hours with ANC enabled [1](' + ytUrl + ').'
+    const verifier: CitationVerifierFn = async () =>
+      new Map([[0, { verified: true, verbatimQuote: 'reaches 30 hours of continuous playback with active noise cancelling enabled' }]])
+    const result = await verifyFreeChatCitations({
+      answer,
+      candidateSources: [{ title: 'youtube.com', url: ytUrl, domain: 'youtube.com' }] as FreeChatSource[],
+      rawPassagesByUrl: new Map(),
+      maxSources: 8,
+      skipBackfill: true,
+      verifierFn: verifier,
+      youtubeTranscriptsByVideoId: new Map([['abcDEF_12-9', transcript]]),
+    })
+    expect(result.citations.c1.sourceType).toBe('youtube_transcript')
+    expect(result.citations.c1.timestampSec).toBe(84)
+    expect(result.citations.c1.url).toBe('https://www.youtube.com/watch?v=abcDEF_12-9&t=84s')
+  })
+
+  it('Defect 3: failed YouTube transcript fetch never reports "Read YouTube transcript"', () => {
+    const start = buildToolStartActivity('f9', 'web_fetch', { url: 'https://www.youtube.com/watch?v=abcDEF_12-9' })
+    expect(start.label).toBe('Reading YouTube transcript…')
+    const failed = buildToolDoneActivity(start, { transcriptFound: false, videoTitle: 'Headphone Review' })
+    expect(failed.label).toBe('No YouTube transcript available')
+    expect(failed.done).toBe(true)
+    const unknown = buildToolDoneActivity(start)
+    expect(unknown.label).not.toContain('Read YouTube transcript')
+    const ok = buildToolDoneActivity(start, { transcriptFound: true, videoTitle: 'Headphone Review' })
+    expect(ok.label).toBe('Read YouTube transcript: Headphone Review')
+    expect(buildYoutubeTranscriptDoneLabel(false)).toBe('No YouTube transcript available')
+    expect(buildYoutubeTranscriptDoneLabel(true)).toBe('Read YouTube transcript')
+  })
+
+  it('Defect 3: verifier reports found:false for a cited YouTube video whose transcript is unavailable', async () => {
+    const ytUrl = 'https://www.youtube.com/watch?v=abcDEF_12-9'
+    const events: Array<{ stage: string; found?: boolean }> = []
+    await verifyFreeChatCitations({
+      answer: 'Something was said [1](' + ytUrl + ').',
+      candidateSources: [{ title: 'youtube.com', url: ytUrl, domain: 'youtube.com' }] as FreeChatSource[],
+      rawPassagesByUrl: new Map(),
+      maxSources: 8,
+      skipBackfill: true,
+      verifierFn: async () => new Map(),
+      fetchYoutubeTranscriptFn: async () => null,
+      onYoutubeTranscriptFetch: (ev) => events.push({ stage: ev.stage, found: ev.found }),
+    })
+    expect(events).toContainEqual({ stage: 'done', found: false })
+  })
+
+  it('Defect 4: decimal, hex and named HTML entities decode so verbatim matching survives curly quotes', () => {
+    const segs = parseYoutubeXmlTranscript(
+      '<transcript><text start="5" dur="2">It&#8217;s a &#8220;test&#8221; &amp; more &#x2014; ok &quot;q&quot; &apos;a&apos; &lt;b&gt; &nbsp;c</text></transcript>',
+    )
+    expect(segs[0].text).toBe('It’s a “test” & more — ok "q" \'a\' <b> c')
+    const m = matchQuoteToYoutubeTimestamp('It’s a “test” & more', segs)
+    expect(m?.startSec).toBe(5)
+    const dbl = parseYoutubeXmlTranscript('<transcript><text start="1" dur="1">It&amp;#39;s fine</text></transcript>')
+    expect(dbl[0].text).toBe("It's fine")
   })
 })
