@@ -3,7 +3,7 @@
  *
  * Replaces regex / word-overlap / standalone-number heuristics for Free Chat (/chat) with:
  *   1. On-demand full-page backfill for cited URLs that only have a short SERP snippet (RC-6).
- *   2. ONE fast, batched structured JSON call to Muse Ember 1.1 verifying every
+ *   2. Fast, parallel batched structured JSON calls (12 claims each) to Muse Ember 1.1 verifying every
  *      (occurrenceId, claimWithSubjectContext, sourceTitle, sourceUrl, passage) pair.
  *   3. Strict deterministic substring anti-hallucination gate verifying the returned
  *      verbatimQuote actually exists inside THAT exact URL's fetched passage.
@@ -25,7 +25,9 @@ import {
 } from '@/lib/source-evidence'
 
 const VERIFIER_MODEL = 'muse-ember-1.1'
-const VERIFIER_TIMEOUT_MS = 15_000
+const VERIFIER_TIMEOUT_MS = 25_000
+/** Max claims per Muse Ember 1.1 verifier call so the JSON response stays well under max_tokens: 4096. */
+export const VERIFIER_BATCH_SIZE = 12
 const BACKFILL_TIMEOUT_MS = 3_500
 const BACKFILL_MAX_URLS = 6
 const BACKFILL_SNIPPET_THRESHOLD = 600
@@ -272,9 +274,15 @@ const VERIFIER_SYSTEM_PROMPT = [
   '5. When in doubt, or if the passage does not directly prove the claim, set verified: false and verbatimQuote: "".',
 ].join('\n')
 
-function parseVerifierJson(raw: string): Map<number, VerifierBatchDecision> {
+type ParsedVerifierJson = {
+  decisions: Map<number, VerifierBatchDecision>
+  /** Non-null when the payload could not be parsed as the expected {"results":[...]} JSON. */
+  parseError: string | null
+}
+
+function parseVerifierJson(raw: string): ParsedVerifierJson {
   const out = new Map<number, VerifierBatchDecision>()
-  if (!raw) return out
+  if (!raw || !raw.trim()) return { decisions: out, parseError: 'empty content' }
   let text = raw.trim()
   const fence = text.match(/```(?:json)?\s*([\s\S]*?)```/i)
   if (fence) text = fence[1].trim()
@@ -285,7 +293,7 @@ function parseVerifierJson(raw: string): Map<number, VerifierBatchDecision> {
   }
   try {
     const parsed = JSON.parse(text) as { results?: Array<{ id?: unknown; verified?: unknown; verbatimQuote?: unknown }> }
-    if (!Array.isArray(parsed?.results)) return out
+    if (!Array.isArray(parsed?.results)) return { decisions: out, parseError: 'missing "results" array' }
     for (const item of parsed.results) {
       const id = typeof item?.id === 'number' ? item.id : Number(item?.id)
       if (!Number.isInteger(id) || id < 0) continue
@@ -293,16 +301,125 @@ function parseVerifierJson(raw: string): Map<number, VerifierBatchDecision> {
       const verbatimQuote = typeof item?.verbatimQuote === 'string' ? item.verbatimQuote.trim() : ''
       out.set(id, { verified: verified && verbatimQuote.length > 0, verbatimQuote })
     }
-  } catch {
-    // Fail-closed on malformed JSON
+  } catch (err) {
+    // Fail-closed on malformed / truncated JSON, but never silently.
+    return { decisions: out, parseError: err instanceof Error ? err.message : String(err) }
   }
-  return out
+  return { decisions: out, parseError: null }
 }
 
 /**
- * Single batched structured JSON verification call to Muse Ember 1.1.
- * Fail-closed: if API key is missing, network fails, or call times out, returns an empty map
- * so zero unverified citations can ever slip through.
+ * Split a verifier input into parallel batches of at most VERIFIER_BATCH_SIZE claims.
+ * Each batch carries ONLY the sources referenced by its own claims, so every prompt and
+ * every JSON response stays small (well under max_tokens: 4096) and fast.
+ */
+export function splitVerifierBatches(
+  input: VerifierBatchInput,
+  batchSize = VERIFIER_BATCH_SIZE,
+): VerifierBatchInput[] {
+  const size = Math.max(1, Math.floor(batchSize))
+  const batches: VerifierBatchInput[] = []
+  for (let i = 0; i < input.claims.length; i += size) {
+    const claims = input.claims.slice(i, i + size)
+    const sources: Record<string, VerifierPromptSource> = {}
+    for (const c of claims) {
+      const src = input.sources[c.sourceKey]
+      if (src && !(c.sourceKey in sources)) sources[c.sourceKey] = src
+    }
+    batches.push({ sources, claims })
+  }
+  return batches
+}
+
+type VerifierTransport = {
+  url: string
+  headers: Record<string, string>
+}
+
+/**
+ * One structured JSON verification call to Muse Ember 1.1 for a single (<= 12 claim) batch.
+ * Fail-closed per batch: on HTTP error, timeout, truncation or malformed JSON it logs a warning
+ * and returns an empty map for THIS batch only; other batches keep their verified results.
+ */
+async function callMuseEmberVerifierBatch(
+  input: VerifierBatchInput,
+  transport: VerifierTransport,
+  batchIndex: number,
+  batchCount: number,
+  signal?: AbortSignal,
+): Promise<Map<number, VerifierBatchDecision>> {
+  const tag = `[free-chat] citation-verifier batch ${batchIndex + 1}/${batchCount} (${input.claims.length} claims)`
+  const ctrl = new AbortController()
+  const onParent = () => ctrl.abort()
+  signal?.addEventListener('abort', onParent, { once: true })
+  const timer = setTimeout(() => ctrl.abort(), VERIFIER_TIMEOUT_MS)
+
+  try {
+    const res = await fetch(transport.url, {
+      method: 'POST',
+      headers: transport.headers,
+      signal: ctrl.signal,
+      body: JSON.stringify({
+        model: VERIFIER_MODEL,
+        reasoning_effort: 'low',
+        temperature: 0,
+        max_tokens: 4096,
+        response_format: { type: 'json_object' },
+        messages: [
+          { role: 'system', content: VERIFIER_SYSTEM_PROMPT },
+          { role: 'user', content: JSON.stringify(input) },
+        ],
+      }),
+    })
+    if (!res.ok) {
+      console.warn(`${tag} HTTP ${res.status}`)
+      return new Map()
+    }
+    const data = (await res.json()) as {
+      choices?: Array<{ finish_reason?: string | null; message?: { content?: string | null } }>
+    }
+    const choice = data.choices?.[0]
+    const finishReason = choice?.finish_reason ?? null
+    const content = choice?.message?.content ?? ''
+    if (finishReason === 'length') {
+      console.warn(
+        `${tag} response truncated by max_tokens`,
+        JSON.stringify({ finishReason, contentChars: content.length }),
+      )
+    }
+    const parsed = parseVerifierJson(content)
+    if (parsed.parseError) {
+      console.warn(
+        `${tag} JSON parse failed`,
+        JSON.stringify({ finishReason, parseError: parsed.parseError, contentChars: content.length }),
+      )
+    } else if (finishReason && finishReason !== 'stop' && finishReason !== 'length') {
+      console.warn(`${tag} unexpected finish_reason`, JSON.stringify({ finishReason }))
+    }
+    return parsed.decisions
+  } catch (err) {
+    if (!signal?.aborted) {
+      const timedOut = ctrl.signal.aborted
+      console.warn(
+        `${tag} failed${timedOut ? ` (timeout after ${VERIFIER_TIMEOUT_MS}ms)` : ''}:`,
+        err instanceof Error ? err.message : String(err),
+      )
+    }
+    return new Map()
+  } finally {
+    clearTimeout(timer)
+    signal?.removeEventListener('abort', onParent)
+  }
+}
+
+/**
+ * Batched structured JSON verification via Muse Ember 1.1.
+ *
+ * Claims are split into parallel batches of VERIFIER_BATCH_SIZE (12), each sent with only the
+ * sources its claims reference, and the per-batch decisions are merged by claim id. A batch that
+ * errors, times out, or returns truncated JSON drops only its own claims; verified claims from
+ * every other batch are preserved. Fail-closed per batch: if the API key is missing, or a batch
+ * fails, that batch contributes nothing, so zero unverified citations can ever slip through.
  */
 export async function callMuseEmberCitationVerifier(
   input: VerifierBatchInput,
@@ -321,47 +438,29 @@ export async function callMuseEmberCitationVerifier(
   if (relayToken && relayBase.includes(':6295')) {
     headers['X-Relay-Token'] = relayToken
   }
+  const transport: VerifierTransport = { url: `${relayBase}/v1/chat/completions`, headers }
 
-  const ctrl = new AbortController()
-  const onParent = () => ctrl.abort()
-  signal?.addEventListener('abort', onParent, { once: true })
-  const timer = setTimeout(() => ctrl.abort(), VERIFIER_TIMEOUT_MS)
+  const batches = splitVerifierBatches(input)
+  const settled = await Promise.allSettled(
+    batches.map((batch, i) => callMuseEmberVerifierBatch(batch, transport, i, batches.length, signal)),
+  )
 
-  try {
-    const res = await fetch(`${relayBase}/v1/chat/completions`, {
-      method: 'POST',
-      headers,
-      signal: ctrl.signal,
-      body: JSON.stringify({
-        model: VERIFIER_MODEL,
-        reasoning_effort: 'low',
-        temperature: 0,
-        max_tokens: 4096,
-        response_format: { type: 'json_object' },
-        messages: [
-          { role: 'system', content: VERIFIER_SYSTEM_PROMPT },
-          { role: 'user', content: JSON.stringify(input) },
-        ],
-      }),
-    })
-    if (!res.ok) {
-      console.warn(`[free-chat] citation-verifier HTTP ${res.status}`)
-      return new Map()
+  const merged = new Map<number, VerifierBatchDecision>()
+  settled.forEach((result, i) => {
+    if (result.status === 'rejected') {
+      console.warn(
+        `[free-chat] citation-verifier batch ${i + 1}/${batches.length} rejected:`,
+        result.reason instanceof Error ? result.reason.message : String(result.reason),
+      )
+      return
     }
-    const data = (await res.json()) as {
-      choices?: Array<{ message?: { content?: string | null } }>
+    const allowed = new Set(batches[i].claims.map((c) => c.id))
+    for (const [id, decision] of result.value) {
+      // Only accept ids that belong to this batch so a stray id can never overwrite another batch.
+      if (allowed.has(id)) merged.set(id, decision)
     }
-    const content = data.choices?.[0]?.message?.content ?? ''
-    return parseVerifierJson(content)
-  } catch (err) {
-    if (!signal?.aborted) {
-      console.warn('[free-chat] citation-verifier failed:', err instanceof Error ? err.message : String(err))
-    }
-    return new Map()
-  } finally {
-    clearTimeout(timer)
-    signal?.removeEventListener('abort', onParent)
-  }
+  })
+  return merged
 }
 
 export async function verifyFreeChatCitations<T extends StrictCitationSource>(opts: {
