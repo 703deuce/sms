@@ -41,7 +41,8 @@ const fakePrisma = {
 }
 
 vi.mock('@/lib/server/db', () => ({ getPrisma: () => fakePrisma }))
-vi.mock('@/lib/server/auth/session', () => ({ getAuthenticatedUserId: async () => null }))
+let authUser: { id: string; isBypass?: boolean } | null = null
+vi.mock('@/lib/server/auth/session', () => ({ getAuthenticatedUser: async () => authUser }))
 
 import { NextRequest } from 'next/server'
 import { POST, __resetShareRateLimitForTests } from '@/app/api/images/share/route'
@@ -73,6 +74,7 @@ beforeEach(() => {
   table.clear()
   dbDown = false
   __resetShareRateLimitForTests()
+  authUser = null
 })
 
 describe('POST /api/images/share', () => {
@@ -269,5 +271,45 @@ describe('helpers', () => {
   it('accepts only same-origin /images/ raster paths', () => {
     expect(sameOriginStaticImagePath('https://transovo.ai/images/showcase/a.webp?v=1')).toBe('/images/showcase/a.webp')
     expect(sameOriginStaticImagePath('https://evil.com/images/a.webp')).toBeNull()
+  })
+})
+
+describe('auth bypass active (every anonymous visitor resolves to the bypass workspace-owner)', () => {
+  function postFrom(ip: string, body: unknown) {
+    return POST(
+      new NextRequest('https://transovo.ai/api/images/share', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-forwarded-for': ip },
+        body: JSON.stringify(body),
+      }),
+    )
+  }
+
+  it('rate limits guests per client IP and stores owner_user_id = null', async () => {
+    authUser = { id: 'workspace-owner', isBypass: true }
+    const { url } = await pngDataUrl()
+    const statuses: number[] = []
+    for (let i = 0; i < 30; i++) statuses.push((await postFrom('203.0.113.41', { imageUrl: url, prompt: `bypass A ${i}` })).status)
+    expect(statuses.every((s) => s === 201)).toBe(true)
+
+    const blocked = await postFrom('203.0.113.41', { imageUrl: url, prompt: 'bypass A 31' })
+    expect(blocked.status).toBe(429)
+    expect((await blocked.json()).code).toBe('rate_limited')
+
+    const other = await postFrom('203.0.113.42', { imageUrl: url, prompt: 'bypass B 1' })
+    expect(other.status).toBe(201)
+
+    expect(table.size).toBe(31)
+    expect([...table.values()].every((r) => r.owner_user_id === null)).toBe(true)
+  })
+
+  it('still keys real signed-in users by user id and records their owner_user_id', async () => {
+    authUser = { id: 'user-real-1' }
+    const { url } = await pngDataUrl()
+    expect((await postFrom('203.0.113.41', { imageUrl: url, prompt: 'real 1' })).status).toBe(201)
+    expect([...table.values()][0].owner_user_id).toBe('user-real-1')
+    for (let i = 0; i < 29; i++) await postFrom(`198.51.100.${i + 1}`, { imageUrl: url, prompt: `real ${i + 2}` })
+    // Same real user from a different IP shares the user's bucket.
+    expect((await postFrom('198.51.100.200', { imageUrl: url, prompt: 'real 31' })).status).toBe(429)
   })
 })

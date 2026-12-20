@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { getAuthenticatedUserId } from '@/lib/server/auth/session'
+import { getAuthenticatedUser } from '@/lib/server/auth/session'
 import { siteOrigin } from '@/components/marketing/links'
 import {
   MAX_SHARE_BODY_CHARS,
@@ -20,6 +20,18 @@ const RATE_WINDOW_MS = 60_000
 const MAX_SHARES_PER_WINDOW = 30
 const MAX_TRACKED_KEYS = 5_000
 const shareBuckets = new Map<string, { timestamps: number[] }>()
+
+/**
+ * Real signed-in user id, or null for guests. While the temporary auth bypass is active,
+ * getAuthenticatedUser() hands every anonymous visitor the same bypass workspace-owner
+ * (isBypass: true); that is a guest, not a real user, so it must not key the rate limit
+ * or be recorded as the share owner.
+ */
+async function resolveRealUserId(req: NextRequest): Promise<string | null> {
+  const user = await getAuthenticatedUser(req).catch(() => null)
+  if (!user || user.isBypass) return null
+  return user.id
+}
 
 function resolveClientKey(req: NextRequest, userId: string | null): string {
   if (userId) return `u:${userId}`
@@ -87,7 +99,7 @@ export async function POST(req: NextRequest) {
     return fail(400, 'invalid_body', 'The share request was not valid. Please try again.')
   }
 
-  const userId = await getAuthenticatedUserId(req).catch(() => null)
+  const userId = await resolveRealUserId(req)
   if (!allowShare(resolveClientKey(req, userId))) {
     return NextResponse.json(
       { error: 'You are sharing really fast! Please pause a few seconds and try again.', code: 'rate_limited' },
