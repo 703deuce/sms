@@ -147,11 +147,20 @@ const FOCUS_OPTIONS: Array<{ id: FreeChatFocus; label: string; shortLabel: strin
   { id: 'site', label: 'Specific site', shortLabel: 'Site', icon: BookOpen },
 ]
 
+// Deuce 2-tier search depth spec: Standard (balanced, 10 candidates) and Deep (20 candidates).
+// The 5-result 'speed' tier is no longer offered in the UI; legacy links map to Standard.
 const DEPTH_OPTIONS: Array<{ id: FreeChatDepth; label: string }> = [
-  { id: 'speed', label: 'Speed' },
-  { id: 'balanced', label: 'Balanced' },
+  { id: 'balanced', label: 'Standard' },
   { id: 'deep', label: 'Deep' },
 ]
+
+function normalizeDepthParam(raw: string | null | undefined): FreeChatDepth | null {
+  const v = raw?.trim().toLowerCase()
+  if (!v) return null
+  if (v === 'deep') return 'deep'
+  if (v === 'balanced' || v === 'standard' || v === 'speed') return 'balanced'
+  return null
+}
 
 const STARTER_PROMPTS = [
   {
@@ -1377,9 +1386,9 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
     if (fParam && ['web', 'discussions', 'academic', 'videos', 'site'].includes(fParam)) {
       setFocus(fParam as FreeChatFocus)
     }
-    const dParam = sp.get('depth')?.trim().toLowerCase()
-    if (dParam && ['speed', 'balanced', 'deep'].includes(dParam)) {
-      setDepth(dParam as FreeChatDepth)
+    const dParam = normalizeDepthParam(sp.get('depth'))
+    if (dParam) {
+      setDepth(dParam)
     }
     const sParam = sp.get('site')?.trim()
     if (sParam) setSiteDomain(sanitizeSiteDomain(sParam))
@@ -1745,7 +1754,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
                 />
               )}
 
-              {/* Quiet Depth / Speed pill */}
+              {/* Quiet research depth pill (Standard / Deep) */}
               <div
                 role="group"
                 aria-label="Research depth"
