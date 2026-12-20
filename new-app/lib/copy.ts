@@ -14,7 +14,7 @@ import { toast } from 'sonner'
  *      so it can be copied by hand.
  * Returns true only when the text really reached the clipboard.
  */
-export async function copyText(text: string, opts?: { success?: string }): Promise<boolean> {
+export async function copyText(text: string, opts?: { success?: string; inlineFeedback?: boolean }): Promise<boolean> {
   let ok = false
   try {
     if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
@@ -25,9 +25,11 @@ export async function copyText(text: string, opts?: { success?: string }): Promi
     ok = false
   }
   if (!ok) ok = legacyCopy(text)
-  if (ok) {
+  // inlineFeedback: the button that was pressed already shows its own "Copied!" state (e.g. inside a bottom
+  // sheet whose primary action a bottom toast would cover), so skip the duplicate success toast. Failures still toast.
+  if (ok && !opts?.inlineFeedback) {
     toast.success(opts?.success ?? 'Copied')
-  } else {
+  } else if (!ok) {
     toast.error('Could not copy', {
       description: `Your browser blocked copying. Select this and copy it by hand: ${text.length > 300 ? `${text.slice(0, 300)}…` : text}`,
       duration: 15_000,

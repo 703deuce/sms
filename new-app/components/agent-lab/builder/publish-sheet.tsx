@@ -235,7 +235,7 @@ export function PublishSheet({
   }
 
   const copyLink = async (urlToCopy: string) => {
-    await copyText(urlToCopy)
+    await copyText(urlToCopy, { inlineFeedback: true })
     setCopied(true)
     setTimeout(() => setCopied(false), 1800)
   }

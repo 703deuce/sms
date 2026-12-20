@@ -64,7 +64,15 @@ if [[ ! -f .next/standalone/server.js ]]; then
   exit 1
 fi
 
-cp -a public .next/standalone/public 2>/dev/null || true
+# Copy the CONTENTS of public/ into the standalone public dir. Next's output tracing may already have created
+# .next/standalone/public (e.g. traced public/images/*), and `cp -a public <existing dir>` would nest it as
+# .next/standalone/public/public, leaving every other static asset (agents/, brand/, embed/, rw.js, ...) 404.
+mkdir -p .next/standalone/public
+cp -a public/. .next/standalone/public/
+if [[ ! -f .next/standalone/public/rw.js ]]; then
+  echo "[new-app/coolify-build] ERROR: public assets were not copied into .next/standalone/public"
+  exit 1
+fi
 mkdir -p .next/standalone/.next
 cp -a .next/static .next/standalone/.next/static 2>/dev/null || true
 mkdir -p .next/standalone/node_modules/.prisma .next/standalone/node_modules/@prisma

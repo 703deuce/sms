@@ -85,7 +85,7 @@ export function HomeBuilderShowcase() {
         </div>
 
         {/* Interactive Showcase Frame — SECOND on mobile, LEFT on desktop */}
-        <div className="order-2 lg:order-1 lg:col-span-7">
+        <div className="order-2 min-w-0 lg:order-1 lg:col-span-7">
           <div className="rounded-3xl border border-[#dce6f4] bg-white p-3 shadow-[0_20px_50px_-22px_rgba(11,31,51,0.14)] sm:p-4">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <div

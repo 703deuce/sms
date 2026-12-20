@@ -130,7 +130,7 @@ export function ImagesLandingHero() {
             type="text"
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
-            placeholder="Minimalist falcon logo on transparent background, or die-cut corgi sticker…"
+            placeholder="A falcon logo on a clear background"
             className="min-h-[44px] w-full border-0 bg-transparent px-2 text-base text-[#0b1f33] placeholder:text-slate-400 focus:outline-none"
           />
 
