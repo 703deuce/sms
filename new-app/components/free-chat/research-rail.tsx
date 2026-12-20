@@ -946,7 +946,7 @@ export function MobileResearchBar({
               setExpandedSet(pickDefaultExpandedSource(sources))
               setActiveSheet('sources')
             }}
-            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-[#d6e2f2] bg-white px-3 text-xs font-semibold text-[#0b1f33] shadow-2xs transition-colors active:bg-[#eef4ff]"
+            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-[#d6e2f2] bg-white px-3 text-xs font-semibold text-[#0b1f33] shadow-2xs transition-colors active:bg-[#eef4ff] max-md:min-h-11"
           >
             <BookOpen className="size-3.5 text-[#1652f0]" aria-hidden />
             <span>Sources</span>
@@ -961,7 +961,7 @@ export function MobileResearchBar({
             type="button"
             data-mobile-videos-trigger="true"
             onClick={() => setActiveSheet('videos')}
-            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-[#d6e2f2] bg-white px-3 text-xs font-semibold text-[#0b1f33] shadow-2xs transition-colors active:bg-[#eef4ff]"
+            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-[#d6e2f2] bg-white px-3 text-xs font-semibold text-[#0b1f33] shadow-2xs transition-colors active:bg-[#eef4ff] max-md:min-h-11"
           >
             <Video className="size-3.5 text-[#1652f0]" aria-hidden />
             <span>Videos</span>
@@ -976,7 +976,7 @@ export function MobileResearchBar({
             type="button"
             data-mobile-images-trigger="true"
             onClick={() => setActiveSheet('images')}
-            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-[#d6e2f2] bg-white px-3 text-xs font-semibold text-[#0b1f33] shadow-2xs transition-colors active:bg-[#eef4ff]"
+            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-[#d6e2f2] bg-white px-3 text-xs font-semibold text-[#0b1f33] shadow-2xs transition-colors active:bg-[#eef4ff] max-md:min-h-11"
           >
             <ImageIcon className="size-3.5 text-[#1652f0]" aria-hidden />
             <span>Images</span>
@@ -1034,7 +1034,7 @@ export function MobileResearchBar({
                   type="button"
                   onClick={() => setActiveSheet(null)}
                   aria-label="Close sheet"
-                  className="flex size-9 items-center justify-center rounded-full bg-[#eef2f8] text-[#475569]"
+                  className="flex size-9 items-center justify-center rounded-full bg-[#eef2f8] text-[#475569] max-md:size-11"
                 >
                   <X className="size-4" aria-hidden />
                 </button>

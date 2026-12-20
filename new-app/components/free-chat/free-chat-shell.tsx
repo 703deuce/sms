@@ -342,7 +342,7 @@ function ActivityRail({
           onClick={() => setOpen((v) => !v)}
           aria-expanded={open}
           className={cn(
-            'inline-flex max-w-full items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium tabular-nums transition-all',
+            'inline-flex max-w-full items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium tabular-nums transition-all max-md:min-h-11',
             streaming
               ? 'border-[#1652f0]/30 bg-[#f2f6ff] text-[#0f3fc4] shadow-[0_2px_10px_-4px_rgba(22,82,240,0.28)]'
               : 'border-[#dce5f0] bg-[#f8fafd] text-[#475569] hover:border-[#1652f0]/30 hover:text-[#0b1f33]',
@@ -1932,11 +1932,11 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
         {/* Row 2: Single-row compact toolbar — horizontal pill scroller on left + Send button pinned bottom-right! (UX-003) */}
         <div
           className={cn(
-            'flex items-center justify-between gap-2 px-3 pb-2.5 pt-1',
+            'flex items-center justify-between gap-2 px-3 pb-2.5 pt-1 max-md:items-end',
             mobileComposerCollapsed && 'max-md:hidden',
           )}
         >
-          <div className="fc-no-scrollbar flex min-w-0 flex-1 flex-nowrap items-center gap-1.5 overflow-x-auto text-xs text-muted-foreground">
+          <div className="fc-no-scrollbar flex min-w-0 flex-1 flex-wrap items-center gap-1.5 overflow-x-visible text-xs text-muted-foreground md:flex-nowrap md:overflow-x-auto">
             <input
               ref={fileInputRef}
               type="file"
@@ -2006,7 +2006,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
                               setFocusMenuOpen(false)
                             }}
                             className={cn(
-                              'flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium transition-colors',
+                              'flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium transition-colors max-md:min-h-11',
                               active
                                 ? 'bg-[#eaf1ff] text-[#0f3fc4]'
                                 : 'text-[#334155] hover:bg-[#f4f7fb] hover:text-[#0b1f33]',
@@ -2074,8 +2074,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
               )}
             >
               <ImageIcon className="size-3.5" aria-hidden />
-              <span className="hidden sm:inline">Create image</span>
-              <span className="sm:hidden">Image</span>
+              <span>Create image</span>
             </button>
 
             {imageMode && (
@@ -2101,7 +2100,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
                     data-testid="chat-image-ratio-select"
                     value={imageAspectRatio}
                     onChange={(e) => setImageAspectRatio(e.target.value as '1:1' | '16:9' | '9:16' | '3:4' | '4:3')}
-                    className="bg-transparent font-semibold text-[#0b1f33] focus:outline-none"
+                    className="bg-transparent font-semibold text-[#0b1f33] focus:outline-none max-md:min-h-11 max-md:min-w-11"
                   >
                     <option value="1:1">1:1</option>
                     <option value="16:9">16:9</option>
@@ -2147,14 +2146,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
             )}
 
             {imageMode
-              ? !compact && (
-                  <span className="hidden text-[11px] text-[#64748b] sm:inline">
-                    Free image creation · Need 19 styles or batch?{' '}
-                    <Link href={hrefs.images} className="font-medium text-[#1652f0] hover:underline">
-                      Open Images Studio ↗
-                    </Link>
-                  </span>
-                )
+              ? null
               : !inThread &&
                 !compact &&
                 !webSearch && (
@@ -2169,7 +2161,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
                 type="button"
                 onClick={handleStop}
                 aria-label="Stop generating"
-                className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-[#0b1f33] px-3.5 text-xs font-medium text-white transition-colors hover:bg-[#1e3a8a] md:h-9"
+                className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-[#0b1f33] px-3.5 text-xs font-medium text-white transition-colors hover:bg-[#1e3a8a] max-md:h-11 md:h-9"
               >
                 <Square className="size-3 fill-current" aria-hidden />
                 Stop
@@ -2500,7 +2492,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
                                       transparent: msg.generatedImage!.transparent,
                                     })
                                   }
-                                  className="inline-flex h-8 items-center gap-1 rounded-lg border border-border bg-white px-3 text-xs font-medium text-[#0b1f33] hover:bg-muted"
+                                  className="inline-flex h-8 items-center gap-1 rounded-lg border border-border bg-white px-3 text-xs font-medium text-[#0b1f33] hover:bg-muted max-md:min-h-11"
                                 >
                                   Open in Images Studio
                                   <ArrowRight className="size-3.5" aria-hidden />
@@ -2516,7 +2508,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
                                 data-testid="chat-regenerate-btn"
                                 disabled={streaming}
                                 onClick={() => regenerateAssistantResponse(msg.id)}
-                                className="inline-flex items-center gap-1.5 rounded-lg border border-[#df1b41]/30 bg-white px-2.5 py-1 text-xs font-medium text-[#0b1f33] hover:bg-[#fef2f2] disabled:opacity-50"
+                                className="inline-flex items-center gap-1.5 rounded-lg border border-[#df1b41]/30 bg-white px-2.5 py-1 text-xs font-medium text-[#0b1f33] hover:bg-[#fef2f2] disabled:opacity-50 max-md:min-h-11"
                               >
                                 <RefreshCw className="size-3.5" aria-hidden />
                                 Retry
@@ -2560,7 +2552,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
                                     type="button"
                                     disabled={streaming}
                                     onClick={() => void sendMessage(q)}
-                                    className="group flex items-center justify-between gap-3 rounded-xl border border-[#e2ebf5] bg-[#f8fafd] px-3.5 py-2.5 text-left text-[13.5px] font-medium text-[#0b1f33] transition-all hover:border-[#1652f0]/35 hover:bg-white hover:text-[#0f3fc4] hover:shadow-2xs disabled:opacity-50"
+                                    className="group flex items-center justify-between gap-3 rounded-xl border border-[#e2ebf5] bg-[#f8fafd] px-3.5 py-2.5 text-left text-[13.5px] font-medium text-[#0b1f33] transition-all hover:border-[#1652f0]/35 hover:bg-white hover:text-[#0f3fc4] hover:shadow-2xs disabled:opacity-50 max-md:min-h-11"
                                   >
                                     <span className="min-w-0 flex-1">{q}</span>
                                     <ArrowUpRight className="size-3.5 shrink-0 text-[#64748b] transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-[#1652f0]" aria-hidden />
@@ -2577,7 +2569,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
                                 type="button"
                                 onClick={() => handleCopy(msg.id, msg.text)}
                                 title="Copy answer"
-                                className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                                className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground max-md:min-h-11 max-md:min-w-11 max-md:justify-center"
                               >
                                 {copiedId === msg.id ? (
                                   <>
@@ -2597,7 +2589,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
                                 disabled={streaming}
                                 onClick={() => regenerateAssistantResponse(msg.id)}
                                 title="Regenerate answer"
-                                className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50"
+                                className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50 max-md:min-h-11 max-md:min-w-11 max-md:justify-center"
                               >
                                 <RefreshCw className="size-3.5" aria-hidden />
                                 <span>Regenerate</span>
@@ -2612,7 +2604,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
                                     disabled={activeVersionIdx <= 0}
                                     onClick={() => switchAssistantVersion(msg.id, -1)}
                                     aria-label="Previous version"
-                                    className="inline-flex size-5 items-center justify-center rounded hover:bg-white disabled:opacity-35"
+                                    className="inline-flex size-5 items-center justify-center rounded hover:bg-white disabled:opacity-35 max-md:size-11"
                                   >
                                     <ChevronLeft className="size-3" />
                                   </button>
@@ -2624,7 +2616,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
                                     disabled={activeVersionIdx >= versionCount - 1}
                                     onClick={() => switchAssistantVersion(msg.id, 1)}
                                     aria-label="Next version"
-                                    className="inline-flex size-5 items-center justify-center rounded hover:bg-white disabled:opacity-35"
+                                    className="inline-flex size-5 items-center justify-center rounded hover:bg-white disabled:opacity-35 max-md:size-11"
                                   >
                                     <ChevronRight className="size-3" />
                                   </button>
@@ -2635,7 +2627,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
                                 onClick={() => handleShare(msg.id, msg.text)}
                                 title="Share or copy Markdown"
                                 data-testid="chat-share-btn"
-                                className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                                className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground max-md:min-h-11 max-md:min-w-11 max-md:justify-center"
                               >
                                 {sharedId === msg.id ? (
                                   <>
@@ -2658,7 +2650,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
                                   title="Helpful"
                                   data-testid="chat-feedback-up"
                                   className={cn(
-                                    'inline-flex size-7 items-center justify-center rounded-lg transition-colors',
+                                    'inline-flex size-7 items-center justify-center rounded-lg transition-colors max-md:size-11',
                                     msg.feedback === 'up'
                                       ? 'bg-[#eaf7f1] text-[#0e8a5f]'
                                       : 'text-muted-foreground hover:bg-muted hover:text-foreground',
@@ -2674,7 +2666,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
                                   title="Not helpful"
                                   data-testid="chat-feedback-down"
                                   className={cn(
-                                    'inline-flex size-7 items-center justify-center rounded-lg transition-colors',
+                                    'inline-flex size-7 items-center justify-center rounded-lg transition-colors max-md:size-11',
                                     msg.feedback === 'down'
                                       ? 'bg-[#fef2f2] text-[#df1b41]'
                                       : 'text-muted-foreground hover:bg-muted hover:text-foreground',
@@ -2734,7 +2726,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
                       data-testid="scroll-to-bottom-fab"
                       aria-label="Scroll to bottom"
                       onClick={() => endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })}
-                      className="absolute -top-12 left-1/2 z-40 inline-flex size-9 -translate-x-1/2 items-center justify-center rounded-full border border-[#d6e0f0] bg-white/95 text-[#0b1f33] shadow-[0_6px_20px_-6px_rgba(11,31,51,0.28)] backdrop-blur transition-all hover:border-[#1652f0]/40 hover:bg-[#f4f8ff] hover:text-[#1652f0]"
+                      className="absolute -top-12 left-1/2 z-40 inline-flex size-9 -translate-x-1/2 items-center justify-center rounded-full max-md:size-11 border border-[#d6e0f0] bg-white/95 text-[#0b1f33] shadow-[0_6px_20px_-6px_rgba(11,31,51,0.28)] backdrop-blur transition-all hover:border-[#1652f0]/40 hover:bg-[#f4f8ff] hover:text-[#1652f0]"
                     >
                       <ArrowDown className="size-4" aria-hidden />
                     </button>

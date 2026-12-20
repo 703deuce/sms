@@ -1069,7 +1069,7 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
                         setStyleDrawerOpen(false)
                       }}
                       className={cn(
-                        'inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-medium transition',
+                        'inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-medium transition max-md:min-h-11',
                         selectedStyleId === null
                           ? 'bg-[#1652f0] text-white'
                           : 'border border-slate-200 bg-white text-slate-600 hover:text-slate-900',
@@ -1084,7 +1084,7 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
                         type="button"
                         onClick={() => setActiveStyleTab(tab.id)}
                         className={cn(
-                          'inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition',
+                          'inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition max-md:min-h-11',
                           activeStyleTab === tab.id
                             ? 'bg-slate-900 text-white'
                             : 'bg-white text-slate-600 hover:text-slate-900',
@@ -1594,7 +1594,7 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
             }}
             placeholder="Describe any image to create…"
             aria-label="Floating prompt input"
-            className="min-w-0 flex-1 bg-transparent px-1 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none"
+            className="min-w-0 flex-1 bg-transparent px-1 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none max-md:min-h-11"
           />
 
           <button

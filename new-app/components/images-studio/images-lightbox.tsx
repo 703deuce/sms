@@ -113,55 +113,15 @@ export function ImagesLightbox({
     if (sharing) return
     setSharing(true)
     try {
-      let shareUrl: string | null = null
-      try {
-        const res = await fetch('/api/images/share', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            id: item.id,
-            imageUrl: item.imageUrl,
-            prompt: item.prompt,
-            styleId: item.styleId,
-            styleLabel: item.styleLabel,
-            width: item.width,
-            height: item.height,
-            aspectRatio: item.aspectRatio,
-            transparent: Boolean(item.transparent),
-          }),
-        })
-        if (res.ok) {
-          const data = (await res.json()) as { url?: string; id?: string }
-          if (data.url) shareUrl = data.url
-          else if (data.id) shareUrl = `${window.location.origin}/images/s/${data.id}`
-        }
-      } catch {
-        /* Fallback to remix URL below */
-      }
-
-      // The public /images/s/<id> permalink page ships with the BE companion. Until it is
-      // live, never hand the customer a link that 404s: probe it once and fall back to the
-      // remix URL (/images?prompt=&style=&ratio=) which pre-fills the studio composer.
-      if (shareUrl) {
-        try {
-          const target = new URL(shareUrl, window.location.origin)
-          if (target.origin === window.location.origin && target.pathname.startsWith('/images/s/')) {
-            const probe = await fetch(target.pathname + target.search, { method: 'HEAD', cache: 'no-store' })
-            if (probe.status === 404 || probe.status === 410 || probe.status >= 500) shareUrl = null
-          }
-        } catch {
-          shareUrl = null
-        }
-      }
-
-      if (!shareUrl) {
-        const params = new URLSearchParams()
-        params.set('prompt', item.prompt)
-        if (item.styleId) params.set('style', item.styleId)
-        params.set('ratio', item.aspectRatio)
-        if (item.transparent) params.set('transparent', '1')
-        shareUrl = `${window.location.origin}/images?${params.toString()}`
-      }
+      // /api/images/share and the public /images/s/<id> page are not live yet, so Share never calls
+      // them (no 404s, no console errors). It copies the remix URL (/images?prompt=&style=&ratio=),
+      // which pre-fills the studio composer.
+      const params = new URLSearchParams()
+      params.set('prompt', item.prompt)
+      if (item.styleId) params.set('style', item.styleId)
+      params.set('ratio', item.aspectRatio)
+      if (item.transparent) params.set('transparent', '1')
+      const shareUrl = `${window.location.origin}/images?${params.toString()}`
 
       await navigator.clipboard.writeText(shareUrl)
       toast.success('Share link copied to clipboard')
@@ -272,7 +232,7 @@ export function ImagesLightbox({
                   onClick={() => setBackdrop(bg.id)}
                   aria-pressed={backdrop === bg.id}
                   className={cn(
-                    'rounded-full px-2.5 py-1 text-[11px] font-medium transition',
+                    'rounded-full px-2.5 py-1 text-[11px] font-medium transition max-md:min-h-11 max-md:min-w-11',
                     backdrop === bg.id
                       ? 'bg-slate-900 text-white'
                       : 'text-slate-600 hover:text-slate-900',
@@ -330,7 +290,7 @@ export function ImagesLightbox({
                   type="button"
                   onClick={() => void handleCopyPrompt()}
                   data-testid="lightbox-copy-prompt-btn"
-                  className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 transition hover:border-[#1652f0]/40 hover:text-[#1652f0]"
+                  className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 transition hover:border-[#1652f0]/40 hover:text-[#1652f0] max-md:min-h-11 max-md:px-3"
                 >
                   {copiedPrompt ? (
                     <>
