@@ -110,3 +110,36 @@ export async function publishGatewayPreview(params: {
     return { ok: false, error: err instanceof Error ? err.message : 'Gateway publish failed' }
   }
 }
+
+export interface GatewayDeleteResult {
+  ok: boolean
+  error?: string
+  deleted?: string[]
+  archivedSites?: string[]
+}
+
+/** Unpublishes, stops, and marks deleted all previews & hosted sites for a Builder project (POST /__control/delete). */
+export async function deleteGatewayPreviews(task: string): Promise<GatewayDeleteResult> {
+  const base = gatewayBase()
+  const token = process.env.AGENT_LAB_TOKEN?.trim()
+  if (!base || !token) return { ok: false, error: 'Live previews are not configured' }
+  try {
+    const res = await fetch(`${base}/__control/delete`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Session-API-Key': token,
+      },
+      body: JSON.stringify({ task }),
+      cache: 'no-store',
+      signal: AbortSignal.timeout(15_000),
+    })
+    const data = (await res.json().catch(() => null)) as GatewayDeleteResult | null
+    if (!res.ok || !data?.ok) {
+      return { ok: false, error: data?.error || `Gateway delete failed (${res.status})` }
+    }
+    return data
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Gateway delete failed' }
+  }
+}

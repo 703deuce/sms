@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import { harnessBuilderPreviews, harnessChats, harnessSelfCheck, reasonStatus } from '@/lib/server/agent-lab-harness'
+import { harnessBuilderPreviews, harnessCancel, harnessChats, harnessSelfCheck, reasonStatus } from '@/lib/server/agent-lab-harness'
+import { deleteGatewayPreviews } from '@/lib/server/agent-lab-preview'
 import { chatOwnedByPrincipal, fileOwnerScope, requireBuilderAccess } from '@/lib/server/builder-auth'
 import { isRedisConfigured, redisCmd } from '@/lib/server/builder-redis'
 import { agentLabErrorResponse, redactSecrets } from '@/lib/server/agent-lab'
@@ -45,6 +46,9 @@ type CardEnrichment = {
   previewUrl: string | null
   previewStatus: string | null
   previewKind: string | null
+  publishedAt: string | null
+  publishedUrl: string | null
+  publishedVersion: number | null
   screenshotUrl: string | null
 }
 const cardCache = new Map<string, CardEnrichment>()
@@ -63,6 +67,9 @@ async function enrichProjectCard(chatId: string): Promise<CardEnrichment> {
     previewUrl: p0?.url ?? null,
     previewStatus: p0?.status ?? null,
     previewKind: p0?.kind ?? null,
+    publishedAt: p0?.published?.at ?? null,
+    publishedUrl: p0?.published?.url ?? (p0?.published?.slug ? `https://${p0.published.slug}.sites.transovo.ai/` : null),
+    publishedVersion: typeof p0?.published?.version === 'number' ? p0.published.version : null,
     screenshotUrl: s0?.url ?? null,
   }
   if (cardCache.size > 200) cardCache.clear()
@@ -101,6 +108,9 @@ export async function GET(req: Request) {
         previewUrl: e?.previewUrl ?? null,
         previewStatus: e?.previewStatus ?? null,
         previewKind: e?.previewKind ?? null,
+        publishedAt: e?.publishedAt ?? null,
+        publishedUrl: e?.publishedUrl ?? null,
+        publishedVersion: e?.publishedVersion ?? null,
         screenshotUrl: e?.screenshotUrl ?? null,
         ownerScope: fileOwnerScope(auth.principal),
       }
@@ -141,7 +151,12 @@ export async function DELETE(req: Request) {
     meta.deleted[id] = true
     await writeMeta(meta)
     cardCache.delete(id)
-    return Response.json({ ok: true, id, deleted: true })
+    // BE-03: tear down live *.sites.transovo.ai preview/hosted site and stop any active build turn immediately
+    const [previewTeardown] = await Promise.all([
+      deleteGatewayPreviews(id).catch((err) => ({ ok: false, error: err instanceof Error ? err.message : 'delete failed' })),
+      harnessCancel(id).catch(() => null),
+    ])
+    return Response.json({ ok: true, id, deleted: true, previewTeardown })
   } catch (err) {
     return agentLabErrorResponse(err)
   }
