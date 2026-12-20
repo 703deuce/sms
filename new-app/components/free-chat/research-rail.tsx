@@ -68,12 +68,40 @@ function SourceFavicon({ domain }: { domain: string }) {
 }
 
 /** UX-007: pick first source with a verified highlight+excerpt, else first with excerpt, else none (never auto-expand empty boilerplate). */
-function pickDefaultExpandedSource(sources: SourceEvidenceItem[]): Set<number> {
+export function pickDefaultExpandedSource(sources: SourceEvidenceItem[]): Set<number> {
   const verifiedIdx = sources.findIndex((s) => Boolean(s.verified && s.highlight && s.excerpt))
   if (verifiedIdx >= 0) return new Set([verifiedIdx + 1])
   const excerptIdx = sources.findIndex((s) => Boolean(s.excerpt && s.excerpt.trim().length > 0))
   if (excerptIdx >= 0) return new Set([excerptIdx + 1])
   return new Set()
+}
+
+
+/** Mobile Sources card copy + preview quote (Deuce mobile Sources polish). */
+export function mobileSourcesCardSummary(sources: SourceEvidenceItem[]): {
+  verifiedCount: number
+  label: string
+  preview: string
+} {
+  const verifiedCount = sources.filter((s) => Boolean(s.verified && s.highlight)).length
+  const plural = (n: number) => (n === 1 ? 'source' : 'sources')
+  const label =
+    verifiedCount > 0
+      ? `${verifiedCount} verified ${plural(verifiedCount)} · Tap to inspect exact quotes`
+      : `${sources.length} ${plural(sources.length)} · Tap to inspect quotes`
+  const defaults = pickDefaultExpandedSource(sources)
+  const idx = defaults.size > 0 ? [...defaults][0] - 1 : -1
+  const top = idx >= 0 ? sources[idx] : undefined
+  const preview = (top?.highlight || top?.excerpt || '').trim()
+  return { verifiedCount, label, preview }
+}
+
+/** Event name used by inline [n] citations (mobile) to open this message's Sources sheet. */
+export const MOBILE_SOURCES_OPEN_EVENT = 'transovo:mobile-sources-open'
+export type MobileSourcesOpenDetail = {
+  messageId: string
+  sourceNumber: number | null
+  override?: SourceEvidenceItem | null
 }
 
 /** UX-004: compact stacked favicon badge beside the research pill on desktop when Research rail is open. */
@@ -540,7 +568,7 @@ function CollapsibleSourceCard({
               href={openUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 text-[11.5px] font-semibold text-[#1652f0] transition-colors hover:text-[#0f3fc4] hover:underline"
+              className="inline-flex items-center gap-1 text-[11.5px] font-semibold text-[#1652f0] transition-colors hover:text-[#0f3fc4] hover:underline max-lg:min-h-11 max-lg:min-w-11"
             >
               <span>{isYoutube && tsLabel ? `Watch at ${tsLabel}` : 'Open source'}</span>
               <ExternalLink className="size-3" aria-hidden />
@@ -827,7 +855,9 @@ export function DesktopResearchRail({
                   <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#52657a]">
                     Sources ({sources.length})
                   </span>
-                  <span className="text-[10.5px] text-[#7a8da2]">Click to expand</span>
+                  {expandedSet.size === 0 && (
+                    <span className="text-[10.5px] text-[#7a8da2]">Click to expand</span>
+                  )}
                 </div>
                 <div className="space-y-2">
                   {visibleSources.map((src, idx) => {
@@ -885,10 +915,12 @@ export function DesktopResearchRail({
  * Sources (N), Videos (K), and Images (M) one tap away in sleek Harbor bottom sheets / lightbox.
  */
 export function MobileResearchBar({
+  messageId,
   sources,
   images,
   videos = [],
 }: {
+  messageId: string
   sources: SourceEvidenceItem[]
   images: ResearchImageItem[]
   videos?: FreeChatVideo[]
@@ -897,6 +929,9 @@ export function MobileResearchBar({
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null)
   const [activeSheet, setActiveSheet] = useState<'sources' | 'videos' | 'images' | null>(null)
   const [expandedSet, setExpandedSet] = useState<Set<number>>(() => pickDefaultExpandedSource(sources))
+  const [overridesByNum, setOverridesByNum] = useState<Record<number, SourceEvidenceItem>>({})
+  const [flashNum, setFlashNum] = useState<number | null>(null)
+  const sheetCardRefs = useRef<Map<number, HTMLDivElement>>(new Map())
 
   const validImages = useMemo(
     () => images.filter((img) => !isImageBroken(img, brokenUrls)),
@@ -916,6 +951,31 @@ export function MobileResearchBar({
     })
   }, [])
 
+
+  // Inline [n] citation tap on mobile/tablet (< lg): open this message's Sources sheet with source #n expanded.
+  useEffect(() => {
+    const onOpen = (e: Event) => {
+      const detail = (e as CustomEvent<MobileSourcesOpenDetail>).detail
+      if (!detail || detail.messageId !== messageId) return
+      const target = detail.sourceNumber
+      if (target && target >= 1 && target <= sources.length) {
+        setExpandedSet(new Set([target]))
+        setOverridesByNum(detail.override ? { [target]: detail.override } : {})
+        setFlashNum(target)
+        setTimeout(() => {
+          sheetCardRefs.current.get(target)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+        }, 80)
+        setTimeout(() => setFlashNum((cur) => (cur === target ? null : cur)), 1800)
+      } else {
+        setExpandedSet(pickDefaultExpandedSource(sources))
+        setOverridesByNum({})
+      }
+      setActiveSheet('sources')
+    }
+    window.addEventListener(MOBILE_SOURCES_OPEN_EVENT, onOpen)
+    return () => window.removeEventListener(MOBILE_SOURCES_OPEN_EVENT, onOpen)
+  }, [messageId, sources])
+
   useEffect(() => {
     if (!activeSheet) return
     const onKey = (e: KeyboardEvent) => {
@@ -928,8 +988,9 @@ export function MobileResearchBar({
   if (sources.length === 0 && validImages.length === 0 && validVideos.length === 0) return null
 
   return (
-    <div className="mb-2.5 lg:hidden" data-testid="mobile-answer-tabs">
-      <div className="fc-no-scrollbar flex w-full max-w-full items-center gap-1.5 overflow-x-auto py-0.5">
+    <div className="lg:hidden" data-testid="mobile-answer-tabs">
+      {(validVideos.length > 0 || validImages.length > 0) && (
+      <div className="fc-no-scrollbar mb-2.5 flex w-full max-w-full items-center gap-1.5 overflow-x-auto py-0.5">
         <span
           aria-current="page"
           className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-[#0b1f33] px-3 text-xs font-semibold text-white shadow-2xs"
@@ -937,24 +998,6 @@ export function MobileResearchBar({
           <Sparkles className="size-3 text-[#60a5fa]" aria-hidden />
           <span>Answer</span>
         </span>
-
-        {sources.length > 0 && (
-          <button
-            type="button"
-            data-mobile-sources-trigger="true"
-            onClick={() => {
-              setExpandedSet(pickDefaultExpandedSource(sources))
-              setActiveSheet('sources')
-            }}
-            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-[#d6e2f2] bg-white px-3 text-xs font-semibold text-[#0b1f33] shadow-2xs transition-colors active:bg-[#eef4ff] max-md:min-h-11"
-          >
-            <BookOpen className="size-3.5 text-[#1652f0]" aria-hidden />
-            <span>Sources</span>
-            <span className="rounded-full bg-[#eaf1ff] px-1.5 py-0.25 text-[10.5px] font-bold tabular-nums text-[#0f3fc4]">
-              {sources.length}
-            </span>
-          </button>
-        )}
 
         {validVideos.length > 0 && (
           <button
@@ -986,6 +1029,7 @@ export function MobileResearchBar({
           </button>
         )}
       </div>
+      )}
 
       {/* Mobile Bottom Sheets (Sources / Videos / Images) */}
       {activeSheet &&
@@ -1051,8 +1095,13 @@ export function MobileResearchBar({
                           source={src}
                           index={idx}
                           expanded={expandedSet.has(num)}
-                          highlighted={false}
+                          highlighted={flashNum === num}
+                          overrideEvidence={overridesByNum[num] ?? null}
                           onToggle={() => toggleSource(num)}
+                          cardRef={(el) => {
+                            if (el) sheetCardRefs.current.set(num, el)
+                            else sheetCardRefs.current.delete(num)
+                          }}
                         />
                       )
                     })}
@@ -1137,5 +1186,55 @@ export function MobileResearchBar({
         />
       )}
     </div>
+  )
+}
+
+/**
+ * Mobile (< lg) prominent full-width Sources card shown directly under a researched answer.
+ * Replaces the small Sources pill: favicon row + "N verified sources · Tap to inspect exact quotes"
+ * + 1-line preview of the top highlighted quote + chevron. Opens the Sources sheet (owned by
+ * MobileResearchBar for the same message) with the first verified source already expanded.
+ */
+export function MobileSourcesCard({ messageId, sources }: { messageId: string; sources: SourceEvidenceItem[] }) {
+  if (sources.length === 0) return null
+  const { label, preview } = mobileSourcesCardSummary(sources)
+  const shown = sources.slice(0, 4)
+  const open = () => {
+    const detail: MobileSourcesOpenDetail = { messageId, sourceNumber: null }
+    window.dispatchEvent(new CustomEvent<MobileSourcesOpenDetail>(MOBILE_SOURCES_OPEN_EVENT, { detail }))
+  }
+  return (
+    <button
+      type="button"
+      onClick={open}
+      data-mobile-sources-card="true"
+      data-mobile-sources-trigger="true"
+      aria-haspopup="dialog"
+      aria-label={`${label}. Open sources`}
+      className="mt-3 flex min-h-[60px] w-full max-w-full items-center gap-3 rounded-2xl border border-[#d6e2f2] bg-white px-3.5 py-3 text-left shadow-[0_6px_20px_-14px_rgba(11,31,51,0.25)] transition-colors hover:border-[#1652f0]/35 hover:bg-[#f8fbff] active:bg-[#eef4ff] lg:hidden"
+    >
+      <span className="flex shrink-0 items-center -space-x-1.5" aria-hidden>
+        {shown.map((s, i) => (
+          <span
+            key={s.url + i}
+            className="inline-flex size-6 items-center justify-center rounded-full border-2 border-white bg-[#eaf1ff] ring-1 ring-[#dce5f0]"
+          >
+            <SourceFavicon domain={s.domain || domainOfUrl(s.url)} />
+          </span>
+        ))}
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="flex items-center gap-1.5 text-[13px] font-semibold leading-snug text-[#0b1f33]">
+          <BookOpen className="size-3.5 shrink-0 text-[#1652f0]" aria-hidden />
+          <span className="min-w-0">{label}</span>
+        </span>
+        {preview && (
+          <span className="mt-0.5 block truncate text-[12px] leading-snug text-[#52657a]" data-mobile-sources-preview="true">
+            “{preview}”
+          </span>
+        )}
+      </span>
+      <ChevronRight className="size-4 shrink-0 text-[#64748b]" aria-hidden />
+    </button>
   )
 }

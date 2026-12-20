@@ -491,9 +491,30 @@ export function InlineCitationLink({
           if (!mobile) scheduleClose()
         }}
         onFocus={(e) => {
+          // Mobile/tablet (< lg) numbered [n] taps open the Sources sheet on click; skip the focus preview
+          // so it never flashes (or swallows the tap) before the sheet opens.
+          if (
+            variant === 'free-chat' &&
+            typeof window !== 'undefined' &&
+            window.innerWidth < 1024 &&
+            isCitationPill &&
+            onSelectSource &&
+            sourceNumber
+          ) {
+            return
+          }
           openFromEl(e.currentTarget, false, true)
         }}
         onClick={(e) => {
+          // Free Chat mobile/tablet (< lg): a numbered [n] tap opens that answer's Sources sheet
+          // with source #n expanded (handled by onSelectSource) instead of the small popover.
+          const isBelowLg = typeof window !== 'undefined' && window.innerWidth < 1024
+          if (variant === 'free-chat' && isBelowLg && isCitationPill && onSelectSource && sourceNumber) {
+            e.preventDefault()
+            closeNow()
+            onSelectSource(sourceNumber, shown)
+            return
+          }
           const isSmall = typeof window !== 'undefined' && window.innerWidth < 640
           const isCoarse = typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches
           if ((isSmall || isCoarse) && !open) {

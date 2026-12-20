@@ -71,6 +71,9 @@ import {
 import {
   DesktopResearchRail,
   MobileResearchBar,
+  MobileSourcesCard,
+  MOBILE_SOURCES_OPEN_EVENT,
+  type MobileSourcesOpenDetail,
   StackedSourceBadge,
   type ResearchImageItem,
 } from '@/components/free-chat/research-rail'
@@ -942,6 +945,12 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
 
   const handleSelectInlineSource = useCallback(
     (msgId: string, sourceNumber: number, source: SourceItem) => {
+      // Mobile/tablet (< lg): open that answer's Sources sheet with the tapped [n] source expanded.
+      if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+        const detail: MobileSourcesOpenDetail = { messageId: msgId, sourceNumber, override: source }
+        window.dispatchEvent(new CustomEvent<MobileSourcesOpenDetail>(MOBILE_SOURCES_OPEN_EVENT, { detail }))
+        return
+      }
       setSelectedResearchMsgId(msgId)
       setRailCollapsed(false)
       setFocusedSourceNumber(sourceNumber)
@@ -2420,6 +2429,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
                             (msg.images && msg.images.length > 0) ||
                             (msg.videos && msg.videos.length > 0)) && (
                             <MobileResearchBar
+                              messageId={msg.id}
                               sources={msg.sources ?? []}
                               images={msg.images ?? []}
                               videos={msg.videos ?? []}
@@ -2539,6 +2549,11 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
                               <div className="fc-shimmer-line h-3.5 w-[56%] rounded-full" />
                             </div>
                           ) : null}
+
+                          {/* Mobile (< lg): prominent full-width Sources card directly under the researched answer */}
+                          {!msg.streaming && !msg.error && msg.sources && msg.sources.length > 0 && (
+                            <MobileSourcesCard messageId={msg.id} sources={msg.sources} />
+                          )}
 
                           {!msg.streaming && msg.followUps && msg.followUps.length > 0 && !msg.error && (
                             <div className="mt-4 border-t border-[#e8eff7] pt-3" data-testid="follow-up-questions">
