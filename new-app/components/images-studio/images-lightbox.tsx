@@ -113,18 +113,47 @@ export function ImagesLightbox({
     if (sharing) return
     setSharing(true)
     try {
-      // /api/images/share and the public /images/s/<id> page are not live yet, so Share never calls
-      // them (no 404s, no console errors). It copies the remix URL (/images?prompt=&style=&ratio=),
-      // which pre-fills the studio composer.
-      const params = new URLSearchParams()
-      params.set('prompt', item.prompt)
-      if (item.styleId) params.set('style', item.styleId)
-      params.set('ratio', item.aspectRatio)
-      if (item.transparent) params.set('transparent', '1')
-      const shareUrl = `${window.location.origin}/images?${params.toString()}`
+      // IMG-UX-011: create a public permalink (POST /api/images/share -> /images/s/<id>) and copy its
+      // canonical URL. Only when that request fails or answers non-2xx do we fall back to the remix URL
+      // (/images?prompt=&style=&ratio=), which pre-fills the studio composer.
+      let shareUrl: string | null = null
+      try {
+        const res = await fetch('/api/images/share', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            id: item.id,
+            imageUrl: item.imageUrl,
+            prompt: item.prompt,
+            styleId: item.styleId ?? undefined,
+            styleLabel: item.styleLabel,
+            width: item.width,
+            height: item.height,
+            aspectRatio: item.aspectRatio,
+            transparent: Boolean(item.transparent),
+          }),
+        })
+        if (res.ok) {
+          const data = (await res.json().catch(() => ({}))) as { url?: string; path?: string; id?: string }
+          if (typeof data.url === 'string' && data.url) shareUrl = data.url
+          else if (typeof data.path === 'string' && data.path) shareUrl = `${window.location.origin}${data.path}`
+          else if (typeof data.id === 'string' && data.id) shareUrl = `${window.location.origin}/images/s/${encodeURIComponent(data.id)}`
+        }
+      } catch {
+        /* Fall back to the remix URL below */
+      }
+
+      if (!shareUrl) {
+        const params = new URLSearchParams()
+        params.set('prompt', item.prompt)
+        if (item.styleId) params.set('style', item.styleId)
+        params.set('ratio', item.aspectRatio)
+        if (item.transparent) params.set('transparent', '1')
+        shareUrl = `${window.location.origin}/images?${params.toString()}`
+      }
 
       await navigator.clipboard.writeText(shareUrl)
-      toast.success('Share link copied to clipboard')
+      toast.success('Share link copied')
     } catch {
       toast.error('Could not copy share link')
     } finally {

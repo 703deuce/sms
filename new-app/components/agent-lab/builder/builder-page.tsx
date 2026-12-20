@@ -210,14 +210,29 @@ export function BuilderPage() {
   return <BuilderWorkspace key={project} id={project} />
 }
 
+/** Multipart body for starting a Builder project (LND-BLD-001). */
+export function buildBuilderProjectForm({ text, files, plan, timezone }: { text: string; files: File[]; plan: boolean; timezone?: string }): FormData {
+  const form = new FormData()
+  form.set('message', text.trim())
+  form.set('profile', 'builder')
+  if (plan) form.set('plan', '1')
+  if (timezone) form.set('timezone', timezone)
+  for (const f of files) form.append('files', f)
+  return form
+}
+
 function useSender() {
   const router = useRouter()
   const startProject = useCallback(
     async (text: string, files: File[] = [], plan = false) => {
+      if (!text.trim() && !files.length) return
+      // LND-BLD-001: POST /api/agent-lab/conversations starts the project from the customer's message and
+      // answers 400 "Message is required" when the body has none. Send the prompt, attachments, profile,
+      // plan-first choice and timezone together in this one request (the same multipart shape the route
+      // reads), so the project is created and the build starts exactly once.
       const created = await api<{ id: string }>('/api/agent-lab/conversations', {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ profile: 'builder', timezone: browserTimeZone() }),
+        body: buildBuilderProjectForm({ text, files, plan, timezone: browserTimeZone() }),
       })
       writePlanFirst(created.id, plan)
       try {
@@ -225,14 +240,6 @@ function useSender() {
       } catch {
         // optional
       }
-      const form = new FormData()
-      form.set('message', text)
-      if (plan) form.set('plan', '1')
-      for (const f of files) form.append('files', f)
-      void fetch(`/api/agent-lab/conversations/${encodeURIComponent(created.id)}/messages`, {
-        method: 'POST',
-        body: form,
-      }).catch(() => null)
       router.push(`/app/agent-lab/builder?p=${encodeURIComponent(created.id)}`)
     },
     [router],
