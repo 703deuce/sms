@@ -1358,7 +1358,7 @@ function BuilderWorkspace({ id }: { id: string }) {
               <RefreshCw className="size-4" />
             </Button>
             {base ? (
-              <a href={`${base}/`} target="_blank" rel="noopener" aria-label="Open in a new tab" className="inline-flex size-8 items-center justify-center rounded-md hover:bg-muted">
+              <a href={`${base}/`} target="_blank" rel="noopener" aria-label="Open in a new tab" className="inline-flex size-8 items-center justify-center rounded-md hover:bg-muted max-md:size-11">
                 <ExternalLink className="size-4" />
               </a>
             ) : null}
@@ -1484,7 +1484,7 @@ function BuilderWorkspace({ id }: { id: string }) {
                       <button type="button" aria-label="Share" onClick={() => void share()} className="inline-flex size-8 items-center justify-center rounded-full active:bg-muted">
                         <Share2 className="size-4" />
                       </button>
-                      <a href={`${base}/`} target="_blank" rel="noopener" aria-label="Open in a new tab" className="inline-flex size-8 items-center justify-center rounded-full active:bg-muted">
+                      <a href={`${base}/`} target="_blank" rel="noopener" aria-label="Open in a new tab" className="inline-flex size-8 items-center justify-center rounded-full active:bg-muted max-md:size-11 max-md:min-w-11 max-md:min-h-11">
                         <ExternalLink className="size-4" />
                       </a>
                     </div>
@@ -2463,7 +2463,7 @@ function DownloadCode({ chat, app }: { chat: string; app: string }) {
   }
   return (
     <>
-      <Button type="button" size="sm" variant="outline" onClick={() => void go()} disabled={busy} data-builder="download-code">
+      <Button type="button" size="sm" variant="outline" className="max-md:h-11 max-md:min-h-11" onClick={() => void go()} disabled={busy} data-builder="download-code">
         {busy ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4" />} Download code (.zip)
       </Button>
       {err ? <p className="text-xs text-destructive" data-builder="download-error">{err}</p> : null}
@@ -2678,7 +2678,7 @@ function PublishSheet({ chat, app, entry, version, pubState, onClose, onAsk, onP
       <div className={inline ? 'px-4 pt-1 pb-5 text-sm' : 'absolute right-0 top-10 z-30 w-96 max-w-[calc(100vw-1.5rem)] rounded-xl border border-border bg-popover p-3 text-sm shadow-lg'} data-builder="publish-menu" data-publish-state="sent">
         <div className="mb-2 flex items-center justify-between">
           <span className="font-medium">Publishing…</span>
-          <button type="button" aria-label="Close" onClick={onClose}><X className="size-4" /></button>
+          <button type="button" aria-label="Close" onClick={onClose} className="inline-flex items-center justify-center max-md:size-11 max-md:min-h-11 max-md:min-w-11"><X className="size-4" /></button>
         </div>
         <p className="text-[13px] leading-relaxed text-muted-foreground">
           The agent is putting Version {version} live at this address and keeping it always on. It confirms in the chat when it is done — the link works as soon as it is live.
@@ -2686,13 +2686,13 @@ function PublishSheet({ chat, app, entry, version, pubState, onClose, onAsk, onP
         {liveUrl ? (
           <div className="mt-2 flex items-center gap-1 rounded-md bg-muted px-2 py-1.5">
             <a href={liveUrl} target="_blank" rel="noopener" className="min-w-0 flex-1 truncate text-xs text-primary underline-offset-2 hover:underline">{liveUrl.replace(/^https?:\/\//, '')}</a>
-            <button type="button" onClick={() => void copy()} className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-xs hover:bg-background" data-publish-copy>
+            <button type="button" onClick={() => void copy()} className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-xs hover:bg-background max-md:min-h-11 max-md:min-w-11" data-publish-copy>
               {copied ? <Check className="size-3.5 text-emerald-600" /> : <Copy className="size-3.5" />} {copied ? 'Copied' : 'Copy'}
             </button>
-            <a href={liveUrl} target="_blank" rel="noopener" aria-label="Open the live site" className="shrink-0 rounded p-1 hover:bg-background"><ExternalLink className="size-3.5" /></a>
+            <a href={liveUrl} target="_blank" rel="noopener" aria-label="Open the live site" className="shrink-0 rounded p-1 hover:bg-background max-md:inline-flex max-md:size-11 max-md:items-center max-md:justify-center"><ExternalLink className="size-3.5" /></a>
           </div>
         ) : null}
-        <Button type="button" size="sm" className="mt-3" onClick={onClose}>Done</Button>
+        <Button type="button" size="sm" className="mt-3 max-md:h-11 max-md:min-h-11" onClick={onClose}>Done</Button>
       </div>
     )
   }
@@ -2701,7 +2701,7 @@ function PublishSheet({ chat, app, entry, version, pubState, onClose, onAsk, onP
     <div className={inline ? 'px-4 pt-1 pb-5 text-sm' : 'absolute right-0 top-10 z-30 w-96 max-w-[calc(100vw-1.5rem)] rounded-xl border border-border bg-popover p-3 text-sm shadow-lg'} data-builder="publish-menu" data-publish-state={published ? 'live' : 'review'}>
       <div className="mb-2 flex items-center justify-between">
         <span className="font-medium">Publish</span>
-        <button type="button" aria-label="Close" onClick={onClose}><X className="size-4" /></button>
+        <button type="button" aria-label="Close" onClick={onClose} className="inline-flex items-center justify-center max-md:size-11 max-md:min-h-11 max-md:min-w-11"><X className="size-4" /></button>
       </div>
       <p className="text-[13px] font-medium" data-publish-status>
         {published ? `Live · Version ${version} · published ${when(pubState.at != null ? new Date(pubState.at).toISOString() : null)}` : 'Not published yet'}
@@ -2726,7 +2726,7 @@ function PublishSheet({ chat, app, entry, version, pubState, onClose, onAsk, onP
       ) : null}
       <div className="mt-3">
         <label className="text-xs font-medium" htmlFor="al-publish-slug">Your website URL</label>
-        <div className="mt-1 flex items-center gap-1 rounded-md border border-border bg-background px-2 py-1.5 focus-within:ring-2 focus-within:ring-primary/40">
+        <div className="mt-1 flex items-center gap-1 rounded-md border border-border bg-background px-2 py-1.5 focus-within:ring-2 focus-within:ring-primary/40 max-md:min-h-11" data-publish-slug-wrap>
           <input
             id="al-publish-slug"
             value={slug}
@@ -2734,7 +2734,7 @@ function PublishSheet({ chat, app, entry, version, pubState, onClose, onAsk, onP
             readOnly={published}
             placeholder="your-site"
             autoComplete="off"
-            className="min-w-0 flex-1 bg-transparent text-[13px] outline-none"
+            className="min-w-0 flex-1 bg-transparent text-[13px] outline-none max-md:min-h-11 max-md:h-11"
             data-publish-slug
           />
           <span className="shrink-0 text-[13px] text-muted-foreground">.{SITES_DOMAIN}</span>
@@ -2809,13 +2809,13 @@ function PublishSheet({ chat, app, entry, version, pubState, onClose, onAsk, onP
           unpublishConfirm ? (
             <div className="flex items-center gap-2 rounded-lg border border-destructive/30 bg-destructive/5 p-2 text-xs" data-unpublish-confirm>
               <span className="flex-1 text-destructive">Take this site offline?</span>
-              <Button type="button" size="sm" variant="destructive" className="h-7 px-2.5 text-xs" disabled={unpublishing} onClick={() => void doUnpublish()} data-unpublish-confirm-go>
+              <Button type="button" size="sm" variant="destructive" className="h-7 px-2.5 text-xs max-md:h-11 max-md:min-h-11" disabled={unpublishing} onClick={() => void doUnpublish()} data-unpublish-confirm-go>
                 {unpublishing ? <Loader2 className="size-3 animate-spin" /> : 'Unpublish'}
               </Button>
-              <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-xs" disabled={unpublishing} onClick={() => setUnpublishConfirm(false)}>Cancel</Button>
+              <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-xs max-md:h-11 max-md:min-h-11" disabled={unpublishing} onClick={() => setUnpublishConfirm(false)}>Cancel</Button>
             </div>
           ) : (
-            <Button type="button" size="sm" variant="outline" className="w-full text-destructive hover:bg-destructive/5 hover:text-destructive" onClick={() => setUnpublishConfirm(true)} data-publish-unpublish>
+            <Button type="button" size="sm" variant="outline" className="w-full text-destructive hover:bg-destructive/5 hover:text-destructive max-md:h-11 max-md:min-h-11" onClick={() => setUnpublishConfirm(true)} data-publish-unpublish>
               Unpublish site
             </Button>
           )
@@ -2824,7 +2824,7 @@ function PublishSheet({ chat, app, entry, version, pubState, onClose, onAsk, onP
       <div className="mt-3 border-t border-border pt-2.5">
         <div className="mb-1.5 text-xs font-medium text-muted-foreground">Other ways to share this project</div>
         <div className="flex flex-col gap-1.5">
-          <Button type="button" size="sm" variant="outline" onClick={() => setDomainOpen((v) => !v)} data-builder="custom-domain-toggle">
+          <Button type="button" size="sm" variant="outline" className="max-md:h-11 max-md:min-h-11" onClick={() => setDomainOpen((v) => !v)} data-builder="custom-domain-toggle">
             <Globe className="size-4" /> Connect my own domain
           </Button>
           {domainOpen ? (
@@ -2837,10 +2837,10 @@ function PublishSheet({ chat, app, entry, version, pubState, onClose, onAsk, onP
                   value={customDomain}
                   onChange={(e) => { setCustomDomain(e.target.value); setDomainNote(null) }}
                   placeholder="www.yourdomain.com"
-                  className="h-8 min-w-0 flex-1 rounded-md border border-border bg-background px-2 text-xs"
+                  className="h-8 min-w-0 flex-1 rounded-md border border-border bg-background px-2 text-xs max-md:h-11 max-md:min-h-11"
                   data-custom-domain-input
                 />
-                <Button type="button" size="sm" className="h-8 px-2.5 text-xs" disabled={!domainClean} onClick={connectCustomDomain} data-custom-domain-connect>
+                <Button type="button" size="sm" className="h-8 px-2.5 text-xs max-md:h-11 max-md:min-h-11" disabled={!domainClean} onClick={connectCustomDomain} data-custom-domain-connect>
                   Connect
                 </Button>
               </div>
@@ -2848,16 +2848,16 @@ function PublishSheet({ chat, app, entry, version, pubState, onClose, onAsk, onP
                 <div className="font-medium text-foreground">DNS setup at your registrar</div>
                 <div className="flex items-center justify-between gap-2">
                   <span>Type: <strong className="text-foreground">CNAME</strong> · Target: <code className="text-foreground">{liveSlug || 'your-site'}.{SITES_DOMAIN}</code></span>
-                  <button type="button" className="shrink-0 text-primary hover:underline" onClick={() => void copyText(`${liveSlug || 'your-site'}.${SITES_DOMAIN}`, { success: 'CNAME target copied' })}>Copy</button>
+                  <button type="button" className="inline-flex shrink-0 items-center justify-center text-primary hover:underline max-md:min-h-11 max-md:min-w-11" onClick={() => void copyText(`${liveSlug || 'your-site'}.${SITES_DOMAIN}`, { success: 'CNAME target copied' })}>Copy</button>
                 </div>
                 <p>SSL/TLS activates automatically once DNS propagates.</p>
               </div>
               {domainNote ? <p className="text-[11px] text-foreground" data-custom-domain-note>{domainNote}</p> : null}
             </div>
           ) : null}
-          <Button type="button" size="sm" variant="outline" onClick={() => onAsk(PUBLISH_ASKS.export)}><ExternalLink className="size-4" /> Use my own hosting (export)</Button>
+          <Button type="button" size="sm" variant="outline" className="max-md:h-11 max-md:min-h-11" onClick={() => onAsk(PUBLISH_ASKS.export)}><ExternalLink className="size-4" /> Use my own hosting (export)</Button>
           {app ? <DownloadCode chat={chat} app={app} /> : null}
-          <Button type="button" size="sm" variant="outline" onClick={() => onAsk(PUBLISH_ASKS.github)} data-builder="github"><GitBranch className="size-4" /> Put the code on my GitHub</Button>
+          <Button type="button" size="sm" variant="outline" className="max-md:h-11 max-md:min-h-11" onClick={() => onAsk(PUBLISH_ASKS.github)} data-builder="github"><GitBranch className="size-4" /> Put the code on my GitHub</Button>
         </div>
       </div>
       
