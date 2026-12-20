@@ -31,11 +31,98 @@ export type SourceEvidenceItem = {
   thumbnailUrl?: string
 }
 
+export type YouTubeCitationMetadata = {
+  sourceType?: 'web' | 'youtube_transcript'
+  videoId?: string
+  channel?: string
+  timestampSec?: number
+  timestampLabel?: string
+  thumbnailUrl?: string
+}
+
 export type ClaimEvidence = {
   excerpt?: string
   highlight?: string
   fragmentUrl?: string
   verified: boolean
+  /** Optional deep-link URL override (e.g. YouTube ?v=<id>&t=<sec>s for this specific citation). */
+  url?: string
+} & YouTubeCitationMetadata
+
+const YOUTUBE_ID_RE = /^[A-Za-z0-9_-]{11}$/
+
+/** Structural YouTube video ID extractor using URL parsing (no free-text regex). */
+export function extractYoutubeVideoId(rawUrl: string): string | null {
+  if (!rawUrl || typeof rawUrl !== 'string') return null
+  try {
+    const u = new URL(rawUrl.trim())
+    const host = u.hostname.toLowerCase().replace(/^www\./, '')
+    if (host === 'youtu.be') {
+      const seg = u.pathname.split('/').filter(Boolean)[0] ?? ''
+      return YOUTUBE_ID_RE.test(seg) ? seg : null
+    }
+    if (host === 'youtube.com' || host === 'm.youtube.com' || host === 'music.youtube.com' || host === 'youtube-nocookie.com') {
+      const v = u.searchParams.get('v')?.trim() ?? ''
+      if (YOUTUBE_ID_RE.test(v)) return v
+      const parts = u.pathname.split('/').filter(Boolean)
+      if ((parts[0] === 'embed' || parts[0] === 'live' || parts[0] === 'v') && parts[1] && YOUTUBE_ID_RE.test(parts[1])) {
+        return parts[1]
+      }
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
+/** Pure arithmetic MM:SS or H:MM:SS timestamp formatter for YouTube deep links. */
+export function formatYoutubeTimestampLabel(seconds: number): string {
+  const total = Number.isFinite(seconds) && seconds > 0 ? Math.floor(seconds) : 0
+  const hrs = Math.floor(total / 3600)
+  const mins = Math.floor((total % 3600) / 60)
+  const secs = total % 60
+  const ss = secs < 10 ? `0${secs}` : `${secs}`
+  const mm = mins < 10 ? `0${mins}` : `${mins}`
+  return hrs > 0 ? `${hrs}:${mm}:${ss}` : `${mm}:${ss}`
+}
+
+/** Canonical YouTube watch URL with optional &t=<sec>s timestamp deep-link. */
+export function buildYoutubeTimestampUrl(videoId: string, timestampSec?: number): string {
+  const baseUrl = `https://www.youtube.com/watch?v=${videoId}`
+  if (typeof timestampSec === 'number' && Number.isFinite(timestampSec) && timestampSec >= 0) {
+    return `${baseUrl}&t=${Math.floor(timestampSec)}s`
+  }
+  return baseUrl
+}
+
+/** Standard high-quality YouTube thumbnail URL for a video ID. */
+export function youtubeThumbnailUrl(videoId: string): string {
+  return `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`
+}
+
+function pickYoutubeMeta(
+  primary?: YouTubeCitationMetadata,
+  fallback?: YouTubeCitationMetadata,
+): YouTubeCitationMetadata {
+  const out: YouTubeCitationMetadata = {}
+  const sourceType = primary?.sourceType ?? fallback?.sourceType
+  const videoId = primary?.videoId || fallback?.videoId
+  const channel = primary?.channel || fallback?.channel
+  const timestampSec =
+    typeof primary?.timestampSec === 'number' && Number.isFinite(primary.timestampSec)
+      ? primary.timestampSec
+      : typeof fallback?.timestampSec === 'number' && Number.isFinite(fallback.timestampSec)
+        ? fallback.timestampSec
+        : undefined
+  const timestampLabel = primary?.timestampLabel || fallback?.timestampLabel
+  const thumbnailUrl = primary?.thumbnailUrl || fallback?.thumbnailUrl
+  if (sourceType) out.sourceType = sourceType
+  if (videoId) out.videoId = videoId
+  if (channel) out.channel = channel
+  if (timestampSec !== undefined) out.timestampSec = timestampSec
+  if (timestampLabel) out.timestampLabel = timestampLabel
+  if (thumbnailUrl) out.thumbnailUrl = thumbnailUrl
+  return out
 }
 
 export function domainOfUrl(rawUrl: string): string {
@@ -931,7 +1018,7 @@ export type StrictCitationSource = {
   highlight?: string
   fragmentUrl?: string
   verified?: boolean
-}
+} & YouTubeCitationMetadata
 
 /** A claim counts as verified only with verified: true plus a non-empty highlight, excerpt and text-fragment URL. */
 export function isVerifiedClaimEvidence(c: ClaimEvidence | undefined | null): c is ClaimEvidence {
@@ -1306,7 +1393,7 @@ export type VerifiedCitation = {
   excerpt: string
   fragmentUrl: string
   verified: true
-}
+} & YouTubeCitationMetadata
 
 export type CitationOccurrence = {
   occurrenceIndex: number
@@ -1325,7 +1412,9 @@ export type VerbatimVerificationResult = {
   excerpt: string
   fragmentUrl: string
   verified: true
-}
+  /** Optional deep-link URL override (e.g. YouTube ?v=<id>&t=<sec>s). */
+  url?: string
+} & YouTubeCitationMetadata
 
 function splitMarkdownTableRow(line: string): string[] {
   const trimmed = line.trim()
@@ -1781,17 +1870,20 @@ export function applyVerifiedCitations<T extends StrictCitationSource>(
       if (!n) return prose
       const src = byKey.get(d.key)!
       const citationId = `c${++citeSeq}`
-      const domain = domainOfUrl(src.url)
+      const citationUrl = d.evidence.url || src.url
+      const domain = domainOfUrl(citationUrl) || domainOfUrl(src.url)
+      const ytMeta = pickYoutubeMeta(d.evidence, src)
       citations[citationId] = {
         citationId,
         sourceIndex: n,
-        url: src.url,
+        url: citationUrl,
         title: src.title || domain,
         domain,
         highlight: d.evidence.highlight,
         excerpt: d.evidence.excerpt,
         fragmentUrl: d.evidence.fragmentUrl,
         verified: true,
+        ...ytMeta,
       }
       const perSource = claimsByKey.get(d.key) ?? {}
       perSource[citationId] = {
@@ -1799,6 +1891,8 @@ export function applyVerifiedCitations<T extends StrictCitationSource>(
         highlight: d.evidence.highlight,
         fragmentUrl: d.evidence.fragmentUrl,
         verified: true,
+        ...(d.evidence.url ? { url: d.evidence.url } : {}),
+        ...ytMeta,
       }
       claimsByKey.set(d.key, perSource)
       return prose ? `${prose} [${n}](#cite-${citationId})` : `[${n}](#cite-${citationId})`
@@ -1824,12 +1918,15 @@ export function applyVerifiedCitations<T extends StrictCitationSource>(
       const src = byKey.get(key)!
       const verifiedClaims = claimsByKey.get(key)!
       const first = Object.values(verifiedClaims)[0]
+      const ytMeta = pickYoutubeMeta(first, src)
       return {
         ...src,
+        url: first.url || src.url,
         excerpt: first.excerpt,
         highlight: first.highlight,
         fragmentUrl: first.fragmentUrl,
         verified: true,
+        ...ytMeta,
         claims: verifiedClaims,
       }
     })

@@ -15,14 +15,24 @@
 import {
   addPassage,
   applyVerifiedCitations,
+  buildTextFragmentUrl,
+  buildYoutubeTimestampUrl,
   cleanPassageText,
   extractCitationOccurrences,
+  extractYoutubeVideoId,
+  formatYoutubeTimestampLabel,
   normalizeEvidenceUrl,
   verifyVerbatimQuoteInPassages,
+  youtubeThumbnailUrl,
   type StrictCitationSource,
   type VerbatimVerificationResult,
   type VerifiedCitation,
 } from '@/lib/source-evidence'
+import {
+  fetchYoutubeTranscript,
+  matchQuoteToYoutubeTimestamp,
+  type YoutubeTranscriptData,
+} from '@/lib/server/free-chat-videos'
 
 const VERIFIER_MODEL = 'muse-ember-1.1'
 const VERIFIER_TIMEOUT_MS = 25_000
@@ -168,6 +178,7 @@ export async function backfillSnippetOnlyPassages(
   const needsFetch: Array<{ key: string; url: string }> = []
   const seen = new Set<string>()
   for (const url of citedUrls) {
+    if (extractYoutubeVideoId(url)) continue
     const key = normalizeEvidenceUrl(url)
     if (seen.has(key)) continue
     seen.add(key)
@@ -463,6 +474,41 @@ export async function callMuseEmberCitationVerifier(
   return merged
 }
 
+export type YoutubeTranscriptFetchCallback = (event: {
+  videoId: string
+  url: string
+  stage: 'start' | 'done'
+  title?: string
+  found?: boolean
+}) => void
+
+/**
+ * Attach verified YouTube timestamp metadata & ?v=<id>&t=<sec>s deep-link URL to an
+ * already-verified verbatim highlight (Strict Citation Rule: only called after
+ * verifyVerbatimQuoteInPassages succeeds).
+ */
+export function attachYoutubeTranscriptMetadata(
+  checked: VerbatimVerificationResult,
+  transcript: YoutubeTranscriptData,
+): VerbatimVerificationResult {
+  const matched = matchQuoteToYoutubeTimestamp(checked.highlight, transcript.segments)
+  const timestampSec = matched ? matched.startSec : 0
+  const timestampLabel = matched ? matched.timestampLabel : formatYoutubeTimestampLabel(0)
+  const deepLinkUrl = buildYoutubeTimestampUrl(transcript.videoId, timestampSec)
+  const fragmentUrl = buildTextFragmentUrl(deepLinkUrl, checked.highlight)
+  return {
+    ...checked,
+    url: deepLinkUrl,
+    fragmentUrl,
+    sourceType: 'youtube_transcript',
+    videoId: transcript.videoId,
+    channel: transcript.channel,
+    timestampSec,
+    timestampLabel,
+    thumbnailUrl: transcript.thumbnailUrl || youtubeThumbnailUrl(transcript.videoId),
+  }
+}
+
 export async function verifyFreeChatCitations<T extends StrictCitationSource>(opts: {
   answer: string
   candidateSources: T[]
@@ -472,6 +518,9 @@ export async function verifyFreeChatCitations<T extends StrictCitationSource>(op
   signal?: AbortSignal
   verifierFn?: CitationVerifierFn
   skipBackfill?: boolean
+  youtubeTranscriptsByVideoId?: Map<string, YoutubeTranscriptData>
+  fetchYoutubeTranscriptFn?: (videoId: string, signal?: AbortSignal) => Promise<YoutubeTranscriptData | null>
+  onYoutubeTranscriptFetch?: YoutubeTranscriptFetchCallback
 }): Promise<{ text: string; sources: T[]; citations: Record<string, VerifiedCitation> }> {
   const startedAt = Date.now()
   const occurrences = extractCitationOccurrences(opts.answer)
@@ -489,9 +538,71 @@ export async function verifyFreeChatCitations<T extends StrictCitationSource>(op
     if (!sourceByKey.has(k)) sourceByKey.set(k, s)
   }
 
-  let backfilled = 0
+  // UX-005: resolve timed YouTube transcripts for any cited YouTube video URLs
+  const youtubeTranscripts = new Map<string, YoutubeTranscriptData>(opts.youtubeTranscriptsByVideoId ?? [])
+  const ytUrlKeysByVideoId = new Map<string, { url: string; keys: Set<string> }>()
+  for (const occ of occurrences) {
+    const videoId = extractYoutubeVideoId(occ.url)
+    if (!videoId) continue
+    let entry = ytUrlKeysByVideoId.get(videoId)
+    if (!entry) {
+      entry = { url: occ.url, keys: new Set<string>() }
+      ytUrlKeysByVideoId.set(videoId, entry)
+    }
+    entry.keys.add(occ.normalizedUrl)
+  }
+
+  let ytBackfilled = 0
+  const shouldFetchYt = !opts.skipBackfill || Boolean(opts.fetchYoutubeTranscriptFn)
+  if (ytUrlKeysByVideoId.size > 0) {
+    const ytFetcher =
+      opts.fetchYoutubeTranscriptFn ??
+      ((videoId: string, signal?: AbortSignal) => fetchYoutubeTranscript(videoId, { signal }))
+    const toFetch = [...ytUrlKeysByVideoId.entries()].slice(0, BACKFILL_MAX_URLS)
+    await Promise.all(
+      toFetch.map(async ([videoId, info]) => {
+        let tr = youtubeTranscripts.get(videoId) ?? null
+        if (!tr && shouldFetchYt && !opts.signal?.aborted) {
+          opts.onYoutubeTranscriptFetch?.({ videoId, url: info.url, stage: 'start' })
+          try {
+            tr = await ytFetcher(videoId, opts.signal)
+          } catch {
+            tr = null
+          }
+          opts.onYoutubeTranscriptFetch?.({
+            videoId,
+            url: info.url,
+            stage: 'done',
+            title: tr?.title,
+            found: Boolean(tr && tr.segments.length > 0),
+          })
+          if (tr && tr.segments.length > 0 && tr.plainText) {
+            youtubeTranscripts.set(videoId, tr)
+            ytBackfilled++
+          }
+        }
+        if (tr && tr.plainText) {
+          for (const key of info.keys) {
+            addPassage(opts.rawPassagesByUrl, key, tr.plainText)
+            const src = sourceByKey.get(key)
+            if (src) {
+              const updated = { ...src }
+              if ((!updated.title || updated.title === 'youtube.com' || updated.title === 'youtu.be') && tr.title) {
+                updated.title = tr.title
+              }
+              if (!updated.channel && tr.channel) updated.channel = tr.channel
+              if (!updated.thumbnailUrl && tr.thumbnailUrl) updated.thumbnailUrl = tr.thumbnailUrl
+              sourceByKey.set(key, updated)
+            }
+          }
+        }
+      }),
+    )
+  }
+
+  let backfilled = ytBackfilled
   if (!opts.skipBackfill) {
-    backfilled = await backfillSnippetOnlyPassages(
+    backfilled += await backfillSnippetOnlyPassages(
       occurrences.map((o) => o.url),
       opts.rawPassagesByUrl,
       opts.signal,
@@ -557,13 +668,23 @@ export async function verifyFreeChatCitations<T extends StrictCitationSource>(op
     const passages = opts.rawPassagesByUrl.get(occ.normalizedUrl) ?? []
     const checked = verifyVerbatimQuoteInPassages(decision.verbatimQuote, passages, occ.url, occ.claim)
     if (checked) {
-      verifiedByOccurrence.set(occ.occurrenceIndex, checked)
+      const videoId = extractYoutubeVideoId(occ.url)
+      const ytTranscript = videoId ? youtubeTranscripts.get(videoId) : undefined
+      const finalChecked =
+        ytTranscript && ytTranscript.segments.length > 0
+          ? attachYoutubeTranscriptMetadata(checked, ytTranscript)
+          : checked
+      verifiedByOccurrence.set(occ.occurrenceIndex, finalChecked)
     }
   }
 
+  const enrichedCandidateSources = opts.candidateSources.map(
+    (s) => sourceByKey.get(normalizeEvidenceUrl(s.url)) ?? s,
+  )
+
   const applied = applyVerifiedCitations(
     opts.answer,
-    opts.candidateSources,
+    enrichedCandidateSources,
     verifiedByOccurrence,
     opts.maxSources,
     opts.maxPerDomain ?? 2,
