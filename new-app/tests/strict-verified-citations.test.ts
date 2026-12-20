@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { maxSourcesForDepth } from '../lib/server/free-chat'
+import { videoMatchesQuery } from '../lib/server/free-chat-videos'
 import {
   addPassage,
   buildSourceEvidence,
@@ -549,5 +550,9 @@ describe('Strict Citation Gate (structural marker rule: cf0fa932 live edge cases
     expect(out.text).not.toContain('https://support.stripe.com/payouts')
     expect(out.text).toContain('Stripe Instant Payouts carry a 1% fee for eligible accounts.')
     expect(assertEveryNumberedCitationVerified(out.text, out.sources)).toBe(7)
+  })
+  it('filters unrelated foreign/off-topic videos via structural query-token overlap', () => {
+    expect(videoMatchesQuery('best carry-on suitcase under $300 Delta United', 'Två sekunder från att betala för mycket | Bästa.nu', 'Bästa.nu')).toBe(false)
+    expect(videoMatchesQuery('best carry-on suitcase under $300 Delta United', 'Best Carry-On Luggage for 2026: Travelpro vs Away vs Monos', 'Pack Hacker')).toBe(true)
   })
 })

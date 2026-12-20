@@ -1324,7 +1324,7 @@ export function enforceStrictVerifiedCitations<T extends StrictCitationSource>(
     }
   })
 
-  return { text: outParts.join(''), sources: finalSources }
+  return { text: outParts.join('').trimStart(), sources: finalSources }
 }
 
 /**

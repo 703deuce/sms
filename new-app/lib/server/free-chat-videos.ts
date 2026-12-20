@@ -28,6 +28,27 @@ function sanitizeQuery(raw: string): string {
  * Fetch up to 4 related videos (primarily YouTube) for the Research rail,
  * validating every thumbnail URL before returning so zero broken thumbnails reach the client.
  */
+
+const VIDEO_STOPWORDS = new Set([
+  'about', 'after', 'before', 'being', 'between', 'could', 'does', 'doing', 'every',
+  'first', 'from', 'have', 'into', 'just', 'like', 'make', 'more', 'most', 'much',
+  'need', 'only', 'other', 'over', 'right', 'should', 'some', 'such', 'than', 'that',
+  'their', 'them', 'then', 'there', 'these', 'they', 'this', 'those', 'under', 'very',
+  'want', 'what', 'when', 'where', 'which', 'while', 'will', 'with', 'would', 'your',
+  'best', 'good', 'worth', 'actually', 'really', 'compare', 'comparison', 'versus',
+])
+
+/** Structural token overlap check so unrelated foreign/ad videos are dropped. */
+export function videoMatchesQuery(query: string, title: string, channel?: string): boolean {
+  const qTokens = query
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w.length >= 4 && !VIDEO_STOPWORDS.has(w))
+  if (qTokens.length === 0) return true
+  const hay = `${title} ${channel ?? ''}`.toLowerCase()
+  return qTokens.some((tok) => hay.includes(tok))
+}
+
 export async function fetchRelatedVideos(opts: {
   query: string
   signal?: AbortSignal
@@ -44,7 +65,7 @@ export async function fetchRelatedVideos(opts: {
     const endpoint =
       'https://www.bing.com/videos/asyncv2?q=' +
       encodeURIComponent(q + ' site:youtube.com') +
-      '&async=content&first=1&count=12&adlt=moderate'
+      '&async=content&first=1&count=12&adlt=moderate&mkt=en-US&setlang=en-US&cc=US'
     const res = await fetch(endpoint, {
       signal: ctrl.signal,
       headers: {
@@ -52,6 +73,7 @@ export async function fetchRelatedVideos(opts: {
           'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
         Accept: 'text/html,application/xhtml+xml',
         'Accept-Language': 'en-US,en;q=0.9',
+        Cookie: '_EDGE_S=mkt=en-us&ui=en-us; SRCHHPGUSR=CC=US',
       },
     })
     if (!res.ok) return []
@@ -93,6 +115,7 @@ export async function fetchRelatedVideos(opts: {
         'Related video'
       const duration = typeof parsed.du === 'string' ? parsed.du.trim() : undefined
       const channel = typeof parsed.p === 'string' ? decodeHtml(parsed.p).trim() : undefined
+      if (!videoMatchesQuery(q, title, channel)) continue
       candidates.push({
         title,
         url: watchUrl,

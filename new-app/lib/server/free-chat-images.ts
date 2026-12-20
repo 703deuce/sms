@@ -1,3 +1,4 @@
+import { setMaxListeners } from 'node:events'
 import { domainOfUrl } from '@/lib/source-evidence'
 
 export type FreeChatImage = {
@@ -112,13 +113,23 @@ export async function filterValidMedia<T>(
   maxCount: number,
   signal?: AbortSignal,
 ): Promise<T[]> {
-  if (items.length === 0 || maxCount <= 0) return []
-  const checks = await Promise.all(items.map((item) => validateImageUrl(getUrl(item), signal)))
-  const valid: T[] = []
-  for (let i = 0; i < items.length && valid.length < maxCount; i++) {
-    if (checks[i]) valid.push(items[i])
+  if (items.length === 0 || maxCount <= 0 || signal?.aborted) return []
+  const batchCtrl = new AbortController()
+  try {
+    setMaxListeners(Math.max(32, items.length + 8), batchCtrl.signal)
+  } catch {}
+  const onParentAbort = () => batchCtrl.abort()
+  signal?.addEventListener('abort', onParentAbort, { once: true })
+  try {
+    const checks = await Promise.all(items.map((item) => validateImageUrl(getUrl(item), batchCtrl.signal)))
+    const valid: T[] = []
+    for (let i = 0; i < items.length && valid.length < maxCount; i++) {
+      if (checks[i]) valid.push(items[i])
+    }
+    return valid
+  } finally {
+    signal?.removeEventListener('abort', onParentAbort)
   }
-  return valid
 }
 
 function sanitizeQueryForImages(raw: string): string {
@@ -143,13 +154,14 @@ async function fetchBingRelatedImages(query: string, signal?: AbortSignal): Prom
     const endpoint =
       'https://www.bing.com/images/async?q=' +
       encodeURIComponent(cleanQ) +
-      '&first=1&count=18&mmasync=1&adlt=moderate'
+      '&first=1&count=18&mmasync=1&adlt=moderate&mkt=en-US&setlang=en-US&cc=US'
     const res = await fetch(endpoint, {
       signal: ctrl.signal,
       headers: {
         'User-Agent': BROWSER_UA,
         Accept: 'text/html,application/xhtml+xml',
         'Accept-Language': 'en-US,en;q=0.9',
+        Cookie: '_EDGE_S=mkt=en-us&ui=en-us; SRCHHPGUSR=CC=US',
       },
     })
     if (!res.ok) return []

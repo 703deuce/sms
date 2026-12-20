@@ -1,3 +1,4 @@
+import { setMaxListeners } from 'node:events'
 import type { PromptImage } from '@/lib/server/agent-lab-harness'
 import crypto from 'node:crypto'
 import type { NextRequest, NextResponse } from 'next/server'
@@ -1313,6 +1314,9 @@ export async function streamFreeChatTurn(opts: {
   }
 
   const turnAbort = new AbortController()
+  try {
+    setMaxListeners(32, turnAbort.signal)
+  } catch {}
   const onParentAbort = () => turnAbort.abort()
   opts.signal.addEventListener('abort', onParentAbort, { once: true })
 
