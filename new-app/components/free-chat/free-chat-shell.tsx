@@ -955,7 +955,10 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
   }, [startFreshThread])
 
   const sendMessage = useCallback(
-    async (overrideText?: string, regenerate?: RegenerateTarget) => {
+    async (overrideText?: string, regenerate?: RegenerateTarget, depthOverride?: FreeChatDepth) => {
+      // URL auto-run (?q=...&depth=...) passes the depth explicitly: setDepth() from the same effect has not
+      // flushed yet, so the closed-over `depth` would still be the default.
+      const requestDepth = depthOverride ?? depth
       const snapshot = messagesRef.current
       let regenerateUser: ChatMessage | null = null
       let regenerateAssistant: ChatMessage | null = null
@@ -1154,7 +1157,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
           const fd = new FormData()
           fd.append('message', text)
           fd.append('focus', focus)
-          fd.append('depth', depth)
+          fd.append('depth', requestDepth)
           fd.append('webSearch', String(webSearch))
           try { fd.append('timezone', Intl.DateTimeFormat().resolvedOptions().timeZone || '') } catch {}
           if (focus === 'site') fd.append('siteDomain', sanitizeSiteDomain(siteDomain))
@@ -1173,7 +1176,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
             body: JSON.stringify({
               message: text,
               focus,
-              depth,
+              depth: requestDepth,
               webSearch,
               timezone: (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || '' } catch { return '' } })(),
               siteDomain: focus === 'site' ? sanitizeSiteDomain(siteDomain) : undefined,
@@ -1375,28 +1378,29 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
     setServerChatId(found.serverChatId)
   }, [hydrateThreadImages, setServerChatId])
 
-  // /chat?q=... URL query auto-run (normalizes URL immediately so refresh never loops)
+  // /chat URL query params: ?depth= applies on load with or without ?q=; ?q=... auto-runs once
+  // (normalizes URL immediately so refresh never loops)
   useEffect(() => {
     if (urlQueryRanRef.current || typeof window === 'undefined') return
+    urlQueryRanRef.current = true
     const sp = new URLSearchParams(window.location.search)
+
+    const dParam = normalizeDepthParam(sp.get('depth'))
+    if (dParam) setDepth(dParam)
+
     const q = sp.get('q')?.trim()
     if (!q) return
-    urlQueryRanRef.current = true
 
     const fParam = sp.get('focus')?.trim().toLowerCase()
     if (fParam && ['web', 'discussions', 'academic', 'videos', 'site'].includes(fParam)) {
       setFocus(fParam as FreeChatFocus)
-    }
-    const dParam = normalizeDepthParam(sp.get('depth'))
-    if (dParam) {
-      setDepth(dParam)
     }
     const sParam = sp.get('site')?.trim()
     if (sParam) setSiteDomain(sanitizeSiteDomain(sParam))
 
     // Normalize URL right away so reload does not loop
     window.history.replaceState(null, '', '/chat')
-    void sendMessage(q)
+    void sendMessage(q, undefined, dParam ?? undefined)
   }, [sendMessage])
 
 
