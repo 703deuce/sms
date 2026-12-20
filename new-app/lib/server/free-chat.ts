@@ -7,13 +7,20 @@ import { redactSecrets } from '@/lib/server/agent-lab'
 import {
   addPassage,
   extractSourcesWithSnippets,
+  extractYoutubeVideoId,
   stripStreamingCitationLinks,
   findMarkdownWebLinks,
+  normalizeEvidenceUrl,
   type VerifiedCitation,
+  type YouTubeCitationMetadata,
 } from '@/lib/source-evidence'
 import { verifyFreeChatCitations } from '@/lib/server/citation-verifier'
 import { fetchRelatedImages, filterValidMedia, type FreeChatImage } from '@/lib/server/free-chat-images'
-import { fetchRelatedVideos } from '@/lib/server/free-chat-videos'
+import {
+  fetchRelatedVideos,
+  fetchYoutubeTranscript,
+  type YoutubeTranscriptData,
+} from '@/lib/server/free-chat-videos'
 import {
   buildClockLine,
   CALCULATE_TOOL_DESCRIPTION,
@@ -316,14 +323,175 @@ export type FreeChatSource = {
   fragmentUrl?: string
   verified?: boolean
   claims?: Record<string, import('@/lib/source-evidence').ClaimEvidence>
-}
+} & YouTubeCitationMetadata
 
 export type FreeChatActivity = {
   id: string
   kind: 'thinking' | 'search' | 'fetch' | 'writing'
   label: string
   detail?: string
+  /** Structured search query emitted on search tool calls (UX-006). */
+  query?: string
+  /** Structured target domain emitted on fetch tool calls (UX-006). */
+  domain?: string
   done: boolean
+}
+
+/** Collapse whitespace and truncate cleanly for SSE activity pills (no free-text regex classification). */
+export function compactActivityText(raw: string, maxLen = 72): string {
+  const normalized = raw.replace(/\s+/g, ' ').trim()
+  if (!normalized) return ''
+  return normalized.length > maxLen ? normalized.slice(0, maxLen).trimEnd() + '…' : normalized
+}
+
+/** Extract the structured query argument from a search tool call. */
+export function extractSearchQueryFromArgs(args: Record<string, unknown>): string {
+  const direct = typeof args.query === 'string' ? args.query : typeof args.q === 'string' ? args.q : ''
+  if (direct.trim()) return direct.replace(/\s+/g, ' ').trim()
+  if (Array.isArray(args.queries)) {
+    const first = args.queries.find((item): item is string => typeof item === 'string' && item.trim().length > 0)
+    if (first) return first.replace(/\s+/g, ' ').trim()
+  }
+  return ''
+}
+
+/**
+ * UX-006: Build a query-aware SSE activity step strictly from a live structured tool call
+ * (actual search query, fetched URL/domain, YouTube video URL, or server calculation).
+ */
+export function buildToolStartActivity(
+  callId: string,
+  toolName: string,
+  args: Record<string, unknown>,
+): FreeChatActivity {
+  if (toolName.includes('search')) {
+    const rawQuery = extractSearchQueryFromArgs(args)
+    const concise = compactActivityText(rawQuery, 72)
+    return {
+      id: callId,
+      kind: 'search',
+      label: concise ? `Searching "${concise}"…` : 'Searching the web…',
+      detail: rawQuery || undefined,
+      query: rawQuery || undefined,
+      done: false,
+    }
+  }
+  if (toolName === 'calculate') {
+    return {
+      id: callId,
+      kind: 'thinking',
+      label: 'Verifying calculation…',
+      done: false,
+    }
+  }
+  if (toolName.includes('fetch')) {
+    const url = typeof args.url === 'string' ? args.url.trim() : ''
+    const dom = domainOf(url)
+    const ytId = extractYoutubeVideoId(url)
+    if (ytId) {
+      return {
+        id: callId,
+        kind: 'fetch',
+        label: 'Reading YouTube transcript…',
+        detail: url || undefined,
+        domain: 'youtube.com',
+        done: false,
+      }
+    }
+    return {
+      id: callId,
+      kind: 'fetch',
+      label: dom ? `Reading ${dom}…` : 'Reading page…',
+      detail: url || undefined,
+      domain: dom || undefined,
+      done: false,
+    }
+  }
+  return {
+    id: callId,
+    kind: 'thinking',
+    label: 'Checking sources…',
+    done: false,
+  }
+}
+
+/**
+ * UX-006: Transition a live tool activity step to its completed plain-English state
+ * (e.g. Searched "<query>", Read <domain>, Verified calculation: <result>).
+ */
+export function buildToolDoneActivity(
+  prev: FreeChatActivity,
+  opts?: {
+    isCalc?: boolean
+    calcRaw?: string
+    calcOk?: boolean
+    videoTitle?: string
+    /** True only when a YouTube transcript with timestamped cues was actually obtained. */
+    transcriptFound?: boolean
+  },
+): FreeChatActivity {
+  if (opts?.isCalc) {
+    const raw = (opts.calcRaw ?? '').replace(/\s+/g, ' ').trim()
+    const ok = opts.calcOk ?? !raw.startsWith('Calculation error')
+    return {
+      ...prev,
+      label: ok ? `Verified calculation: ${compactActivityText(raw, 60)}` : 'Calculation tool returned an error',
+      done: true,
+    }
+  }
+  if (prev.kind === 'search') {
+    const rawQuery = (prev.query ?? prev.detail ?? '').trim()
+    const concise = compactActivityText(rawQuery, 72)
+    return {
+      ...prev,
+      label: concise ? `Searched "${concise}"` : 'Searched the web',
+      done: true,
+    }
+  }
+  if (prev.kind === 'fetch') {
+    const isYt = Boolean(prev.detail && extractYoutubeVideoId(prev.detail))
+    if (isYt) {
+      return { ...prev, label: buildYoutubeTranscriptDoneLabel(opts?.transcriptFound === true, opts?.videoTitle), done: true }
+    }
+    const dom = prev.domain || (prev.detail ? domainOf(prev.detail) : '')
+    return {
+      ...prev,
+      label: dom ? `Read ${dom}` : 'Read page',
+      done: true,
+    }
+  }
+  return { ...prev, done: true }
+}
+
+/**
+ * UX-006: Completed YouTube transcript step label from the REAL fetch outcome.
+ * Never claims "Read YouTube transcript" when the transcript fetch failed or returned no cues.
+ */
+export function buildYoutubeTranscriptDoneLabel(found: boolean, videoTitle?: string): string {
+  if (!found) return 'No YouTube transcript available'
+  const title = videoTitle ? compactActivityText(videoTitle, 52) : ''
+  return title ? `Read YouTube transcript: ${title}` : 'Read YouTube transcript'
+}
+
+/** UX-006: Real-time citation verification phase activity step. */
+export function buildVerifyActivity(stage: 'start' | 'done', verifiedCount = 0): FreeChatActivity {
+  if (stage === 'start') {
+    return {
+      id: 'verify',
+      kind: 'thinking',
+      label: 'Verifying citations…',
+      done: false,
+    }
+  }
+  return {
+    id: 'verify',
+    kind: 'thinking',
+    label:
+      verifiedCount > 0
+        ? `Verified ${verifiedCount} ${verifiedCount === 1 ? 'citation' : 'citations'}`
+        : 'Checked citations',
+    done: true,
+  }
 }
 
 const g = globalThis as typeof globalThis & {
@@ -1003,11 +1171,12 @@ async function runMuseEmberMultimodalTurn(opts: {
       code = rawArgs || ''
     }
     const id = `calc-${opts.calculations.length + 1}`
-    opts.onActivity({ id, kind: 'thinking', label: 'Calculating on the server…', done: false })
+    const startAct = buildToolStartActivity(id, 'calculate', { code })
+    opts.onActivity(startAct)
     const rec = await runCalculation(code, opts.signal)
     opts.calculations.push(rec)
     console.info('[free-chat] calculate tool', JSON.stringify({ ok: rec.ok, code: rec.code.slice(0, 300), result: rec.result.slice(0, 300) }))
-    opts.onActivity({ id, kind: 'thinking', label: rec.ok ? `Calculated on the server: ${rec.result.slice(0, 60)}` : 'Calculation tool returned an error', done: true })
+    opts.onActivity(buildToolDoneActivity(startAct, { isCalc: true, calcRaw: rec.result, calcOk: rec.ok }))
     return rec.result
   }
 
@@ -1438,6 +1607,24 @@ export async function streamFreeChatTurn(opts: {
   let relatedVideos: FreeChatVideo[] = []
   let videoSearchPromise: Promise<FreeChatVideo[]> | null = null
   let resolvedWidget: FreeChatWidget | null = null
+  const youtubeTranscriptsByVideoId = new Map<string, YoutubeTranscriptData>()
+  const pendingYtTranscripts = new Map<string, Promise<YoutubeTranscriptData | null>>()
+  const warmYoutubeTranscript = (rawUrl: string) => {
+    const vid = extractYoutubeVideoId(rawUrl)
+    if (!vid || youtubeTranscriptsByVideoId.has(vid) || pendingYtTranscripts.has(vid) || pendingYtTranscripts.size >= 3) {
+      return
+    }
+    const p = fetchYoutubeTranscript(vid, { signal: turnAbort.signal })
+      .then((tr) => {
+        if (tr && tr.segments.length > 0 && tr.plainText) {
+          youtubeTranscriptsByVideoId.set(vid, tr)
+          addPassage(rawPassagesByUrl, normalizeSourceUrl(normalizeEvidenceUrl(rawUrl)), tr.plainText)
+        }
+        return tr
+      })
+      .catch(() => null)
+    pendingYtTranscripts.set(vid, p)
+  }
 
   const widgetPromise = resolveInstantWidget(opts.message, turnAbort.signal)
     .then((w) => {
@@ -1623,48 +1810,22 @@ export async function streamFreeChatTurn(opts: {
               args = {}
             }
             const toolName = String(b.name ?? '')
-            let act: FreeChatActivity
+            const act = buildToolStartActivity(callId, toolName, args)
             if (toolName.includes('search')) {
               searchCount += 1
-              const q = String(args.query ?? args.q ?? '').trim()
+              const q = act.query || ''
               startImageSearch(q || opts.message)
               startVideoSearch(q || opts.message)
-              act = {
-                id: callId,
-                kind: 'search',
-                label: q ? `Searching for "${q.slice(0, 64)}"` : 'Searching the web…',
-                detail: q || undefined,
-                done: false,
-              }
             } else if (toolName === 'calculate') {
               harnessCalcCalls.set(callId, String(args.code ?? ''))
-              act = {
-                id: callId,
-                kind: 'thinking',
-                label: 'Calculating on the server…',
-                done: false,
-              }
             } else if (toolName.includes('fetch')) {
               fetchCount += 1
-              const url = String(args.url ?? '').trim()
+              const url = typeof args.url === 'string' ? args.url.trim() : ''
               const dom = domainOf(url)
-              act = {
-                id: callId,
-                kind: 'fetch',
-                label: dom ? `Reading ${dom}…` : 'Reading page…',
-                detail: url || undefined,
-                done: false,
-              }
               if (url && dom) {
                 toolCallUrls.set(callId, url)
                 addSources([{ title: dom, url, domain: dom }])
-              }
-            } else {
-              act = {
-                id: callId,
-                kind: 'thinking',
-                label: 'Checking sources…',
-                done: false,
+                if (extractYoutubeVideoId(url)) warmYoutubeTranscript(url)
               }
             }
             activeTools.set(callId, act)
@@ -1688,9 +1849,23 @@ export async function streamFreeChatTurn(opts: {
           console.info('[free-chat] harness calculate tool', JSON.stringify({ ok, result: calcRaw.slice(0, 200) }))
         }
         if (prev) {
-          const doneAct: FreeChatActivity = isCalc
-            ? { ...prev, label: calcRaw.startsWith('Calculation error') ? 'Calculation tool returned an error' : 'Calculated on the server: ' + calcRaw.replace(/\s+/g, ' ').slice(0, 60), done: true }
-            : { ...prev, done: true }
+          const fetchedUrl = toolCallUrls.get(callId)
+          const ytId = fetchedUrl ? extractYoutubeVideoId(fetchedUrl) : null
+          let ytTranscript: YoutubeTranscriptData | undefined
+          if (ytId) {
+            const pending = pendingYtTranscripts.get(ytId)
+            if (!youtubeTranscriptsByVideoId.has(ytId) && pending) {
+              await Promise.race([pending, new Promise((r) => setTimeout(r, 1500))])
+            }
+            ytTranscript = youtubeTranscriptsByVideoId.get(ytId)
+          }
+          const doneAct = buildToolDoneActivity(prev, {
+            isCalc,
+            calcRaw,
+            calcOk: !calcRaw.startsWith('Calculation error'),
+            videoTitle: ytTranscript?.title,
+            transcriptFound: Boolean(ytTranscript && ytTranscript.segments.length > 0 && ytTranscript.plainText),
+          })
           activeTools.set(callId, doneAct)
           opts.onActivity(doneAct)
         }
@@ -1798,17 +1973,53 @@ export async function streamFreeChatTurn(opts: {
     )
   }
   // Zero-Drift Strict Citation Gate (Muse Ember 1.1 batched structured verifier + deterministic
-  // verbatim substring post-check + deterministic [N](#cite-cK) citationId contract).
+  // verbatim substring post-check + deterministic [N](#cite-cK) citationId contract + UX-005 YouTube timestamps).
+  if (pendingYtTranscripts.size > 0) {
+    await Promise.race([
+      Promise.allSettled([...pendingYtTranscripts.values()]),
+      new Promise((r) => setTimeout(r, 1200)),
+    ])
+  }
+  const hasCandidateCitations = candidateSources.length > 0 && answer.length > 0
+  if (hasCandidateCitations) {
+    opts.onActivity(buildVerifyActivity('start'))
+  }
   const strict = await verifyFreeChatCitations({
     answer,
     candidateSources,
     rawPassagesByUrl,
     maxSources,
     signal: opts.signal,
+    youtubeTranscriptsByVideoId,
+    onYoutubeTranscriptFetch: (ev) => {
+      const id = `yt-tr-${ev.videoId}`
+      if (ev.stage === 'start') {
+        opts.onActivity({
+          id,
+          kind: 'fetch',
+          label: 'Reading YouTube transcript…',
+          detail: ev.url,
+          domain: 'youtube.com',
+          done: false,
+        })
+      } else {
+        opts.onActivity({
+          id,
+          kind: 'fetch',
+          label: buildYoutubeTranscriptDoneLabel(ev.found === true, ev.title),
+          detail: ev.url,
+          domain: 'youtube.com',
+          done: true,
+        })
+      }
+    },
   })
   const finalSources: FreeChatSource[] = strict.sources
   const finalCitations: Record<string, VerifiedCitation> = strict.citations
   const numberedAnswer = strict.text
+  if (hasCandidateCitations) {
+    opts.onActivity(buildVerifyActivity('done', Object.keys(finalCitations).length))
+  }
   // Final streamed snapshot carries the same strictly verified text + sources + citations as the done event.
   if (answer) {
     opts.onDelta(numberedAnswer)
