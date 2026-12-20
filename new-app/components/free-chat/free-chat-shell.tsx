@@ -559,6 +559,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
   const [copiedId, setCopiedId] = useState<string | null>(null)
   const [imageMode, setImageMode] = useState(false)
   const [imageTransparent, setImageTransparent] = useState(false)
+  const [imageAspectRatio, setImageAspectRatio] = useState<'1:1' | '16:9' | '9:16' | '3:4' | '4:3'>('1:1')
   const [focus, setFocus] = useState<FreeChatFocus>('web')
   const [depth, setDepth] = useState<FreeChatDepth>('balanced')
   const [siteDomain, setSiteDomain] = useState('')
@@ -925,6 +926,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
     setInput('')
     setImageMode(false)
     setImageTransparent(false)
+    setImageAspectRatio('1:1')
     setAttachments((prev) => {
       for (const a of prev) if (a.previewUrl) URL.revokeObjectURL(a.previewUrl)
       return prev.length ? [] : prev
@@ -1050,7 +1052,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
             body: JSON.stringify({
               prompt: text,
               count: 1,
-              aspectRatio: '1:1',
+              aspectRatio: imageAspectRatio,
               transparent: imageTransparent,
             }),
             signal: ctrl.signal,
@@ -1313,7 +1315,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
         patchAssistant((m) => (m.streaming ? { ...m, streaming: false } : m))
       }
     },
-    [input, attachments, streaming, webSearch, imageMode, imageTransparent, focus, depth, siteDomain, setServerChatId, userScope, isMobileViewport],
+    [input, attachments, streaming, webSearch, imageMode, imageTransparent, imageAspectRatio, focus, depth, siteDomain, setServerChatId, userScope, isMobileViewport],
   )
 
   /** Regenerate and Retry share one in-place path: replace this assistant response, never append a duplicate turn. */
@@ -1493,23 +1495,33 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
         </div>
 
         <div className="flex items-center gap-2 text-xs text-muted-foreground">
-          <button
-            type="button"
-            role="switch"
-            aria-checked={webSearch}
-            data-testid="live-web-search-toggle"
-            onClick={() => setWebSearch((v) => !v)}
-            title={webSearch ? 'Click to turn off live web search for direct answers' : 'Click to turn on live web search'}
-            className={cn(
-              'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors',
-              webSearch
-                ? 'bg-[#eaf7f1] text-[#0e6b4a] hover:bg-[#dbf2e7]'
-                : 'bg-[#f1f5f9] text-[#64748b] hover:bg-[#e2e8f0]',
-            )}
-          >
-            <span className={cn('size-1.5 rounded-full', webSearch ? 'bg-[#0e8a5f]' : 'bg-[#94a3b8]')} />
-            {webSearch ? 'Live web search' : 'Web search off'}
-          </button>
+          {imageMode ? (
+            <Link
+              href={hrefs.images}
+              data-testid="chat-open-images-studio-top"
+              className="inline-flex items-center gap-1 rounded-full border border-[#1652f0]/20 bg-[#eaf1ff] px-2.5 py-1 text-[11px] font-medium text-[#0f3fc4] transition-colors hover:bg-[#dce8ff]"
+            >
+              <span>Open Images Studio ↗</span>
+            </Link>
+          ) : (
+            <button
+              type="button"
+              role="switch"
+              aria-checked={webSearch}
+              data-testid="live-web-search-toggle"
+              onClick={() => setWebSearch((v) => !v)}
+              title={webSearch ? 'Click to turn off live web search for direct answers' : 'Click to turn on live web search'}
+              className={cn(
+                'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors',
+                webSearch
+                  ? 'bg-[#eaf7f1] text-[#0e6b4a] hover:bg-[#dbf2e7]'
+                  : 'bg-[#f1f5f9] text-[#64748b] hover:bg-[#e2e8f0]',
+              )}
+            >
+              <span className={cn('size-1.5 rounded-full', webSearch ? 'bg-[#0e8a5f]' : 'bg-[#94a3b8]')} />
+              {webSearch ? 'Live web search' : 'Web search off'}
+            </button>
+          )}
         </div>
       </div>
 
@@ -1650,15 +1662,13 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
       {/* Bottom toolbar: stays on one row when the desktop Research rail narrows the composer (compact). */}
       <div
         className={cn(
-          'flex items-center justify-between gap-2 px-3.5 pb-3 pt-1',
+          'flex flex-nowrap items-end justify-between gap-2 px-3.5 pb-3 pt-1',
           mobileComposerCollapsed && 'max-md:hidden',
-          // Compact (desktop Research rail open) only applies at lg+, where the rail exists.
-          compact ? 'flex-wrap lg:flex-nowrap' : 'flex-wrap',
         )}
       >
         <div
           className={cn(
-            'flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground',
+            'flex min-w-0 flex-1 items-center gap-1.5 text-xs text-muted-foreground',
             // Below lg the mobile Research Bar is inline, so keep wrapping and never clip controls.
             compact ? 'flex-wrap lg:flex-nowrap lg:overflow-hidden' : 'flex-wrap',
           )}
@@ -1802,34 +1812,64 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
             <span>Create image</span>
           </button>
           {imageMode && (
-            <button
-              type="button"
-              onClick={() => setImageTransparent((v) => !v)}
-              aria-pressed={imageTransparent}
-              className={cn(
-                'inline-flex h-8 items-center gap-1 rounded-lg border px-2 text-[11px] font-medium transition-all',
-                imageTransparent
-                  ? 'border-[#1652f0]/40 bg-[#eaf1ff] text-[#0f3fc4]'
-                  : 'border-border bg-white text-muted-foreground hover:text-foreground',
-              )}
-            >
-              <span>{imageTransparent ? 'Transparent PNG on' : 'Transparent PNG'}</span>
-            </button>
+            <>
+              <button
+                type="button"
+                data-testid="chat-image-transparent-toggle"
+                onClick={() => setImageTransparent((v) => !v)}
+                aria-pressed={imageTransparent}
+                className={cn(
+                  'inline-flex h-8 items-center gap-1 rounded-lg border px-2 text-[11px] font-medium transition-all',
+                  imageTransparent
+                    ? 'border-[#1652f0]/40 bg-[#eaf1ff] text-[#0f3fc4]'
+                    : 'border-border bg-white text-muted-foreground hover:text-foreground',
+                )}
+              >
+                <span>{imageTransparent ? 'Transparent PNG on' : 'Transparent PNG'}</span>
+              </button>
+              <label className="inline-flex h-8 items-center gap-1 rounded-lg border border-border bg-white px-2 text-[11px] font-medium text-[#334155]">
+                <span className="text-[#64748b]">Ratio</span>
+                <select
+                  aria-label="Image aspect ratio"
+                  data-testid="chat-image-ratio-select"
+                  value={imageAspectRatio}
+                  onChange={(e) => setImageAspectRatio(e.target.value as '1:1' | '16:9' | '9:16' | '3:4' | '4:3')}
+                  className="bg-transparent font-semibold text-[#0b1f33] focus:outline-none"
+                >
+                  <option value="1:1">1:1</option>
+                  <option value="16:9">16:9</option>
+                  <option value="9:16">9:16</option>
+                  <option value="3:4">3:4</option>
+                  <option value="4:3">4:3</option>
+                </select>
+              </label>
+            </>
           )}
           {!compact && (
             <span className="hidden sm:inline">
-              {webSearch ? 'Free unlimited chat · Clickable web citations · Enter to send' : 'Free unlimited chat · Direct Muse Ember 1.1 · Enter to send'}
+              {imageMode ? (
+                <>
+                  Free image creation · Need 19 styles or batch?{' '}
+                  <Link href={hrefs.images} className="font-medium text-[#1652f0] hover:underline">
+                    Open Images Studio ↗
+                  </Link>
+                </>
+              ) : webSearch ? (
+                'Free unlimited chat · Clickable web citations · Enter to send'
+              ) : (
+                'Free unlimited chat · Direct Muse Ember 1.1 · Enter to send'
+              )}
             </span>
           )}
         </div>
 
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2 self-end">
           {streaming ? (
             <button
               type="button"
               onClick={handleStop}
               aria-label="Stop generating"
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#0b1f33] px-3.5 text-xs font-medium text-white transition-colors hover:bg-[#1e3a8a]"
+              className="inline-flex h-11 sm:h-9 items-center gap-1.5 rounded-xl bg-[#0b1f33] px-3.5 text-xs font-medium text-white transition-colors hover:bg-[#1e3a8a]"
             >
               <Square className="size-3 fill-current" aria-hidden />
               Stop
@@ -1837,10 +1877,11 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
           ) : (
             <button
               type="button"
+              data-testid="chat-send-btn"
               onClick={() => void sendMessage()}
               disabled={!input.trim() && attachments.length === 0}
               aria-label="Send message"
-              className="inline-flex size-9 items-center justify-center rounded-xl bg-[#1652f0] text-white shadow-xs transition-all duration-200 hover:bg-[#0f3fc4] disabled:cursor-not-allowed disabled:bg-[#d5dfea] disabled:text-white"
+              className="inline-flex size-11 sm:size-9 items-center justify-center rounded-xl bg-[#1652f0] text-white shadow-xs transition-all duration-200 hover:bg-[#0f3fc4] disabled:cursor-not-allowed disabled:bg-[#d5dfea] disabled:text-white"
             >
               <ArrowUp className="size-4" aria-hidden />
             </button>

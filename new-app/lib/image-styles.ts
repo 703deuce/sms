@@ -51,7 +51,7 @@ export interface ImageStylePreset {
 }
 
 export const STYLE_TABS: { id: ImageStyleTab; label: string; pill?: string }[] = [
-  { id: 'loras', label: 'Custom Styles', pill: '7' },
+  { id: 'loras', label: 'Signature Styles', pill: '7' },
   { id: 'featured', label: 'Featured' },
   { id: 'logos', label: 'Logos & PNG', pill: 'Alpha' },
   { id: 'photo', label: 'Photo & Cinema' },
@@ -66,7 +66,7 @@ export const IMAGE_STYLES: ImageStylePreset[] = [
     shortDesc: 'Tactile stylized 3D character render',
     category: 'illustration',
     featured: true,
-    badge: 'Custom LoRA',
+    badge: 'Signature',
     lora: 'transovo-3d-character',
     loraScale: 0.85,
     trigger: 'trsv3d',
@@ -81,7 +81,7 @@ export const IMAGE_STYLES: ImageStylePreset[] = [
     shortDesc: 'Theatrical anime key visual',
     category: 'illustration',
     featured: true,
-    badge: 'Custom LoRA',
+    badge: 'Signature',
     lora: 'anime-manga-hero',
     loraScale: 0.85,
     trigger: 'trsvanime',
@@ -97,7 +97,7 @@ export const IMAGE_STYLES: ImageStylePreset[] = [
     category: 'logos',
     featured: true,
     autoTransparent: true,
-    badge: 'Custom LoRA · PNG',
+    badge: 'Cutout PNG',
     lora: 'die-cut-stickers',
     loraScale: 0.85,
     trigger: 'trsvsticker',
@@ -112,7 +112,7 @@ export const IMAGE_STYLES: ImageStylePreset[] = [
     shortDesc: 'Hand-sculpted stop-motion charm',
     category: 'illustration',
     featured: true,
-    badge: 'Custom LoRA',
+    badge: 'Signature',
     lora: 'claymation-toy-figure',
     loraScale: 0.85,
     trigger: 'trsvclay',
@@ -127,7 +127,7 @@ export const IMAGE_STYLES: ImageStylePreset[] = [
     shortDesc: 'Rain-slick nocturnal neo-Tokyo cinema',
     category: 'photo',
     featured: true,
-    badge: 'Custom LoRA',
+    badge: 'Signature',
     lora: 'cyberpunk-neon-cinematic',
     loraScale: 0.85,
     trigger: 'trsvcyber',
@@ -142,7 +142,7 @@ export const IMAGE_STYLES: ImageStylePreset[] = [
     shortDesc: 'Halftone ink & retro color plates',
     category: 'illustration',
     featured: true,
-    badge: 'Custom LoRA',
+    badge: 'Signature',
     lora: 'vintage-comic-popart',
     loraScale: 0.85,
     trigger: 'trsvcomic',
@@ -157,7 +157,7 @@ export const IMAGE_STYLES: ImageStylePreset[] = [
     shortDesc: 'Editorial founder & campaign portrait',
     category: 'photo',
     featured: true,
-    badge: 'Custom LoRA',
+    badge: 'Signature',
     lora: 'studio-executive-portrait',
     loraScale: 0.85,
     trigger: 'trsvportrait',
@@ -566,5 +566,35 @@ export const SHOWCASE_ITEMS: ShowcaseItem[] = [
     height: 1024,
     aspectRatio: '1:1',
     category: 'illustration',
+  },
+]
+
+
+export const AUTO_SURPRISE_PROMPTS: string[] = [
+  'Minimalist ceramic espresso cup on a sunlit travertine table with crisp morning palm shadows, editorial product photography',
+  'Sculptural cobalt glass geometric falcon emblem, crisp studio rim lighting, isolated transparent PNG',
+  'Sun-drenched Mediterranean coastal courtyard with olive trees and limestone arches at golden hour, architectural photography',
+  'Playful handcrafted clay figurine of a barista fox pouring latte art, warm studio softbox lighting',
+  'Editorial botanical perfume bottle filled with amber liquid on frosted glass, delicate water droplets, luxury campaign shot',
+  'Clean Swiss modernist design festival poster with bold geometric waves in cobalt blue and alabaster',
+]
+
+export const QUICK_EDIT_CHIPS: { label: string; prompt: string; transparent?: boolean }[] = [
+  {
+    label: 'Remove background',
+    prompt: 'Isolate the main subject cleanly on a pure transparent background with crisp edges',
+    transparent: true,
+  },
+  {
+    label: 'Golden hour lighting',
+    prompt: 'Transform the lighting to warm golden hour sunlight with soft cinematic rim highlights',
+  },
+  {
+    label: 'Studio product backdrop',
+    prompt: 'Place the subject on a clean luxury architectural travertine plinth with soft studio lighting',
+  },
+  {
+    label: 'Make it 3D clay',
+    prompt: 'Restyle the subject as a tactile handcrafted stop-motion 3D clay figurine with matte studio lighting',
   },
 ]

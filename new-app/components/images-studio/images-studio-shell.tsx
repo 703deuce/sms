@@ -2,20 +2,18 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
+  ArrowUp,
   Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   ChevronUp,
-  Download,
-  Expand,
+  Dices,
   ImagePlus,
-  Pencil,
-  RefreshCw,
+  Search,
   SlidersHorizontal,
   Sparkles,
   Trash2,
-  Upload,
   Wand2,
   X,
 } from 'lucide-react'
@@ -23,8 +21,10 @@ import { toast } from 'sonner'
 import { SidebarTrigger } from '@/components/ui/sidebar'
 import {
   ASPECT_RATIOS,
+  AUTO_SURPRISE_PROMPTS,
   IMAGE_STYLES,
   LORA_STYLES,
+  QUICK_EDIT_CHIPS,
   SHOWCASE_ITEMS,
   STYLE_TABS,
   getStyleById,
@@ -35,43 +35,35 @@ import {
   type ShowcaseItem,
 } from '@/lib/image-styles'
 import {
+  clearCreations,
   consumeStudioHandoff,
   deleteCreation,
-  getImageDownloadFilename,
   loadCreations,
   saveCreations,
   type StoredCreation,
 } from '@/lib/image-gallery-db'
 import { CustomerSafeImageError, toCustomerSafeImageError } from '@/lib/image-error-copy'
 import { cn } from '@/lib/utils'
-
-const CHECKERBOARD_STYLE: React.CSSProperties = {
-  backgroundColor: '#f8fafc',
-  backgroundImage:
-    'linear-gradient(45deg, #e2e8f0 25%, transparent 25%), linear-gradient(-45deg, #e2e8f0 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #e2e8f0 75%), linear-gradient(-45deg, transparent 75%, #e2e8f0 75%)',
-  backgroundSize: '18px 18px',
-  backgroundPosition: '0 0, 0 9px, 9px -9px, -9px 0px',
-}
-
-type ExploreFilter = 'all' | 'loras' | 'logos' | 'photo' | 'illustration'
-
-const EXPLORE_FILTERS: { id: ExploreFilter; label: string }[] = [
-  { id: 'all', label: 'All Showcase' },
-  { id: 'loras', label: 'Custom LoRAs' },
-  { id: 'logos', label: 'Logos & PNG' },
-  { id: 'photo', label: 'Photo & Cinema' },
-  { id: 'illustration', label: 'Illustration & 3D' },
-]
+import {
+  EXPLORE_FILTERS,
+  inferAspectRatio,
+  type ExploreFilter,
+  type LightboxItem,
+  type PendingGenerationJob,
+} from '@/components/images-studio/images-studio-types'
+import {
+  GenerationSkeletonCard,
+  MasonryCreationCard,
+  MasonryShowcaseCard,
+} from '@/components/images-studio/masonry-cards'
+import { ImagesLightbox } from '@/components/images-studio/images-lightbox'
 
 function CheckerIcon({ className }: { className?: string }) {
   return (
-    <svg viewBox="0 0 16 16" fill="none" className={className} aria-hidden>
-      <rect x="1" y="1" width="14" height="14" rx="3" stroke="currentColor" strokeWidth="1.4" />
-      <rect x="2.5" y="2.5" width="3.5" height="3.5" fill="currentColor" fillOpacity="0.35" />
-      <rect x="9.5" y="2.5" width="3.5" height="3.5" fill="currentColor" fillOpacity="0.35" />
-      <rect x="6" y="6" width="3.5" height="3.5" fill="currentColor" fillOpacity="0.35" />
-      <rect x="2.5" y="9.5" width="3.5" height="3.5" fill="currentColor" fillOpacity="0.35" />
-      <rect x="9.5" y="9.5" width="3.5" height="3.5" fill="currentColor" fillOpacity="0.35" />
+    <svg viewBox="0 0 16 16" fill="none" aria-hidden="true" className={className}>
+      <rect x="1.5" y="1.5" width="13" height="13" rx="3" stroke="currentColor" strokeWidth="1.25" />
+      <rect x="2.5" y="2.5" width="5.5" height="5.5" fill="currentColor" fillOpacity="0.28" />
+      <rect x="8" y="8" width="5.5" height="5.5" fill="currentColor" fillOpacity="0.28" />
     </svg>
   )
 }
@@ -84,77 +76,71 @@ function RatioGlyph({ ratio }: { ratio: AspectRatioId }) {
     '3:4': 'h-3.5 w-2.5',
     '4:3': 'h-2.5 w-3.5',
   }
-  return <span className={cn('inline-block rounded-[2px] border-[1.5px] border-current', dims[ratio])} aria-hidden />
+  return <span aria-hidden="true" className={cn('inline-block rounded-[2px] border-[1.5px] border-current', dims[ratio])} />
 }
 
 function StudioAtmosphere() {
   return (
-    <div aria-hidden className="pointer-events-none absolute inset-x-0 top-0 -z-10 h-[420px] overflow-hidden">
+    <div aria-hidden="true" className="pointer-events-none fixed inset-0 -z-10 overflow-hidden">
       <div
-        className="absolute -inset-x-10 -top-24 h-[340px] opacity-90"
+        className="absolute inset-0"
         style={{
           background:
-            'radial-gradient(55% 75% at 18% 15%, rgba(22, 82, 240, 0.11) 0%, transparent 65%), radial-gradient(48% 68% at 84% 18%, rgba(45, 212, 191, 0.11) 0%, transparent 65%), linear-gradient(180deg, #f4f7fc 0%, #ffffff 100%)',
+            'radial-gradient(64% 48% at 14% 0%, rgba(22, 82, 240, 0.085) 0%, rgba(22, 82, 240, 0) 68%), radial-gradient(52% 44% at 88% 6%, rgba(56, 189, 248, 0.09) 0%, rgba(56, 189, 248, 0) 66%), linear-gradient(180deg, #f8fbff 0%, #ffffff 34%, #fafcff 100%)',
         }}
       />
     </div>
   )
 }
 
-function triggerDownload(url: string, filename: string) {
-  const a = document.createElement('a')
-  a.href = url
-  a.download = filename
-  document.body.appendChild(a)
-  a.click()
-  a.remove()
+function showcaseToLightbox(item: ShowcaseItem): LightboxItem {
+  return {
+    id: item.id,
+    imageUrl: item.imageUrl,
+    prompt: item.prompt,
+    styleId: item.styleId,
+    styleLabel: item.styleLabel,
+    lora: item.lora ?? null,
+    width: item.width,
+    height: item.height,
+    aspectRatio: item.aspectRatio,
+    transparent: item.transparent,
+    title: item.title,
+    isCreation: false,
+  }
 }
 
-async function urlToDataUrl(url: string): Promise<string> {
-  if (url.startsWith('data:')) return url
-  const res = await fetch(url)
-  const blob = await res.blob()
-  return new Promise<string>((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onload = () => resolve(String(reader.result || ''))
-    reader.onerror = () => reject(new Error('Failed to read image'))
-    reader.readAsDataURL(blob)
-  })
-}
-
-function inferAspectRatio(width?: number, height?: number): AspectRatioId {
-  if (!width || !height) return '1:1'
-  const r = width / height
-  if (r > 1.55) return '16:9'
-  if (r > 1.18) return '4:3'
-  if (r < 0.65) return '9:16'
-  if (r < 0.85) return '3:4'
-  return '1:1'
-}
-
-interface LightboxItem {
-  id: string
-  title?: string
-  imageUrl: string
-  prompt: string
-  styleId: string | null
-  styleLabel: string
-  lora?: string | null
-  transparent?: boolean
-  width: number
-  height: number
-  aspectRatio: AspectRatioId
-  seed?: number
-  elapsedMs?: number
-  isEdit?: boolean
-  isCreation: boolean
+function creationToLightbox(item: StoredCreation): LightboxItem {
+  const style = getStyleById(item.styleId)
+  return {
+    id: item.id,
+    imageUrl: item.dataUrl,
+    prompt: item.prompt,
+    styleId: item.styleId,
+    styleLabel: style?.name ?? (item.isEdit ? 'Edited Image' : 'Studio Creation'),
+    lora: item.lora ?? style?.lora ?? null,
+    width: item.width,
+    height: item.height,
+    aspectRatio: inferAspectRatio(item.width, item.height),
+    transparent: item.transparent,
+    seed: item.seed,
+    elapsedMs: item.elapsedMs,
+    isCreation: true,
+    isEdit: item.isEdit,
+  }
 }
 
 export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string }) {
   const [viewMode, setViewMode] = useState<'explore' | 'creations'>('explore')
   const [exploreFilter, setExploreFilter] = useState<ExploreFilter>('all')
+  const [showcaseQuery, setShowcaseQuery] = useState('')
+  const [creationsQuery, setCreationsQuery] = useState('')
+  const [creationsFilter, setCreationsFilter] = useState<'all' | 'transparent'>('all')
+  const [confirmClearOpen, setConfirmClearOpen] = useState(false)
+
+  // IMG-UX-002: Default to Auto (null) — never silently lock a style on fresh load
   const [prompt, setPrompt] = useState('')
-  const [selectedStyleId, setSelectedStyleId] = useState<string | null>('transovo-3d-character')
+  const [selectedStyleId, setSelectedStyleId] = useState<string | null>(null)
   const [styleDrawerOpen, setStyleDrawerOpen] = useState(false)
   const [activeStyleTab, setActiveStyleTab] = useState<ImageStyleTab>('loras')
   const [aspectRatio, setAspectRatio] = useState<AspectRatioId>('1:1')
@@ -162,8 +148,11 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
   const [transparent, setTransparent] = useState<boolean>(false)
   const [referenceImage, setReferenceImage] = useState<string | null>(null)
   const [dragActive, setDragActive] = useState(false)
+  const [composerFocused, setComposerFocused] = useState(false)
+  const [surpriseIndex, setSurpriseIndex] = useState(0)
 
   const [generating, setGenerating] = useState(false)
+  const [pendingJob, setPendingJob] = useState<PendingGenerationJob | null>(null)
   const [progressPct, setProgressPct] = useState(0)
   const [progressText, setProgressText] = useState('')
   const [elapsedSec, setElapsedSec] = useState(0)
@@ -171,31 +160,23 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
 
   const [activeResults, setActiveResults] = useState<StoredCreation[]>([])
   const [creations, setCreations] = useState<StoredCreation[]>([])
-  const [lightboxItem, setLightboxItem] = useState<LightboxItem | null>(null)
-  const [lightboxBackdrop, setLightboxBackdrop] = useState<'checker' | 'light' | 'dark'>('checker')
+  const [lightboxContext, setLightboxContext] = useState<{ items: LightboxItem[]; index: number } | null>(null)
 
-  const [loraScroll, setLoraScroll] = useState({ canLeft: false, canRight: true })
+  const [styleScroll, setStyleScroll] = useState({ canLeft: false, canRight: true })
+  const [heroVisible, setHeroVisible] = useState(true)
 
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
-  const dockRef = useRef<HTMLDivElement | null>(null)
+  const dockInputRef = useRef<HTMLInputElement | null>(null)
+  const heroComposerRef = useRef<HTMLDivElement | null>(null)
   const resultsRef = useRef<HTMLDivElement | null>(null)
-  const loraStripRef = useRef<HTMLDivElement | null>(null)
+  const styleStripRef = useRef<HTMLDivElement | null>(null)
   const abortRef = useRef<AbortController | null>(null)
   const transparentManuallyToggledRef = useRef(false)
   const creationsRef = useRef<StoredCreation[]>([])
   const activeResultsRef = useRef<StoredCreation[]>([])
   const pendingDeletesRef = useRef<
-    Map<
-      string,
-      {
-        item: StoredCreation
-        timerId: number
-        wasInActiveResults: boolean
-        creationsIndex: number
-        activeIndex: number
-      }
-    >
+    Map<string, { timerId: number; item: StoredCreation; wasInResults: boolean }>
   >(new Map())
 
   creationsRef.current = creations
@@ -204,10 +185,34 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
   const selectedStyle = useMemo(() => getStyleById(selectedStyleId), [selectedStyleId])
   const tabStyles = useMemo(() => getStylesForTab(activeStyleTab), [activeStyleTab])
 
+  const ghostSuggestion = useMemo(() => {
+    if (referenceImage) return QUICK_EDIT_CHIPS[0]?.prompt ?? ''
+    if (selectedStyle) return selectedStyle.samplePrompt
+    return AUTO_SURPRISE_PROMPTS[surpriseIndex % AUTO_SURPRISE_PROMPTS.length]
+  }, [referenceImage, selectedStyle, surpriseIndex])
+
   const filteredShowcase = useMemo(() => {
-    if (exploreFilter === 'all') return SHOWCASE_ITEMS
-    return SHOWCASE_ITEMS.filter((item) => item.category === exploreFilter)
-  }, [exploreFilter])
+    const q = showcaseQuery.trim().toLowerCase()
+    return SHOWCASE_ITEMS.filter((item) => {
+      if (exploreFilter !== 'all' && item.category !== exploreFilter) return false
+      if (!q) return true
+      return (
+        item.title.toLowerCase().includes(q) ||
+        item.prompt.toLowerCase().includes(q) ||
+        item.styleLabel.toLowerCase().includes(q)
+      )
+    })
+  }, [exploreFilter, showcaseQuery])
+
+  const filteredCreations = useMemo(() => {
+    const q = creationsQuery.trim().toLowerCase()
+    return creations.filter((item) => {
+      if (creationsFilter === 'transparent' && !item.transparent) return false
+      if (!q) return true
+      const styleName = getStyleById(item.styleId)?.name.toLowerCase() ?? ''
+      return item.prompt.toLowerCase().includes(q) || styleName.includes(q)
+    })
+  }, [creations, creationsFilter, creationsQuery])
 
   useEffect(() => {
     let active = true
@@ -219,6 +224,7 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
     }
   }, [userScope])
 
+  // Consume studio handoff OR URL share query params (?prompt=&style=&ratio=&transparent=)
   useEffect(() => {
     const handoff = consumeStudioHandoff()
     if (handoff) {
@@ -226,9 +232,22 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
       if (handoff.imageUrl) setReferenceImage(handoff.imageUrl)
       if (typeof handoff.transparent === 'boolean') setTransparent(handoff.transparent)
       if (handoff.styleId) setSelectedStyleId(handoff.styleId)
+      return
+    }
+    if (typeof window !== 'undefined') {
+      const sp = new URLSearchParams(window.location.search)
+      const qPrompt = sp.get('prompt')
+      const qStyle = sp.get('style')
+      const qRatio = sp.get('ratio') as AspectRatioId | null
+      const qTrans = sp.get('transparent')
+      if (qPrompt) setPrompt(qPrompt)
+      if (qStyle && getStyleById(qStyle)) setSelectedStyleId(qStyle)
+      if (qRatio && ASPECT_RATIOS.some((a) => a.id === qRatio)) setAspectRatio(qRatio)
+      if (qTrans === '1' || qTrans === 'true') setTransparent(true)
     }
   }, [])
 
+  // Active generation elapsed timer only (never runs when idle)
   useEffect(() => {
     if (!generating) {
       setElapsedSec(0)
@@ -241,36 +260,42 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
     return () => window.clearInterval(id)
   }, [generating])
 
+  // IMG-UX-008: Observe hero composer to toggle floating bottom composer dock
   useEffect(() => {
-    if (!lightboxItem) return
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setLightboxItem(null)
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [lightboxItem])
+    const el = heroComposerRef.current
+    if (!el || typeof IntersectionObserver === 'undefined') return
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0]
+        if (entry) setHeroVisible(entry.isIntersecting)
+      },
+      { threshold: 0.05 },
+    )
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
 
   useEffect(() => {
     const el = textareaRef.current
     if (!el) return
     el.style.height = 'auto'
-    el.style.height = String(Math.min(el.scrollHeight, 144)) + 'px'
+    el.style.height = String(Math.min(el.scrollHeight, 128)) + 'px'
   }, [prompt])
 
-  const syncLoraScroll = useCallback(() => {
-    const el = loraStripRef.current
+  const syncStyleScroll = useCallback(() => {
+    const el = styleStripRef.current
     if (!el) return
-    setLoraScroll({
+    setStyleScroll({
       canLeft: el.scrollLeft > 4,
       canRight: el.scrollLeft + el.clientWidth < el.scrollWidth - 4,
     })
   }, [])
 
   useEffect(() => {
-    syncLoraScroll()
-    window.addEventListener('resize', syncLoraScroll)
-    return () => window.removeEventListener('resize', syncLoraScroll)
-  }, [syncLoraScroll])
+    syncStyleScroll()
+    window.addEventListener('resize', syncStyleScroll)
+    return () => window.removeEventListener('resize', syncStyleScroll)
+  }, [syncStyleScroll, styleDrawerOpen])
 
   useEffect(() => {
     const pendingMap = pendingDeletesRef.current
@@ -283,8 +308,8 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
     }
   }, [userScope])
 
-  const scrollLoraStrip = useCallback((delta: number) => {
-    loraStripRef.current?.scrollBy({ left: delta, behavior: 'smooth' })
+  const scrollStyleStrip = useCallback((delta: number) => {
+    styleStripRef.current?.scrollBy({ left: delta, behavior: 'smooth' })
   }, [])
 
   const handleSelectStyle = useCallback(
@@ -306,6 +331,21 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
     [selectedStyleId],
   )
 
+  const handleSurpriseMe = useCallback(() => {
+    const nextIdx = surpriseIndex + 1
+    setSurpriseIndex(nextIdx)
+    if (selectedStyle) {
+      const pool = [
+        selectedStyle.samplePrompt,
+        ...AUTO_SURPRISE_PROMPTS,
+      ]
+      setPrompt(pool[nextIdx % pool.length])
+    } else {
+      setPrompt(AUTO_SURPRISE_PROMPTS[nextIdx % AUTO_SURPRISE_PROMPTS.length])
+    }
+    textareaRef.current?.focus()
+  }, [selectedStyle, surpriseIndex])
+
   const handleFilePicked = useCallback((file: File | null | undefined) => {
     if (!file) return
     if (!file.type.startsWith('image/')) {
@@ -315,10 +355,19 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
     const reader = new FileReader()
     reader.onload = () => {
       setReferenceImage(String(reader.result || ''))
+      setPrompt('')
       setErrorMsg(null)
       textareaRef.current?.focus()
     }
     reader.readAsDataURL(file)
+  }, [])
+
+  const handleCancelGeneration = useCallback(() => {
+    abortRef.current?.abort()
+    setGenerating(false)
+    setPendingJob(null)
+    setProgressPct(0)
+    setProgressText('')
   }, [])
 
   const handleGenerate = useCallback(
@@ -333,8 +382,9 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
     }) => {
       const effectivePrompt = (overrides?.prompt ?? prompt).trim()
       if (!effectivePrompt) {
-        setErrorMsg('Describe what you want to create, or click Use prompt on any showcase piece below.')
-        textareaRef.current?.focus()
+        setErrorMsg('Describe what you want to create, or tap Surprise me for inspiration.')
+        if (heroVisible) textareaRef.current?.focus()
+        else dockInputRef.current?.focus()
         return
       }
 
@@ -351,14 +401,19 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
 
       setErrorMsg(null)
       setGenerating(true)
-      setProgressPct(0)
+      setPendingJob({
+        count: targetCount,
+        aspectRatio: targetAspect,
+        prompt: effectivePrompt,
+        styleName: targetStyle?.name ?? null,
+      })
       setProgressPct(10)
       setProgressText(
         targetRef
           ? 'Preparing your reference image…'
-          : targetStyle?.lora
-            ? 'Loading ' + targetStyle.name + ' style model…'
-            : 'Setting up your studio…',
+          : targetStyle
+            ? 'Preparing ' + targetStyle.name + '…'
+            : 'Preparing studio…',
       )
 
       try {
@@ -373,186 +428,201 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
             aspectRatio: targetAspect,
             count: targetCount,
             transparent: targetTransparent,
-            referenceImageBase64: targetRef,
-            seed: overrides?.seed ?? null,
+            referenceImage: targetRef ?? null,
+            seed: overrides?.seed,
           }),
           signal: controller.signal,
         })
 
         if (!res.ok) {
-          const data = await res.json().catch(() => ({}))
-          throw new CustomerSafeImageError(data.error || 'We ran into a hiccup creating your image. Please try again.')
+          const errData = await res.json().catch(() => ({}))
+          throw new CustomerSafeImageError(
+            typeof errData?.error === 'string'
+              ? errData.error
+              : 'Our image studio hit a brief snag. Please try again.',
+          )
         }
 
-        const reader = res.body?.getReader()
-        if (!reader) throw new CustomerSafeImageError('Connection hiccup while rendering your images. Please try again.')
+        if (!res.body) {
+          throw new CustomerSafeImageError('Connection interrupted while rendering. Please try again.')
+        }
 
+        const reader = res.body.getReader()
         const decoder = new TextDecoder()
         let buffer = ''
-        let finalImages: StoredCreation[] = []
-        // Batch-1 images streamed via partialImages (8x); merged on an incremental done (DEF-08).
-        const partialImages: StoredCreation[] = []
-        const dedupeById = (items: StoredCreation[]) => {
-          const seen = new Set<string>()
-          return items.filter((img) => {
-            if (seen.has(img.id)) return false
-            seen.add(img.id)
-            return true
-          })
-        }
+        let eventName = 'message'
+        let receivedImages: StoredCreation[] = []
 
         while (true) {
           const { done, value } = await reader.read()
           if (done) break
           buffer += decoder.decode(value, { stream: true })
+          const lines = buffer.split('\n')
+          buffer = lines.pop() ?? ''
 
-          const events = buffer.split('\n\n')
-          buffer = events.pop() ?? ''
-
-          for (const raw of events) {
-            const lines = raw.split('\n')
-            let eventName = 'message'
-            let dataStr = ''
-            for (const line of lines) {
-              if (line.startsWith('event:')) eventName = line.slice(6).trim()
-              else if (line.startsWith('data:')) dataStr += line.slice(5).trim()
+          for (const rawLine of lines) {
+            const line = rawLine.trimEnd()
+            if (!line) {
+              eventName = 'message'
+              continue
             }
-            if (!dataStr) continue
-            const payload = JSON.parse(dataStr)
+            if (line.startsWith('event:')) {
+              eventName = line.slice(6).trim()
+              continue
+            }
+            if (!line.startsWith('data:')) continue
+            const jsonStr = line.slice(5).trim()
+            if (!jsonStr) continue
+            let payload: Record<string, unknown>
+            try {
+              payload = JSON.parse(jsonStr) as Record<string, unknown>
+            } catch {
+              continue
+            }
 
             if (eventName === 'progress') {
-              if (typeof payload.progress === 'number') {
-                setProgressPct((prev) => Math.max(prev, Math.min(100, payload.progress)))
-              }
+              if (typeof payload.progress === 'number') setProgressPct(payload.progress)
               if (typeof payload.message === 'string') setProgressText(payload.message)
-            } else if (eventName === 'partialImages' && Array.isArray(payload.images)) {
-              const mapped: StoredCreation[] = payload.images.map((img: StoredCreation) => ({
-                ...img,
-                referenceImageUrl: targetRef,
-              }))
-              partialImages.splice(0, partialImages.length, ...dedupeById([...partialImages, ...mapped]))
-              setActiveResults((prev) => dedupeById([...mapped, ...prev]).slice(0, 8))
-            } else if (eventName === 'done' && Array.isArray(payload.images)) {
-              const doneImages: StoredCreation[] = payload.images.map((img: StoredCreation) => ({
-                ...img,
-                referenceImageUrl: targetRef,
-              }))
-              finalImages =
-                payload.incremental === true ? dedupeById([...partialImages, ...doneImages]) : doneImages
+            } else if (eventName === 'done') {
+              const images = Array.isArray(payload.images) ? (payload.images as StoredCreation[]) : []
+              receivedImages = images
               setProgressPct(100)
-              setProgressText('Ready in your gallery')
             } else if (eventName === 'error') {
-              throw new CustomerSafeImageError(payload.error || 'Unable to create your image right now.')
+              throw new CustomerSafeImageError(
+                typeof payload.error === 'string'
+                  ? payload.error
+                  : 'Unable to create your images right now. Please try again.',
+              )
             }
           }
         }
 
-        if (finalImages.length > 0) {
-          setActiveResults(finalImages)
-          const updated = await saveCreations(finalImages, userScope)
-          setCreations(updated)
-          setTimeout(() => {
-            resultsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
-          }, 80)
+        if (receivedImages.length === 0) {
+          throw new CustomerSafeImageError('No images were returned. Please try again.')
         }
+
+        setActiveResults((prev) => [...receivedImages, ...prev].slice(0, 12))
+        const updated = await saveCreations(receivedImages, userScope)
+        setCreations(updated)
       } catch (err) {
-        if (err instanceof Error && err.name === 'AbortError') return
+        if ((err as Error)?.name === 'AbortError') return
         setErrorMsg(toCustomerSafeImageError(err))
       } finally {
         setGenerating(false)
+        setPendingJob(null)
+        setProgressPct(0)
+        setProgressText('')
       }
     },
-    [aspectRatio, count, prompt, referenceImage, selectedStyleId, transparent, userScope],
+    [aspectRatio, count, heroVisible, prompt, referenceImage, selectedStyleId, transparent, userScope],
   )
 
-  const focusDock = useCallback(() => {
-    dockRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-    setTimeout(() => textareaRef.current?.focus(), 180)
-  }, [])
+  const focusActiveComposer = useCallback(() => {
+    if (!heroVisible && dockInputRef.current) {
+      dockInputRef.current.focus()
+      return
+    }
+    textareaRef.current?.focus()
+  }, [heroVisible])
 
   const handleUsePrompt = useCallback(
-    (item: { prompt: string; styleId: string | null; aspectRatio?: AspectRatioId; transparent?: boolean }) => {
-      setPrompt(item.prompt)
-      setSelectedStyleId(item.styleId)
-      if (item.aspectRatio) setAspectRatio(item.aspectRatio)
+    (opts: { prompt: string; styleId: string | null; aspectRatio: AspectRatioId; transparent?: boolean }) => {
+      setPrompt(opts.prompt)
+      setSelectedStyleId(opts.styleId)
+      setAspectRatio(opts.aspectRatio)
       transparentManuallyToggledRef.current = false
-      setTransparent(Boolean(item.transparent))
+      setTransparent(Boolean(opts.transparent))
       setReferenceImage(null)
-      setLightboxItem(null)
-      focusDock()
+      setLightboxContext(null)
+      requestAnimationFrame(() => focusActiveComposer())
     },
-    [focusDock],
+    [focusActiveComposer],
   )
 
   const handleRemix = useCallback(
-    (item: { prompt: string; styleId: string | null; aspectRatio?: AspectRatioId; transparent?: boolean }) => {
-      const nextAspect = item.aspectRatio ?? '1:1'
-      const nextTransparent = Boolean(item.transparent)
-      setPrompt(item.prompt)
-      setSelectedStyleId(item.styleId)
-      setAspectRatio(nextAspect)
+    (opts: { prompt: string; styleId: string | null; aspectRatio: AspectRatioId; transparent?: boolean }) => {
+      setPrompt(opts.prompt)
+      setSelectedStyleId(opts.styleId)
+      setAspectRatio(opts.aspectRatio)
       transparentManuallyToggledRef.current = false
-      setTransparent(nextTransparent)
+      setTransparent(Boolean(opts.transparent))
       setReferenceImage(null)
-      setLightboxItem(null)
+      setLightboxContext(null)
       void handleGenerate({
-        prompt: item.prompt,
-        styleId: item.styleId,
-        aspectRatio: nextAspect,
+        prompt: opts.prompt,
+        styleId: opts.styleId,
+        aspectRatio: opts.aspectRatio,
         count,
-        transparent: nextTransparent,
+        transparent: Boolean(opts.transparent),
         referenceImage: null,
       })
     },
     [count, handleGenerate],
   )
 
+  // IMG-UX-009: Entering Edit mode clears the old generation prompt and shows Quick-Edit chips
   const handleEditSource = useCallback(
-    async (item: { imageUrl: string; prompt: string; styleId: string | null; transparent?: boolean }) => {
-      try {
-        const dataUrl = await urlToDataUrl(item.imageUrl)
-        setReferenceImage(dataUrl)
-        setPrompt(item.prompt)
-        setSelectedStyleId(item.styleId)
-        transparentManuallyToggledRef.current = false
-        setTransparent(Boolean(item.transparent))
-        setLightboxItem(null)
-        focusDock()
-      } catch {
-        setErrorMsg('Could not load that image into Edit mode. Try uploading a local image instead.')
+    async (opts: { imageUrl: string; prompt: string; styleId: string | null; transparent?: boolean }) => {
+      let dataUrl = opts.imageUrl
+      if (!dataUrl.startsWith('data:')) {
+        try {
+          const resp = await fetch(opts.imageUrl)
+          const blob = await resp.blob()
+          dataUrl = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader()
+            reader.onload = () => resolve(String(reader.result || ''))
+            reader.onerror = () => reject(reader.error)
+            reader.readAsDataURL(blob)
+          })
+        } catch {
+          setErrorMsg('Could not load that image for editing. Try uploading a local file instead.')
+          return
+        }
       }
+      setReferenceImage(dataUrl)
+      setPrompt('')
+      setSelectedStyleId(opts.styleId)
+      transparentManuallyToggledRef.current = false
+      setTransparent(Boolean(opts.transparent))
+      setLightboxContext(null)
+      setHeroVisible(true)
+      window.scrollTo({ top: 0, behavior: 'smooth' })
+      window.setTimeout(() => textareaRef.current?.focus(), 220)
     },
-    [focusDock],
+    [],
   )
 
   const handleDeleteCreation = useCallback(
     (id: string) => {
-      if (pendingDeletesRef.current.has(id)) return
-      const creationsIndex = creationsRef.current.findIndex((x) => x.id === id)
-      const activeIndex = activeResultsRef.current.findIndex((x) => x.id === id)
-      const item =
-        (creationsIndex !== -1 ? creationsRef.current[creationsIndex] : null) ??
-        (activeIndex !== -1 ? activeResultsRef.current[activeIndex] : null)
-      if (!item) return
+      const target =
+        creationsRef.current.find((x) => x.id === id) ??
+        activeResultsRef.current.find((x) => x.id === id)
+      if (!target) return
+
+      const wasInResults = activeResultsRef.current.some((x) => x.id === id)
+      const existingPending = pendingDeletesRef.current.get(id)
+      if (existingPending) {
+        window.clearTimeout(existingPending.timerId)
+        pendingDeletesRef.current.delete(id)
+      }
 
       setCreations((prev) => prev.filter((x) => x.id !== id))
       setActiveResults((prev) => prev.filter((x) => x.id !== id))
-      setLightboxItem((prev) => (prev?.id === id ? null : prev))
+      setLightboxContext((curr) => {
+        if (!curr) return null
+        const remaining = curr.items.filter((x) => x.id !== id)
+        if (remaining.length === 0) return null
+        return { items: remaining, index: Math.min(curr.index, remaining.length - 1) }
+      })
 
       const timerId = window.setTimeout(() => {
         pendingDeletesRef.current.delete(id)
         void deleteCreation(id, userScope)
       }, 5000)
 
-      pendingDeletesRef.current.set(id, {
-        item,
-        timerId,
-        wasInActiveResults: activeIndex !== -1,
-        creationsIndex,
-        activeIndex,
-      })
+      pendingDeletesRef.current.set(id, { timerId, item: target, wasInResults })
 
-      toast('Deleted', {
+      toast('Creation deleted', {
         duration: 5000,
         action: {
           label: 'Undo',
@@ -563,19 +633,14 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
             pendingDeletesRef.current.delete(id)
             setCreations((prev) => {
               if (prev.some((x) => x.id === id)) return prev
-              const next = [...prev]
-              const insertAt = Math.max(0, Math.min(pending.creationsIndex, next.length))
-              next.splice(insertAt, 0, pending.item)
-              return next
+              return [pending.item, ...prev].sort((a, b) =>
+                (b.createdAt || '').localeCompare(a.createdAt || ''),
+              )
             })
-            if (pending.wasInActiveResults) {
-              setActiveResults((prev) => {
-                if (prev.some((x) => x.id === id)) return prev
-                const next = [...prev]
-                const insertAt = Math.max(0, Math.min(pending.activeIndex, next.length))
-                next.splice(insertAt, 0, pending.item)
-                return next
-              })
+            if (pending.wasInResults) {
+              setActiveResults((prev) =>
+                prev.some((x) => x.id === id) ? prev : [pending.item, ...prev],
+              )
             }
           },
         },
@@ -584,44 +649,31 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
     [userScope],
   )
 
-  const openShowcaseLightbox = useCallback((item: ShowcaseItem) => {
-    setLightboxBackdrop(item.transparent ? 'checker' : 'light')
-    setLightboxItem({
-      id: item.id,
-      title: item.title,
-      imageUrl: item.imageUrl,
-      prompt: item.prompt,
-      styleId: item.styleId,
-      styleLabel: item.styleLabel,
-      lora: item.lora ?? null,
-      transparent: item.transparent,
-      width: item.width,
-      height: item.height,
-      aspectRatio: item.aspectRatio,
-      isCreation: false,
-    })
+  const handleClearAllCreations = useCallback(async () => {
+    setConfirmClearOpen(false)
+    setCreations([])
+    setActiveResults([])
+    setLightboxContext(null)
+    await clearCreations(userScope)
+    toast.success('All creations cleared')
+  }, [userScope])
+
+  const openShowcaseLightbox = useCallback(
+    (item: ShowcaseItem) => {
+      const items = filteredShowcase.map(showcaseToLightbox)
+      const idx = Math.max(0, items.findIndex((x) => x.id === item.id))
+      setLightboxContext({ items, index: idx })
+    },
+    [filteredShowcase],
+  )
+
+  const openCreationLightbox = useCallback((item: StoredCreation, list: StoredCreation[]) => {
+    const items = list.map(creationToLightbox)
+    const idx = Math.max(0, items.findIndex((x) => x.id === item.id))
+    setLightboxContext({ items, index: idx })
   }, [])
 
-  const openCreationLightbox = useCallback((item: StoredCreation) => {
-    const style = getStyleById(item.styleId)
-    setLightboxBackdrop(item.transparent ? 'checker' : 'light')
-    setLightboxItem({
-      id: item.id,
-      imageUrl: item.dataUrl,
-      prompt: item.prompt,
-      styleId: item.styleId,
-      styleLabel: style?.name ?? 'Transovo Studio',
-      lora: item.lora ?? style?.lora ?? null,
-      transparent: item.transparent,
-      width: item.width,
-      height: item.height,
-      aspectRatio: inferAspectRatio(item.width, item.height),
-      seed: item.seed,
-      elapsedMs: item.elapsedMs,
-      isEdit: item.isEdit,
-      isCreation: true,
-    })
-  }, [])
+  const showFloatingDock = !heroVisible && !lightboxContext
 
   return (
     <div className="relative flex min-h-screen w-full flex-col overflow-x-clip bg-background text-foreground">
@@ -638,15 +690,19 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
         }}
       />
 
-      <header className="sticky top-0 z-30 border-b border-border/60 bg-background/85 backdrop-blur-xl backdrop-saturate-150">
-        <div className="mx-auto flex h-14 max-w-[1440px] items-center justify-between gap-2 px-4 sm:px-6">
+      {/* IMG-UX-010: Crisp opaque sticky header (zero scroll bleed) & IMG-UX-005 (no misleading mobile ↑ icon) */}
+      <header
+        data-testid="images-studio-header"
+        className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/95 backdrop-blur-md"
+      >
+        <div className="mx-auto flex h-12 max-w-[1440px] items-center justify-between gap-2 px-3 sm:h-14 sm:px-6">
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2.5">
             <SidebarTrigger className="lg:hidden" />
             <div className="flex items-center gap-1.5 sm:gap-2">
-              <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#1652f0]/10 text-[#1652f0]">
+              <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-[#1652f0] to-[#3b82f6] text-white shadow-xs">
                 <Sparkles className="h-3.5 w-3.5" />
               </div>
-              <h1 className="whitespace-nowrap text-[15px] font-semibold tracking-[-0.02em] text-foreground">
+              <h1 className="whitespace-nowrap text-[15px] font-semibold tracking-[-0.02em] text-slate-900">
                 Images<span className="hidden sm:inline"> Studio</span>
               </h1>
             </div>
@@ -654,16 +710,16 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
 
           <nav
             aria-label="Gallery view"
-            className="flex shrink-0 items-center rounded-full border border-border/80 bg-muted/50 p-0.5"
+            className="flex shrink-0 items-center rounded-full border border-slate-200/90 bg-slate-100/80 p-0.5"
           >
             <button
               type="button"
               onClick={() => setViewMode('explore')}
               className={cn(
-                'shrink-0 whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-medium transition-all sm:px-3.5',
+                'shrink-0 whitespace-nowrap rounded-full px-3 py-1 text-xs font-medium transition-all sm:px-3.5',
                 viewMode === 'explore'
-                  ? 'bg-background text-foreground shadow-xs'
-                  : 'text-muted-foreground hover:text-foreground',
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900',
               )}
             >
               Explore
@@ -672,10 +728,10 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
               type="button"
               onClick={() => setViewMode('creations')}
               className={cn(
-                'flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-medium transition-all sm:gap-1.5 sm:px-3.5',
+                'flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-3 py-1 text-xs font-medium transition-all sm:gap-1.5 sm:px-3.5',
                 viewMode === 'creations'
-                  ? 'bg-background text-foreground shadow-xs'
-                  : 'text-muted-foreground hover:text-foreground',
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900',
               )}
             >
               <span>
@@ -689,36 +745,32 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
             </button>
           </nav>
 
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            aria-label="Upload to Edit"
-            className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-border/80 bg-background px-2.5 py-1.5 text-xs font-medium text-foreground shadow-2xs transition hover:border-[#1652f0]/40 hover:bg-accent/50 sm:px-3"
-          >
-            <Upload className="h-3.5 w-3.5 text-[#1652f0]" />
-            <span className="hidden sm:inline">Upload to Edit</span>
-          </button>
+          {/* Clean right balance on desktop; Upload moved inside composer [+] per IMG-UX-005 */}
+          <div className="hidden shrink-0 items-center sm:flex">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-[#1652f0]/20 bg-[#f4f8ff] px-2.5 py-1 text-[11px] font-medium text-[#0f3fc4]">
+              <Sparkles className="h-3 w-3" />
+              <span>Free · Unlimited</span>
+            </span>
+          </div>
         </div>
       </header>
 
-      <main className="mx-auto flex w-full max-w-[1440px] flex-1 flex-col gap-8 px-4 pt-6 pb-20 sm:px-6 sm:pt-8">
-        <section className="mx-auto w-full max-w-4xl space-y-5">
-          <div className="space-y-1.5 text-center">
-            <div className="inline-flex items-center gap-1.5 rounded-full border border-[#1652f0]/20 bg-[#1652f0]/[0.06] px-3 py-1 text-[11px] font-medium text-[#1652f0]">
-              <Sparkles className="h-3 w-3" />
-              <span>7 Custom Trained Styles · Native Transparent PNGs</span>
-            </div>
-            <h2 className="text-2xl font-semibold tracking-[-0.03em] text-foreground sm:text-4xl">
+      <main className="mx-auto flex w-full max-w-[1440px] flex-1 flex-col gap-3 px-3 pt-2 pb-24 sm:gap-5 sm:px-6 sm:pt-3.5">
+        {/* IMG-UX-001: Compact 1-line studio header + tight high-craft Harbor composer */}
+        <section className="mx-auto w-full max-w-4xl space-y-2 sm:space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
+            <h2 className="text-lg font-semibold tracking-[-0.025em] text-slate-900 sm:text-[22px]">
               Art-directed visuals in seconds.
             </h2>
-            <p className="mx-auto max-w-xl text-sm text-muted-foreground">
-              Switch between custom-trained LoRA styles, crisp transparent PNG cutouts, and editorial photography —
-              or remix any piece in the gallery below.
-            </p>
+            <span className="hidden items-center gap-1.5 rounded-full border border-slate-200/80 bg-white/80 px-2.5 py-0.5 text-[11px] font-medium text-slate-600 shadow-2xs sm:inline-flex">
+              <Sparkles className="h-3 w-3 text-[#1652f0]" />
+              <span>Free · Native Transparent PNGs</span>
+            </span>
           </div>
 
           <div
-            ref={dockRef}
+            ref={heroComposerRef}
+            data-testid="hero-composer-card"
             onDragOver={(e) => {
               e.preventDefault()
               setDragActive(true)
@@ -730,115 +782,173 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
               handleFilePicked(e.dataTransfer.files?.[0])
             }}
             className={cn(
-              'rounded-[24px] border bg-card/95 p-3 shadow-[0_24px_60px_-28px_rgba(15,23,42,0.16)] backdrop-blur-2xl transition-all sm:p-4',
-              dragActive ? 'border-[#1652f0] ring-4 ring-[#1652f0]/15' : 'border-border/80',
+              'rounded-2xl border bg-white/95 p-2.5 shadow-[0_18px_46px_-26px_rgba(15,23,42,0.22)] backdrop-blur-xl transition-all sm:rounded-3xl sm:p-3.5',
+              dragActive
+                ? 'border-[#1652f0] ring-4 ring-[#1652f0]/15'
+                : 'border-slate-200/90 focus-within:border-[#1652f0]/50 focus-within:ring-4 focus-within:ring-[#1652f0]/[0.08]',
             )}
           >
             {referenceImage && (
-              <div className="mb-3 flex items-center justify-between gap-3 rounded-2xl border border-[#1652f0]/25 bg-[#1652f0]/[0.04] px-3 py-2">
-                <div className="flex min-w-0 items-center gap-2.5">
-                  <img
-                    src={referenceImage}
-                    alt="Reference image to edit"
-                    className="h-10 w-10 shrink-0 rounded-lg border border-border/60 object-cover"
-                  />
-                  <div className="min-w-0">
-                    <div className="text-xs font-semibold text-foreground">Editing reference image</div>
-                    <div className="truncate text-[11px] text-muted-foreground">
-                      Describe what to change, restyle, or refine
+              <div className="mb-2.5 space-y-2">
+                <div className="flex items-center justify-between gap-3 rounded-xl border border-[#1652f0]/20 bg-[#f4f8ff] p-2">
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <img
+                      src={referenceImage}
+                      alt="Reference image to edit"
+                      className="h-10 w-10 shrink-0 rounded-lg border border-slate-200 object-cover"
+                    />
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-slate-900">Editing reference image</div>
+                      <div className="truncate text-[11px] text-slate-600">
+                        Describe your edit or tap a quick action below
+                      </div>
                     </div>
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => setReferenceImage(null)}
+                    aria-label="Remove reference image"
+                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-slate-500 transition hover:bg-white hover:text-slate-900"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setReferenceImage(null)}
-                  className="rounded-full p-1.5 text-muted-foreground transition hover:bg-background hover:text-foreground"
-                  aria-label="Clear reference image"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
+
+                {/* IMG-UX-009: 4 One-Tap Quick-Edit Chips */}
+                <div className="flex flex-wrap items-center gap-1.5" data-testid="quick-edit-chips">
+                  {QUICK_EDIT_CHIPS.map((chip) => (
+                    <button
+                      key={chip.label}
+                      type="button"
+                      onClick={() => {
+                        setPrompt(chip.prompt)
+                        if (chip.transparent) {
+                          transparentManuallyToggledRef.current = true
+                          setTransparent(true)
+                        }
+                        textareaRef.current?.focus()
+                      }}
+                      className="inline-flex items-center gap-1 rounded-full border border-[#1652f0]/20 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 shadow-2xs transition hover:border-[#1652f0]/45 hover:bg-[#f4f8ff] hover:text-[#0f3fc4]"
+                    >
+                      <Wand2 className="h-3 w-3 text-[#1652f0]" />
+                      <span>{chip.label}</span>
+                    </button>
+                  ))}
+                </div>
               </div>
             )}
 
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
-              <div className="min-w-0 flex-1">
+            {/* Prompt Input Row with inline [+] Upload to Edit, Surprise Me & Create */}
+            <div className="flex items-start gap-2">
+              <button
+                type="button"
+                data-testid="composer-upload-btn"
+                onClick={() => fileInputRef.current?.click()}
+                aria-label="Upload image to edit"
+                title="Upload image to edit"
+                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-200/90 bg-slate-50/80 text-[#1652f0] transition hover:border-[#1652f0]/40 hover:bg-[#f4f8ff] sm:h-9 sm:w-9"
+              >
+                <ImagePlus className="h-4 w-4" />
+              </button>
+
+              <div className="relative min-w-0 flex-1">
                 <textarea
                   ref={textareaRef}
                   value={prompt}
-                  maxLength={2000}
                   onChange={(e) => setPrompt(e.target.value)}
+                  onFocus={() => setComposerFocused(true)}
+                  onBlur={() => setComposerFocused(false)}
                   onKeyDown={(e) => {
-                    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !generating) {
+                    if (e.key === 'Tab' && !prompt.trim() && ghostSuggestion) {
+                      e.preventDefault()
+                      setPrompt(ghostSuggestion)
+                      return
+                    }
+                    if (e.key === 'Enter' && !e.shiftKey) {
                       e.preventDefault()
                       void handleGenerate()
                     }
                   }}
-                  rows={2}
+                  rows={1}
                   placeholder={
-                    selectedStyle
-                      ? 'Describe your ' + selectedStyle.name + '… e.g. "' + selectedStyle.samplePrompt + '"'
-                      : 'Describe the artwork, logo, portrait, or scene you want to create…'
+                    referenceImage
+                      ? 'Describe what to change — e.g. "Change jacket to emerald green"…'
+                      : selectedStyle
+                        ? 'Try: ' + selectedStyle.samplePrompt
+                        : 'Describe any image, product shot, or transparent logo…'
                   }
-                  className="w-full resize-none bg-transparent px-1.5 py-1 text-[15px] leading-relaxed text-foreground placeholder:text-muted-foreground/70 focus:outline-none"
+                  aria-label="Image prompt"
+                  className="max-h-32 min-h-[40px] w-full resize-none bg-transparent py-2 text-[14px] leading-snug text-slate-900 placeholder:text-slate-400 focus:outline-none sm:text-[15px]"
                 />
-                {prompt.length > 1500 && (
+                {/* IMG-UX-009: Ideogram-style TAB ghost autocomplete hint */}
+                {composerFocused && !prompt.trim() && ghostSuggestion && (
                   <div
-                    className={cn(
-                      'px-1.5 text-right text-[11px] tabular-nums',
-                      prompt.length >= 1900 ? 'font-medium text-amber-600' : 'text-muted-foreground',
-                    )}
+                    data-testid="tab-ghost-hint"
+                    className="pointer-events-none mt-0.5 flex items-center gap-1.5 text-[11px] text-slate-400"
                   >
-                    {prompt.length.toLocaleString()} / 2,000
+                    <kbd className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-500">
+                      Tab
+                    </kbd>
+                    <span className="truncate">Fill: &ldquo;{ghostSuggestion}&rdquo;</span>
                   </div>
                 )}
               </div>
 
-              <div className="flex shrink-0 items-center justify-end gap-2">
-                {generating ? (
-                  <button
-                    type="button"
-                    onClick={() => abortRef.current?.abort()}
-                    className="inline-flex h-10 items-center gap-2 rounded-full border border-border bg-background px-4 text-xs font-semibold text-foreground transition hover:bg-muted"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                    Cancel
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => void handleGenerate()}
-                    className="inline-flex h-10 items-center gap-2 rounded-full bg-[#1652f0] px-5 text-sm font-semibold text-white shadow-[0_10px_24px_-10px_rgba(22,82,240,0.75)] transition hover:bg-[#1245cc] active:scale-[0.99]"
-                  >
-                    <Wand2 className="h-4 w-4" />
-                    <span>{referenceImage ? 'Apply Edit' : 'Create'}</span>
-                  </button>
-                )}
+              <div className="flex shrink-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  data-testid="surprise-me-btn"
+                  onClick={handleSurpriseMe}
+                  aria-label="Surprise me with a prompt"
+                  title="Surprise me"
+                  className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-slate-200/90 bg-white text-slate-600 transition hover:border-[#1652f0]/40 hover:bg-[#f4f8ff] hover:text-[#1652f0] sm:h-9 sm:w-9"
+                >
+                  <Dices className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  disabled={generating}
+                  onClick={() => void handleGenerate()}
+                  data-testid="composer-create-btn"
+                  className="inline-flex h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#1652f0] px-4 text-xs font-semibold text-white shadow-[0_8px_20px_-8px_rgba(22,82,240,0.7)] transition hover:bg-[#1245cc] disabled:opacity-60 sm:h-9 sm:rounded-full sm:px-5 sm:text-sm"
+                >
+                  {generating ? (
+                    <>
+                      <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-white" />
+                      <span className="hidden sm:inline">Creating…</span>
+                    </>
+                  ) : (
+                    <>
+                      <Wand2 className="h-3.5 w-3.5" />
+                      <span>{referenceImage ? 'Apply Edit' : 'Create'}</span>
+                    </>
+                  )}
+                </button>
               </div>
             </div>
 
-            <div className="mt-3 border-t border-border/60 pt-3">
-              <div className="mb-2 flex items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2 text-[11px] font-medium text-muted-foreground">
-                  <span className="uppercase tracking-[0.08em]">Custom LoRA Styles</span>
-                  {selectedStyle && (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-[#1652f0]/10 px-2 py-0.5 text-[11px] font-semibold text-[#1652f0]">
+            {/* Signature Styles Rail + Deduplicated All Styles (19) Drawer (IMG-UX-002 & IMG-UX-005) */}
+            <div className="mt-2 border-t border-slate-200/70 pt-2 sm:mt-2.5 sm:pt-2.5">
+              <div className="mb-1.5 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-500">
+                  <Sparkles className="h-3 w-3 text-[#1652f0]" />
+                  <span className="uppercase tracking-[0.08em]">Signature Styles</span>
+                  {selectedStyle ? (
+                    <span className="rounded-full bg-[#1652f0]/10 px-2 py-0.5 text-[10px] font-semibold text-[#1652f0]">
                       {selectedStyle.name}
-                      <button
-                        type="button"
-                        onClick={() => handleSelectStyle(null)}
-                        aria-label="Clear selected style"
-                        className="ml-0.5 rounded-full hover:bg-[#1652f0]/15"
-                      >
-                        <X className="h-2.5 w-2.5" />
-                      </button>
+                    </span>
+                  ) : (
+                    <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-600">
+                      Auto
                     </span>
                   )}
                 </div>
 
                 <button
                   type="button"
+                  data-testid="all-styles-toggle"
                   onClick={() => setStyleDrawerOpen((v) => !v)}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium text-muted-foreground transition hover:bg-muted hover:text-foreground"
+                  className="inline-flex items-center gap-1 rounded-full border border-slate-200/80 bg-white px-2.5 py-0.5 text-[11px] font-medium text-slate-600 transition hover:border-slate-300 hover:text-slate-900"
                 >
                   <SlidersHorizontal className="h-3 w-3" />
                   <span>All Styles ({IMAGE_STYLES.length})</span>
@@ -846,89 +956,128 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
                 </button>
               </div>
 
-              <div className="relative">
-                {loraScroll.canLeft && (
-                  <>
-                    <div
-                      aria-hidden
-                      className="pointer-events-none absolute inset-y-0 left-0 z-10 w-10 bg-gradient-to-r from-card via-card/85 to-transparent"
-                    />
+              {/* IMG-UX-005: Hide horizontal quick carousel while All Styles (19) drawer is open so zero duplicate cards render */}
+              {!styleDrawerOpen ? (
+                <div className="relative">
+                  {styleScroll.canLeft && (
                     <button
                       type="button"
-                      onClick={() => scrollLoraStrip(-260)}
+                      onClick={() => scrollStyleStrip(-260)}
                       aria-label="Scroll styles left"
-                      className="absolute top-1/2 left-1 z-20 hidden h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full border border-border/80 bg-background/95 text-foreground shadow-sm backdrop-blur-sm transition hover:bg-background md:flex"
+                      className="absolute top-1/2 left-0 z-10 hidden h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full border border-slate-200 bg-white/95 text-slate-700 shadow-sm backdrop-blur-sm transition hover:bg-white sm:flex"
                     >
-                      <ChevronLeft className="h-4 w-4" />
+                      <ChevronLeft className="h-3.5 w-3.5" />
                     </button>
-                  </>
-                )}
-                {loraScroll.canRight && (
-                  <>
-                    <div
-                      aria-hidden
-                      className="pointer-events-none absolute inset-y-0 right-0 z-10 w-12 bg-gradient-to-l from-card via-card/85 to-transparent"
-                    />
+                  )}
+                  {styleScroll.canRight && (
                     <button
                       type="button"
-                      onClick={() => scrollLoraStrip(260)}
+                      onClick={() => scrollStyleStrip(260)}
                       aria-label="Scroll styles right"
-                      className="absolute top-1/2 right-1 z-20 hidden h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full border border-border/80 bg-background/95 text-foreground shadow-sm backdrop-blur-sm transition hover:bg-background md:flex"
+                      className="absolute top-1/2 right-0 z-10 hidden h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full border border-slate-200 bg-white/95 text-slate-700 shadow-sm backdrop-blur-sm transition hover:bg-white sm:flex"
                     >
-                      <ChevronRight className="h-4 w-4" />
+                      <ChevronRight className="h-3.5 w-3.5" />
                     </button>
-                  </>
-                )}
-                <div
-                  ref={loraStripRef}
-                  onScroll={syncLoraScroll}
-                  className="flex gap-2 overflow-x-auto pb-1 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-                >
-                {LORA_STYLES.map((style) => {
-                  const active = selectedStyleId === style.id
-                  return (
+                  )}
+
+                  <div
+                    ref={styleStripRef}
+                    onScroll={syncStyleScroll}
+                    data-testid="signature-styles-rail"
+                    className="flex items-center gap-2 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                  >
+                    {/* IMG-UX-002: Auto (No Style) default first chip */}
                     <button
-                      key={style.id}
                       type="button"
-                      onClick={() => handleSelectStyle(style)}
-                      data-lora-style={style.id}
+                      data-testid="style-chip-auto"
+                      aria-pressed={selectedStyleId === null}
+                      onClick={() => handleSelectStyle(null)}
                       className={cn(
-                        'group relative flex shrink-0 items-center gap-2 rounded-xl border p-1.5 pr-3 text-left transition-all',
-                        active
-                          ? 'border-[#1652f0] bg-[#1652f0]/[0.06] ring-1 ring-[#1652f0]/30'
-                          : 'border-border/70 bg-background/80 hover:border-border hover:bg-muted/40',
+                        'flex shrink-0 items-center gap-2 rounded-xl border px-2.5 py-1.5 text-left transition',
+                        selectedStyleId === null
+                          ? 'border-[#1652f0] bg-[#f4f8ff] shadow-[0_0_0_1px_rgba(22,82,240,0.18)]'
+                          : 'border-slate-200/80 bg-white hover:border-slate-300',
                       )}
                     >
-                      <div className="relative h-9 w-9 shrink-0 overflow-hidden rounded-lg border border-border/50 bg-muted">
-                        <img
-                          src={style.thumbnail}
-                          alt={style.name}
-                          className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
-                          loading="eager"
-                        />
-                        {active && (
-                          <span className="absolute right-0.5 bottom-0.5 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-[#1652f0] text-white shadow-xs">
-                            <Check className="h-2.5 w-2.5 stroke-[3]" />
-                          </span>
+                      <div
+                        className={cn(
+                          'flex h-8 w-8 shrink-0 items-center justify-center rounded-lg',
+                          selectedStyleId === null
+                            ? 'bg-[#1652f0] text-white'
+                            : 'bg-slate-100 text-slate-600',
                         )}
+                      >
+                        <Sparkles className="h-4 w-4" />
                       </div>
-                      <div className="min-w-0">
-                        <div className="max-w-[126px] truncate text-xs font-semibold text-foreground">
-                          {style.name}
-                        </div>
-                        <div className="text-[10px] text-muted-foreground">
-                          {style.autoTransparent ? 'LoRA · PNG' : 'Custom LoRA'}
-                        </div>
+                      <div className="pr-1">
+                        <div className="text-xs font-semibold text-slate-900">Auto</div>
+                        <div className="text-[10px] text-slate-500">No style</div>
                       </div>
                     </button>
-                  )
-                })}
-                </div>
-              </div>
 
-              {styleDrawerOpen && (
-                <div className="mt-3 rounded-2xl border border-border/70 bg-muted/25 p-3">
-                  <div className="mb-3 flex flex-wrap items-center gap-1.5">
+                    {LORA_STYLES.map((style) => {
+                      const active = selectedStyleId === style.id
+                      return (
+                        <button
+                          key={style.id}
+                          type="button"
+                          data-signature-style={style.id}
+                          aria-pressed={active}
+                          onClick={() => handleSelectStyle(style)}
+                          className={cn(
+                            'group flex shrink-0 items-center gap-2 rounded-xl border p-1 pr-2.5 text-left transition',
+                            active
+                              ? 'border-[#1652f0] bg-[#f4f8ff] shadow-[0_0_0_1px_rgba(22,82,240,0.18)]'
+                              : 'border-slate-200/80 bg-white hover:border-slate-300',
+                          )}
+                        >
+                          <div className="relative h-8 w-8 shrink-0 overflow-hidden rounded-lg bg-slate-100">
+                            <img
+                              src={style.thumbnail}
+                              alt={style.name}
+                              className="h-full w-full object-cover"
+                            />
+                            {active && (
+                              <span className="absolute inset-0 flex items-center justify-center bg-[#1652f0]/55 text-white">
+                                <Check className="h-3.5 w-3.5" />
+                              </span>
+                            )}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="whitespace-nowrap text-xs font-semibold text-slate-900">
+                              {style.name}
+                            </div>
+                            <div className="text-[10px] text-slate-500">
+                              {style.autoTransparent ? 'Cutout PNG' : 'Signature'}
+                            </div>
+                          </div>
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+              ) : (
+                <div
+                  data-testid="all-styles-drawer"
+                  className="rounded-2xl border border-slate-200/80 bg-slate-50/70 p-2.5 sm:p-3"
+                >
+                  <div className="mb-2.5 flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        handleSelectStyle(null)
+                        setStyleDrawerOpen(false)
+                      }}
+                      className={cn(
+                        'inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-medium transition',
+                        selectedStyleId === null
+                          ? 'bg-[#1652f0] text-white'
+                          : 'border border-slate-200 bg-white text-slate-600 hover:text-slate-900',
+                      )}
+                    >
+                      <Sparkles className="h-3 w-3" />
+                      <span>Auto (No Style)</span>
+                    </button>
                     {STYLE_TABS.map((tab) => (
                       <button
                         key={tab.id}
@@ -937,8 +1086,8 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
                         className={cn(
                           'inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition',
                           activeStyleTab === tab.id
-                            ? 'bg-foreground text-background'
-                            : 'bg-background text-muted-foreground hover:text-foreground',
+                            ? 'bg-slate-900 text-white'
+                            : 'bg-white text-slate-600 hover:text-slate-900',
                         )}
                       >
                         <span>{tab.label}</span>
@@ -947,7 +1096,7 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
                             className={cn(
                               'rounded-full px-1.5 py-0.2 text-[10px]',
                               activeStyleTab === tab.id
-                                ? 'bg-background/20 text-background'
+                                ? 'bg-white/20 text-white'
                                 : 'bg-[#1652f0]/10 text-[#1652f0]',
                             )}
                           >
@@ -957,6 +1106,7 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
                       </button>
                     ))}
                   </div>
+                  {/* IMG-UX-005: Wrap-friendly 2-line titles — zero mid-word truncation on mobile */}
                   <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4">
                     {tabStyles.map((style) => {
                       const active = selectedStyleId === style.id
@@ -969,21 +1119,25 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
                             setStyleDrawerOpen(false)
                           }}
                           className={cn(
-                            'flex items-center gap-2 rounded-xl border p-1.5 text-left transition',
+                            'flex items-start gap-2 rounded-xl border p-2 text-left transition',
                             active
-                              ? 'border-[#1652f0] bg-[#1652f0]/[0.07]'
-                              : 'border-border/70 bg-background hover:border-border',
+                              ? 'border-[#1652f0] bg-[#f4f8ff]'
+                              : 'border-slate-200/80 bg-white hover:border-slate-300',
                           )}
                         >
                           <img
                             src={style.thumbnail}
                             alt={style.name}
-                            className="h-9 w-9 shrink-0 rounded-lg object-cover"
+                            className="h-10 w-10 shrink-0 rounded-lg object-cover"
                             loading="lazy"
                           />
-                          <div className="min-w-0">
-                            <div className="truncate text-xs font-semibold text-foreground">{style.name}</div>
-                            <div className="truncate text-[10px] text-muted-foreground">{style.shortDesc}</div>
+                          <div className="min-w-0 flex-1">
+                            <div className="line-clamp-2 text-xs font-semibold leading-tight text-slate-900">
+                              {style.name}
+                            </div>
+                            <div className="mt-0.5 line-clamp-1 text-[10px] text-slate-500">
+                              {style.shortDesc}
+                            </div>
                           </div>
                         </button>
                       )
@@ -993,7 +1147,8 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
               )}
             </div>
 
-            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-3">
+            {/* Compact Aspect Ratio, Batch Count & Transparent PNG Row */}
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-1.5 border-t border-slate-200/70 pt-2 sm:mt-2.5 sm:gap-2 sm:pt-2.5">
               <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Aspect ratio">
                 {ASPECT_RATIOS.map((ar) => {
                   const active = aspectRatio === ar.id
@@ -1004,10 +1159,10 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
                       onClick={() => setAspectRatio(ar.id)}
                       title={ar.label + ' ' + ar.hint + ' (' + ar.width + '×' + ar.height + ')'}
                       className={cn(
-                        'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition',
+                        'inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium transition sm:text-xs',
                         active
-                          ? 'bg-foreground text-background shadow-2xs'
-                          : 'bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground',
+                          ? 'bg-slate-900 text-white shadow-2xs'
+                          : 'bg-slate-100/90 text-slate-600 hover:bg-slate-200/80 hover:text-slate-900',
                       )}
                     >
                       <RatioGlyph ratio={ar.id} />
@@ -1017,18 +1172,18 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
                 })}
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="inline-flex items-center rounded-full border border-border/70 bg-muted/40 p-0.5">
+              <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                <div className="inline-flex items-center rounded-full border border-slate-200/80 bg-slate-100/70 p-0.5">
                   {([1, 4, 8] as const).map((n) => (
                     <button
                       key={n}
                       type="button"
                       onClick={() => setCount(n)}
                       className={cn(
-                        'rounded-full px-2.5 py-0.5 text-xs font-medium transition',
+                        'rounded-full px-2.5 py-0.5 text-[11px] font-medium transition sm:text-xs',
                         count === n
-                          ? 'bg-background text-foreground shadow-2xs'
-                          : 'text-muted-foreground hover:text-foreground',
+                          ? 'bg-white text-slate-900 shadow-2xs'
+                          : 'text-slate-600 hover:text-slate-900',
                       )}
                     >
                       {n}×
@@ -1044,10 +1199,10 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
                   }}
                   aria-pressed={transparent}
                   className={cn(
-                    'inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition',
+                    'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition sm:text-xs',
                     transparent
-                      ? 'border-[#1652f0]/40 bg-[#1652f0]/10 text-[#1652f0]'
-                      : 'border-border/70 bg-background text-muted-foreground hover:text-foreground',
+                      ? 'border-[#1652f0]/40 bg-[#f4f8ff] text-[#0f3fc4]'
+                      : 'border-slate-200/80 bg-white text-slate-600 hover:text-slate-900',
                   )}
                 >
                   <CheckerIcon className="h-3.5 w-3.5" />
@@ -1056,30 +1211,10 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
               </div>
             </div>
 
-            {generating && (
-              <div className="mt-3 rounded-2xl border border-[#1652f0]/20 bg-[#1652f0]/[0.04] px-3.5 py-2.5">
-                <div className="mb-1.5 flex items-center justify-between gap-2 text-xs">
-                  <span className="flex items-center gap-2 font-medium text-foreground">
-                    <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-[#1652f0]" />
-                    {progressText || 'Composing your artwork…'}
-                  </span>
-                  <span className="tabular-nums text-[11px] font-medium text-muted-foreground">
-                    {elapsedSec}s
-                  </span>
-                </div>
-                <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#1652f0]/15">
-                  <div
-                    className="h-full rounded-full bg-[#1652f0] transition-all duration-500 ease-out"
-                    style={{ width: String(Math.max(10, Math.min(100, progressPct))) + '%' }}
-                  />
-                </div>
-              </div>
-            )}
-
             {errorMsg && (
               <div
                 role="alert"
-                className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700"
+                className="mt-2.5 flex items-center justify-between gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700"
               >
                 <span>{errorMsg}</span>
                 <button type="button" onClick={() => setErrorMsg(null)} aria-label="Dismiss error">
@@ -1090,13 +1225,44 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
           </div>
         </section>
 
+        {/* IMG-UX-006: Live Shimmering Aspect-Ratio Skeleton Cards in Grid During Generation */}
+        {generating && pendingJob && (
+          <section aria-label="Creating now" data-testid="creating-now-section" className="space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-[#1652f0]" />
+                <h3 className="text-sm font-semibold tracking-[-0.01em] text-slate-900">Creating now</h3>
+                <span className="text-xs text-slate-500">
+                  {pendingJob.styleName ?? 'Auto'} · {pendingJob.aspectRatio} · {pendingJob.count}×
+                </span>
+              </div>
+              <span className="font-mono text-xs font-medium tabular-nums text-slate-500">
+                {Math.max(10, Math.min(100, progressPct))}% · {elapsedSec}s
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5 md:grid-cols-3 md:gap-3 lg:grid-cols-4 lg:gap-3.5">
+              {Array.from({ length: pendingJob.count }).map((_, idx) => (
+                <GenerationSkeletonCard
+                  key={idx}
+                  index={idx}
+                  total={pendingJob.count}
+                  aspectRatio={pendingJob.aspectRatio}
+                  stageText={progressText}
+                  elapsedSec={elapsedSec}
+                  onCancel={handleCancelGeneration}
+                />
+              ))}
+            </div>
+          </section>
+        )}
+
         {viewMode === 'explore' && activeResults.length > 0 && (
-          <section ref={resultsRef} aria-label="Latest creations" className="space-y-3">
+          <section ref={resultsRef} aria-label="Latest creations" className="space-y-2.5 animate-in fade-in duration-300">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <span className="inline-block h-2 w-2 rounded-full bg-[#1652f0]" />
-                <h3 className="text-sm font-semibold tracking-[-0.01em] text-foreground">Just Created</h3>
-                <span className="text-xs text-muted-foreground">Saved to My Creations</span>
+                <h3 className="text-sm font-semibold tracking-[-0.01em] text-slate-900">Just Created</h3>
+                <span className="text-xs text-slate-500">Saved to My Creations</span>
               </div>
               <button
                 type="button"
@@ -1106,12 +1272,12 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
                 View all ({creations.length})
               </button>
             </div>
-            <div className="columns-1 gap-4 sm:columns-2 lg:columns-3 xl:columns-4">
+            <div className="columns-2 gap-2.5 md:columns-3 md:gap-3 lg:columns-4 lg:gap-3.5">
               {activeResults.map((item) => (
                 <MasonryCreationCard
                   key={item.id}
                   item={item}
-                  onOpen={() => openCreationLightbox(item)}
+                  onOpen={() => openCreationLightbox(item, activeResults)}
                   onUsePrompt={() =>
                     handleUsePrompt({
                       prompt: item.prompt,
@@ -1144,115 +1310,222 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
         )}
 
         {viewMode === 'explore' ? (
-          <section aria-label="Curated showcase masonry" className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h3 className="text-lg font-semibold tracking-[-0.02em] text-foreground">
-                  Editorial Showcase
-                </h3>
-                <p className="text-xs text-muted-foreground">
-                  <span className="[@media(hover:none)]:hidden">
-                    Hover any artwork to use its prompt, remix instantly, or open in Edit mode.
-                  </span>
-                  <span className="hidden [@media(hover:none)]:inline">
-                    Tap any artwork to preview, use its prompt, remix, or open in Edit mode.
-                  </span>
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-1.5">
+          <section aria-label="Curated showcase masonry" className="space-y-2.5 sm:space-y-3">
+            {/* IMG-UX-010: Filter Pills + Keyword Search */}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                 {EXPLORE_FILTERS.map((f) => (
                   <button
                     key={f.id}
                     type="button"
                     onClick={() => setExploreFilter(f.id)}
                     className={cn(
-                      'rounded-full px-3 py-1 text-xs font-medium transition',
+                      'shrink-0 whitespace-nowrap rounded-full px-3 py-1 text-xs font-medium transition',
                       exploreFilter === f.id
-                        ? 'bg-foreground text-background'
-                        : 'border border-border/70 bg-background text-muted-foreground hover:text-foreground',
+                        ? 'bg-slate-900 text-white shadow-2xs'
+                        : 'border border-slate-200/80 bg-white text-slate-600 hover:border-slate-300 hover:text-slate-900',
                     )}
                   >
                     {f.label}
                   </button>
                 ))}
               </div>
-            </div>
 
-            <div
-              data-testid="masonry-showcase-grid"
-              className="columns-1 gap-4 sm:columns-2 lg:columns-3 xl:columns-4"
-            >
-              {filteredShowcase.map((item) => (
-                <MasonryShowcaseCard
-                  key={item.id}
-                  item={item}
-                  onOpen={() => openShowcaseLightbox(item)}
-                  onUsePrompt={() =>
-                    handleUsePrompt({
-                      prompt: item.prompt,
-                      styleId: item.styleId,
-                      aspectRatio: item.aspectRatio,
-                      transparent: item.transparent,
-                    })
-                  }
-                  onRemix={() =>
-                    handleRemix({
-                      prompt: item.prompt,
-                      styleId: item.styleId,
-                      aspectRatio: item.aspectRatio,
-                      transparent: item.transparent,
-                    })
-                  }
-                  onEdit={() =>
-                    void handleEditSource({
-                      imageUrl: item.imageUrl,
-                      prompt: item.prompt,
-                      styleId: item.styleId,
-                      transparent: item.transparent,
-                    })
-                  }
+              <div className="relative w-full sm:w-60">
+                <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="search"
+                  value={showcaseQuery}
+                  onChange={(e) => setShowcaseQuery(e.target.value)}
+                  placeholder="Search prompts & styles…"
+                  aria-label="Search showcase prompts and styles"
+                  data-testid="showcase-search-input"
+                  className="h-8 w-full rounded-full border border-slate-200/80 bg-white pr-3 pl-8 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#1652f0]/50 focus:outline-none"
                 />
-              ))}
-            </div>
-          </section>
-        ) : (
-          <section aria-label="My Creations masonry" className="space-y-4">
-            <div className="flex items-center justify-between">
-              <div>
-                <h3 className="text-lg font-semibold tracking-[-0.02em] text-foreground">My Creations</h3>
-                <p className="text-xs text-muted-foreground">
-                  Private to your account on this device · Click any piece for full-resolution preview.
-                </p>
               </div>
             </div>
 
-            {creations.length === 0 ? (
-              <div className="flex flex-col items-center justify-center rounded-3xl border border-dashed border-border bg-muted/20 px-6 py-16 text-center">
-                <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-[#1652f0]/10 text-[#1652f0]">
-                  <ImagePlus className="h-6 w-6" />
+            {/* IMG-UX-003: True 2-Col Mobile / 3-Col Tablet / 4-Col Desktop Mixed-Aspect Masonry */}
+            {filteredShowcase.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-slate-200 bg-white/70 px-6 py-10 text-center">
+                <p className="text-sm font-medium text-slate-700">No showcase pieces match &ldquo;{showcaseQuery}&rdquo;.</p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowcaseQuery('')
+                    setExploreFilter('all')
+                  }}
+                  className="mt-3 rounded-full bg-slate-900 px-4 py-1.5 text-xs font-semibold text-white"
+                >
+                  Reset filters
+                </button>
+              </div>
+            ) : (
+              <div
+                data-testid="masonry-showcase-grid"
+                className="columns-2 gap-2.5 md:columns-3 md:gap-3 lg:columns-4 lg:gap-3.5"
+              >
+                {filteredShowcase.map((item) => (
+                  <MasonryShowcaseCard
+                    key={item.id}
+                    item={item}
+                    onOpen={() => openShowcaseLightbox(item)}
+                    onUsePrompt={() =>
+                      handleUsePrompt({
+                        prompt: item.prompt,
+                        styleId: item.styleId,
+                        aspectRatio: item.aspectRatio,
+                        transparent: item.transparent,
+                      })
+                    }
+                    onRemix={() =>
+                      handleRemix({
+                        prompt: item.prompt,
+                        styleId: item.styleId,
+                        aspectRatio: item.aspectRatio,
+                        transparent: item.transparent,
+                      })
+                    }
+                    onEdit={() =>
+                      void handleEditSource({
+                        imageUrl: item.imageUrl,
+                        prompt: item.prompt,
+                        styleId: item.styleId,
+                        transparent: item.transparent,
+                      })
+                    }
+                  />
+                ))}
+              </div>
+            )}
+          </section>
+        ) : (
+          <section aria-label="My Creations masonry" className="space-y-3">
+            {/* IMG-UX-010: My Creations Search, Filter (All / Transparent PNG), & Clear All */}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <h3 className="text-base font-semibold tracking-[-0.02em] text-slate-900 sm:text-lg">
+                  My Creations
+                </h3>
+                {creations.length > 0 && (
+                  <div className="inline-flex items-center rounded-full border border-slate-200/80 bg-slate-100/70 p-0.5 text-[11px] font-medium">
+                    <button
+                      type="button"
+                      onClick={() => setCreationsFilter('all')}
+                      className={cn(
+                        'rounded-full px-2.5 py-0.5 transition',
+                        creationsFilter === 'all' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600',
+                      )}
+                    >
+                      All
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCreationsFilter('transparent')}
+                      className={cn(
+                        'rounded-full px-2.5 py-0.5 transition',
+                        creationsFilter === 'transparent' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600',
+                      )}
+                    >
+                      Transparent PNG
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {creations.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative w-48 sm:w-56">
+                    <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                    <input
+                      type="search"
+                      value={creationsQuery}
+                      onChange={(e) => setCreationsQuery(e.target.value)}
+                      placeholder="Search creations…"
+                      aria-label="Search my creations"
+                      data-testid="creations-search-input"
+                      className="h-8 w-full rounded-full border border-slate-200/80 bg-white pr-3 pl-8 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#1652f0]/50 focus:outline-none"
+                    />
+                  </div>
+
+                  {confirmClearOpen ? (
+                    <div className="inline-flex items-center gap-1 rounded-full border border-red-200 bg-red-50 p-0.5 pl-2.5 text-[11px]">
+                      <span className="font-medium text-red-700">Clear all?</span>
+                      <button
+                        type="button"
+                        onClick={() => void handleClearAllCreations()}
+                        className="rounded-full bg-red-600 px-2.5 py-0.5 font-semibold text-white hover:bg-red-700"
+                      >
+                        Confirm
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmClearOpen(false)}
+                        className="rounded-full px-2 py-0.5 font-medium text-slate-600 hover:text-slate-900"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmClearOpen(true)}
+                      className="inline-flex h-8 items-center gap-1 rounded-full border border-slate-200/80 bg-white px-2.5 text-xs font-medium text-slate-600 transition hover:border-red-200 hover:text-red-600"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      <span>Clear all</span>
+                    </button>
+                  )}
                 </div>
-                <h4 className="text-base font-semibold text-foreground">Your studio gallery is ready</h4>
-                <p className="mt-1 max-w-sm text-xs text-muted-foreground">
-                  Pick one of the 7 custom LoRA styles above and describe your vision, or remix a piece from Explore.
+              )}
+            </div>
+
+            {creations.length === 0 ? (
+              /* IMG-UX-010: Compact empty state so Browse Showcase CTA fits 100% above fold on 390×844 */
+              <div
+                data-testid="my-creations-empty-state"
+                className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-slate-300/80 bg-white/75 px-5 py-7 text-center sm:rounded-3xl sm:py-12"
+              >
+                <div className="mb-2.5 flex h-11 w-11 items-center justify-center rounded-2xl bg-[#1652f0]/10 text-[#1652f0]">
+                  <ImagePlus className="h-5 w-5" />
+                </div>
+                <h4 className="text-sm font-semibold text-slate-900 sm:text-base">Your studio gallery is ready</h4>
+                <p className="mt-1 max-w-sm text-xs text-slate-500">
+                  Pick a Signature Style or stay in Auto mode above and describe your vision, or remix a piece from Explore.
                 </p>
                 <button
                   type="button"
+                  data-testid="browse-showcase-cta"
                   onClick={() => setViewMode('explore')}
-                  className="mt-4 rounded-full bg-foreground px-4 py-2 text-xs font-semibold text-background transition hover:opacity-90"
+                  className="mt-3.5 inline-flex h-11 items-center justify-center rounded-full bg-slate-900 px-5 text-xs font-semibold text-white transition hover:opacity-90 sm:h-9"
                 >
                   Browse Showcase
+                </button>
+              </div>
+            ) : filteredCreations.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-slate-200 bg-white/70 px-6 py-8 text-center">
+                <p className="text-xs font-medium text-slate-600">No creations match your filter.</p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCreationsQuery('')
+                    setCreationsFilter('all')
+                  }}
+                  className="mt-2.5 rounded-full bg-slate-900 px-4 py-1.5 text-xs font-semibold text-white"
+                >
+                  Show all creations
                 </button>
               </div>
             ) : (
               <div
                 data-testid="masonry-creations-grid"
-                className="columns-1 gap-4 sm:columns-2 lg:columns-3 xl:columns-4"
+                className="columns-2 gap-2.5 md:columns-3 md:gap-3 lg:columns-4 lg:gap-3.5"
               >
-                {creations.map((item) => (
+                {filteredCreations.map((item) => (
                   <MasonryCreationCard
                     key={item.id}
                     item={item}
-                    onOpen={() => openCreationLightbox(item)}
+                    onOpen={() => openCreationLightbox(item, filteredCreations)}
                     onUsePrompt={() =>
                       handleUsePrompt({
                         prompt: item.prompt,
@@ -1286,515 +1559,124 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
         )}
       </main>
 
-      {lightboxItem && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Artwork preview"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-3 backdrop-blur-md sm:p-6"
-          onClick={() => setLightboxItem(null)}
-        >
-          <div
-            className="relative grid max-h-[92vh] w-full max-w-5xl grid-cols-1 overflow-hidden rounded-3xl border border-border/80 bg-card shadow-2xl md:grid-cols-[minmax(0,1.4fr)_340px]"
-            onClick={(e) => e.stopPropagation()}
+      {/* IMG-UX-008: Sticky Floating Bottom Composer Dock on Scroll (FLUX Studio Pattern) */}
+      <div
+        data-testid="floating-composer-dock"
+        aria-hidden={!showFloatingDock}
+        className={cn(
+          'fixed bottom-[calc(0.75rem+env(safe-area-inset-bottom))] left-1/2 z-30 w-[calc(100%-24px)] max-w-[680px] -translate-x-1/2 transition-all duration-200 ease-out',
+          showFloatingDock
+            ? 'pointer-events-auto translate-y-0 opacity-100'
+            : 'pointer-events-none translate-y-4 opacity-0',
+        )}
+      >
+        <div className="flex items-center gap-1.5 rounded-full border border-slate-200/90 bg-white/92 p-1.5 shadow-[0_18px_48px_-16px_rgba(15,23,42,0.28)] backdrop-blur-xl sm:gap-2">
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            aria-label="Upload image to edit"
+            title="Upload image to edit"
+            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-slate-100/90 text-[#1652f0] transition hover:bg-[#f4f8ff] sm:h-9 sm:w-9"
           >
-            <button
-              type="button"
-              onClick={() => setLightboxItem(null)}
-              aria-label="Close preview"
-              className="absolute top-3 right-3 z-20 flex h-8 w-8 items-center justify-center rounded-full bg-background/90 text-foreground shadow-sm backdrop-blur-md transition hover:bg-background"
-            >
-              <X className="h-4 w-4" />
-            </button>
+            <ImagePlus className="h-4 w-4" />
+          </button>
 
-            <div
-              className={cn(
-                'relative flex min-h-[280px] items-center justify-center overflow-auto p-4 sm:p-6',
-                lightboxBackdrop === 'dark' && 'bg-slate-950',
-                lightboxBackdrop === 'light' && 'bg-slate-50',
-              )}
-              style={lightboxBackdrop === 'checker' ? CHECKERBOARD_STYLE : undefined}
-            >
-              <img
-                src={lightboxItem.imageUrl}
-                alt={lightboxItem.prompt}
-                className="max-h-[68vh] w-auto max-w-full rounded-xl object-contain shadow-lg"
-              />
-              {lightboxItem.transparent && (
-                <div className="absolute bottom-3 left-3 inline-flex items-center gap-1 rounded-full border border-border/80 bg-background/90 p-1 text-[11px] font-medium shadow-xs backdrop-blur-md">
-                  {(['checker', 'light', 'dark'] as const).map((bg) => (
-                    <button
-                      key={bg}
-                      type="button"
-                      onClick={() => setLightboxBackdrop(bg)}
-                      className={cn(
-                        'rounded-full px-2.5 py-0.5 capitalize transition',
-                        lightboxBackdrop === bg ? 'bg-foreground text-background' : 'text-muted-foreground',
-                      )}
-                    >
-                      {bg}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
+          <input
+            ref={dockInputRef}
+            type="text"
+            value={prompt}
+            onChange={(e) => setPrompt(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault()
+                void handleGenerate()
+              }
+            }}
+            placeholder="Describe any image to create…"
+            aria-label="Floating prompt input"
+            className="min-w-0 flex-1 bg-transparent px-1 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none"
+          />
 
-            <div className="flex flex-col justify-between gap-5 overflow-y-auto border-t border-border/70 p-5 md:border-t-0 md:border-l">
-              <div className="space-y-4">
-                <div className="flex flex-wrap items-center gap-1.5 pr-6">
-                  <span className="rounded-full bg-[#1652f0]/10 px-2.5 py-0.5 text-[11px] font-semibold text-[#1652f0]">
-                    {lightboxItem.styleLabel}
-                  </span>
-                  {lightboxItem.lora && (
-                    <span className="rounded-full border border-border px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
-                      Custom LoRA
-                    </span>
-                  )}
-                  {lightboxItem.transparent && (
-                    <span className="rounded-full border border-border px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
-                      Transparent PNG
-                    </span>
-                  )}
-                  {lightboxItem.isEdit && (
-                    <span className="rounded-full border border-[#1652f0]/25 bg-[#1652f0]/[0.06] px-2 py-0.5 text-[10px] font-medium text-[#1652f0]">
-                      Edited
-                    </span>
-                  )}
-                </div>
+          <button
+            type="button"
+            onClick={() => {
+              window.scrollTo({ top: 0, behavior: 'smooth' })
+              setStyleDrawerOpen(true)
+            }}
+            className="hidden shrink-0 items-center gap-1 rounded-full border border-slate-200/80 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-700 transition hover:border-[#1652f0]/40 hover:text-[#1652f0] sm:inline-flex"
+          >
+            <span className="max-w-[110px] truncate">{selectedStyle ? selectedStyle.name : 'Auto'}</span>
+            <span className="text-slate-400">·</span>
+            <span>{aspectRatio}</span>
+          </button>
 
-                {lightboxItem.title && (
-                  <h4 className="text-base font-semibold tracking-[-0.02em] text-foreground">
-                    {lightboxItem.title}
-                  </h4>
-                )}
-
-                <div className="space-y-1">
-                  <div className="text-[11px] font-medium uppercase tracking-[0.08em] text-muted-foreground">
-                    Prompt
-                  </div>
-                  <p className="text-sm leading-relaxed text-foreground">{lightboxItem.prompt}</p>
-                </div>
-
-                <div className="grid grid-cols-2 gap-2 rounded-2xl border border-border/70 bg-muted/30 p-3 text-xs">
-                  <div>
-                    <div className="text-[10px] text-muted-foreground">Aspect Ratio</div>
-                    <div className="font-semibold text-foreground">{lightboxItem.aspectRatio}</div>
-                  </div>
-                  <div>
-                    <div className="text-[10px] text-muted-foreground">Resolution</div>
-                    <div className="font-semibold text-foreground">
-                      {lightboxItem.width} × {lightboxItem.height}
-                    </div>
-                  </div>
-                  {typeof lightboxItem.seed === 'number' && (
-                    <div>
-                      <div className="text-[10px] text-muted-foreground">Seed</div>
-                      <div className="flex items-center gap-1.5">
-                        <span className="font-mono text-[11px] text-foreground">{lightboxItem.seed}</span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const targetSeed = lightboxItem.seed
-                            setPrompt(lightboxItem.prompt)
-                            setSelectedStyleId(lightboxItem.styleId)
-                            setAspectRatio(lightboxItem.aspectRatio)
-                            transparentManuallyToggledRef.current = false
-                            setTransparent(Boolean(lightboxItem.transparent))
-                            setReferenceImage(null)
-                            setLightboxItem(null)
-                            void handleGenerate({
-                              prompt: lightboxItem.prompt,
-                              styleId: lightboxItem.styleId,
-                              aspectRatio: lightboxItem.aspectRatio,
-                              count,
-                              transparent: Boolean(lightboxItem.transparent),
-                              referenceImage: null,
-                              seed: targetSeed,
-                            })
-                          }}
-                          className="rounded-full border border-border/80 bg-background px-1.5 py-0.2 text-[10px] font-medium text-[#1652f0] transition hover:border-[#1652f0]/40 hover:bg-[#1652f0]/[0.06]"
-                        >
-                          Reuse seed
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                  {typeof lightboxItem.elapsedMs === 'number' && lightboxItem.elapsedMs > 0 && (
-                    <div>
-                      <div className="text-[10px] text-muted-foreground">Render Time</div>
-                      <div className="font-semibold text-foreground">
-                        {(lightboxItem.elapsedMs / 1000).toFixed(1)}s
-                      </div>
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() =>
-                    handleUsePrompt({
-                      prompt: lightboxItem.prompt,
-                      styleId: lightboxItem.styleId,
-                      aspectRatio: lightboxItem.aspectRatio,
-                      transparent: lightboxItem.transparent,
-                    })
-                  }
-                  className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-border bg-background px-3 py-2 text-xs font-semibold text-foreground transition hover:bg-muted"
-                >
-                  <Sparkles className="h-3.5 w-3.5 text-[#1652f0]" />
-                  Use prompt
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    handleRemix({
-                      prompt: lightboxItem.prompt,
-                      styleId: lightboxItem.styleId,
-                      aspectRatio: lightboxItem.aspectRatio,
-                      transparent: lightboxItem.transparent,
-                    })
-                  }
-                  className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#1652f0] px-3 py-2 text-xs font-semibold text-white transition hover:bg-[#1245cc]"
-                >
-                  <RefreshCw className="h-3.5 w-3.5" />
-                  Remix
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    void handleEditSource({
-                      imageUrl: lightboxItem.imageUrl,
-                      prompt: lightboxItem.prompt,
-                      styleId: lightboxItem.styleId,
-                      transparent: lightboxItem.transparent,
-                    })
-                  }
-                  className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-border bg-background px-3 py-2 text-xs font-semibold text-foreground transition hover:bg-muted"
-                >
-                  <Pencil className="h-3.5 w-3.5" />
-                  Edit
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    triggerDownload(
-                      lightboxItem.imageUrl,
-                      getImageDownloadFilename(lightboxItem.id, lightboxItem.imageUrl),
-                    )
-                  }
-                  className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-border bg-background px-3 py-2 text-xs font-semibold text-foreground transition hover:bg-muted"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  Download
-                </button>
-                {lightboxItem.isCreation && (
-                  <button
-                    type="button"
-                    onClick={() => handleDeleteCreation(lightboxItem.id)}
-                    className="col-span-2 inline-flex items-center justify-center gap-1.5 rounded-xl border border-red-200 bg-red-50/70 px-3 py-2 text-xs font-semibold text-red-700 transition hover:bg-red-100"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                    Delete creation
-                  </button>
-                )}
-              </div>
-            </div>
-          </div>
+          <button
+            type="button"
+            disabled={generating}
+            onClick={() => void handleGenerate()}
+            aria-label="Create image"
+            className="inline-flex h-11 shrink-0 items-center justify-center gap-1 rounded-full bg-[#1652f0] px-4 text-xs font-semibold text-white shadow-xs transition hover:bg-[#1245cc] disabled:opacity-60 sm:h-9"
+          >
+            <span>{generating ? 'Creating…' : 'Create'}</span>
+            <ArrowUp className="h-3.5 w-3.5" />
+          </button>
         </div>
+      </div>
+
+      {/* IMG-UX-004, IMG-UX-011, IMG-UX-012: Upgraded Lightbox */}
+      {lightboxContext && (
+        <ImagesLightbox
+          items={lightboxContext.items}
+          index={lightboxContext.index}
+          onIndexChange={(nextIndex) =>
+            setLightboxContext((curr) => (curr ? { ...curr, index: nextIndex } : null))
+          }
+          onClose={() => setLightboxContext(null)}
+          onUsePrompt={(item) =>
+            handleUsePrompt({
+              prompt: item.prompt,
+              styleId: item.styleId,
+              aspectRatio: item.aspectRatio,
+              transparent: item.transparent,
+            })
+          }
+          onRemix={(item) =>
+            handleRemix({
+              prompt: item.prompt,
+              styleId: item.styleId,
+              aspectRatio: item.aspectRatio,
+              transparent: item.transparent,
+            })
+          }
+          onEdit={(item) =>
+            void handleEditSource({
+              imageUrl: item.imageUrl,
+              prompt: item.prompt,
+              styleId: item.styleId,
+              transparent: item.transparent,
+            })
+          }
+          onReuseSeed={(item) => {
+            setPrompt(item.prompt)
+            setSelectedStyleId(item.styleId)
+            setAspectRatio(item.aspectRatio)
+            transparentManuallyToggledRef.current = false
+            setTransparent(Boolean(item.transparent))
+            setReferenceImage(null)
+            setLightboxContext(null)
+            void handleGenerate({
+              prompt: item.prompt,
+              styleId: item.styleId,
+              aspectRatio: item.aspectRatio,
+              count,
+              transparent: Boolean(item.transparent),
+              referenceImage: null,
+              seed: item.seed,
+            })
+          }}
+          onDelete={(id) => handleDeleteCreation(id)}
+        />
       )}
     </div>
-  )
-}
-
-function MasonryShowcaseCard({
-  item,
-  onOpen,
-  onUsePrompt,
-  onRemix,
-  onEdit,
-}: {
-  item: ShowcaseItem
-  onOpen: () => void
-  onUsePrompt: () => void
-  onRemix: () => void
-  onEdit: () => void
-}) {
-  return (
-    <article
-      data-aspect={item.aspectRatio}
-      className="group relative mb-4 break-inside-avoid overflow-hidden rounded-2xl border border-border/75 bg-card shadow-[0_8px_30px_-18px_rgba(15,23,42,0.22)] transition-all duration-300 hover:-translate-y-0.5 hover:shadow-[0_22px_50px_-24px_rgba(15,23,42,0.3)]"
-    >
-      <div
-        role="button"
-        tabIndex={0}
-        onClick={onOpen}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault()
-            onOpen()
-          }
-        }}
-        style={item.transparent ? CHECKERBOARD_STYLE : undefined}
-        className="relative block w-full cursor-pointer overflow-hidden bg-muted/30"
-      >
-        <img
-          src={item.imageUrl}
-          alt={item.title}
-          width={item.width}
-          height={item.height}
-          loading="lazy"
-          className="block h-auto w-full transition-transform duration-500 ease-out group-hover:scale-[1.025]"
-        />
-
-        <div className="pointer-events-none absolute top-2.5 left-2.5 flex flex-wrap items-center gap-1.5">
-          <span className="rounded-full border border-white/25 bg-slate-950/60 px-2.5 py-0.5 text-[10px] font-semibold text-white backdrop-blur-md">
-            {item.styleLabel}
-          </span>
-          {item.transparent && (
-            <span className="rounded-full border border-white/25 bg-[#1652f0]/80 px-2 py-0.5 text-[10px] font-semibold text-white backdrop-blur-md">
-              PNG
-            </span>
-          )}
-        </div>
-
-        <div className="pointer-events-none absolute top-2.5 right-2.5 flex items-center gap-1 opacity-0 transition-opacity duration-200 group-hover:opacity-100">
-          <span className="rounded-full bg-slate-950/60 px-2 py-0.5 text-[10px] font-medium text-white backdrop-blur-md">
-            {item.aspectRatio}
-          </span>
-          <span className="flex h-6 w-6 items-center justify-center rounded-full bg-slate-950/60 text-white backdrop-blur-md">
-            <Expand className="h-3 w-3" />
-          </span>
-        </div>
-
-        <div className="absolute inset-x-0 bottom-0 flex flex-col justify-end bg-gradient-to-t from-slate-950/90 via-slate-950/55 to-transparent p-3 pt-12 opacity-0 transition-opacity duration-200 group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:hidden">
-          <p className="mb-2.5 line-clamp-2 text-xs leading-snug text-white/95">{item.prompt}</p>
-          <div className="flex flex-wrap items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
-            <button
-              type="button"
-              onClick={onUsePrompt}
-              className="inline-flex items-center gap-1 rounded-full bg-white/95 px-2.5 py-1 text-[11px] font-semibold text-slate-900 shadow-xs transition hover:bg-white"
-            >
-              <Sparkles className="h-3 w-3 text-[#1652f0]" />
-              Use prompt
-            </button>
-            <button
-              type="button"
-              onClick={onRemix}
-              className="inline-flex items-center gap-1 rounded-full bg-[#1652f0] px-2.5 py-1 text-[11px] font-semibold text-white shadow-xs transition hover:bg-[#1245cc]"
-            >
-              <RefreshCw className="h-3 w-3" />
-              Remix
-            </button>
-            <button
-              type="button"
-              onClick={onEdit}
-              title="Edit this image"
-              className="inline-flex h-6.5 w-6.5 items-center justify-center rounded-full border border-white/25 bg-white/15 text-white backdrop-blur-md transition hover:bg-white/25"
-            >
-              <Pencil className="h-3 w-3" />
-            </button>
-            <button
-              type="button"
-              onClick={() => triggerDownload(item.imageUrl, getImageDownloadFilename(item.id, item.imageUrl))}
-              title="Download"
-              className="inline-flex h-6.5 w-6.5 items-center justify-center rounded-full border border-white/25 bg-white/15 text-white backdrop-blur-md transition hover:bg-white/25"
-            >
-              <Download className="h-3 w-3" />
-            </button>
-          </div>
-        </div>
-
-        <div
-          className="absolute right-2.5 bottom-2.5 hidden items-center gap-1 rounded-full border border-white/20 bg-slate-950/75 p-1 backdrop-blur-md [@media(hover:none)]:flex"
-          onClick={(e) => e.stopPropagation()}
-        >
-          <button
-            type="button"
-            onClick={onUsePrompt}
-            aria-label="Use prompt"
-            title="Use prompt"
-            className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-white/95 text-slate-900"
-          >
-            <Sparkles className="h-3.5 w-3.5 text-[#1652f0]" />
-          </button>
-          <button
-            type="button"
-            onClick={onRemix}
-            aria-label="Remix"
-            title="Remix"
-            className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-[#1652f0] text-white"
-          >
-            <RefreshCw className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={onEdit}
-            aria-label="Edit this image"
-            title="Edit this image"
-            className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-white/15 text-white"
-          >
-            <Pencil className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => triggerDownload(item.imageUrl, getImageDownloadFilename(item.id, item.imageUrl))}
-            aria-label="Download"
-            title="Download"
-            className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-white/15 text-white"
-          >
-            <Download className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      </div>
-    </article>
-  )
-}
-
-function MasonryCreationCard({
-  item,
-  onOpen,
-  onUsePrompt,
-  onRemix,
-  onEdit,
-  onDelete,
-}: {
-  item: StoredCreation
-  onOpen: () => void
-  onUsePrompt: () => void
-  onRemix: () => void
-  onEdit: () => void
-  onDelete: () => void
-}) {
-  const style = getStyleById(item.styleId)
-  const ratio = inferAspectRatio(item.width, item.height)
-
-  return (
-    <article
-      data-aspect={ratio}
-      className="group relative mb-4 break-inside-avoid overflow-hidden rounded-2xl border border-border/75 bg-card shadow-[0_8px_30px_-18px_rgba(15,23,42,0.22)] transition-all duration-300 hover:-translate-y-0.5 hover:shadow-[0_22px_50px_-24px_rgba(15,23,42,0.3)]"
-    >
-      <div
-        role="button"
-        tabIndex={0}
-        onClick={onOpen}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault()
-            onOpen()
-          }
-        }}
-        style={item.transparent ? CHECKERBOARD_STYLE : undefined}
-        className="relative block w-full cursor-pointer overflow-hidden bg-muted/30"
-      >
-        <img
-          src={item.dataUrl}
-          alt={item.prompt}
-          width={item.width || 1024}
-          height={item.height || 1024}
-          className="block h-auto w-full transition-transform duration-500 ease-out group-hover:scale-[1.025]"
-        />
-
-        <div className="pointer-events-none absolute top-2.5 left-2.5 flex flex-wrap items-center gap-1.5">
-          <span className="rounded-full border border-white/25 bg-slate-950/60 px-2.5 py-0.5 text-[10px] font-semibold text-white backdrop-blur-md">
-            {style?.name ?? 'Transovo Studio'}
-          </span>
-          {item.transparent && (
-            <span className="rounded-full border border-white/25 bg-[#1652f0]/80 px-2 py-0.5 text-[10px] font-semibold text-white backdrop-blur-md">
-              PNG
-            </span>
-          )}
-        </div>
-
-        <div className="absolute inset-x-0 bottom-0 flex flex-col justify-end bg-gradient-to-t from-slate-950/90 via-slate-950/55 to-transparent p-3 pt-12 opacity-0 transition-opacity duration-200 group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:hidden">
-          <p className="mb-2.5 line-clamp-2 text-xs leading-snug text-white/95">{item.prompt}</p>
-          <div className="flex flex-wrap items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
-            <button
-              type="button"
-              onClick={onUsePrompt}
-              className="inline-flex items-center gap-1 rounded-full bg-white/95 px-2.5 py-1 text-[11px] font-semibold text-slate-900 transition hover:bg-white"
-            >
-              <Sparkles className="h-3 w-3 text-[#1652f0]" />
-              Use prompt
-            </button>
-            <button
-              type="button"
-              onClick={onRemix}
-              className="inline-flex items-center gap-1 rounded-full bg-[#1652f0] px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-[#1245cc]"
-            >
-              <RefreshCw className="h-3 w-3" />
-              Remix
-            </button>
-            <button
-              type="button"
-              onClick={onEdit}
-              title="Edit"
-              className="inline-flex h-6.5 w-6.5 items-center justify-center rounded-full border border-white/25 bg-white/15 text-white backdrop-blur-md transition hover:bg-white/25"
-            >
-              <Pencil className="h-3 w-3" />
-            </button>
-            <button
-              type="button"
-              onClick={() => triggerDownload(item.dataUrl, getImageDownloadFilename(item.id, item.dataUrl))}
-              title="Download"
-              className="inline-flex h-6.5 w-6.5 items-center justify-center rounded-full border border-white/25 bg-white/15 text-white backdrop-blur-md transition hover:bg-white/25"
-            >
-              <Download className="h-3 w-3" />
-            </button>
-            <button
-              type="button"
-              onClick={onDelete}
-              title="Delete"
-              className="ml-auto inline-flex h-6.5 w-6.5 items-center justify-center rounded-full border border-white/25 bg-red-500/75 text-white backdrop-blur-md transition hover:bg-red-500"
-            >
-              <Trash2 className="h-3 w-3" />
-            </button>
-          </div>
-        </div>
-
-        <div
-          className="absolute right-2.5 bottom-2.5 hidden items-center gap-1 rounded-full border border-white/20 bg-slate-950/75 p-1 backdrop-blur-md [@media(hover:none)]:flex"
-          onClick={(e) => e.stopPropagation()}
-        >
-          <button
-            type="button"
-            onClick={onRemix}
-            aria-label="Remix"
-            title="Remix"
-            className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-[#1652f0] text-white"
-          >
-            <RefreshCw className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={onEdit}
-            aria-label="Edit"
-            title="Edit"
-            className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-white/15 text-white"
-          >
-            <Pencil className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => triggerDownload(item.dataUrl, getImageDownloadFilename(item.id, item.dataUrl))}
-            aria-label="Download"
-            title="Download"
-            className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-white/15 text-white"
-          >
-            <Download className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={onDelete}
-            aria-label="Delete"
-            title="Delete"
-            className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-red-500/85 text-white"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      </div>
-    </article>
   )
 }
