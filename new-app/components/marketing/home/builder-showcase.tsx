@@ -99,7 +99,7 @@ export function HomeBuilderShowcase() {
                   aria-selected={tab === 'saas'}
                   onClick={() => setTab('saas')}
                   className={cn(
-                    'inline-flex min-h-[44px] items-center rounded-full px-3.5 text-xs font-medium transition-all sm:min-h-[34px]',
+                    'inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full px-3.5 text-xs font-medium transition-all sm:min-h-[34px]',
                     tab === 'saas' ? 'bg-white text-[#0b1f33] shadow-xs' : 'text-[#4b5f73] hover:text-[#0b1f33]',
                   )}
                 >
@@ -111,7 +111,7 @@ export function HomeBuilderShowcase() {
                   aria-selected={tab === 'website'}
                   onClick={() => setTab('website')}
                   className={cn(
-                    'inline-flex min-h-[44px] items-center rounded-full px-3.5 text-xs font-medium transition-all sm:min-h-[34px]',
+                    'inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full px-3.5 text-xs font-medium transition-all sm:min-h-[34px]',
                     tab === 'website' ? 'bg-white text-[#0b1f33] shadow-xs' : 'text-[#4b5f73] hover:text-[#0b1f33]',
                   )}
                 >

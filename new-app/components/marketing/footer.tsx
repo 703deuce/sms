@@ -41,7 +41,7 @@ export function MarketingFooter() {
                 <li key={link.label}>
                   <Link
                     href={link.href}
-                    className="inline-flex min-h-[44px] items-center rounded-md text-sm text-foreground/80 outline-none transition-colors hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 md:min-h-[34px]"
+                    className="inline-flex min-h-[44px] min-w-[44px] items-center rounded-md text-sm text-foreground/80 outline-none transition-colors hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 md:min-h-[34px]"
                   >
                     {link.label}
                   </Link>

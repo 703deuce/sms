@@ -247,7 +247,7 @@ export function BuilderProofAndPlayground() {
                   aria-selected={category === c.id}
                   onClick={() => setCategory(c.id)}
                   className={cn(
-                    'inline-flex min-h-[44px] items-center rounded-full px-3.5 text-xs font-medium transition-all sm:min-h-[36px]',
+                    'inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full px-3.5 text-xs font-medium transition-all sm:min-h-[36px]',
                     category === c.id
                       ? 'bg-primary text-white shadow-xs'
                       : 'border border-[#dce6f4] bg-white text-[#334155] hover:bg-[#eef4ff]',
