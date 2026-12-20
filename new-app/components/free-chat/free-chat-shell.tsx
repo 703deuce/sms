@@ -12,6 +12,7 @@ import {
   Bot,
   Check,
   ChevronDown,
+  ChevronUp,
   ChevronRight,
   Copy,
   Download,
@@ -677,6 +678,92 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
   const endRef = useRef<HTMLDivElement | null>(null)
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
   const composerBarRef = useRef<HTMLDivElement | null>(null)
+  const composerCardRef = useRef<HTMLDivElement | null>(null)
+
+  // Mobile (< md / 768px) collapsible composer: compact single-line bar while idle, full composer while in use.
+  // Desktop (md+) always shows the full composer, so every compact style below is scoped with max-md:.
+  const [mobileComposerExpanded, setMobileComposerExpanded] = useState(false)
+  const mobileComposerExpandedRef = useRef(false)
+  const pointerGestureRef = useRef(false)
+  mobileComposerExpandedRef.current = mobileComposerExpanded
+  // Starts false on server and first client render (no hydration mismatch); synced from matchMedia in an effect.
+  const [isMobileViewport, setIsMobileViewport] = useState(false)
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 767px)')
+    const sync = () => setIsMobileViewport(mq.matches)
+    sync()
+    mq.addEventListener('change', sync)
+    return () => mq.removeEventListener('change', sync)
+  }, [])
+  const composerHasContent = input.trim().length > 0 || attachments.length > 0
+  const mobileComposerCollapsed = !mobileComposerExpanded && !composerHasContent
+
+  const expandMobileComposer = useCallback((focusTextarea: boolean) => {
+    if (!isMobileViewport) return
+    setMobileComposerExpanded(true)
+    if (focusTextarea) {
+      // Synchronous focus inside the tap gesture so iOS opens the keyboard on the first tap.
+      const el = textareaRef.current
+      if (el && document.activeElement !== el) el.focus({ preventScroll: true })
+    }
+  }, [isMobileViewport])
+
+  const collapseMobileComposer = useCallback((blur: boolean) => {
+    setMobileComposerExpanded(false)
+    setFocusMenuOpen(false)
+    if (blur) {
+      const active = document.activeElement
+      if (active instanceof HTMLElement && composerCardRef.current?.contains(active)) active.blur()
+    }
+  }, [])
+
+  // Tap / focus outside the composer collapses it when it is empty (text or attachments keep it open).
+  useEffect(() => {
+    const insideComposer = (node: EventTarget | null) =>
+      node instanceof Node && Boolean(composerCardRef.current?.contains(node))
+    const onPointerDown = (e: PointerEvent) => {
+      if (!mobileComposerExpandedRef.current || insideComposer(e.target)) return
+      setMobileComposerExpanded(false)
+      setFocusMenuOpen(false)
+    }
+    const onFocusIn = (e: FocusEvent) => {
+      // Focus falling back to <body> (e.g. the tapped [+] button unmounted while expanding) is not an outside focus.
+      if (e.target === document.body || e.target === document.documentElement) return
+      // A control that unmounted during the expand re-render can re-fire focusin while detached; not an outside focus.
+      if (e.target instanceof Node && !e.target.isConnected) return
+      if (!mobileComposerExpandedRef.current || insideComposer(e.target)) return
+      setMobileComposerExpanded(false)
+    }
+    document.addEventListener('pointerdown', onPointerDown, true)
+    document.addEventListener('focusin', onFocusIn)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true)
+      document.removeEventListener('focusin', onFocusIn)
+    }
+  }, [])
+
+  // Focus moving into the composer (tap, Tab, programmatic) expands it on mobile.
+  const handleComposerFocus = useCallback(() => {
+    // Pointer/touch taps expand on click instead (see onClickCapture); keyboard focus (Tab) expands right away.
+    if (pointerGestureRef.current) return
+    if (isMobileViewport) setMobileComposerExpanded(true)
+  }, [isMobileViewport])
+
+  useEffect(() => {
+    const clear = () => {
+      // Focus events for a tap can arrive after pointerup but before the click, so keep the guard until the
+      // click (onClickCapture clears it) or, if no click follows, for a short grace period.
+      window.setTimeout(() => {
+        pointerGestureRef.current = false
+      }, 400)
+    }
+    window.addEventListener('pointerup', clear, true)
+    window.addEventListener('pointercancel', clear, true)
+    return () => {
+      window.removeEventListener('pointerup', clear, true)
+      window.removeEventListener('pointercancel', clear, true)
+    }
+  }, [])
 
   const hydrateThreadImages = useCallback(
     (restoredMessages: ChatMessage[]) => {
@@ -769,9 +856,19 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
   const autoResize = useCallback(() => {
     const el = textareaRef.current
     if (!el) return
+    // Compact mobile idle bar: one line, fixed by CSS (max-md:h-10); drop any inline height from earlier typing.
+    if (mobileComposerCollapsed && isMobileViewport) {
+      el.style.height = ''
+      return
+    }
     el.style.height = 'auto'
     el.style.height = `${Math.min(el.scrollHeight, 180)}px`
-  }, [])
+  }, [mobileComposerCollapsed, isMobileViewport])
+
+  // Re-fit the textarea whenever the composer switches between compact and expanded (or the viewport crosses md).
+  useEffect(() => {
+    autoResize()
+  }, [autoResize, input])
 
   const handleStop = useCallback(() => {
     abortRef.current?.abort()
@@ -862,6 +959,13 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
 
       if (!regenerate) setInput('')
       setUploadError(null)
+      // Mobile: collapse back to the compact bar after sending so the response gets the full screen height.
+      if (!regenerate && isMobileViewport) {
+        setMobileComposerExpanded(false)
+        setFocusMenuOpen(false)
+        const active = document.activeElement
+        if (active instanceof HTMLElement && composerCardRef.current?.contains(active)) active.blur()
+      }
       if (!overrideText && !regenerate && hasFiles) setAttachments([])
       if (textareaRef.current) textareaRef.current.style.height = 'auto'
 
@@ -1163,7 +1267,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
         patchAssistant((m) => (m.streaming ? { ...m, streaming: false } : m))
       }
     },
-    [input, attachments, streaming, webSearch, imageMode, imageTransparent, focus, depth, siteDomain, setServerChatId, userScope],
+    [input, attachments, streaming, webSearch, imageMode, imageTransparent, focus, depth, siteDomain, setServerChatId, userScope, isMobileViewport],
   )
 
   /** Regenerate and Retry share one in-place path: replace this assistant response, never append a duplicate turn. */
@@ -1264,6 +1368,25 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
 
   const renderComposer = (compact: boolean) => (
     <div
+      ref={composerCardRef}
+      data-testid="chat-composer"
+      data-mobile-collapsed={mobileComposerCollapsed ? 'true' : 'false'}
+      onFocusCapture={handleComposerFocus}
+      onPointerDownCapture={() => {
+        pointerGestureRef.current = true
+      }}
+      onClickCapture={(e) => {
+        pointerGestureRef.current = false
+        if (!mobileComposerCollapsed || !isMobileViewport) return
+        const target = e.target as HTMLElement
+        // The compact Send button sends (or does nothing while disabled) without opening the full composer.
+        if (target.closest('[data-compact-send]')) return
+        // Expand on click (not pointerdown/focus): expanding earlier moves the layout under the finger, so the
+        // click that ends the tap would land on whatever control moved into that spot (e.g. the Agent tab).
+        // [+] must focus the textarea here: expanding unmounts [+], and React flushes that before its own onClick.
+        const onExpandButton = Boolean(target.closest('[data-testid="composer-expand-btn"]'))
+        expandMobileComposer(onExpandButton || !target.closest('button, a, input'))
+      }}
       onDragOver={(e) => {
         e.preventDefault()
         setDragOver(true)
@@ -1275,12 +1398,18 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
         if (e.dataTransfer?.files?.length) addFiles(e.dataTransfer.files)
       }}
       className={cn(
-        'w-full max-w-full rounded-2xl border bg-white shadow-[0_14px_40px_-18px_rgba(11,31,51,0.16)] transition-all duration-200 focus-within:border-[#1652f0]/50 focus-within:shadow-[0_16px_44px_-16px_rgba(22,82,240,0.22)]',
+        'w-full max-w-full border bg-white shadow-[0_14px_40px_-18px_rgba(11,31,51,0.16)] transition-[border-radius,box-shadow,border-color] duration-200 focus-within:border-[#1652f0]/50 focus-within:shadow-[0_16px_44px_-16px_rgba(22,82,240,0.22)]',
+        mobileComposerCollapsed ? 'rounded-2xl max-md:rounded-[28px]' : 'rounded-2xl',
         dragOver ? 'border-[#1652f0] ring-2 ring-[#1652f0]/20' : 'border-[#d5dfea]',
       )}
     >
       {/* Mode switcher bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 px-2.5 py-2.5 sm:px-3.5">
+      <div
+        className={cn(
+          'flex flex-wrap items-center justify-between gap-2 border-b border-border/70 px-2.5 py-2.5 sm:px-3.5',
+          mobileComposerCollapsed && 'max-md:hidden',
+        )}
+      >
         <div className="inline-flex min-w-0 max-w-full items-center gap-0.5 rounded-xl bg-[#f2f5fa] p-1 sm:gap-1" role="tablist" aria-label="Transovo modes">
           <button
             type="button"
@@ -1376,11 +1505,27 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
         </div>
       )}
 
-      {/* Textarea */}
-      <div className="px-4 pt-3 pb-2">
+      {/* Textarea (single element; on mobile it doubles as the compact idle bar's input) */}
+      <div
+        className={cn(
+          'px-4 pt-3 pb-2',
+          mobileComposerCollapsed && 'max-md:flex max-md:items-center max-md:gap-1.5 max-md:py-2 max-md:pr-2 max-md:pl-2',
+        )}
+      >
+        {mobileComposerCollapsed && (
+          <button
+            type="button"
+            aria-label="Expand composer options"
+            data-testid="composer-expand-btn"
+            onClick={() => expandMobileComposer(true)}
+            className="inline-flex size-10 shrink-0 items-center justify-center rounded-full bg-[#f2f5fa] text-[#334155] transition-colors hover:bg-[#eaf1ff] hover:text-[#0f3fc4] md:hidden"
+          >
+            <Plus className="size-5" aria-hidden />
+          </button>
+        )}
         <textarea
           ref={textareaRef}
-          rows={hasMessages ? 1 : 2}
+          rows={mobileComposerCollapsed && isMobileViewport ? 1 : hasMessages ? 1 : 2}
           value={input}
           onChange={(e) => {
             setInput(e.target.value)
@@ -1405,19 +1550,67 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
             }
           }}
           placeholder={
-            imageMode
+            mobileComposerCollapsed && isMobileViewport
+              ? imageMode
+                ? 'Describe your image...'
+                : 'Ask anything...'
+              : imageMode
                 ? 'Describe the image or transparent logo you want to create…'
                 : 'Ask anything — compare products, research live facts, draft, or plan…'
           }
           aria-label="Ask Transovo AI"
-          className="w-full resize-none bg-transparent text-[15px] leading-relaxed text-[#0b1f33] placeholder:text-[#56677e] focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+          className={cn(
+            'w-full resize-none bg-transparent text-[15px] leading-relaxed text-[#0b1f33] placeholder:text-[#56677e] focus:outline-none disabled:cursor-not-allowed disabled:opacity-60',
+            mobileComposerCollapsed && 'max-md:h-10 max-md:min-w-0 max-md:flex-1 max-md:overflow-hidden max-md:py-2 max-md:leading-6',
+          )}
         />
+        {mobileComposerCollapsed && (
+          <div className="flex shrink-0 items-center md:hidden" data-compact-send>
+            {streaming ? (
+              <button
+                type="button"
+                onClick={handleStop}
+                aria-label="Stop generating"
+                className="inline-flex size-10 items-center justify-center rounded-full bg-[#0b1f33] text-white transition-colors hover:bg-[#1e3a8a]"
+              >
+                <Square className="size-3 fill-current" aria-hidden />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void sendMessage()}
+                disabled={!input.trim() && attachments.length === 0}
+                aria-label="Send message"
+                className="inline-flex size-10 items-center justify-center rounded-full bg-[#1652f0] text-white shadow-xs transition-all duration-200 hover:bg-[#0f3fc4] disabled:cursor-not-allowed disabled:bg-[#d5dfea] disabled:text-white"
+              >
+                <ArrowUp className="size-4" aria-hidden />
+              </button>
+            )}
+          </div>
+        )}
       </div>
+
+      {/* Mobile-only collapse control row (expanded state) */}
+      {!mobileComposerCollapsed && (
+        <div className="flex justify-end px-2.5 pt-1.5 md:hidden">
+          <button
+            type="button"
+            aria-label="Collapse composer"
+            data-testid="composer-collapse-btn"
+            onClick={() => collapseMobileComposer(true)}
+            className="inline-flex h-7 items-center gap-1 rounded-full px-2 text-[11px] font-medium text-[#64748b] transition-colors hover:bg-[#f2f5fa] hover:text-[#0b1f33]"
+          >
+            <ChevronUp className="size-3.5" aria-hidden />
+            <span>Collapse</span>
+          </button>
+        </div>
+      )}
 
       {/* Bottom toolbar: stays on one row when the desktop Research rail narrows the composer (compact). */}
       <div
         className={cn(
           'flex items-center justify-between gap-2 px-3.5 pb-3 pt-1',
+          mobileComposerCollapsed && 'max-md:hidden',
           // Compact (desktop Research rail open) only applies at lg+, where the rail exists.
           compact ? 'flex-wrap lg:flex-nowrap' : 'flex-wrap',
         )}
@@ -1697,7 +1890,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
 
         {!hasMessages ? (
           /* Empty State Hero */
-          <div className="relative mx-auto flex w-full max-w-[1024px] flex-1 flex-col items-center justify-center px-4 pt-14 pb-20 sm:px-6 sm:pt-20 lg:px-8">
+          <div className="relative mx-auto flex w-full max-w-[1024px] flex-1 flex-col items-center justify-center px-6 pt-14 pb-20 sm:pt-20 lg:px-8">
             <div className="inline-flex items-center gap-2 rounded-full border border-border bg-white/85 py-1 pr-3.5 pl-1.5 text-xs font-medium text-foreground/85 shadow-xs backdrop-blur">
               <span className="rounded-full bg-[#1652f0] px-2 py-0.5 text-[11px] font-semibold text-white">Free</span>
               Live search-backed answers · No sign-up required
@@ -1775,7 +1968,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
                   'calc(var(--fc-composer-h, 180px) + 32px + env(safe-area-inset-bottom, 0px) + var(--fc-vv-bottom, 0px))',
               }}
               className={cn(
-                'mx-auto w-full flex-1 px-4 pt-8 sm:px-6 lg:px-8',
+                'mx-auto w-full flex-1 px-6 pt-8 lg:px-8',
                 activeResearchMsg ? 'max-w-[1240px] lg:flex lg:items-start lg:gap-7' : 'max-w-[960px]',
               )}
             >
@@ -2021,7 +2214,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
             >
               <div
                 className={cn(
-                  'mx-auto w-full px-4 sm:px-6 lg:px-8',
+                  'mx-auto w-full px-5 sm:px-6 lg:px-8',
                   activeResearchMsg ? 'max-w-[1240px] lg:flex lg:items-end lg:gap-7' : 'max-w-[960px]',
                 )}
               >
