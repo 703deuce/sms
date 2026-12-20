@@ -155,7 +155,7 @@ export function ImagesLandingHero() {
                 <SelectTrigger
                   id="ai-images-style-select"
                   aria-label="Choose a Signature Style"
-                  size="sm"
+                  size="default"
                   className="min-h-[44px] rounded-full border-[#dce6f4] bg-[#f8fbff] px-3.5 text-xs font-medium text-[#0b1f33] hover:border-primary/40 sm:min-h-0 sm:h-9"
                 >
                   <SelectValue placeholder="Auto style">{HERO_STYLES.find((s) => s.id === styleId)?.label ?? 'Auto style'}</SelectValue>
