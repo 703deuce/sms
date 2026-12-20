@@ -17,6 +17,11 @@ export const metadata: Metadata = {
     url: `${siteOrigin}/images`,
     type: 'website',
   },
+  twitter: {
+    card: 'summary_large_image',
+    title,
+    description,
+  },
 }
 
 export default async function ImagesStudioPage() {
