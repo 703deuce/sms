@@ -3,6 +3,8 @@ export type StoredFreeChatMessage = {
   role: 'user' | 'assistant'
   text: string
   sources?: Array<{ id?: number; title: string; url: string; domain?: string; snippet?: string; quote?: string }>
+  /** Deterministic per-citation evidence keyed by citationId (SSE top-level citations). */
+  citations?: import('@/lib/citation-binding').CitationMap
   images?: Array<{ url: string; title?: string; sourceUrl?: string }>
   videos?: Array<{ title: string; url: string; thumbnailUrl: string; domain: string; channel?: string; duration?: string }>
   widget?: import('@/lib/free-chat-types').FreeChatWidget | null

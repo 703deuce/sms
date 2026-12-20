@@ -19,6 +19,7 @@ import {
 import { parseDelimited } from '@/components/agent-lab/agent-lab-doc-preview'
 import { InlineCitationLink, SourceEvidenceProvider } from '@/components/shared/source-evidence'
 import type { SourceEvidenceItem } from '@/lib/source-evidence'
+import type { CitationMap } from '@/lib/citation-binding'
 import { cn } from '@/lib/utils'
 
 export type MessageSegment =
@@ -315,10 +316,12 @@ export function ReportArtifactCard({
   title,
   content,
   sources,
+  citations,
 }: {
   title: string
   content: string
   sources?: SourceEvidenceItem[]
+  citations?: CitationMap
 }) {
   const [modalOpen, setModalOpen] = useState(false)
   const [copied, setCopied] = useState(false)
@@ -464,7 +467,7 @@ export function ReportArtifactCard({
                 data-testid="report-modal-body"
                 className="fc-md mx-auto max-w-[680px] text-[15px] leading-[1.72] text-[#0b1f33]"
               >
-                <SourceEvidenceProvider sources={sources}>
+                <SourceEvidenceProvider sources={sources} citations={citations}>
                   <ReactMarkdown
                     remarkPlugins={[remarkGfm]}
                     components={{
