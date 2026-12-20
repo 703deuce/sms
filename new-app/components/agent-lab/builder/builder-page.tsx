@@ -889,6 +889,23 @@ function BuilderWorkspace({ id }: { id: string }) {
     onAskAgent: useCallback((t: string) => setDraft(t), []),
     running,
   })
+  // While Design & Edit is open the preview overlay is in select mode, so clicking any element in the preview selects it
+  // for the Inspector and Layout & Nudge. Closing the panel (or turning on text editing) hands the mode back.
+  const visualSelecting = visual.selecting
+  const visualEditing = visual.editing
+  const setVisualSelecting = visual.setSelecting
+  const designSelectRef = useRef(false)
+  useEffect(() => {
+    if (designOpen && !visualEditing) {
+      if (!visualSelecting) {
+        designSelectRef.current = true
+        setVisualSelecting(true)
+      }
+    } else if (designSelectRef.current) {
+      designSelectRef.current = false
+      if (visualSelecting) setVisualSelecting(false)
+    }
+  }, [designOpen, visualEditing, visualSelecting, setVisualSelecting])
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ block: 'end' })
@@ -1338,6 +1355,8 @@ function BuilderWorkspace({ id }: { id: string }) {
             }}
             onReload={() => setFrameKey((k) => k + 1)}
             mobileFullscreen={isMobile}
+            query={visual.frameQuery}
+            onStatus={setPStatus}
           />
 
           {/* Transparent pointer-event overlay during split-pane drag so iframe never steals mousemove (BLD-UX-003) */}

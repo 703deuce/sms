@@ -157,19 +157,19 @@ export function HomeBuilderShowcase() {
                 badge={tab === 'saas' ? 'Left Sidebar' : 'Responsive'}
               >
                 {tab === 'saas' ? (
-                  <div className="flex min-h-[250px] bg-[#f8fbff]">
+                  <div className="flex min-h-[250px] min-w-0 bg-[#f8fbff]" data-home-saas-mock>
                     {/* Left sidebar ALWAYS visible even on 390px mobile */}
-                    <div className="flex w-20 shrink-0 flex-col justify-between border-r border-[#e5edf7] bg-white p-2.5 sm:w-36 sm:p-3.5">
+                    <div className="flex w-[4.75rem] shrink-0 flex-col justify-between border-r border-[#e5edf7] bg-white p-1.5 sm:w-36 sm:p-3.5">
                       <div className="space-y-1.5">
                         <div className="flex items-center gap-1.5">
                           <span className="size-2.5 rounded-sm bg-primary" aria-hidden />
-                          <span className="truncate text-[10px] font-bold text-[#0b1f33] sm:text-xs">Northwind</span>
+                          <span className="whitespace-nowrap text-[10px] font-bold text-[#0b1f33] sm:text-xs">Northwind</span>
                         </div>
                         {['Overview', 'Shipments', 'Fleet', 'Invoices', 'Settings'].map((item, i) => (
                           <div
                             key={item}
                             className={cn(
-                              'truncate rounded-md px-1.5 py-1 text-[10px] font-medium sm:px-2 sm:text-xs',
+                              'whitespace-nowrap rounded-md px-1 py-1 text-[10px] font-medium sm:px-2 sm:text-xs',
                               i === 0 ? 'bg-[#eef4ff] text-[#0f3fc4]' : 'text-slate-500',
                             )}
                           >
@@ -180,33 +180,33 @@ export function HomeBuilderShowcase() {
                       <span className="text-[9px] font-semibold text-emerald-700 sm:text-[10px]">● Live</span>
                     </div>
 
-                    <div className="flex-1 p-3.5 sm:p-5">
-                      <div className="flex items-center justify-between gap-2">
-                        <div>
+                    <div className="min-w-0 flex-1 p-2 sm:p-5">
+                      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
+                        <div className="min-w-0">
                           <p className="text-xs font-semibold text-[#0b1f33] sm:text-sm">Operations Overview</p>
                           <p className="text-[11px] text-muted-foreground">Live route metrics</p>
                         </div>
-                        <span className="rounded-full bg-primary px-2.5 py-1 text-[10px] font-semibold text-white">
+                        <span className="shrink-0 whitespace-nowrap rounded-full bg-primary px-2 py-1 text-[10px] font-semibold text-white sm:px-2.5">
                           + New Order
                         </span>
                       </div>
-                      <div className="mt-4 grid grid-cols-3 gap-2">
+                      <div className="mt-4 grid grid-cols-3 gap-1 sm:gap-2">
                         {[
                           { label: 'Active', val: '148' },
                           { label: 'On-time', val: '99.2%' },
                           { label: 'Revenue', val: '$84.2k' },
                         ].map((k) => (
-                          <div key={k.label} className="rounded-xl border border-[#e5edf7] bg-white p-2.5">
+                          <div key={k.label} className="min-w-0 rounded-lg border border-[#e5edf7] bg-white p-1.5 sm:rounded-xl sm:p-2.5">
                             <p className="text-[10px] text-muted-foreground">{k.label}</p>
-                            <p className="mt-0.5 text-xs font-bold text-[#0b1f33] sm:text-sm">{k.val}</p>
+                            <p className="mt-0.5 whitespace-nowrap text-[11px] font-bold text-[#0b1f33] sm:text-sm">{k.val}</p>
                           </div>
                         ))}
                       </div>
-                      <div className="mt-3 space-y-2 rounded-xl border border-[#e5edf7] bg-white p-3">
+                      <div className="mt-3 space-y-2 rounded-xl border border-[#e5edf7] bg-white p-2 sm:p-3">
                         {['ORD-4821 · Seattle → Austin', 'ORD-4822 · Denver → Chicago', 'ORD-4823 · Miami → Atlanta'].map(
                           (row) => (
-                            <div key={row} className="flex items-center justify-between text-[11px]">
-                              <span className="truncate font-medium text-[#334155]">{row}</span>
+                            <div key={row} className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[10px] sm:text-[11px]">
+                              <span className="whitespace-nowrap font-medium text-[#334155]">{row}</span>
                               <span className="shrink-0 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
                                 In transit
                               </span>

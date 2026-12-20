@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { DEVICE_WIDTH, type Device } from '@/lib/agent-lab/builder'
 import type { PlanStep } from '@/lib/agent-lab/progress'
+import type { PreviewStatus } from './code-mode/visual-edit'
 import type { BuildStage, RuntimeErrorItem, WakeStage } from '@/lib/agent-lab/builder-ux'
 import { HarborPulseDot, WakeProgressStrip } from './harbor-ui'
 import { RuntimeErrorBanner } from './panels/runtime-error-banner'
@@ -34,6 +35,8 @@ export function PreviewPane({
   onReload,
   showBrowserChrome = true,
   mobileFullscreen = false,
+  query = '',
+  onStatus,
 }: {
   base: string | null
   route?: string
@@ -58,11 +61,48 @@ export function PreviewPane({
   onReload?: () => void
   showBrowserChrome?: boolean
   mobileFullscreen?: boolean
+  /** Visual-edit bridge query from useVisualEdits (`?al-edit=<builder origin>&al-s=<session>`), merged after the cache-busting `r`. */
+  query?: string
+  /** Preview kind/name from the same-origin status proxy; drives visual-edit `supported`. */
+  onStatus?: (s: PreviewStatus | null) => void
 }) {
+  const src = base ? buildPreviewFrameSrc(base, route, frameKey, query, stage === 3 && previewAsSignedIn) : null
   const [loaded, setLoaded] = useState(false)
 
   const cleanRoute = route.startsWith('/') ? route : `/${route}`
-  const src = base ? `${base}${cleanRoute === '/' ? '' : cleanRoute}?r=${frameKey}${stage === 3 && previewAsSignedIn ? '&previewAuth=admin' : ''}` : null
+
+  useEffect(() => {
+    if (!onStatus) return
+    if (!base) {
+      onStatus(null)
+      return
+    }
+    let live = true
+    const slug = previewSlugFromBase(base)
+    if (!slug) {
+      onStatus(null)
+      return
+    }
+    // Same-origin proxy: fetching <slug>.sites.transovo.ai/__preview/status from the browser fails CORS.
+    fetch(`/api/agent-lab/preview-status?slug=${encodeURIComponent(slug)}`, { cache: 'no-store' })
+      .then(async (r) => (r.ok ? ((await r.json().catch(() => null)) as Record<string, unknown> | null) : null))
+      .then((j) => {
+        if (!live) return
+        if (!j || j.status === 'missing') {
+          onStatus(null)
+          return
+        }
+        const kind = typeof j.kind === 'string' ? j.kind : 'static'
+        const name = typeof j.name === 'string' && j.name ? j.name : slug
+        onStatus({ name, kind, ...(typeof j.version === 'number' ? { version: j.version } : {}) })
+      })
+      .catch(() => {
+        if (live) onStatus(null)
+      })
+    return () => {
+      live = false
+    }
+  }, [base, frameKey, onStatus])
 
   useEffect(() => {
     setLoaded(false)
@@ -249,4 +289,33 @@ export function PreviewPane({
       )}
     </div>
   )
+}
+
+/** Slug of a `<slug>.sites.transovo.ai` preview base (or a same-origin preview proxy path's last segment). */
+export function previewSlugFromBase(base: string): string | null {
+  try {
+    const u = new URL(base, 'https://transovo.ai')
+    const host = u.hostname
+    if (host.endsWith('.sites.transovo.ai')) return host.slice(0, -'.sites.transovo.ai'.length) || null
+    const segs = u.pathname.split('/').filter(Boolean)
+    return segs.length ? segs[segs.length - 1] : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Iframe src: keeps the cache-busting `r=<frameKey>` (and `previewAuth=admin` for signed-in stage-3 previews) and appends
+ * the visual-edit bridge query (`al-edit`, `al-s`) so the preview gateway injects the editing overlay.
+ */
+export function buildPreviewFrameSrc(base: string, route: string, frameKey: number, query = '', previewAuth = false): string {
+  const cleanRoute = route.startsWith('/') ? route : `/${route}`
+  const params = new URLSearchParams()
+  params.set('r', String(frameKey))
+  if (previewAuth) params.set('previewAuth', 'admin')
+  const extra = new URLSearchParams(query.startsWith('?') ? query.slice(1) : query)
+  extra.forEach((v, k) => {
+    if (k !== 'r') params.set(k, v)
+  })
+  return `${base}${cleanRoute === '/' ? '' : cleanRoute}?${params.toString()}`
 }

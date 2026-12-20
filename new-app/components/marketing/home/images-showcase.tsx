@@ -78,7 +78,7 @@ export function HomeImagesShowcase() {
               type="text"
               value={miniPrompt}
               onChange={(e) => setMiniPrompt(e.target.value)}
-              placeholder='Try: "Minimalist glass app icon, transparent PNG"…'
+              placeholder="Clear glass app icon"
               className="min-h-[44px] min-w-0 flex-1 rounded-full border border-[#d6e2f0] bg-[#f8fbff] px-4 text-sm text-[#0b1f33] placeholder:text-slate-400 focus:border-primary focus:bg-white focus:outline-none"
             />
             <button
