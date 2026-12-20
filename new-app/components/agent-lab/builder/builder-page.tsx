@@ -895,17 +895,27 @@ function BuilderWorkspace({ id }: { id: string }) {
   const visualEditing = visual.editing
   const setVisualSelecting = visual.setSelecting
   const designSelectRef = useRef(false)
+  const prevDesignOpenRef = useRef(false)
+  const prevVisualEditingRef = useRef(visualEditing)
+  const visualSelectingRef = useRef(visualSelecting)
+  visualSelectingRef.current = visualSelecting
   useEffect(() => {
+    const opened = designOpen && !prevDesignOpenRef.current
+    const editingEnded = prevVisualEditingRef.current && !visualEditing
+    prevDesignOpenRef.current = designOpen
+    prevVisualEditingRef.current = visualEditing
+    // Enter select mode only when Design & Edit opens (or text editing ends while it is open), so the
+    // "Select an element in the preview" toggle can still turn select mode off while the panel stays open.
     if (designOpen && !visualEditing) {
-      if (!visualSelecting) {
+      if ((opened || editingEnded) && !visualSelectingRef.current) {
         designSelectRef.current = true
         setVisualSelecting(true)
       }
     } else if (designSelectRef.current) {
       designSelectRef.current = false
-      if (visualSelecting) setVisualSelecting(false)
+      if (visualSelectingRef.current) setVisualSelecting(false)
     }
-  }, [designOpen, visualEditing, visualSelecting, setVisualSelecting])
+  }, [designOpen, visualEditing, setVisualSelecting])
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ block: 'end' })

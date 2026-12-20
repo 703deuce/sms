@@ -56,9 +56,12 @@ export function HarborBrowserFrame({
   actions,
   children,
   className,
+  badgeClassName,
 }: {
   url: string
   badge?: string
+  /** Extra classes for the badge pill (e.g. hide it when the frame's container is narrow). */
+  badgeClassName?: string
   actions?: ReactNode
   children: ReactNode
   className?: string
@@ -82,7 +85,12 @@ export function HarborBrowserFrame({
             <span className="truncate">{url}</span>
           </div>
           {badge ? (
-            <span className="hidden rounded-full bg-[#eef4ff] px-2 py-0.5 text-[10px] font-semibold text-[#0f3fc4] sm:inline-flex">
+            <span
+              className={cn(
+                'hidden rounded-full bg-[#eef4ff] px-2 py-0.5 text-[10px] font-semibold whitespace-nowrap text-[#0f3fc4] sm:inline-flex',
+                badgeClassName,
+              )}
+            >
               {badge}
             </span>
           ) : null}

@@ -151,25 +151,26 @@ export function HomeBuilderShowcase() {
               </div>
             </div>
 
-            <div className={cn('mx-auto transition-all duration-300', viewport === 'mobile' ? 'max-w-[330px]' : 'w-full')}>
+            <div className={cn('@container mx-auto transition-all duration-300', viewport === 'mobile' ? 'max-w-[330px]' : 'w-full')}>
               <HarborBrowserFrame
                 url={tab === 'saas' ? 'northwind.sites.transovo.ai' : 'atelier.sites.transovo.ai'}
                 badge={tab === 'saas' ? 'Left Sidebar' : 'Responsive'}
+                badgeClassName="@max-[439px]:!hidden"
               >
                 {tab === 'saas' ? (
                   <div className="flex min-h-[250px] min-w-0 bg-[#f8fbff]" data-home-saas-mock>
                     {/* Left sidebar ALWAYS visible even on 390px mobile */}
-                    <div className="flex w-[4.75rem] shrink-0 flex-col justify-between border-r border-[#e5edf7] bg-white p-1.5 sm:w-36 sm:p-3.5">
+                    <div className="flex w-[4.75rem] shrink-0 flex-col justify-between border-r border-[#e5edf7] bg-white p-1.5 @min-[440px]:w-36 @min-[440px]:p-3.5">
                       <div className="space-y-1.5">
                         <div className="flex items-center gap-1.5">
                           <span className="size-2.5 rounded-sm bg-primary" aria-hidden />
-                          <span className="whitespace-nowrap text-[10px] font-bold text-[#0b1f33] sm:text-xs">Northwind</span>
+                          <span className="whitespace-nowrap text-[10px] font-bold text-[#0b1f33] @min-[440px]:text-xs">Northwind</span>
                         </div>
                         {['Overview', 'Shipments', 'Fleet', 'Invoices', 'Settings'].map((item, i) => (
                           <div
                             key={item}
                             className={cn(
-                              'whitespace-nowrap rounded-md px-1 py-1 text-[10px] font-medium sm:px-2 sm:text-xs',
+                              'whitespace-nowrap rounded-md px-1 py-1 text-[10px] font-medium @min-[440px]:px-2 @min-[440px]:text-xs',
                               i === 0 ? 'bg-[#eef4ff] text-[#0f3fc4]' : 'text-slate-500',
                             )}
                           >
@@ -177,35 +178,35 @@ export function HomeBuilderShowcase() {
                           </div>
                         ))}
                       </div>
-                      <span className="text-[9px] font-semibold text-emerald-700 sm:text-[10px]">● Live</span>
+                      <span className="text-[9px] font-semibold text-emerald-700 @min-[440px]:text-[10px]">● Live</span>
                     </div>
 
-                    <div className="min-w-0 flex-1 p-2 sm:p-5">
+                    <div className="min-w-0 flex-1 p-2 @min-[440px]:p-5">
                       <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
                         <div className="min-w-0">
-                          <p className="text-xs font-semibold text-[#0b1f33] sm:text-sm">Operations Overview</p>
+                          <p className="text-xs font-semibold text-[#0b1f33] @min-[440px]:text-sm">Operations Overview</p>
                           <p className="text-[11px] text-muted-foreground">Live route metrics</p>
                         </div>
-                        <span className="shrink-0 whitespace-nowrap rounded-full bg-primary px-2 py-1 text-[10px] font-semibold text-white sm:px-2.5">
+                        <span className="shrink-0 whitespace-nowrap rounded-full bg-primary px-2 py-1 text-[10px] font-semibold text-white @min-[440px]:px-2.5">
                           + New Order
                         </span>
                       </div>
-                      <div className="mt-4 grid grid-cols-3 gap-1 sm:gap-2">
+                      <div className="mt-4 grid grid-cols-3 gap-1 @min-[440px]:gap-2">
                         {[
                           { label: 'Active', val: '148' },
                           { label: 'On-time', val: '99.2%' },
                           { label: 'Revenue', val: '$84.2k' },
                         ].map((k) => (
-                          <div key={k.label} className="min-w-0 rounded-lg border border-[#e5edf7] bg-white p-1.5 sm:rounded-xl sm:p-2.5">
+                          <div key={k.label} className="min-w-0 rounded-lg border border-[#e5edf7] bg-white p-1.5 @min-[440px]:rounded-xl @min-[440px]:p-2.5">
                             <p className="text-[10px] text-muted-foreground">{k.label}</p>
-                            <p className="mt-0.5 whitespace-nowrap text-[11px] font-bold text-[#0b1f33] sm:text-sm">{k.val}</p>
+                            <p className="mt-0.5 whitespace-nowrap text-[11px] font-bold text-[#0b1f33] @min-[440px]:text-sm">{k.val}</p>
                           </div>
                         ))}
                       </div>
-                      <div className="mt-3 space-y-2 rounded-xl border border-[#e5edf7] bg-white p-2 sm:p-3">
+                      <div className="mt-3 space-y-2 rounded-xl border border-[#e5edf7] bg-white p-2 @min-[440px]:p-3">
                         {['ORD-4821 · Seattle → Austin', 'ORD-4822 · Denver → Chicago', 'ORD-4823 · Miami → Atlanta'].map(
                           (row) => (
-                            <div key={row} className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[10px] sm:text-[11px]">
+                            <div key={row} className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[10px] @min-[440px]:text-[11px]">
                               <span className="whitespace-nowrap font-medium text-[#334155]">{row}</span>
                               <span className="shrink-0 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
                                 In transit
@@ -217,8 +218,8 @@ export function HomeBuilderShowcase() {
                     </div>
                   </div>
                 ) : (
-                  <div className="min-h-[250px] bg-gradient-to-br from-[#f8fbff] via-white to-[#eef4ff]/60 p-5 sm:p-6">
-                    <div className="flex items-center justify-between border-b border-[#e5edf7] pb-3">
+                  <div className="min-h-[250px] bg-gradient-to-br from-[#f8fbff] via-white to-[#eef4ff]/60 p-4 @min-[440px]:p-6" data-home-website-mock>
+                    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-[#e5edf7] pb-3">
                       <span className="text-sm font-bold text-[#0b1f33]">Atelier Roasters</span>
                       <div className="flex items-center gap-3 text-xs text-slate-600">
                         <span>Menu</span>
@@ -230,13 +231,13 @@ export function HomeBuilderShowcase() {
                       <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800">
                         Roasted weekly in Portland
                       </span>
-                      <h3 className="mt-3 text-xl font-semibold text-[#0b1f33] sm:text-2xl">
+                      <h3 className="mt-3 text-xl font-semibold text-[#0b1f33] @min-[440px]:text-2xl">
                         Single-origin beans shipped 24 hours after roast.
                       </h3>
-                      <p className="mt-2 text-xs leading-relaxed text-[#4b5f73] sm:text-sm">
+                      <p className="mt-2 text-xs leading-relaxed text-[#4b5f73] @min-[440px]:text-sm">
                         Explore seasonal lots, wholesale cafe partnerships, and recurring home subscriptions.
                       </p>
-                      <div className="mt-4 flex gap-2">
+                      <div className="mt-4 flex flex-wrap gap-2">
                         <span className="rounded-full bg-primary px-4 py-1.5 text-xs font-semibold text-white">
                           Shop Seasonal Lots
                         </span>
