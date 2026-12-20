@@ -3,20 +3,19 @@ import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { maxSourcesForDepth } from '../lib/server/free-chat'
 import {
-  extractSourcesWithSnippets,
-  addPassage,
-  isSyntheticToolControlText,
   addPassage,
   buildSourceEvidence,
+  claimKey,
   domainOfUrl,
   enforceStrictVerifiedCitations,
   extractSourcesWithSnippets,
-  claimKey,
   extractTurnEvidence,
+  findMarkdownWebLinks,
+  isSyntheticToolControlText,
   isVerifiedClaimEvidence,
   normalizeEvidenceUrl,
+  registrableDomain,
   stripStreamingCitationLinks,
-  findMarkdownWebLinks,
   type SourceEvidenceItem,
 } from '@/lib/source-evidence'
 
@@ -473,13 +472,13 @@ describe('Strict Citation Gate (structural marker rule: cf0fa932 live edge cases
 
     const sources = Array.from({ length: 14 }, (_, idx) => {
       const n = idx + 1
-      const url = `https://source${n}.example.com/fees`
+      const url = `https://provider${n}.com/fees`
       const sentence = `Provider ${n} charges exactly ${(2 + n * 0.1).toFixed(1)}% plus ${10 + n} cents per domestic card transaction.`
       const ev = buildSourceEvidence(url, [sentence], `${sentence} [${n}](${url})`)
       return {
         title: `Provider ${n} Fees`,
         url,
-        domain: `source${n}.example.com`,
+        domain: `provider${n}.com`,
         ...ev,
       }
     })
@@ -511,5 +510,44 @@ describe('Strict Citation Gate (structural marker rule: cf0fa932 live edge cases
       addPassage(map, 'https://stripe.com/pricing', msg)
       expect(map.size).toBe(0)
     }
+  })
+  it('enforces max 2 verified sources per registrable domain and cleanly strips the 3rd same-domain citation', () => {
+    expect(registrableDomain('https://docs.stripe.com/payments')).toBe('stripe.com')
+    expect(registrableDomain('https://support.stripe.com/questions/fees')).toBe('stripe.com')
+    expect(registrableDomain('https://www.stripe.com/pricing')).toBe('stripe.com')
+    expect(registrableDomain('https://news.bbc.co.uk/tech/article')).toBe('bbc.co.uk')
+    expect(registrableDomain('https://squareup.com/us/en/payments/our-fees')).toBe('squareup.com')
+
+    const defs = [
+      { url: 'https://stripe.com/pricing', title: 'Stripe Pricing', sentence: 'Stripe standard online card processing costs 2.9% plus 30 cents.' },
+      { url: 'https://docs.stripe.com/disputes', title: 'Stripe Disputes', sentence: 'Stripe charges a $15 dispute fee on lost chargebacks.' },
+      { url: 'https://support.stripe.com/payouts', title: 'Stripe Payouts', sentence: 'Stripe Instant Payouts carry a 1% fee for eligible accounts.' },
+      { url: 'https://www.adyen.com/pricing', title: 'Adyen Pricing', sentence: 'Adyen uses Interchange++ pricing with a $0.13 processing fee.' },
+      { url: 'https://www.paypal.com/us/business/fees', title: 'PayPal Fees', sentence: 'PayPal standard online checkout costs 3.49% plus $0.49.' },
+      { url: 'https://squareup.com/us/en/payments/our-fees', title: 'Square Fees', sentence: 'Square charges 2.6% plus 15 cents for in-person card taps.' },
+      { url: 'https://www.nerdwallet.com/best/credit-card-processing', title: 'NerdWallet Review', sentence: 'NerdWallet compares merchant processing rates across providers.' },
+      { url: 'https://www.forbes.com/advisor/business/payment-processors', title: 'Forbes Advisor', sentence: 'Forbes Advisor highlights transparent pricing for small businesses.' },
+    ]
+
+    const answer = defs.map((d, i) => `${d.sentence} [${i + 1}](${d.url})`).join(' ')
+    const sources = defs.map((d) => {
+      const ev = buildSourceEvidence(d.url, [d.sentence], answer)
+      return { title: d.title, url: d.url, domain: domainOfUrl(d.url), ...ev }
+    })
+
+    const out = enforceStrictVerifiedCitations(answer, sources, 12, 2)
+    // 8 inputs, 3 on stripe.com -> 3rd stripe.com URL (support.stripe.com) dropped, leaving 7 sources across 6 registrable domains
+    expect(out.sources).toHaveLength(7)
+    const regCounts = new Map<string, number>()
+    for (const s of out.sources) {
+      const rd = registrableDomain(s.url)
+      regCounts.set(rd, (regCounts.get(rd) ?? 0) + 1)
+    }
+    expect(regCounts.get('stripe.com')).toBe(2)
+    for (const [, count] of regCounts) expect(count).toBeLessThanOrEqual(2)
+    // Dropped 3rd URL must not appear anywhere in final markdown, while its prose sentence stays intact
+    expect(out.text).not.toContain('https://support.stripe.com/payouts')
+    expect(out.text).toContain('Stripe Instant Payouts carry a 1% fee for eligible accounts.')
+    expect(assertEveryNumberedCitationVerified(out.text, out.sources)).toBe(7)
   })
 })

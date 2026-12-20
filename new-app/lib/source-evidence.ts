@@ -39,6 +39,32 @@ export function domainOfUrl(rawUrl: string): string {
   }
 }
 
+const MULTI_PART_TLDS = new Set([
+  'co.uk', 'org.uk', 'ac.uk', 'gov.uk', 'me.uk',
+  'com.au', 'net.au', 'org.au', 'edu.au', 'gov.au',
+  'co.nz', 'org.nz', 'co.jp', 'ne.jp', 'or.jp',
+  'co.in', 'net.in', 'org.in', 'com.br', 'org.br',
+  'com.mx', 'co.za', 'com.sg', 'com.hk', 'co.kr',
+  'com.tw', 'com.cn', 'co.il', 'com.tr', 'com.ar',
+])
+
+/**
+ * Structural registrable-domain helper (no free-text regex): strips www. and groups
+ * subdomains under their parent registrable domain (e.g. docs.stripe.com, support.stripe.com -> stripe.com;
+ * news.bbc.co.uk -> bbc.co.uk).
+ */
+export function registrableDomain(rawUrl: string): string {
+  const host = domainOfUrl(rawUrl).toLowerCase()
+  if (!host || host === 'localhost' || /^\d+(?:\.\d+){3}$/.test(host) || host.includes(':')) return host
+  const parts = host.split('.').filter(Boolean)
+  if (parts.length <= 2) return host
+  const lastTwo = parts.slice(-2).join('.')
+  if (MULTI_PART_TLDS.has(lastTwo) && parts.length >= 3) {
+    return parts.slice(-3).join('.')
+  }
+  return lastTwo
+}
+
 /** Dedupe key: lower-case host without www, no hash, no tracking params, no trailing slash. */
 export function normalizeEvidenceUrl(rawUrl: string): string {
   try {
@@ -1169,6 +1195,7 @@ export function enforceStrictVerifiedCitations<T extends StrictCitationSource>(
   answer: string,
   sources: T[],
   maxSources = Number.POSITIVE_INFINITY,
+  maxPerDomain = 2,
 ): { text: string; sources: T[] } {
   if (!answer) return { text: answer, sources: [] }
   const byKey = new Map<string, T>()
@@ -1203,7 +1230,33 @@ export function enforceStrictVerifiedCitations<T extends StrictCitationSource>(
   // Sources are numbered in order of first verified occurrence.
   for (const d of decisions) if (d.keep && !keptOrder.includes(d.key)) keptOrder.push(d.key)
 
-  const finalKeys = keptOrder.slice(0, Math.max(0, maxSources))
+  const cap = Math.max(0, maxSources)
+  const domainLimit = maxPerDomain > 0 ? maxPerDomain : Number.POSITIVE_INFINITY
+  const finalKeys: string[] = []
+  const skippedForDomain: string[] = []
+  const domainCounts = new Map<string, number>()
+
+  for (const key of keptOrder) {
+    if (finalKeys.length >= cap) break
+    const src = byKey.get(key)
+    const regDom = src ? registrableDomain(src.url) : ''
+    const used = regDom ? (domainCounts.get(regDom) ?? 0) : 0
+    if (regDom && used >= domainLimit) {
+      skippedForDomain.push(key)
+      continue
+    }
+    finalKeys.push(key)
+    if (regDom) domainCounts.set(regDom, used + 1)
+  }
+  // Only relax the per-domain cap if unique registrable domains across all verified sources
+  // are so few that capping would drop total sources below 5.
+  const minFloor = Math.min(5, cap)
+  if (finalKeys.length < minFloor && skippedForDomain.length > 0) {
+    for (const key of skippedForDomain) {
+      if (finalKeys.length >= minFloor) break
+      finalKeys.push(key)
+    }
+  }
   const numberByKey = new Map(finalKeys.map((k, i) => [k, i + 1]))
 
   // Bare [N] groups: map the model's own numbering (numeric link labels) to URLs.
