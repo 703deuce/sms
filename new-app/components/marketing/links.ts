@@ -1,5 +1,9 @@
 export const hrefs = {
   home: '/',
+  freeChat: '/free-chat',
+  aiImages: '/ai-images',
+  builder: '/builder',
+  pricing: '/#pricing',
   chat: '/chat',
   images: '/images',
   world: '/world',
@@ -15,12 +19,11 @@ export const hrefs = {
   aiClipper: '/ai-clipper',
   videoEditor: '/video-editor',
   clipsHome: '/clips',
-  platform: '/#platform',
-  communication: '/#communication',
-  payments: '/#payments',
-  agent: '/#agent',
-  builder: '/#builder',
-  security: '/#security',
+  platform: '/#why',
+  communication: '/#why',
+  payments: '/#pricing',
+  agent: '/#why',
+  security: '/#why',
 } as const
 
 export const siteOrigin = 'https://transovo.ai'
