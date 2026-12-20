@@ -15,14 +15,7 @@ import { codeAction } from './api'
 
 type ThemeVar = { name: string; value: string; file: string }
 
-const STOCK_PRESETS = [
-  { label: 'Modern office', url: 'https://cdn.pixabay.com/photo/2015/01/09/11/08/startup-594090_1280.jpg' },
-  { label: 'Workspace laptop', url: 'https://cdn.pixabay.com/photo/2015/07/17/22/43/student-849825_1280.jpg' },
-  { label: 'Architecture', url: 'https://cdn.pixabay.com/photo/2016/11/29/03/53/architecture-1867187_1280.jpg' },
-  { label: 'Coffee shop', url: 'https://cdn.pixabay.com/photo/2015/05/31/10/55/man-791049_1280.jpg' },
-  { label: 'Landscape', url: 'https://cdn.pixabay.com/photo/2015/12/01/20/28/road-1072823_1280.jpg' },
-  { label: 'Team collaboration', url: 'https://cdn.pixabay.com/photo/2017/07/31/11/21/people-2557396_1280.jpg' },
-]
+type StockPhoto = { id: string; title: string; url: string; thumbnail: string; creator: string; source: string }
 
 export function DesignPanel({
   chat,
@@ -31,6 +24,7 @@ export function DesignPanel({
   running,
   selected = [],
   onLive,
+  onDirectImageSwap,
   onSaved,
   onAskAgent,
 }: {
@@ -40,6 +34,7 @@ export function DesignPanel({
   running: boolean
   selected?: SelectedElement[]
   onLive: (name: string, value: string) => void
+  onDirectImageSwap?: (selector: string | null, url: string, alt: string) => void
   onSaved: () => void
   onAskAgent?: (prompt: string) => void
 }) {
@@ -53,6 +48,56 @@ export function DesignPanel({
   const activeEl = selected[0] ?? null
   const [imgUrl, setImgUrl] = useState('')
   const [stockQuery, setStockQuery] = useState('')
+  const [stockResults, setStockResults] = useState<StockPhoto[]>([])
+  const [stockBusy, setStockBusy] = useState(false)
+  const [stockErr, setStockErr] = useState<string | null>(null)
+  const [stockSearched, setStockSearched] = useState(false)
+
+  const searchStock = async (q: string) => {
+    const clean = q.trim()
+    if (!clean) return
+    setStockBusy(true)
+    setStockErr(null)
+    setStockSearched(true)
+    try {
+      const r = await fetch(`/api/agent-lab/builder/stock-photos?q=${encodeURIComponent(clean)}`, { cache: 'no-store' })
+      const d = (await r.json().catch(() => null)) as { photos?: StockPhoto[]; error?: string } | null
+      if (!r.ok) {
+        setStockErr(d?.error || 'Could not search stock photos right now.')
+        setStockResults([])
+      } else {
+        setStockResults(d?.photos ?? [])
+      }
+    } catch {
+      setStockErr('Could not search stock photos right now.')
+      setStockResults([])
+    } finally {
+      setStockBusy(false)
+    }
+  }
+
+  const swapImageDirect = async (url: string, alt = '') => {
+    if (!app || running || !url.trim()) return
+    const cleanUrl = url.trim()
+    setElBusy(true)
+    setElMsg(null)
+    // 1. Instant live preview swap via bridge
+    onDirectImageSwap?.(activeEl?.selector ?? null, cleanUrl, alt)
+    // 2. Direct source patch via quick-edit (no full LLM chat turn)
+    try {
+      await codeAction(chat, 'quick-edit', {
+        app,
+        selector: activeEl?.selector ?? 'img',
+        instruction: `Directly update the image src attribute to "${cleanUrl}"${alt ? ` and alt attribute to "${alt}"` : ''} without changing layout.`,
+      })
+      setElMsg('Image updated directly in source')
+      onSaved()
+    } catch {
+      setElMsg('Preview updated — select an image element in the preview to save directly to source')
+    } finally {
+      setElBusy(false)
+    }
+  }
   const [linkHref, setLinkHref] = useState('')
   const [linkLabel, setLinkLabel] = useState('')
   const [elColor, setElColor] = useState('#111827')
@@ -134,9 +179,7 @@ export function DesignPanel({
     }
   }
 
-  const filteredStock = stockQuery.trim()
-    ? STOCK_PRESETS.filter((s) => s.label.toLowerCase().includes(stockQuery.trim().toLowerCase()))
-    : STOCK_PRESETS
+
 
   return (
     <div className="mx-auto max-w-xl space-y-4 p-4 text-sm" data-builder="design">
@@ -222,9 +265,9 @@ export function DesignPanel({
             )}
           </div>
 
-          {/* P1 #1: Image / Pixabay Stock Photo Swapper */}
+          {/* Direct Image & Live Stock Photo Swapper (FE-16) */}
           <div className="space-y-2 rounded-lg border border-border p-3" data-inspector="image-swapper">
-            <div className="flex items-center gap-1.5 text-xs font-medium"><ImageIcon className="size-3.5 text-primary" /> Swap Image / Stock Photo</div>
+            <div className="flex items-center gap-1.5 text-xs font-medium"><ImageIcon className="size-3.5 text-primary" /> Swap Image / Live Stock Search</div>
             <div className="flex gap-1.5">
               <input
                 type="url"
@@ -233,36 +276,52 @@ export function DesignPanel({
                 placeholder="Paste image URL…"
                 className="h-8 min-w-0 flex-1 rounded-md border border-border bg-background px-2 text-xs"
               />
-              <Button size="sm" className="h-8 px-2.5 text-xs" disabled={!imgUrl.trim() || elBusy || running} onClick={() => void applyElementChange(`Replace the image src with "${imgUrl.trim()}"`)}>
+              <Button size="sm" className="h-8 px-2.5 text-xs" disabled={!imgUrl.trim() || elBusy || running} onClick={() => void swapImageDirect(imgUrl)}>
                 Apply
               </Button>
             </div>
-            <div className="relative">
-              <Search className="pointer-events-none absolute left-2 top-2 size-3.5 text-muted-foreground" />
-              <input
-                type="text"
-                value={stockQuery}
-                onChange={(e) => setStockQuery(e.target.value)}
-                placeholder="Filter Pixabay stock presets…"
-                className="h-7 w-full rounded-md border border-border bg-background pl-7 pr-2 text-xs"
-              />
-            </div>
-            <div className="grid grid-cols-3 gap-1.5">
-              {filteredStock.map((s) => (
-                <button
-                  key={s.label}
-                  type="button"
-                  disabled={elBusy || running}
-                  onClick={() => { setImgUrl(s.url); void applyElementChange(`Replace the image src with Pixabay photo "${s.url}" (alt: "${s.label}")`) }}
-                  className="group relative overflow-hidden rounded-md border border-border text-left transition-colors hover:border-primary"
-                  title={`Use ${s.label}`}
-                >
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={s.url} alt={s.label} loading="lazy" className="h-12 w-full object-cover" />
-                  <span className="block truncate px-1 py-0.5 text-[10px] text-muted-foreground group-hover:text-foreground">{s.label}</span>
-                </button>
-              ))}
-            </div>
+            <form
+              className="flex gap-1.5"
+              onSubmit={(e) => { e.preventDefault(); void searchStock(stockQuery) }}
+            >
+              <div className="relative min-w-0 flex-1">
+                <Search className="pointer-events-none absolute left-2 top-2 size-3.5 text-muted-foreground" />
+                <input
+                  type="text"
+                  value={stockQuery}
+                  onChange={(e) => setStockQuery(e.target.value)}
+                  placeholder="Search live stock photos (e.g. architecture, clinic)…"
+                  className="h-7 w-full rounded-md border border-border bg-background pl-7 pr-2 text-xs"
+                  data-inspector="stock-search-input"
+                />
+              </div>
+              <Button type="submit" size="sm" variant="outline" className="h-7 px-2 text-xs" disabled={stockBusy || !stockQuery.trim()} data-inspector="stock-search-btn">
+                {stockBusy ? <Loader2 className="size-3 animate-spin" /> : 'Search'}
+              </Button>
+            </form>
+            {stockErr ? <p className="text-[11px] text-destructive">{stockErr}</p> : null}
+            {stockResults.length > 0 ? (
+              <div className="grid grid-cols-3 gap-1.5" data-inspector="stock-results">
+                {stockResults.map((s) => (
+                  <button
+                    key={s.id}
+                    type="button"
+                    disabled={elBusy || running}
+                    onClick={() => { setImgUrl(s.url); void swapImageDirect(s.url, s.title) }}
+                    className="group relative overflow-hidden rounded-md border border-border text-left transition-colors hover:border-primary"
+                    title={`Use "${s.title}" (${s.source})`}
+                  >
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={s.thumbnail} alt={s.title} loading="lazy" className="h-14 w-full object-cover" />
+                    <span className="block truncate px-1 py-0.5 text-[10px] text-muted-foreground group-hover:text-foreground">{s.title}</span>
+                  </button>
+                ))}
+              </div>
+            ) : stockSearched && !stockBusy && !stockErr ? (
+              <p className="text-[11px] text-muted-foreground">No stock photos matched “{stockQuery}”. Try another keyword.</p>
+            ) : (
+              <p className="text-[11px] text-muted-foreground">Search open-licensed photography or paste any image URL to swap directly without running a full build turn.</p>
+            )}
           </div>
 
           {/* P1 #1: Link / Button URL Editor */}

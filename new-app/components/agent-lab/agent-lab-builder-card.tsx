@@ -38,8 +38,59 @@ function useProject(id: string) {
   const [previews, setPreviews] = useState<Preview[]>([])
   useEffect(() => {
     let live = true
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const load = async () => {
+    let es: EventSource | null = null
+
+    const loadPreviews = async () => {
+      try {
+        const pr = await fetch('/api/agent-lab/builder/previews?chat=' + encodeURIComponent(id), { cache: 'no-store' })
+        const pj = pr.ok ? ((await pr.json()) as { previews?: Preview[] }) : null
+        if (live && pj?.previews) setPreviews(pj.previews)
+      } catch {
+        /* non-fatal */
+      }
+    }
+
+    const subscribeSse = () => {
+      if (!live || typeof EventSource === 'undefined') return
+      es?.close()
+      const stream = new EventSource('/api/agent-lab/conversations/' + encodeURIComponent(id) + '/live')
+      es = stream
+      stream.addEventListener('builder', (ev) => {
+        if (!live) return
+        try {
+          const data = JSON.parse((ev as MessageEvent).data) as { kind?: string; previews?: Preview[] }
+          if (data.kind === 'previews' && Array.isArray(data.previews)) {
+            setPreviews(data.previews)
+          }
+        } catch {
+          /* ignore malformed frame */
+        }
+      })
+      stream.addEventListener('status', (ev) => {
+        if (!live) return
+        try {
+          const data = JSON.parse((ev as MessageEvent).data) as { status?: string }
+          const nextStatus = typeof data.status === 'string' ? data.status : ''
+          if (nextStatus) {
+            setProject((prev) => (prev ? { ...prev, status: nextStatus } : { id, title: 'Builder project', status: nextStatus }))
+            if (nextStatus !== 'running' && nextStatus !== 'starting' && nextStatus !== 'queued') {
+              void loadPreviews()
+              stream.close()
+              if (es === stream) es = null
+            }
+          }
+        } catch {
+          /* ignore malformed frame */
+        }
+      })
+      stream.onerror = () => {
+        if (stream.readyState === EventSource.CLOSED && es === stream) {
+          es = null
+        }
+      }
+    }
+
+    const init = async () => {
       let status = ''
       try {
         const r = await fetch('/api/agent-lab/builder/projects', { cache: 'no-store' })
@@ -48,17 +99,22 @@ function useProject(id: string) {
         if (live) setProject(p)
         status = p?.status ?? ''
         if (p && status !== 'running') {
-          const pr = await fetch('/api/agent-lab/builder/previews?chat=' + id, { cache: 'no-store' })
-          const pj = pr.ok ? ((await pr.json()) as { previews?: Preview[] }) : null
-          if (live && pj?.previews) setPreviews(pj.previews)
+          await loadPreviews()
         }
       } catch {
         if (live) setProject((p) => p ?? null)
       }
-      if (live && (status === 'running' || status === '')) timer = setTimeout(load, 8000)
+      if (live && (status === 'running' || status === '')) {
+        subscribeSse()
+      }
     }
-    void load()
-    return () => { live = false; if (timer) clearTimeout(timer) }
+
+    void init()
+    return () => {
+      live = false
+      es?.close()
+      es = null
+    }
   }, [id])
   return { project, previews }
 }

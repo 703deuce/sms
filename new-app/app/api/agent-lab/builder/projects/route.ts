@@ -50,6 +50,8 @@ type CardEnrichment = {
   publishedUrl: string | null
   publishedVersion: number | null
   screenshotUrl: string | null
+  published: { slug: string | null; version: number | null; at: string | null } | null
+  savedVersion: number | null
 }
 const cardCache = new Map<string, CardEnrichment>()
 
@@ -71,6 +73,14 @@ async function enrichProjectCard(chatId: string): Promise<CardEnrichment> {
     publishedUrl: p0?.published?.url ?? (p0?.published?.slug ? `https://${p0.published.slug}.sites.transovo.ai/` : null),
     publishedVersion: typeof p0?.published?.version === 'number' ? p0.published.version : null,
     screenshotUrl: s0?.url ?? null,
+    published: p0?.published
+      ? {
+          slug: p0.published.slug ?? null,
+          version: typeof p0.published.version === 'number' ? p0.published.version : null,
+          at: p0.published.at ?? null,
+        }
+      : null,
+    savedVersion: typeof p0?.saved === 'number' ? p0.saved : typeof p0?.version === 'number' ? p0.version : null,
   }
   if (cardCache.size > 200) cardCache.clear()
   cardCache.set(chatId, res)
@@ -112,6 +122,8 @@ export async function GET(req: Request) {
         publishedUrl: e?.publishedUrl ?? null,
         publishedVersion: e?.publishedVersion ?? null,
         screenshotUrl: e?.screenshotUrl ?? null,
+        published: e?.published ?? null,
+        savedVersion: e?.savedVersion ?? null,
         ownerScope: fileOwnerScope(auth.principal),
       }
     })

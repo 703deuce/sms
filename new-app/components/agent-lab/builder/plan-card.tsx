@@ -154,10 +154,7 @@ export function PlanCard({ chat, reviewKey, plan, approveLabel, keepLabel, busy,
         data-plan-editor
       />
       {edited ? <p className="pt-1 text-[11px] text-muted-foreground" data-plan-edited>Your edited plan becomes revision {revision + 1}; only that version will be built.</p> : null}
-      <div className="mt-2 flex flex-wrap items-center gap-2">
-        <Button type="button" size="sm" disabled={busy || step !== null || action === 'hold'} title={action === 'hold' ? 'Send your change first (Enter or Revise plan); you get the new revision to build' : undefined} onClick={() => void build()} data-plan-build>
-          {step === 'build' ? <Loader2 className="size-3.5 animate-spin" /> : <Hammer className="size-3.5" />} Build
-        </Button>
+      <div className="mt-2 flex flex-col gap-2">
         <input
           value={feedback}
           onChange={(e) => setFeedback(e.target.value)}
@@ -167,13 +164,18 @@ export function PlanCard({ chat, reviewKey, plan, approveLabel, keepLabel, busy,
               revise()
             }
           }}
-          placeholder="Or tell the agent what to change in the plan, then Enter…"
-          className="min-w-48 flex-1 rounded-lg border border-border bg-background px-2 py-1.5 text-xs"
+          placeholder="Describe what to change in the plan…"
+          className="w-full rounded-lg border border-border bg-background px-2.5 py-2 text-xs outline-none focus:ring-2 focus:ring-primary/40"
           data-plan-feedback
         />
-        <Button type="button" size="sm" variant="outline" disabled={busy || step !== null || !feedback.trim()} onClick={revise} data-plan-keep>
-          {step === 'keep' ? <Loader2 className="size-3.5 animate-spin" /> : <MessageSquare className="size-3.5" />} Revise plan
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button type="button" size="sm" disabled={busy || step !== null || action === 'hold'} title={action === 'hold' ? 'Send your change first (Enter or Revise plan); you get the new revision to build' : undefined} onClick={() => void build()} data-plan-build>
+            {step === 'build' ? <Loader2 className="size-3.5 animate-spin" /> : <Hammer className="size-3.5" />} Build
+          </Button>
+          <Button type="button" size="sm" variant="outline" disabled={busy || step !== null || !feedback.trim()} onClick={revise} data-plan-keep>
+            {step === 'keep' ? <Loader2 className="size-3.5 animate-spin" /> : <MessageSquare className="size-3.5" />} Revise plan
+          </Button>
+        </div>
       </div>
       {action === 'hold' ? <p className="pt-1 text-[11px] text-muted-foreground" data-plan-hold>Press Enter or Revise plan to send your change; the agent comes back with revision {revision + 1} to build.</p> : null}
       {step === 'keep' ? <p className="pt-1 text-[11px] text-muted-foreground" data-plan-revising>Sent. The agent is writing revision {revision + 1}…</p> : null}

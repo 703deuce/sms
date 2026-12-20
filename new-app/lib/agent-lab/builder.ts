@@ -159,32 +159,46 @@ export const DEVICE_WIDTH: Record<Device, number | null> = { desktop: null, tabl
  * Mobile apps are NOT a starter: Deuce took mobile off the Builder (Dec 6 2026) — a Booking site takes its place.
  */
 export const STARTERS: { id: string; label: string; teach: string; prompt: string }[] = [
-  { id: 'website', label: 'Website', teach: 'Your business online — pages, photos and a contact form', prompt: 'Build me a website for my business: ' },
-  { id: 'saas', label: 'Web app / SaaS', teach: 'Fast, clickable pages & dashboards first — hand off backend, logins & database to your Agent when ready', prompt: 'Build me a clickable web app design for ' },
-  { id: 'booking', label: 'Booking site', teach: 'Customers book appointments that land on your Transovo calendar', prompt: 'Build me a booking website for my business, where customers can book appointments: ' },
-  { id: '3d', label: '3D website', teach: 'An interactive 3D scene your visitors can explore', prompt: 'Build me an interactive 3D website for ' },
-  { id: 'store', label: 'Online store', teach: 'Products, cart and checkout, paid through Stripe', prompt: 'Build me an online store that sells ' },
-  { id: 'shopify', label: 'Shopify store', teach: 'A storefront on your existing Shopify store', prompt: 'Connect to my Shopify store and build me a storefront for ' },
-  { id: 'plumbing', label: 'Plumbing & HVAC', teach: 'Services, service area, reviews and a book-a-visit form', prompt: 'Build me a website for my plumbing / HVAC company: ' },
-  { id: 'salon', label: 'Salon & barber', teach: 'Services and prices, photos of the shop and online booking', prompt: 'Build me a website for my salon: ' },
-  { id: 'restaurant', label: 'Restaurant', teach: 'Menus, photos, hours and reservations', prompt: 'Build me a website for my restaurant: ' },
-  { id: 'clinic', label: 'Clinic', teach: 'Services, practitioners and appointment requests', prompt: 'Build me a website for my clinic: ' },
-  { id: 'contractor', label: 'Contractor', teach: 'Project gallery, services and free-estimate requests', prompt: 'Build me a website for my contracting company: ' },
+  { id: 'website', label: 'Website', teach: 'High-craft visual site — hero, story, showcase pages and verified navigation', prompt: 'Design a high-craft website for my business (visual design & clickable navigation first, bespoke 60-30-10 color palette tailored to the brand): ' },
+  { id: 'saas', label: 'Web app / SaaS', teach: 'Clickable app shell with left sidebar, dashboards & interactive views — design first', prompt: 'Design a clickable SaaS web app with a left-sidebar app shell and interactive dashboards (design-first Pass 1, bespoke 60-30-10 palette): ' },
+  { id: 'booking', label: 'Booking site', teach: 'Service showcase, availability previews, staff profiles & clear call-to-action layout', prompt: 'Design a service and scheduling showcase website with service tiers, team profiles, and interactive schedule previews (design-first Pass 1): ' },
+  { id: '3d', label: '3D website', teach: 'An interactive 3D scene your visitors can explore with smooth camera views', prompt: 'Design an interactive 3D showcase website with smooth camera presets and clean typography for ' },
+  { id: 'store', label: 'Online store', teach: 'Editorial storefront — product gallery, collections, quick-view details & interactive bag UI', prompt: 'Design a modern storefront showcase with featured collections, product detail views, and an interactive shopping bag UI (design-first Pass 1): ' },
+  { id: 'shopify', label: 'Shopify store', teach: 'Custom storefront lookbook and product showcase ready to connect to Shopify later', prompt: 'Design a custom storefront lookbook and collection showcase ready for Shopify integration later: ' },
+  { id: 'plumbing', label: 'Plumbing & HVAC', teach: 'Services overview, coverage map, customer reviews and clear phone/CTA showcase', prompt: 'Design a crisp, trustworthy website for my plumbing & HVAC company with services, coverage areas, and customer reviews (design-first Pass 1): ' },
+  { id: 'salon', label: 'Salon & barber', teach: 'Service menu with pricing, stylist lookbook, shop gallery and hours', prompt: 'Design a refined website for my salon with a service & price menu, stylist profiles, and photo gallery (design-first Pass 1): ' },
+  { id: 'restaurant', label: 'Restaurant', teach: 'Seasonal menus, dish photography, dining room gallery, hours and location', prompt: 'Design a website for my restaurant featuring full menus, dish photography, ambiance gallery, hours, and location (design-first Pass 1): ' },
+  { id: 'clinic', label: 'Clinic', teach: 'Care specialties, practitioner profiles, patient guide and clinic locations', prompt: 'Design a calm, clear website for my clinic with specialties, practitioner bios, patient information, and locations (design-first Pass 1): ' },
+  { id: 'contractor', label: 'Contractor', teach: 'Before-and-after project gallery, trade specialties, process steps and testimonials', prompt: 'Design a portfolio website for my contracting company with a project gallery, capabilities, process overview, and client testimonials (design-first Pass 1): ' },
 ]
 
-/** Complete example prompts for the Home's rotating example line: a real, buildable ask the customer can take over in one click. */
+/** Complete example prompts for the Home's rotating example line: 100% Design-First Pass 1 asks the customer can take over in one click. */
 export const EXAMPLE_PROMPTS: string[] = [
-  'Build me a website for a plumbing company in Riverside: a hero with our phone number, six services, our service area, customer reviews, and a booking form',
-  'Build me a website for a dog-grooming salon: services with prices, photos of the shop, and online booking',
-  'Build me an online store for my bakery: product photos, a cart, and checkout with Stripe',
-  'Build me a landing page for my landscaping company: before-and-after photos, our service area, and a free-quote form',
+  'Design a website for a plumbing company in Riverside: bold hero with phone number, six service cards, coverage area showcase, and verified customer reviews',
+  'Design a clickable SaaS operations dashboard for a logistics team: left-sidebar navigation, live KPI overview, shipment table, and interactive route detail views',
+  'Design a modern storefront for a specialty studio: editorial hero, filterable product collection gallery, detailed product views, and interactive bag drawer',
+  'Design a portfolio site for a landscaping studio: before-and-after project gallery, seasonal service tiers, neighborhood coverage, and client testimonials',
 ]
 
 /**
- * "Improve my prompt" (Bolt's Enhance, on our chat plumbing): the draft goes to the builder agent in plan mode — the no-build
- * mode — with the customer's instruction to hand it back as a structured brief first. The plan card in the project IS the
- * structured version: editable, and nothing is built until the customer approves it there.
+ * "Improve my prompt" (in-place draft enhancer): rewrites the customer's draft directly in the Builder Home textarea into a
+ * crisp, Design-First Pass 1 structured brief without creating a server project or navigating away.
  */
+export function improvePromptInPlace(draft: string): string {
+  const clean = draft.trim()
+  if (!clean) return ''
+  if (clean.includes('Design-First Pass 1 Brief:')) return clean
+  return [
+    'Design-First Pass 1 Brief:',
+    clean,
+    '',
+    'Goals & Structure:',
+    '- Visual craft first: deliberate bespoke 60-30-10 color palette tailored to this specific brand and audience (no generic default theme), crisp typography, generous spacing, and 100% mobile responsiveness.',
+    '- Navigation & layout: verified working navigation links across every section or view (left-sidebar app shell for web apps/SaaS; clean header navigation for websites).',
+    '- Pass 1 scope: complete clickable UI, realistic content, and high-craft imagery first — keep backend databases, auth, and live payment wiring out of Pass 1 until the design is approved.',
+  ].join('\n')
+}
+
 export function improvePromptMessage(draft: string): string {
   return `${draft.trim()}\n\nFirst, improve my idea: rewrite it as a clear, structured brief — what it is, who it is for, the sections or features, and the look — and present that brief as the plan for my approval. Do not build anything until I approve the plan.`
 }
@@ -219,12 +233,12 @@ export const NEXT_STEPS: { id: string; label: string; ask: string }[] = [
   {
     id: 'receptionist',
     label: 'Add an AI receptionist',
-    ask: 'Set up an AI receptionist for this business that answers the phone, answers questions and books jobs. Hand it to my main AgentLab agent with everything it needs about this project.',
+    ask: 'Set up an AI receptionist for this business that answers the phone, answers questions and books jobs. Hand it to my main Transovo Agent with everything it needs about this project.',
   },
   {
     id: 'agent',
     label: 'Get the full agent',
-    ask: 'Hand this business to my main AgentLab agent so it can run it with me (follow-ups, scheduling, marketing). Send it everything about this project.',
+    ask: 'Hand this business to my main Transovo Agent so it can run it with me (follow-ups, scheduling, marketing). Send it everything about this project.',
   },
 ]
 

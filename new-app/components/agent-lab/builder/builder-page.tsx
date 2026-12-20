@@ -24,7 +24,7 @@ import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { cn } from '@/lib/utils'
 import {
-  DEVICE_WIDTH, EXAMPLE_PROMPTS, NEXT_STEPS, PUBLISH_ASKS, SLUG_OK, STARTERS, improvePromptMessage, publishAskAt, slugifyName, mergeBuilderItems, mergePreviews, previewsIn, EMPTY_PREVIEW_STATE, applyBuilderEvent, applyVerify, rejectedIds, visibleBuilderItems, verifyLine, type VerifyState, previewVersion, previewSaved, type BuilderEvent, type PreviewEntry, type PreviewState, type SeoReport,
+  DEVICE_WIDTH, EXAMPLE_PROMPTS, NEXT_STEPS, PUBLISH_ASKS, SLUG_OK, STARTERS, improvePromptInPlace, slugifyName, mergeBuilderItems, mergePreviews, previewsIn, EMPTY_PREVIEW_STATE, applyBuilderEvent, applyVerify, rejectedIds, visibleBuilderItems, verifyLine, type VerifyState, previewVersion, previewSaved, type BuilderEvent, type PreviewEntry, type PreviewState, type SeoReport,
   restoreMessage, versionsIn, headerStatus, type AppVersion, type BuilderItem, type Device,
 } from '@/lib/agent-lab/builder'
 import type { SecurityResult } from '@/lib/server/agent-lab-harness'
@@ -48,8 +48,9 @@ import { FormsPane, formsTotal, type FormApp } from './forms-pane'
 import { SelfCheckShots, SelfCheckToggle, useSelfCheckSetting } from './self-check'
 import { QueuedStrip, settleQueued, type QueuedMessage } from './queued-strip'
 import { copyText } from '@/lib/copy'
+import { SHOW_PHASE2_NAV_SURFACES } from '@/lib/sidebar-nav'
 
-type Project = { id: string; title: string; status: string; createdAt: string | null; updatedAt: string | null; previewUrl?: string | null; previewStatus?: string | null; previewKind?: string | null; screenshotUrl?: string | null }
+type Project = { id: string; title: string; status: string; createdAt: string | null; updatedAt: string | null; previewUrl?: string | null; previewStatus?: string | null; previewKind?: string | null; screenshotUrl?: string | null; published?: { slug: string | null; version: number | null; at: string | null } | null; savedVersion?: number | null }
 /** Phone suggestion chips above the input (after a build), next to the finish-the-job chips and the usual next steps. */
 const MOBILE_QUICK: { id: string; label: string; ask: string }[] = [
   { id: 'darker', label: 'Make it darker', ask: 'Switch the design to a darker color scheme, keeping text readable and the brand colors.' },
@@ -116,6 +117,13 @@ export function readPublishRecord(chat: string): PublishRecord | null {
 function writePublishRecord(chat: string, rec: PublishRecord) {
   try {
     localStorage.setItem(publishKey(chat), JSON.stringify(rec))
+  } catch {
+    /* optional */
+  }
+}
+function clearPublishRecord(chat: string) {
+  try {
+    localStorage.removeItem(publishKey(chat))
   } catch {
     /* optional */
   }
@@ -228,12 +236,20 @@ function BuilderHome() {
       live = false
     }
   }, [])
+  const [prevDraft, setPrevDraft] = useState<string | null>(null)
   const submit = () => void start(draft, files, planFirst)
-  // Improve my prompt: the draft goes to the builder agent in plan mode (nothing is built); the plan card it returns is the
-  // structured version of the idea — what it is, who it's for, sections/features, look — editable before Build.
+  // FE-11: Improve my prompt rewrites the draft in-place inside the textarea without creating a server project or navigating away.
   const improve = () => {
     if (!draft.trim()) return
-    void start(improvePromptMessage(draft), files, true)
+    const enhanced = improvePromptInPlace(draft)
+    if (enhanced !== draft) {
+      setPrevDraft(draft)
+      setDraft(enhanced)
+      requestAnimationFrame(() => {
+        area.current?.focus()
+        area.current?.setSelectionRange(enhanced.length, enhanced.length)
+      })
+    }
   }
   const fillDraft = (text: string) => {
     setDraft(text)
@@ -256,7 +272,7 @@ function BuilderHome() {
         <div aria-hidden className="pointer-events-none absolute inset-0 -z-10 bg-grid-fade" />
         <div className="mx-auto flex w-full max-w-3xl flex-col items-center px-4 pb-10 pt-14 text-center md:pt-24">
           <span className="mb-5 inline-flex items-center gap-2 rounded-full border border-border bg-card/80 py-1 pr-3 pl-1 text-xs font-medium text-primary shadow-xs backdrop-blur">
-            <GradientIcon icon={Sparkles} size="sm" className="size-6 rounded-full" /> AgentLab Builder
+            <GradientIcon icon={Sparkles} size="sm" className="size-6 rounded-full" /> Transovo Builder
           </span>
           <h1 className="text-4xl font-light tracking-[-0.03em] text-foreground md:text-[3.5rem] md:leading-[1.05]">What do you want to build?</h1>
           <p className="mt-4 max-w-xl text-[15px] leading-relaxed text-muted-foreground md:text-base">
@@ -295,9 +311,14 @@ function BuilderHome() {
                 <Button type="button" variant="ghost" size="sm" onClick={() => fileInput.current?.click()} title="Attach a screenshot, logo or file">
                   <Paperclip className="size-4" /> Attach
                 </Button>
-                <Button type="button" variant="ghost" size="sm" onClick={improve} disabled={busy || !draft.trim()} title="Send your idea to the builder agent first: it hands it back as a clear, structured plan you can edit before anything is built" data-builder-improve="home">
+                <Button type="button" variant="ghost" size="sm" onClick={improve} disabled={busy || !draft.trim()} title="Rewrite your draft in-place as a clear, design-first brief before building" data-builder-improve="home">
                   <Sparkles className="size-4" /> <span className="max-sm:hidden">Improve my prompt</span><span className="sm:hidden">Improve</span>
                 </Button>
+                {prevDraft !== null ? (
+                  <Button type="button" variant="ghost" size="sm" onClick={() => { setDraft(prevDraft); setPrevDraft(null) }} data-builder-improve-undo="home">
+                    <RotateCcw className="size-3.5" /> Undo
+                  </Button>
+                ) : null}
               </div>
               <Button type="button" onClick={submit} disabled={busy || (!draft.trim() && !files.length)} data-builder-send="home" className="max-sm:h-11 max-sm:w-full">
                 {busy ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />} Build it
@@ -400,12 +421,13 @@ function ProjectCard({ p, onRenamed, onDeleted }: { p: Project; onRenamed?: (id:
   const [renaming, setRenaming] = useState(false)
   const [draftTitle, setDraftTitle] = useState(p.title)
   const [busy, setBusy] = useState(false)
-  const localPub = readPublishRecord(p.id)
+  const serverPubAt = p.published?.at ?? null
+  const serverPubVer = p.published?.version ?? p.savedVersion ?? 1
   const address = p.previewUrl ? p.previewUrl.replace(/^https?:\/\//, '').replace(/\/$/, '') : null
   const statusLine = !address
     ? when(p.updatedAt) || 'Draft — not published'
-    : localPub?.at
-      ? `Live · Version ${localPub.version}`
+    : serverPubAt
+      ? `Live · Version ${serverPubVer}`
       : `Preview live · ${when(p.updatedAt)}`
   const initial = (p.title.trim()[0] ?? 'S').toUpperCase()
 
@@ -704,7 +726,7 @@ function useBuilderChat(id: string) {
     }
   }, [id, queued])
 
-  return { items, status, title, error, send, reload: load, pv, questions, builderEv, queued, sendLater, queueAct, newBuild, verify, sentBack }
+  return { items, status, title, error, send, reload: load, pv, setPv, questions, builderEv, queued, sendLater, queueAct, newBuild, verify, sentBack }
 }
 
 type Pane = 'preview' | 'code' | 'database' | 'secrets' | 'seo' | 'history' | 'forms'
@@ -729,7 +751,7 @@ export function writePlanFirst(chat: string, on: boolean) {
 }
 
 function BuilderWorkspace({ id }: { id: string }) {
-  const { items: allItems, status, title, error, send, pv, questions, builderEv, queued, sendLater, queueAct, newBuild, verify, sentBack } = useBuilderChat(id)
+  const { items: allItems, status, title, error, send, pv, setPv, questions, builderEv, queued, sendLater, queueAct, newBuild, verify, sentBack } = useBuilderChat(id)
   const running = RUNNING.has(status)
   // LC11: replies the finish check sent back are never shown, and the run's final answer waits until the platform completes the job
   const hidden = useMemo(() => rejectedIds(sentBack), [sentBack])
@@ -984,7 +1006,7 @@ function BuilderWorkspace({ id }: { id: string }) {
     else setDraft(text)   // typing is never lost
   }
   useEffect(() => {
-    if (!codeMode || pane !== 'code') return
+    if (!current && (!codeMode || pane !== 'code')) return
     let alive = true
     api<{ files: CodeFile[] }>(`/api/agent-lab/builder/files?chat=${encodeURIComponent(id)}`)
       .then((d) => alive && setCodeFiles(d.files))
@@ -992,7 +1014,7 @@ function BuilderWorkspace({ id }: { id: string }) {
     return () => {
       alive = false
     }
-  }, [codeMode, pane, id, running, live.length])
+  }, [current, codeMode, pane, id, running, live.length])
 
   // Finish-the-job chips (Dec 6 study fix): next steps read from THIS project's state, ahead of the standing hand-offs —
   // what is still unfinished here, in words. Each is an ask to the same agent (or opens the Publish review sheet).
@@ -1007,6 +1029,48 @@ function BuilderWorkspace({ id }: { id: string }) {
   const isPublished = !!curEntry && pubState.published
   const secFindings = (paneData.security ?? []).reduce((n, r) => n + (r.deps?.items?.length ?? 0) + (r.secrets?.items?.length ?? 0), 0)
   const secAsk = (paneData.security ?? []).map((r) => securitySummary(r)).find((s) => s.ask)?.ask ?? null
+  const waitingPlan = questions.some((q) => q.questions.some((x) => x.intent?.kind === 'plan-review'))
+  const waitingQuestion = questions.length > 0
+  const activelyBuilding = running && !waitingQuestion
+  const [toolsMenuOpen, setToolsMenuOpen] = useState(false)
+  const pageRoutes = useMemo(() => {
+    const out = new Set<string>(['/'])
+    for (const f of codeFiles ?? []) {
+      const fp = f.path
+      const lower = fp.toLowerCase()
+      if (lower.endsWith('.html') && !lower.endsWith('/index.html') && lower !== 'index.html') {
+        const name = fp.split('/').pop()
+        if (name) out.add('/' + name)
+      }
+      const segments = fp.split('/')
+      const pagesIdx = segments.findIndex((seg) => seg === 'pages')
+      if (pagesIdx >= 0 && pagesIdx < segments.length - 1) {
+        const leaf = segments[segments.length - 1]
+        const baseName = leaf.replace(/\.(tsx|jsx|ts|js)$/i, '')
+        if (baseName && !baseName.startsWith('_') && !baseName.startsWith('[') && baseName.toLowerCase() !== 'index' && baseName.toLowerCase() !== 'home' && baseName.toLowerCase() !== 'app') {
+          const rel = segments.slice(pagesIdx + 1, -1).concat(baseName.toLowerCase()).join('/')
+          out.add('/' + rel)
+        }
+      }
+      const appIdx = segments.findIndex((seg) => seg === 'app')
+      if (appIdx >= 0 && segments.length > appIdx + 2) {
+        const leaf = segments[segments.length - 1].toLowerCase()
+        if (leaf === 'page.tsx' || leaf === 'page.jsx' || leaf === 'page.ts' || leaf === 'page.js') {
+          const sub = segments.slice(appIdx + 1, -1).filter((seg) => !seg.startsWith('(') && !seg.startsWith('[') && seg !== 'api')
+          if (sub.length > 0) out.add('/' + sub.join('/'))
+        }
+      }
+    }
+    return Array.from(out)
+  }, [codeFiles])
+  const refreshPreviewsFromServer = useCallback(async () => {
+    try {
+      const data = await api<BuilderEvent>(`/api/agent-lab/builder/previews?chat=${encodeURIComponent(id)}`)
+      setPv((s) => applyBuilderEvent(s, { ...data, kind: 'previews' }))
+    } catch {
+      /* non-fatal */
+    }
+  }, [id, setPv])
   const finishChips: { id: string; label: string; ask?: string; publish?: boolean }[] = []
   if (curEntry && !isPublished) finishChips.push({ id: 'publish', label: 'Review and publish', publish: true })
   if (secFindings && secAsk) finishChips.push({ id: 'security', label: `Fix the ${secFindings} security issue${secFindings === 1 ? '' : 's'}`, ask: secAsk })
@@ -1060,8 +1124,8 @@ function BuilderWorkspace({ id }: { id: string }) {
         ) : null}
         <div ref={endRef} />
       </div>
-      {running && approved ? <ApprovedPlanStrip plan={approved} /> : null}
-      <ProgressDock items={items as never} live={running} line={checkingLine} />
+      {activelyBuilding && approved ? <ApprovedPlanStrip plan={approved} /> : null}
+      <ProgressDock items={items as never} live={activelyBuilding} line={waitingPlan ? null : checkingLine} />
       {codeMode ? <ChangedFilesBar chat={id} state={changes.state} running={running} refresh={changes.refresh} onChanged={onCodeChanged} /> : null}
       {error || sendErr ? <p className="px-3 pb-1 text-xs text-destructive">{sendErr || error}</p> : null}
       {newBuild ? (
@@ -1098,18 +1162,8 @@ function BuilderWorkspace({ id }: { id: string }) {
         ) : null}
         <QuickEditResult qe={qe} />
         <SelectedChips ve={ve} />
-        <div className="flex items-end gap-1.5 rounded-xl border border-border bg-background p-1.5 focus-within:ring-2 focus-within:ring-primary/40 max-md:flex-wrap max-md:items-center max-md:gap-1 max-md:rounded-2xl">
+        <div className="flex flex-col gap-1.5 rounded-xl border border-border bg-background p-2 focus-within:ring-2 focus-within:ring-primary/40 max-md:rounded-2xl">
           <input ref={fileInput} type="file" multiple hidden onChange={(e) => setFiles((l) => [...l, ...Array.from(e.target.files ?? [])].slice(0, 8))} />
-          <Button type="button" variant="ghost" size="icon" aria-label="Attach files" onClick={() => fileInput.current?.click()}>
-            <Paperclip className="size-4" />
-          </Button>
-          <SelectToggle ve={ve} disabled={!current} />
-          <SelfCheckToggle on={selfCheck} set={setSelfCheck} />
-          {!running ? (
-            <Button type="button" variant="ghost" size="sm" role="switch" aria-checked={planNext} aria-label="Plan first" title="Plan this change first: you get an editable plan and a Build button" onClick={() => setPlanNext((v) => !v)} className={cn('shrink-0 gap-1 px-2', planNext && 'bg-primary/10 text-primary')} data-builder-plan-next={planNext ? 'on' : 'off'}>
-              <ListChecks className="size-4" /> <span className="text-xs">Plan first</span>
-            </Button>
-          ) : null}
           <Textarea
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
@@ -1119,38 +1173,63 @@ function BuilderWorkspace({ id }: { id: string }) {
                 void submit()
               }
             }}
-            placeholder={ve.selected.length ? 'Ask about the selected element…' : running ? 'Add a change or say stop…' : 'Ask for a change…'}
-            className="max-h-40 min-h-[40px] flex-1 resize-none border-0 bg-transparent px-1 py-2 text-sm shadow-none focus-visible:ring-0 max-md:order-first max-md:max-h-36 max-md:w-full max-md:basis-full max-md:px-2 max-md:text-base"
+            placeholder={
+              waitingPlan
+                ? 'Review the plan above, or type feedback…'
+                : ve.selected.length
+                  ? 'Ask about the selected element…'
+                  : activelyBuilding
+                    ? 'Add a change or say stop…'
+                    : 'Ask for a change…'
+            }
+            className="max-h-40 min-h-[56px] w-full resize-none border-0 bg-transparent px-1 py-1 text-sm shadow-none focus-visible:ring-0 max-md:max-h-36 max-md:text-base"
             data-builder-input="chat"
           />
-          {running ? (
-            <>
-              <Button
-                type="button"
-                variant="destructive"
-                size="sm"
-                aria-label="Stop build"
-                title="Stop the current build immediately"
-                onClick={() => void fetch(`/api/agent-lab/conversations/${encodeURIComponent(id)}/stop`, { method: 'POST' })}
-                data-builder-stop
-                className="h-8 gap-1 px-2.5 text-xs"
-              >
-                <Square className="size-3 fill-current" /> Stop
+          <div className="flex items-center gap-1">
+            <Button type="button" variant="ghost" size="icon" className="size-8 shrink-0" aria-label="Attach files" onClick={() => fileInput.current?.click()}>
+              <Paperclip className="size-4" />
+            </Button>
+            <SelectToggle ve={ve} disabled={!current} />
+            <SelfCheckToggle on={selfCheck} set={setSelfCheck} />
+            {!running ? (
+              <Button type="button" variant="ghost" size="sm" role="switch" aria-checked={planNext} aria-label="Plan first" title="Plan this change first: you get an editable plan and a Build button" onClick={() => setPlanNext((v) => !v)} className={cn('h-8 shrink-0 gap-1 px-2', planNext && 'bg-primary/10 text-primary')} data-builder-plan-next={planNext ? 'on' : 'off'}>
+                <ListChecks className="size-4" /> <span className="text-xs">Plan first</span>
               </Button>
-              <Button type="button" variant="ghost" size="icon" aria-label="Send after this run" title="Send after this run (you can still edit or remove it until then)" disabled={!draft.trim()} onClick={() => void later()} data-builder-send="later">
-                <ListPlus className="size-4" />
+            ) : null}
+            {recording ? (
+              <span className="inline-flex items-center gap-1 rounded-full bg-destructive/10 px-2 py-0.5 text-[11px] font-medium text-destructive" data-builder="recording">
+                <span className="size-1.5 animate-pulse rounded-full bg-destructive" /> Listening…
+              </span>
+            ) : null}
+            <div className="ml-auto flex items-center gap-1">
+              {activelyBuilding ? (
+                <>
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    size="sm"
+                    aria-label="Stop build"
+                    title="Stop the current build immediately"
+                    onClick={() => void fetch(`/api/agent-lab/conversations/${encodeURIComponent(id)}/stop`, { method: 'POST' })}
+                    data-builder-stop
+                    className="h-8 gap-1 px-2.5 text-xs"
+                  >
+                    <Square className="size-3 fill-current" /> Stop
+                  </Button>
+                  <Button type="button" variant="ghost" size="icon" className="size-8" aria-label="Send after this run" title="Send after this run (you can still edit or remove it until then)" disabled={!draft.trim()} onClick={() => void later()} data-builder-send="later">
+                    <ListPlus className="size-4" />
+                  </Button>
+                </>
+              ) : null}
+              {ve.selected.length === 1 && !running ? <QuickEditButton qe={qe} disabled={!draft.trim() || !current} onClick={() => void quick()} /> : null}
+              {isMobile ? (
+                <VoiceButton disabled={transcribing} busy={transcribing} onRecorded={(f) => void transcribeInto(f)} onRecordingChange={setRecording} stopRef={stopRecordingRef} />
+              ) : null}
+              <Button type="button" size="icon" aria-label="Send" onClick={() => void submit()} disabled={!draft.trim() && !files.length} data-builder-send="chat" className="size-8 max-md:size-10 max-md:rounded-full">
+                <Send className="size-4" />
               </Button>
-            </>
-          ) : null}
-          {ve.selected.length === 1 && !running ? <QuickEditButton qe={qe} disabled={!draft.trim() || !current} onClick={() => void quick()} /> : null}
-          {isMobile ? (
-            <span className="ml-auto">
-              <VoiceButton disabled={transcribing} busy={transcribing} onRecorded={(f) => void transcribeInto(f)} onRecordingChange={setRecording} stopRef={stopRecordingRef} />
-            </span>
-          ) : null}
-          <Button type="button" size="icon" aria-label="Send" onClick={() => void submit()} disabled={!draft.trim() && !files.length} data-builder-send="chat" className="max-md:size-11 max-md:rounded-full">
-            <Send className="size-4" />
-          </Button>
+            </div>
+          </div>
         </div>
       </div>
     </div>
@@ -1159,7 +1238,7 @@ function BuilderWorkspace({ id }: { id: string }) {
   const otherPanes = (
     <>
         {pane === 'code' && codeMode ? (
-          <CodePanel chat={id} files={codeFiles} running={running} live={live} changes={changes.state} refreshChanges={changes.refresh} onChanged={onCodeChanged} />
+          <CodePanel chat={id} files={codeFiles} running={running} live={live} changes={changes.state} refreshChanges={changes.refresh} onChanged={onCodeChanged} onAskAgent={(t) => void ask(t)} />
         ) : null}
         {pane === 'database' ? <DatabasePane id={id} running={running} onData={onDbData} /> : null}
         {pane === 'seo' ? <SeoPane chat={id} app={currentApp ?? pStatus?.name ?? current} version={previewVersion(pv, current)} running={running} onFix={(t) => void ask(t)} onReport={onSeoReport} /> : null}
@@ -1178,58 +1257,89 @@ function BuilderWorkspace({ id }: { id: string }) {
   )
   const right = (
     <div className="flex min-h-0 flex-1 flex-col bg-surface-raised" data-builder="right">
-      <div className="flex flex-wrap items-center gap-1 border-b border-border bg-card px-2 py-1.5">
+      <div className="flex h-11 shrink-0 flex-nowrap items-center gap-1 border-b border-border bg-card px-2" data-builder="right-toolbar">
         <PaneTab active={pane === 'preview'} onClick={() => setPane('preview')} icon={Globe} label="Preview" />
         {codeMode ? <PaneTab active={pane === 'code'} onClick={() => setPane('code')} icon={Code2} label="Code" /> : null}
-        <PaneTab active={pane === 'database'} onClick={() => setPane('database')} icon={Database} label="Database" count={paneData.dbTables} />
-        <PaneTab active={pane === 'secrets'} onClick={() => setPane('secrets')} icon={KeyRound} label="Secrets" />
-        <PaneTab active={pane === 'seo'} onClick={() => setPane('seo')} icon={Search} label="SEO" />
-        <PaneTab active={pane === 'history'} onClick={() => setPane('history')} icon={History} label="History" />
-        <PaneTab active={pane === 'forms'} onClick={() => setPane('forms')} icon={Inbox} label="Forms" count={paneData.forms ? formsTotal(paneData.forms) : null} />
+        <div className="hidden items-center gap-0.5 2xl:flex">
+          <PaneTab active={pane === 'database'} onClick={() => setPane('database')} icon={Database} label="Database" count={paneData.dbTables} />
+          <PaneTab active={pane === 'secrets'} onClick={() => setPane('secrets')} icon={KeyRound} label="Secrets" />
+          <PaneTab active={pane === 'seo'} onClick={() => setPane('seo')} icon={Search} label="SEO" />
+          <PaneTab active={pane === 'history'} onClick={() => setPane('history')} icon={History} label="History" />
+          <PaneTab active={pane === 'forms'} onClick={() => setPane('forms')} icon={Inbox} label="Forms" count={paneData.forms ? formsTotal(paneData.forms) : null} />
+        </div>
+        <div className="relative 2xl:hidden">
+          <Button
+            type="button"
+            variant={pane !== 'preview' && pane !== 'code' ? 'secondary' : 'ghost'}
+            size="sm"
+            className="h-8 gap-1 px-2 text-xs"
+            onClick={() => setToolsMenuOpen((o) => !o)}
+            aria-expanded={toolsMenuOpen}
+            data-builder="tools-menu"
+          >
+            <MoreHorizontal className="size-4" />
+            <span>{pane !== 'preview' && pane !== 'code' ? pane.charAt(0).toUpperCase() + pane.slice(1) : 'Tools'}</span>
+            <ChevronDown className="size-3 text-muted-foreground" />
+          </Button>
+          {toolsMenuOpen ? (
+            <div className="absolute left-0 top-9 z-30 flex w-44 flex-col gap-0.5 rounded-lg border border-border bg-popover p-1 shadow-lg" data-builder="tools-dropdown">
+              {([
+                ['database', Database, 'Database', paneData.dbTables],
+                ['secrets', KeyRound, 'Secrets', null],
+                ['seo', Search, 'SEO', null],
+                ['history', History, 'History', null],
+                ['forms', Inbox, 'Forms', paneData.forms ? formsTotal(paneData.forms) : null],
+              ] as const).map(([p, Icon, label, count]) => (
+                <button
+                  key={p}
+                  type="button"
+                  onClick={() => { setPane(p); setToolsMenuOpen(false) }}
+                  className={cn('flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-muted', pane === p && 'bg-muted font-medium')}
+                  data-tool-pane={p}
+                >
+                  <Icon className="size-3.5 text-muted-foreground" />
+                  <span className="flex-1">{label}</span>
+                  {count != null ? <span className="rounded bg-background px-1 text-[10px] text-muted-foreground">{count}</span> : null}
+                </button>
+              ))}
+            </div>
+          ) : null}
+        </div>
         {pane === 'preview' ? (
-          <div className="ml-auto flex items-center gap-0.5">
+          <div className="ml-auto flex shrink-0 items-center gap-0.5">
             {previews.length > 1 ? (
-              <select className="mr-1 h-8 max-w-40 rounded-md border border-border bg-background px-1 text-xs" value={current ?? ''} onChange={(e) => setPicked(e.target.value)} aria-label="Which preview">
+              <select className="mr-0.5 h-8 max-w-28 rounded-md border border-border bg-background px-1 text-xs" value={current ?? ''} onChange={(e) => setPicked(e.target.value)} aria-label="Which preview" data-builder="preview-picker">
                 {previews.map((p) => <option key={p} value={p}>{p}</option>)}
               </select>
             ) : null}
-            {base ? (() => {
-              const pageRoutes = Array.from(new Set([
-                '/',
-                ...(codeFiles ?? [])
-                  .map((f) => f.path)
-                  .filter((fp) => /\.html$/i.test(fp) && !/index\.html$/i.test(fp))
-                  .map((fp) => '/' + fp.split('/').pop()),
-              ]))
-              return (
-                <select
-                  className="mr-1 h-8 max-w-36 rounded-md border border-border bg-background px-1.5 text-xs"
-                  value={previewRoute}
-                  onChange={(e) => setPreviewRoute(e.target.value)}
-                  aria-label="Switch page route"
-                  title="Switch page / route"
-                  data-builder="route-switcher"
-                >
-                  {pageRoutes.map((rt) => (
-                    <option key={rt} value={rt}>{rt === '/' ? 'Home (/)' : rt}</option>
-                  ))}
-                </select>
-              )
-            })() : null}
-            <Button type="button" variant={ve.editing ? 'secondary' : 'ghost'} size="sm" aria-label="Edit text in the preview" title="Edit text in the preview" onClick={() => ve.setEditing(!ve.editing)} disabled={!base} data-builder="visual-edit" className="gap-1 px-2">
-              <MousePointerClick className="size-4" /> <span className="max-lg:hidden">Edit text</span>
+            {base ? (
+              <select
+                className="mr-0.5 h-8 max-w-28 rounded-md border border-border bg-background px-1.5 text-xs"
+                value={previewRoute}
+                onChange={(e) => setPreviewRoute(e.target.value)}
+                aria-label="Switch page route"
+                title="Switch page / route"
+                data-builder="route-switcher"
+              >
+                {pageRoutes.map((rt) => (
+                  <option key={rt} value={rt}>{rt === '/' ? 'Home (/)' : rt}</option>
+                ))}
+              </select>
+            ) : null}
+            <Button type="button" variant={ve.editing ? 'secondary' : 'ghost'} size="sm" aria-label="Edit text in the preview" title="Edit text in the preview" onClick={() => ve.setEditing(!ve.editing)} disabled={!base} data-builder="visual-edit" className="h-8 gap-1 px-2">
+              <MousePointerClick className="size-4" /> <span className="max-xl:hidden">Edit text</span>
             </Button>
-            <Button type="button" variant={designOpen ? 'secondary' : 'ghost'} size="sm" aria-label="Design" title="Design: colors and fonts" onClick={() => setDesignOpen((o) => !o)} disabled={!base} data-builder="design-toggle" className="gap-1 px-2">
-              <Palette className="size-4" /> <span className="max-lg:hidden">Design</span>
+            <Button type="button" variant={designOpen ? 'secondary' : 'ghost'} size="sm" aria-label="Design" title="Design: colors and fonts" onClick={() => setDesignOpen((o) => !o)} disabled={!base} data-builder="design-toggle" className="h-8 gap-1 px-2">
+              <Palette className="size-4" /> <span className="max-xl:hidden">Design</span>
             </Button>
             <DeviceBtn d="desktop" cur={device} set={setDevice} icon={Monitor} label="Desktop" />
             <DeviceBtn d="tablet" cur={device} set={setDevice} icon={Tablet} label="Tablet" />
             <DeviceBtn d="phone" cur={device} set={setDevice} icon={Smartphone} label="Phone (390 px)" />
-            <Button type="button" variant="ghost" size="icon" aria-label="Reload preview" onClick={() => setFrameKey((k) => k + 1)} disabled={!base}>
+            <Button type="button" variant="ghost" size="icon" className="size-8" aria-label="Reload preview" onClick={() => setFrameKey((k) => k + 1)} disabled={!base}>
               <RefreshCw className="size-4" />
             </Button>
             {base ? (
-              <a href={`${base}/`} target="_blank" rel="noopener" aria-label="Open in a new tab" className="inline-flex size-9 items-center justify-center rounded-md hover:bg-muted">
+              <a href={`${base}/`} target="_blank" rel="noopener" aria-label="Open in a new tab" className="inline-flex size-8 items-center justify-center rounded-md hover:bg-muted">
                 <ExternalLink className="size-4" />
               </a>
             ) : null}
@@ -1248,11 +1358,11 @@ function BuilderWorkspace({ id }: { id: string }) {
             />
             <div className="flex min-h-0 flex-1">
               <div className="min-w-0 flex-1">
-                <PreviewPane base={base} route={previewRoute} device={device} frameKey={frameKey} running={running} building={pv.pending} failedApps={pv.failed} redeploy={pv.redeploy} frameRef={frameRef} query={ve.frameQuery} onStatus={setPStatus} steps={running ? dock.plan : []} line={checkingLine ?? (running ? dock.line : null)} editHint={ve.editing} />
+                <PreviewPane base={base} route={previewRoute} device={device} frameKey={frameKey} running={activelyBuilding} waitingPlan={waitingPlan} waitingQuestion={waitingQuestion} building={pv.pending} failedApps={pv.failed} previewErrors={pv.errors} redeploy={pv.redeploy} frameRef={frameRef} query={ve.frameQuery} onStatus={setPStatus} steps={activelyBuilding ? dock.plan : []} line={waitingPlan ? null : (checkingLine ?? (activelyBuilding ? dock.line : null))} editHint={ve.editing} />
               </div>
               {designOpen ? (
                 <div className="w-80 shrink-0 overflow-y-auto border-l border-border bg-background max-md:absolute max-md:inset-x-0 max-md:bottom-0 max-md:max-h-[60%] max-md:w-full max-md:border-t">
-                  <DesignPanel chat={id} app={pStatus?.name ?? null} rev={codeRev} running={running} selected={ve.selected} onLive={(name, value) => postToPreview(frameRef.current, base, { type: 'set-var', name, value }, ve.bridge)} onSaved={() => { onCodeChanged(); setFrameKey((k) => k + 1) }} onAskAgent={(t) => void ask(t)} />
+                  <DesignPanel chat={id} app={pStatus?.name ?? null} rev={codeRev} running={running} selected={ve.selected} onLive={(name, value) => postToPreview(frameRef.current, base, { type: 'set-var', name, value }, ve.bridge)} onDirectImageSwap={(selector, url, alt) => postToPreview(frameRef.current, base, { type: 'set-image', selector, url, alt }, ve.bridge)} onSaved={() => { onCodeChanged(); setFrameKey((k) => k + 1) }} onAskAgent={(t) => void ask(t)} />
                 </div>
               ) : null}
             </div>
@@ -1293,36 +1403,79 @@ function BuilderWorkspace({ id }: { id: string }) {
         ) : null}
         <div className="relative min-h-0 flex-1 overflow-auto">
           {pane === 'preview' ? (
-            <div className="absolute inset-0">
-              <VisualEditBar ve={ve} running={running} onDiscard={() => setFrameKey((k) => k + 1)} />
-              <PreviewPane base={base} device={device} frameKey={frameKey} running={running} building={pv.pending} failedApps={pv.failed} redeploy={pv.redeploy} frameRef={frameRef} query={ve.frameQuery} onStatus={setPStatus} steps={running ? dock.plan : []} line={running ? (dock.line || checkingLine) : null} mobile={mDevice} />
+            <div className="absolute inset-0 flex flex-col">
+              <VisualEditBar
+                ve={ve}
+                running={running}
+                onDiscard={() => setFrameKey((k) => k + 1)}
+                onUndo={() => { if (pStatus?.name) void codeAction(id, 'undo', { app: pStatus.name }).then(() => { onCodeChanged(); setFrameKey((k) => k + 1) }).catch(() => null) }}
+                onRedo={() => { if (pStatus?.name) void codeAction(id, 'redo', { app: pStatus.name }).then(() => { onCodeChanged(); setFrameKey((k) => k + 1) }).catch(() => null) }}
+              />
+              {base && (pageRoutes.length > 0 || previews.length > 1) ? (
+                <div className="flex shrink-0 items-center gap-1.5 border-b border-border bg-card/95 px-2 py-1.5" data-builder="mobile-preview-bar">
+                  {previews.length > 1 ? (
+                    <select
+                      className="h-9 min-w-0 flex-1 rounded-lg border border-border bg-background px-2 text-xs"
+                      value={current ?? ''}
+                      onChange={(e) => setPicked(e.target.value)}
+                      aria-label="Which preview"
+                      data-builder="mobile-preview-picker"
+                    >
+                      {previews.map((p) => <option key={p} value={p}>{p}</option>)}
+                    </select>
+                  ) : null}
+                  <select
+                    className="h-9 min-w-0 flex-1 rounded-lg border border-border bg-background px-2 text-xs"
+                    value={previewRoute}
+                    onChange={(e) => setPreviewRoute(e.target.value)}
+                    aria-label="Switch page route"
+                    data-builder="mobile-route-switcher"
+                  >
+                    {pageRoutes.map((rt) => (
+                      <option key={rt} value={rt}>{rt === '/' ? 'Home (/)' : rt}</option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => setDesignOpen(true)}
+                    className="inline-flex h-9 shrink-0 items-center gap-1 rounded-lg border border-border bg-background px-2.5 text-xs font-medium active:bg-muted"
+                    aria-label="Design"
+                    data-builder="mobile-design-btn"
+                  >
+                    <Palette className="size-3.5 text-primary" /> Design
+                  </button>
+                </div>
+              ) : null}
+              <div className="relative min-h-0 flex-1">
+                <PreviewPane base={base} route={previewRoute} device={device} frameKey={frameKey} running={activelyBuilding} waitingPlan={waitingPlan} waitingQuestion={waitingQuestion} building={pv.pending} failedApps={pv.failed} previewErrors={pv.errors} redeploy={pv.redeploy} frameRef={frameRef} query={ve.frameQuery} onStatus={setPStatus} steps={activelyBuilding ? dock.plan : []} line={activelyBuilding ? (dock.line || checkingLine) : null} mobile={mDevice} />
+                {base ? (
+                  <>
+                    <button type="button" onClick={() => setMobileTab('chat')} className="absolute top-2 left-2 z-20 inline-flex h-9 items-center gap-1.5 rounded-full border border-border bg-background/90 pr-3 pl-2.5 text-xs font-medium shadow-md backdrop-blur active:scale-95" data-builder="back-to-chat">
+                      <ArrowLeft className="size-3.5" /> Chat
+                    </button>
+                    <div className="absolute top-2 right-2 z-20 flex items-center gap-0.5 rounded-full border border-border bg-background/90 p-0.5 shadow-md backdrop-blur" data-builder="float-controls">
+                      {!kindApp ? (
+                        <button type="button" aria-label={mDevice === 'phone' ? 'Show the desktop layout' : 'Show the phone layout'} onClick={() => setMDevice((d) => (d === 'phone' ? 'desktop' : 'phone'))} className="inline-flex size-8 items-center justify-center rounded-full active:bg-muted">
+                          {mDevice === 'phone' ? <Monitor className="size-4" /> : <Smartphone className="size-4" />}
+                        </button>
+                      ) : null}
+                      <button type="button" aria-label="Reload preview" onClick={() => setFrameKey((k) => k + 1)} className="inline-flex size-8 items-center justify-center rounded-full active:bg-muted">
+                        <RefreshCw className="size-4" />
+                      </button>
+                      <button type="button" aria-label="Share" onClick={() => void share()} className="inline-flex size-8 items-center justify-center rounded-full active:bg-muted">
+                        <Share2 className="size-4" />
+                      </button>
+                      <a href={`${base}/`} target="_blank" rel="noopener" aria-label="Open in a new tab" className="inline-flex size-8 items-center justify-center rounded-full active:bg-muted">
+                        <ExternalLink className="size-4" />
+                      </a>
+                    </div>
+                  </>
+                ) : null}
+              </div>
             </div>
           ) : (
             otherPanes
           )}
-          {pane === 'preview' && base ? (
-            <>
-              <button type="button" onClick={() => setMobileTab('chat')} className="absolute top-2 left-2 z-20 inline-flex h-10 items-center gap-1.5 rounded-full border border-border bg-background/90 pr-3.5 pl-2.5 text-[13px] font-medium shadow-md backdrop-blur active:scale-95" data-builder="back-to-chat">
-                <ArrowLeft className="size-4" /> Chat
-              </button>
-              <div className="absolute top-2 right-2 z-20 flex items-center gap-1 rounded-full border border-border bg-background/90 p-1 shadow-md backdrop-blur" data-builder="float-controls">
-                {!kindApp ? (
-                  <button type="button" aria-label={mDevice === 'phone' ? 'Show the desktop layout' : 'Show the phone layout'} onClick={() => setMDevice((d) => (d === 'phone' ? 'desktop' : 'phone'))} className="inline-flex size-9 items-center justify-center rounded-full active:bg-muted">
-                    {mDevice === 'phone' ? <Monitor className="size-4" /> : <Smartphone className="size-4" />}
-                  </button>
-                ) : null}
-                <button type="button" aria-label="Reload preview" onClick={() => setFrameKey((k) => k + 1)} className="inline-flex size-9 items-center justify-center rounded-full active:bg-muted">
-                  <RefreshCw className="size-4" />
-                </button>
-                <button type="button" aria-label="Share" onClick={() => void share()} className="inline-flex size-9 items-center justify-center rounded-full active:bg-muted">
-                  <Share2 className="size-4" />
-                </button>
-                <a href={`${base}/`} target="_blank" rel="noopener" aria-label="Open in a new tab" className="inline-flex size-9 items-center justify-center rounded-full active:bg-muted">
-                  <ExternalLink className="size-4" />
-                </a>
-              </div>
-            </>
-          ) : null}
         </div>
         {pane === 'preview' ? (
           peekCollapsed ? (
@@ -1460,15 +1613,35 @@ function BuilderWorkspace({ id }: { id: string }) {
             onClose={() => setPublishOpen(false)}
             onAsk={(t) => { setPublishOpen(false); void ask(t) }}
             onPublishAsk={(t) => void ask(t)}
-            onPublished={(rec) => { writePublishRecord(id, rec); setLocalRec(rec) }}
+            onPublished={(rec) => { writePublishRecord(id, rec); setLocalRec(rec); void refreshPreviewsFromServer() }}
+            onUnpublished={() => { clearPublishRecord(id); setLocalRec(null); void refreshPreviewsFromServer() }}
             goPane={(p) => { setPublishOpen(false); openPane(p) }}
           />
+        </BottomSheet>
+        <BottomSheet open={designOpen} onClose={() => setDesignOpen(false)} height="75dvh" title="Design & Inspector" testId="builder-design-mobile">
+          <div className="overflow-y-auto pb-4">
+            <DesignPanel
+              chat={id}
+              app={pStatus?.name ?? null}
+              rev={codeRev}
+              running={running}
+              selected={ve.selected}
+              onLive={(name, value) => postToPreview(frameRef.current, base, { type: 'set-var', name, value }, ve.bridge)}
+              onDirectImageSwap={(selector, url, alt) => postToPreview(frameRef.current, base, { type: 'set-image', selector, url, alt }, ve.bridge)}
+              onSaved={() => { onCodeChanged(); setFrameKey((k) => k + 1) }}
+              onAskAgent={(t) => { setDesignOpen(false); void ask(t) }}
+            />
+          </div>
         </BottomSheet>
         <BottomSheet open={moreOpen} onClose={() => setMoreOpen(false)} title={title} subtitle={curEntry?.url ? curEntry.url.replace(/^https?:\/\//, '').replace(/\/$/, '') : undefined} testId="builder-more">
           <div className="flex flex-col gap-1 px-3 pb-4">
             <Button type="button" className="mb-2 h-12 w-full gap-2 rounded-xl bg-brand-gradient text-base text-white" disabled={!curEntry} onClick={() => { setMoreOpen(false); setPublishOpen(true) }} data-builder="more-publish">
               <Rocket className="size-5" /> {isPublished ? 'Publish updates' : 'Publish'}
             </Button>
+            <button type="button" disabled={!base} onClick={() => { setMoreOpen(false); setMobileTab('preview'); setPane('preview'); setDesignOpen(true) }} className="flex min-h-[52px] items-center gap-3 rounded-xl px-2 text-left text-[15px] font-medium active:bg-muted disabled:opacity-50" data-more-pane="design">
+              <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted"><Palette className="size-[18px]" /></span>
+              <span className="flex-1">Design &amp; Inspector</span>
+            </button>
             {([
               ['history', History, 'Version history', versions.length ? String(versions.length) : ''],
               ['code', Code2, 'Code & files', codeMode ? 'On' : ''],
@@ -1508,14 +1681,16 @@ function BuilderWorkspace({ id }: { id: string }) {
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
             <div className="truncate text-[15px] font-semibold tracking-[-0.01em]" data-builder="title">{title}</div>
-            <Link
-              href={`/app/agent-lab?handoff=${encodeURIComponent(id)}&project=${encodeURIComponent(title)}`}
-              className="hidden items-center gap-1 rounded-md border border-border bg-muted/50 px-2 py-0.5 text-[11px] font-medium text-foreground transition-colors hover:border-primary/40 hover:bg-primary/10 hover:text-primary md:inline-flex"
-              title="Design approved? Hand off backend, forms, database & APIs to your main Agent"
-              data-builder="handoff-agent"
-            >
-              <Bot className="size-3 text-primary" /> Hand off backend to Agent
-            </Link>
+            {SHOW_PHASE2_NAV_SURFACES ? (
+              <Link
+                href={`/app/agent-lab?handoff=${encodeURIComponent(id)}&project=${encodeURIComponent(title)}`}
+                className="hidden items-center gap-1 rounded-md border border-border bg-muted/50 px-2 py-0.5 text-[11px] font-medium text-foreground transition-colors hover:border-primary/40 hover:bg-primary/10 hover:text-primary md:inline-flex"
+                title="Design approved? Hand off backend, forms, database & APIs to your main Agent"
+                data-builder="handoff-agent"
+              >
+                <Bot className="size-3 text-primary" /> Hand off backend to Agent
+              </Link>
+            ) : null}
           </div>
           <div className="flex items-center gap-1 text-[11px] text-muted-foreground">
             {running && !questions.length ? <Loader2 className="size-3 animate-spin" /> : null}
@@ -1561,6 +1736,12 @@ function BuilderWorkspace({ id }: { id: string }) {
               onPublished={(rec) => {
                 writePublishRecord(id, rec)
                 setLocalRec(rec)
+                void refreshPreviewsFromServer()
+              }}
+              onUnpublished={() => {
+                clearPublishRecord(id)
+                setLocalRec(null)
+                void refreshPreviewsFromServer()
               }}
               goPane={(p) => {
                 setPane(p)
@@ -1621,7 +1802,7 @@ function DeviceBtn({ d, cur, set, icon: Icon, label }: { d: Device; cur: Device;
   )
 }
 
-function PreviewPane({ base, route = '/', device, frameKey, running, building = [], failedApps = [], redeploy = null, frameRef, query = '', onStatus, steps = [], line = null, editHint = false, mobile }: { base: string | null; route?: string; device: Device; frameKey: number; running: boolean; building?: string[]; failedApps?: string[]; redeploy?: PreviewState['redeploy']; frameRef?: Ref<HTMLIFrameElement>; query?: string; onStatus?: (s: PreviewStatus | null) => void; steps?: PlanStep[]; line?: string | null; editHint?: boolean; mobile?: 'phone' | 'desktop' }) {
+function PreviewPane({ base, route = '/', device, frameKey, running, waitingPlan = false, waitingQuestion = false, building = [], failedApps = [], previewErrors = {}, redeploy = null, frameRef, query = '', onStatus, steps = [], line = null, editHint = false, mobile }: { base: string | null; route?: string; device: Device; frameKey: number; running: boolean; waitingPlan?: boolean; waitingQuestion?: boolean; building?: string[]; failedApps?: string[]; previewErrors?: Record<string, string>; redeploy?: PreviewState['redeploy']; frameRef?: Ref<HTMLIFrameElement>; query?: string; onStatus?: (s: PreviewStatus | null) => void; steps?: PlanStep[]; line?: string | null; editHint?: boolean; mobile?: 'phone' | 'desktop' }) {
   const [kind, setKind] = useState<string | null>(null)
   const [srvStatus, setSrvStatus] = useState<'running' | 'starting' | 'error'>('running')
   const [retryTick, setRetryTick] = useState(0)
@@ -1658,19 +1839,37 @@ function PreviewPane({ base, route = '/', device, frameKey, running, building = 
       live = false
     }
   }, [base, frameKey, retryTick, onStatus])
+  const errorEntries = Object.entries(previewErrors).filter(([, msg]) => typeof msg === 'string' && msg.trim().length > 0)
   if (!base) {
     return (
-      <div className="flex h-full flex-col items-center justify-center gap-3 p-8 text-center text-sm text-muted-foreground" data-builder="preview-empty">
-        {running ? <Loader2 className="size-6 animate-spin text-primary" /> : <Globe className="size-6" />}
-        <p>
-          {failedApps.length
-            ? 'The first version is built but could not be put online yet. The agent is checking it and will share the link.'
-            : building.length
-              ? 'Putting your first version online…'
-              : running
-                ? 'Building your project… the live preview appears here as soon as the first version is up.'
-                : 'Your live preview will appear here.'}
+      <div className="flex h-full flex-col items-center justify-center gap-3 p-8 text-center text-sm text-muted-foreground" data-builder="preview-empty" data-waiting-plan={waitingPlan ? '1' : '0'}>
+        {waitingPlan ? (
+          <ListChecks className="size-6 text-primary" />
+        ) : running ? (
+          <Loader2 className="size-6 animate-spin text-primary" />
+        ) : (
+          <Globe className="size-6" />
+        )}
+        <p className="max-w-sm">
+          {waitingPlan
+            ? 'Review and approve your plan on the left — your live preview will appear here as soon as you click Build.'
+            : waitingQuestion
+              ? 'Answer the builder’s question on the left to continue.'
+              : failedApps.length
+                ? 'The first version is built but could not be put online yet. The builder is checking it and will share the link.'
+                : building.length
+                  ? 'Putting your first version online…'
+                  : running
+                    ? 'Building your project… the live preview appears here as soon as the first version is up.'
+                    : 'Your live preview will appear here.'}
         </p>
+        {errorEntries.length > 0 ? (
+          <div className="mt-1 w-full max-w-md rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-left text-xs text-destructive" data-builder="preview-error-list">
+            {errorEntries.map(([k, msg]) => (
+              <p key={k} className="truncate"><span className="font-medium">{k}:</span> {msg}</p>
+            ))}
+          </div>
+        ) : null}
         {running && steps.length ? (
           <div className="w-full max-w-sm text-left" data-builder="preview-checklist">
             <ul className="flex max-h-64 flex-col gap-0.5 overflow-y-auto">
@@ -1693,7 +1892,8 @@ function PreviewPane({ base, route = '/', device, frameKey, running, building = 
   if (mobile) {
     // On a phone the user's own screen is the phone: the app renders edge to edge (no mockup frame); a website shows its
     // phone layout full width, or its desktop layout (1280 px) scaled down to fit.
-    const msrc = phoneApp ? `${base}/` : `${base}/${query}`
+    const cleanMobileRoute = route && route !== '/' ? route.replace(/^\/+/, '') : ''
+    const msrc = phoneApp ? `${base}/` : `${base}/${cleanMobileRoute}${query}`
     const desk = !phoneApp && mobile === 'desktop'
     const scale = desk && box ? box.w / 1280 : 1
     return (
@@ -1719,8 +1919,11 @@ function PreviewPane({ base, route = '/', device, frameKey, running, building = 
   const cleanRoute = route && route !== '/' ? route.replace(/^\/+/, '') : ''
   const src = phoneApp ? `${base}/__preview/phone` : `${base}/${cleanRoute}${query}`
   const availW = box ? Math.max(280, box.w - 24) : null
-  const needsScale = !!(width && availW && width > availW)
-  const scale = needsScale && width && availW ? Math.max(0.45, availW / width) : 1
+  // FE-10: Ensure Tablet preset is always strictly narrower visually than Desktop (and Phone strictly narrower than Tablet)
+  const maxVisualW = device === 'tablet' && availW ? Math.min(768, Math.max(320, Math.floor(availW * 0.82))) : device === 'phone' && availW ? Math.min(390, Math.max(260, Math.floor(availW * 0.68))) : availW
+  const needsScale = !!(width && maxVisualW && width > maxVisualW)
+  const scale = needsScale && width && maxVisualW ? Math.max(0.42, maxVisualW / width) : 1
+  const visualW = width ? Math.round(width * scale) : null
   return (
     <div ref={boxRef} className="relative flex h-full justify-center overflow-auto p-0 md:p-3" data-builder="preview" data-device={device}>
       {srvStatus !== 'running' ? (
@@ -1752,16 +1955,39 @@ function PreviewPane({ base, route = '/', device, frameKey, running, building = 
           {redeploy.state === 'failed' ? 'Your change is saved, but the live preview could not be updated. Ask the agent to fix it.' : 'Updating the live preview…'}
         </div>
       ) : null}
-      <iframe
-        key={`${base}-${cleanRoute}-${frameKey}-${retryTick}-${query ? 'edit' : 'view'}`}
-        ref={frameRef}
-        src={src}
-        title="Live preview"
-        onLoad={() => setSrvStatus('running')}
-        style={width ? (needsScale ? { width, height: `${100 / scale}%`, transform: `scale(${scale})`, transformOrigin: 'top center' } : { width }) : undefined}
-        className={cn('h-full min-h-[480px] shrink-0 border-0 bg-white', width ? 'rounded-xl border border-border shadow-sm' : 'w-full md:rounded-lg md:border md:border-border')}
-        allow="fullscreen; autoplay; clipboard-write; gamepad; xr-spatial-tracking"
-      />
+      {errorEntries.length > 0 ? (
+        <div className="absolute right-3 bottom-3 z-20 max-w-sm rounded-lg border border-destructive/30 bg-background/95 px-3 py-2 text-xs text-destructive shadow-md backdrop-blur" data-builder="preview-error-banner">
+          <div className="font-medium">Preview issue</div>
+          {errorEntries.slice(0, 2).map(([k, msg]) => (
+            <p key={k} className="mt-0.5 line-clamp-2 text-[11px]">{msg}</p>
+          ))}
+        </div>
+      ) : null}
+      {visualW && needsScale ? (
+        <div style={{ width: visualW }} className="relative h-full min-h-[480px] shrink-0 overflow-hidden rounded-xl border border-border bg-white shadow-sm" data-builder="preview-frame-wrap">
+          <iframe
+            key={`${base}-${cleanRoute}-${frameKey}-${retryTick}-${query ? 'edit' : 'view'}`}
+            ref={frameRef}
+            src={src}
+            title="Live preview"
+            onLoad={() => setSrvStatus('running')}
+            style={{ width: width!, height: `${100 / scale}%`, transform: `scale(${scale})`, transformOrigin: 'top left' }}
+            className="border-0 bg-white"
+            allow="fullscreen; autoplay; clipboard-write; gamepad; xr-spatial-tracking"
+          />
+        </div>
+      ) : (
+        <iframe
+          key={`${base}-${cleanRoute}-${frameKey}-${retryTick}-${query ? 'edit' : 'view'}`}
+          ref={frameRef}
+          src={src}
+          title="Live preview"
+          onLoad={() => setSrvStatus('running')}
+          style={width ? { width } : undefined}
+          className={cn('h-full min-h-[480px] shrink-0 border-0 bg-white', width ? 'rounded-xl border border-border shadow-sm' : 'w-full md:rounded-lg md:border md:border-border')}
+          allow="fullscreen; autoplay; clipboard-write; gamepad; xr-spatial-tracking"
+        />
+      )}
     </div>
   )
 }
@@ -2185,7 +2411,6 @@ function HistoryPane({ id, versions, rev = 0, running, onRestore, onRestored }: 
   )
 }
 
-type Partners = { hosting: { id: string; name: string; url: string }[]; shopify: string }
 
 /**
  * Download code: fetched, then saved as <app>.zip. A plain download link saved the server's error JSON as "export.json" and Chrome
@@ -2247,7 +2472,7 @@ function PublishCheckRow({ icon: Icon, label, state, tone, onClick }: { icon: ty
  * A failed security check is the only blocker, flagged in words above the button. Domain / export / GitHub are demoted
  * below a ruled "Other ways to share this project" group so Publish is unmistakably the main act.
  */
-function PublishSheet({ chat, app, entry, version, pubState, onClose, onAsk, onPublishAsk, onPublished, goPane, inline = false }: {
+function PublishSheet({ chat, app, entry, version, pubState, onClose, onAsk, onPublishAsk, onPublished, onUnpublished, goPane, inline = false }: {
   inline?: boolean
   chat: string
   app: string | null
@@ -2258,6 +2483,7 @@ function PublishSheet({ chat, app, entry, version, pubState, onClose, onAsk, onP
   onAsk: (t: string) => void
   onPublishAsk: (t: string) => void
   onPublished: (r: PublishRecord) => void
+  onUnpublished?: () => void
   goPane: (p: Pane) => void
 }) {
   const currentSlug = entry?.published?.slug || (entry && !/^p[a-z2-7]{20}$/.test(entry.key) ? entry.key : null)
@@ -2266,16 +2492,18 @@ function PublishSheet({ chat, app, entry, version, pubState, onClose, onAsk, onP
   const [slugState, setSlugState] = useState<'idle' | 'invalid' | 'checking' | 'free' | 'taken' | 'current'>('idle')
   const [sent, setSent] = useState(false)
   const [copied, setCopied] = useState(false)
-  const [partners, setPartners] = useState<Partners | null>(null)
+  const [publishErr, setPublishErr] = useState<string | null>(null)
+  const [unpublishConfirm, setUnpublishConfirm] = useState(false)
+  const [unpublishing, setUnpublishing] = useState(false)
+  const [unpublishDone, setUnpublishDone] = useState(false)
+  const [domainOpen, setDomainOpen] = useState(false)
+  const [customDomain, setCustomDomain] = useState('')
+  const [domainNote, setDomainNote] = useState<string | null>(null)
   const [checks, setChecks] = useState<{ seo: SeoReport | null; seoDone: boolean; security: SecurityResult[] | null; secDone: boolean; forms: FormApp[] | null }>({ seo: null, seoDone: false, security: null, secDone: false, forms: null })
 
   // The checklist's payloads: the same endpoints the panes read (the SEO check runs here, exactly as it does when its pane opens).
   useEffect(() => {
     let on = true
-    fetch('/api/agent-lab/builder/partners', { cache: 'no-store' })
-      .then((r) => r.json())
-      .then((d: Partners) => on && setPartners(d))
-      .catch(() => {})
     if (app) {
       fetch('/api/agent-lab/builder/seo', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chat, app }) })
         .then(async (r) => {
@@ -2347,39 +2575,76 @@ function PublishSheet({ chat, app, entry, version, pubState, onClose, onAsk, onP
   const [publishingNow, setPublishingNow] = useState(false)
   const canPublish = (!!entry || version > 0) && !secBlocked && !publishingNow && slugState !== 'invalid' && slugState !== 'taken' && slugState !== 'checking'
   const doPublish = async () => {
-    if (slug && currentSlug && slug !== currentSlug) {
-      // Custom new slug requested: let agent re-bind slug
-      onPublishAsk(publishAskAt(slug))
-      onPublished({ version, at: Date.now(), slug: liveSlug })
-      setSent(true)
-      return
-    }
     setPublishingNow(true)
+    setPublishErr(null)
+    setUnpublishDone(false)
     try {
       const r = await fetch('/api/agent-lab/builder/previews', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ chat, action: 'publish', app: app ?? undefined, slug: liveSlug || undefined }),
       })
-      if (r.ok) {
-        const data = (await r.json().catch(() => null)) as {
-          preview?: { published?: { slug?: string | null; at?: string | null } | null } | null
-        } | null
-        if (data?.preview?.published?.at) {
-          const finalSlug = data.preview.published.slug || liveSlug
-          if (finalSlug && finalSlug !== slug) setSlug(finalSlug)
-          onPublished({ version: Math.max(1, version), at: Date.now(), slug: finalSlug })
-          setSent(true)
-          return
-        }
+      const data = (await r.json().catch(() => null)) as {
+        ok?: boolean
+        published?: boolean
+        liveOk?: boolean
+        error?: string
+        preview?: { published?: { slug?: string | null; at?: string | null } | null } | null
+      } | null
+      if (!r.ok || !data?.ok) {
+        setPublishErr(data?.error || 'Could not publish right now. Make sure a working preview is built and try again.')
+        return
       }
-    } catch {}
-    finally {
+      if (data.liveOk !== true) {
+        setPublishErr('Your site was saved, but the live address did not verify yet. Wait a moment and try publishing again.')
+        return
+      }
+      if (data.published || data.preview?.published?.at) {
+        const finalSlug = data.preview?.published?.slug || liveSlug
+        if (finalSlug && finalSlug !== slug) setSlug(finalSlug)
+        onPublished({ version: Math.max(1, version), at: Date.now(), slug: finalSlug })
+        setSent(true)
+        return
+      }
+      setPublishErr('Could not confirm the live publish status. Please try again.')
+    } catch {
+      setPublishErr('Could not reach the publishing service. Please try again in a moment.')
+    } finally {
       setPublishingNow(false)
     }
-    onPublishAsk(PUBLISH_ASKS.publish)
-    onPublished({ version: Math.max(1, version), at: Date.now(), slug: liveSlug })
-    setSent(true)
+  }
+  const doUnpublish = async () => {
+    setUnpublishing(true)
+    setPublishErr(null)
+    try {
+      const r = await fetch('/api/agent-lab/builder/previews', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ chat, action: 'unpublish', app: app ?? undefined, slug: currentSlug || liveSlug || undefined }),
+      })
+      const data = (await r.json().catch(() => null)) as { ok?: boolean; error?: string } | null
+      if (!r.ok || !data?.ok) {
+        setPublishErr(data?.error || 'Could not unpublish right now. Please try again.')
+        return
+      }
+      setUnpublishConfirm(false)
+      setUnpublishDone(true)
+      onUnpublished?.()
+    } catch {
+      setPublishErr('Could not reach the publishing service. Please try again.')
+    } finally {
+      setUnpublishing(false)
+    }
+  }
+  const domainClean = customDomain.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '')
+  const domainValid = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/.test(domainClean)
+  const connectCustomDomain = () => {
+    if (!domainValid) {
+      setDomainNote('Enter a valid domain like www.yourdomain.com.')
+      return
+    }
+    setDomainNote(`DNS instructions ready for ${domainClean}. Add the CNAME record above at your registrar, then click Verify.`)
+    onPublishAsk(`Connect custom domain ${domainClean} to this project's published preview (${liveSlug || 'current preview'}) using preview --domain ${domainClean} and confirm TLS is active.`)
   }
   const copy = async () => {
     // R-CLIP: shared helper says "Could not copy" instead of staying silent when the browser refuses.
@@ -2507,13 +2772,70 @@ function PublishSheet({ chat, app, entry, version, pubState, onClose, onAsk, onP
           ) : null}
         </div>
       ) : null}
-      <Button type="button" className={cn('mt-3 w-full bg-brand-gradient text-white hover:opacity-90', inline && 'h-12 text-base')} disabled={!canPublish} onClick={doPublish} data-publish-go>
-        <Rocket className="size-4" /> {published ? 'Publish updates' : 'Publish'}
-      </Button>
+      {publishErr ? (
+        <div className="mt-3 rounded-md border border-destructive/30 bg-destructive/5 px-2.5 py-2 text-xs text-destructive" data-publish-error>
+          {publishErr}
+        </div>
+      ) : null}
+      {unpublishDone ? (
+        <div className="mt-3 rounded-md border border-border bg-muted/50 px-2.5 py-2 text-xs text-foreground" data-unpublish-done>
+          Unpublished — this site is no longer marked live.
+        </div>
+      ) : null}
+      <div className="mt-3 flex flex-col gap-2">
+        <Button type="button" className={cn('w-full bg-brand-gradient text-white hover:opacity-90', inline && 'h-12 text-base')} disabled={!canPublish} onClick={() => void doPublish()} data-publish-go>
+          {publishingNow ? <Loader2 className="size-4 animate-spin" /> : <Rocket className="size-4" />} {publishingNow ? 'Publishing…' : published ? 'Publish updates' : 'Publish'}
+        </Button>
+        {published ? (
+          unpublishConfirm ? (
+            <div className="flex items-center gap-2 rounded-lg border border-destructive/30 bg-destructive/5 p-2 text-xs" data-unpublish-confirm>
+              <span className="flex-1 text-destructive">Take this site offline?</span>
+              <Button type="button" size="sm" variant="destructive" className="h-7 px-2.5 text-xs" disabled={unpublishing} onClick={() => void doUnpublish()} data-unpublish-confirm-go>
+                {unpublishing ? <Loader2 className="size-3 animate-spin" /> : 'Unpublish'}
+              </Button>
+              <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-xs" disabled={unpublishing} onClick={() => setUnpublishConfirm(false)}>Cancel</Button>
+            </div>
+          ) : (
+            <Button type="button" size="sm" variant="outline" className="w-full text-destructive hover:bg-destructive/5 hover:text-destructive" onClick={() => setUnpublishConfirm(true)} data-publish-unpublish>
+              Unpublish site
+            </Button>
+          )
+        ) : null}
+      </div>
       <div className="mt-3 border-t border-border pt-2.5">
         <div className="mb-1.5 text-xs font-medium text-muted-foreground">Other ways to share this project</div>
         <div className="flex flex-col gap-1.5">
-          <Button type="button" size="sm" variant="outline" onClick={() => onAsk(PUBLISH_ASKS.domain)}><Globe className="size-4" /> Connect my own domain</Button>
+          <Button type="button" size="sm" variant="outline" onClick={() => setDomainOpen((v) => !v)} data-builder="custom-domain-toggle">
+            <Globe className="size-4" /> Connect my own domain
+          </Button>
+          {domainOpen ? (
+            <div className="space-y-2 rounded-lg border border-border bg-muted/30 p-2.5 text-xs" data-builder="custom-domain-panel">
+              <label className="block font-medium text-foreground" htmlFor="al-custom-domain">Custom domain</label>
+              <div className="flex gap-1.5">
+                <input
+                  id="al-custom-domain"
+                  type="text"
+                  value={customDomain}
+                  onChange={(e) => { setCustomDomain(e.target.value); setDomainNote(null) }}
+                  placeholder="www.yourdomain.com"
+                  className="h-8 min-w-0 flex-1 rounded-md border border-border bg-background px-2 text-xs"
+                  data-custom-domain-input
+                />
+                <Button type="button" size="sm" className="h-8 px-2.5 text-xs" disabled={!domainClean} onClick={connectCustomDomain} data-custom-domain-connect>
+                  Connect
+                </Button>
+              </div>
+              <div className="space-y-1 rounded-md border border-border bg-background p-2 text-[11px] text-muted-foreground">
+                <div className="font-medium text-foreground">DNS setup at your registrar</div>
+                <div className="flex items-center justify-between gap-2">
+                  <span>Type: <strong className="text-foreground">CNAME</strong> · Target: <code className="text-foreground">{liveSlug || 'your-site'}.{SITES_DOMAIN}</code></span>
+                  <button type="button" className="shrink-0 text-primary hover:underline" onClick={() => void copyText(`${liveSlug || 'your-site'}.${SITES_DOMAIN}`, { success: 'CNAME target copied' })}>Copy</button>
+                </div>
+                <p>SSL/TLS activates automatically once DNS propagates.</p>
+              </div>
+              {domainNote ? <p className="text-[11px] text-foreground" data-custom-domain-note>{domainNote}</p> : null}
+            </div>
+          ) : null}
           <Button type="button" size="sm" variant="outline" onClick={() => onAsk(PUBLISH_ASKS.export)}><ExternalLink className="size-4" /> Use my own hosting (export)</Button>
           {app ? <DownloadCode chat={chat} app={app} /> : null}
           <Button type="button" size="sm" variant="outline" onClick={() => onAsk(PUBLISH_ASKS.github)} data-builder="github"><GitBranch className="size-4" /> Put the code on my GitHub</Button>

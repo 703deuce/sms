@@ -4,6 +4,7 @@ export const hrefs = {
   images: '/images',
   world: '/world',
   app: '/app',
+  builderApp: '/app/agent-lab/builder',
   clips: '/app/clips',
   clipsNew: '/app/clips/new',
   editorNew: '/app/video-editor/new',

@@ -1104,6 +1104,24 @@ export function AgentLabChat() {
 
   // ?new=1 (the page headers' "Chat with your agent" button): once the address's agent is open, start a fresh thread with it
   // instead of showing its existing chat. Acts once per agent+address; the first message then creates the chat.
+  const handoffParam = searchParams?.get('handoff') ?? null
+  const handoffProject = searchParams?.get('project') ?? null
+  const handoffHandled = useRef<string | null>(null)
+  useEffect(() => {
+    if (!handoffParam || handoffHandled.current === handoffParam) return
+    handoffHandled.current = handoffParam
+    const label = handoffProject?.trim() || 'my Builder project'
+    setDraft((prev) =>
+      prev.trim()
+        ? prev
+        : `Take over backend wiring for "${label}" (/app/agent-lab/builder?p=${handoffParam}). Review the approved front-end design and wire up the backend, database, forms, and APIs cleanly.`,
+    )
+    const url = new URL(window.location.href)
+    url.searchParams.delete('handoff')
+    url.searchParams.delete('project')
+    window.history.replaceState(null, '', url.toString())
+  }, [handoffParam, handoffProject])
+
   const newParam = searchParams?.get('new') ?? null
   const newHandled = useRef<string | null>(null)
   useEffect(() => {

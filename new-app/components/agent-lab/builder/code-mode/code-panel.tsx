@@ -5,7 +5,8 @@
  * change history with Cursor-style restore. Self-contained and driven by props so it can be reused later; today only the Builder
  * mounts it. Live view = the harness's own edit tool calls as they stream; history/diffs = the harness's turn snapshots.
  */
-import { ChevronDown, ChevronRight, FileCode, Folder, FolderOpen, History, Loader2, Pencil, RotateCcw, Save, X } from 'lucide-react'
+import { Check, ChevronDown, ChevronRight, Copy, Download, FileCode, FilePlus2, Folder, FolderOpen, History, Loader2, Pencil, RotateCcw, Save, Trash2, X } from 'lucide-react'
+import { copyText } from '@/lib/copy'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
@@ -17,7 +18,7 @@ import { RedoNote, useRedo } from './redo'
 export type CodeFile = { id: string; url: string; name: string; path: string }
 
 export function CodePanel({
-  chat, files, running, live, changes, refreshChanges, onChanged,
+  chat, files, running, live, changes, refreshChanges, onChanged, onAskAgent,
 }: {
   chat: string
   files: CodeFile[] | null
@@ -26,6 +27,7 @@ export function CodePanel({
   changes: ChangesState | null
   refreshChanges: () => Promise<void>
   onChanged: () => void
+  onAskAgent?: (prompt: string) => void
 }) {
   const [open, setOpen] = useState<string | null>(null)
   const [text, setText] = useState('')
@@ -35,6 +37,12 @@ export function CodePanel({
   const [err, setErr] = useState<string | null>(null)
   const [tab, setTab] = useState<'file' | 'history'>('file')
   const [reload, setReload] = useState(0)
+  const [copied, setCopied] = useState(false)
+  const [creating, setCreating] = useState(false)
+  const [newPath, setNewPath] = useState('')
+  const [renaming, setRenaming] = useState(false)
+  const [renameTo, setRenameTo] = useState('')
+  const [confirmDelete, setConfirmDelete] = useState(false)
   // Item 3 (project lock, typing never lost): unsaved hand edits are kept per file for the whole page session. A file the agent (or
   // anyone) changed on disk while the customer typed is never overwritten silently: `disk` holds the newer text and Save asks.
   const drafts = useRef(new Map<string, { text: string; base: string }>())
@@ -95,11 +103,127 @@ export function CodePanel({
     }
   }
 
+  const copyOpenFile = async () => {
+    if (!open) return
+    if (await copyText(text, { success: 'File copied' })) {
+      setCopied(true)
+      setTimeout(() => setCopied(false), 1800)
+    }
+  }
+
+  const downloadOpenFile = () => {
+    if (!open) return
+    const name = open.split('/').pop() || 'file.txt'
+    const blob = new Blob([text], { type: 'text/plain;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = name
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 5000)
+  }
+
+  const defaultPrefix = useMemo(() => {
+    const sample = open || files?.[0]?.path || 'out/app/src/'
+    const parts = sample.split('/')
+    return parts.length > 2 ? parts.slice(0, -1).join('/') + '/' : 'out/app/'
+  }, [open, files])
+
+  const createFile = async () => {
+    const raw = newPath.trim().replace(/^\/+/, '')
+    if (!raw || raw.includes('..')) return setErr('Enter a valid relative file path.')
+    const fullPath = raw.startsWith('out/') ? raw : defaultPrefix + raw
+    setBusy(true)
+    setErr(null)
+    try {
+      await codeAction(chat, 'edit', { path: fullPath, edits: [{ old: '', new: '' }], label: 'create file' })
+      setCreating(false)
+      setNewPath('')
+      onChanged()
+      setOpen(fullPath)
+      setEditing(true)
+    } catch {
+      if (onAskAgent) {
+        onAskAgent(`Create a new file at ${fullPath} in the project.`)
+        setCreating(false)
+        setNewPath('')
+      } else {
+        setErr('Could not create file directly. Ask the builder in chat to create it.')
+      }
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const renameOpenFile = async () => {
+    if (!open) return
+    const raw = renameTo.trim().replace(/^\/+/, '')
+    if (!raw || raw.includes('..') || raw === open) {
+      setRenaming(false)
+      return
+    }
+    const targetPath = raw.startsWith('out/') ? raw : open.split('/').slice(0, -1).concat(raw).join('/')
+    if (onAskAgent) {
+      onAskAgent(`Rename file ${open} to ${targetPath} and update any imports referencing it.`)
+      setRenaming(false)
+      setRenameTo('')
+    } else {
+      setErr('Ask the builder in chat to rename this file safely.')
+    }
+  }
+
+  const deleteOpenFile = async () => {
+    if (!open) return
+    if (onAskAgent) {
+      onAskAgent(`Delete file ${open} from the project and clean up any imports referencing it.`)
+      setConfirmDelete(false)
+      setOpen(null)
+    } else {
+      setErr('Ask the builder in chat to delete this file safely.')
+    }
+  }
+
   if (files === null) return <div className="p-4 text-sm text-muted-foreground"><Loader2 className="mr-2 inline size-4 animate-spin" />Loading files…</div>
   return (
     <div className="flex h-full min-h-0" data-builder="code-mode">
-      <div className="w-60 shrink-0 overflow-y-auto border-r border-border bg-background py-1 text-xs max-md:w-40">
-        {tree.length ? tree.map((n) => <TreeItem key={n.path} node={n} open={open} hot={editingPath} onOpen={(p) => { setOpen(p); setTab('file'); setEditing(false) }} />) : <p className="p-3 text-muted-foreground">No files yet.</p>}
+      <div className="flex w-60 shrink-0 flex-col border-r border-border bg-background text-xs max-md:w-40">
+        <div className="flex items-center justify-between border-b border-border px-2 py-1.5">
+          <span className="font-medium text-muted-foreground">Files</span>
+          <button
+            type="button"
+            disabled={running}
+            onClick={() => { setCreating((v) => !v); setNewPath('') }}
+            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40"
+            title="New file"
+            data-code-new-file
+          >
+            <FilePlus2 className="size-3.5" /> New
+          </button>
+        </div>
+        {creating ? (
+          <form
+            className="flex flex-col gap-1 border-b border-border bg-muted/30 p-2"
+            onSubmit={(e) => { e.preventDefault(); void createFile() }}
+          >
+            <input
+              value={newPath}
+              onChange={(e) => setNewPath(e.target.value)}
+              placeholder="e.g. src/notes.ts"
+              className="h-7 w-full rounded border border-border bg-background px-1.5 text-[11px]"
+              autoFocus
+              data-code-new-path
+            />
+            <div className="flex gap-1">
+              <Button type="submit" size="sm" className="h-6 flex-1 text-[11px]" disabled={busy || !newPath.trim()}>Create</Button>
+              <Button type="button" size="sm" variant="ghost" className="h-6 px-1.5 text-[11px]" onClick={() => setCreating(false)}>Cancel</Button>
+            </div>
+          </form>
+        ) : null}
+        <div className="min-h-0 flex-1 overflow-y-auto py-1">
+          {tree.length ? tree.map((n) => <TreeItem key={n.path} node={n} open={open} hot={editingPath} onOpen={(p) => { setOpen(p); setTab('file'); setEditing(false); setRenaming(false); setConfirmDelete(false) }} />) : <p className="p-3 text-muted-foreground">No files yet.</p>}
+        </div>
       </div>
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="flex items-center gap-1 border-b border-border bg-background px-2 py-1 text-xs">
@@ -122,12 +246,41 @@ export function CodePanel({
                   </Button>
                 </>
               ) : (
-                <Button size="sm" variant="ghost" className="h-7" onClick={() => setEditing(true)} disabled={running} data-code-edit><Pencil className="size-3.5" /> Edit</Button>
+                <>
+                  <Button size="sm" variant="ghost" className="h-7 px-2" onClick={() => void copyOpenFile()} title="Copy file contents" data-code-copy>
+                    {copied ? <Check className="size-3.5 text-emerald-600" /> : <Copy className="size-3.5" />} <span className="max-sm:hidden">{copied ? 'Copied' : 'Copy'}</span>
+                  </Button>
+                  <Button size="sm" variant="ghost" className="h-7 px-2" onClick={downloadOpenFile} title="Download file" data-code-download>
+                    <Download className="size-3.5" /> <span className="max-sm:hidden">Download</span>
+                  </Button>
+                  <Button size="sm" variant="ghost" className="h-7 px-2" onClick={() => { setRenaming((v) => !v); setRenameTo(open.split('/').pop() || ''); setConfirmDelete(false) }} disabled={running} title="Rename file" data-code-rename>
+                    Rename
+                  </Button>
+                  <Button size="sm" variant="ghost" className="h-7 px-2 text-destructive hover:text-destructive" onClick={() => { setConfirmDelete((v) => !v); setRenaming(false) }} disabled={running} title="Delete file" data-code-delete>
+                    <Trash2 className="size-3.5" />
+                  </Button>
+                  <Button size="sm" variant="ghost" className="h-7" onClick={() => setEditing(true)} disabled={running} data-code-edit><Pencil className="size-3.5" /> Edit</Button>
+                </>
               )}
             </span>
           ) : null}
         </div>
         {err ? <p className="px-3 py-1 text-xs text-destructive">{err}</p> : null}
+        {renaming && open ? (
+          <form className="flex items-center gap-1.5 border-b border-border bg-muted/30 px-2.5 py-1.5 text-xs" onSubmit={(e) => { e.preventDefault(); void renameOpenFile() }}>
+            <span className="text-muted-foreground">Rename to:</span>
+            <input value={renameTo} onChange={(e) => setRenameTo(e.target.value)} className="h-7 min-w-0 flex-1 rounded border border-border bg-background px-2 text-xs" autoFocus />
+            <Button type="submit" size="sm" className="h-7 text-xs" disabled={!renameTo.trim()}>Apply</Button>
+            <Button type="button" size="sm" variant="ghost" className="h-7 text-xs" onClick={() => setRenaming(false)}>Cancel</Button>
+          </form>
+        ) : null}
+        {confirmDelete && open ? (
+          <div className="flex items-center gap-2 border-b border-destructive/20 bg-destructive/5 px-2.5 py-1.5 text-xs">
+            <span className="flex-1 text-destructive">Delete <span className="font-mono">{open.replace(/^out\//, '')}</span>?</span>
+            <Button type="button" size="sm" variant="destructive" className="h-7 text-xs" onClick={() => void deleteOpenFile()}>Delete</Button>
+            <Button type="button" size="sm" variant="ghost" className="h-7 text-xs" onClick={() => setConfirmDelete(false)}>Cancel</Button>
+          </div>
+        ) : null}
         {tab === 'file' && editing && (running || disk !== null) ? (
           <p className="border-b border-border bg-amber-50 px-3 py-1 text-xs text-amber-900 dark:bg-amber-950 dark:text-amber-100" data-builder="edit-lock">
             {running ? 'The agent is working on this project. Your text is kept here; save it when it finishes.' : 'This file changed while you were editing. Your text is kept: save it over the newer version, or discard yours.'}
@@ -145,7 +298,9 @@ export function CodePanel({
             {editing ? (
               <textarea value={text} onChange={(e) => { setText(e.target.value); if (open) drafts.current.set(open, { text: e.target.value, base: orig }) }} spellCheck={false} className="min-h-0 flex-1 resize-none bg-background p-3 font-mono text-xs leading-relaxed outline-none" data-code-editor />
             ) : (
-              <pre className="min-h-0 flex-1 overflow-auto bg-background p-3 font-mono text-xs leading-relaxed">{open ? text : 'Pick a file to read it.'}</pre>
+              <div className="min-h-0 flex-1 overflow-auto bg-background p-3 font-mono text-xs leading-relaxed" data-code-viewer>
+                {open ? <HighlightedCode code={text} filename={open} /> : <span className="text-muted-foreground">Pick a file to read it.</span>}
+              </div>
             )}
           </div>
         ) : (
@@ -356,5 +511,95 @@ export function RestoreFiles({ files, handEdited }: { files: string[]; handEdite
         </p>
       ) : null}
     </div>
+  )
+}
+
+
+const CODE_KEYWORDS = new Set([
+  'import', 'export', 'from', 'default', 'const', 'let', 'var', 'function', 'return', 'if', 'else', 'for', 'while',
+  'switch', 'case', 'break', 'continue', 'try', 'catch', 'finally', 'throw', 'new', 'async', 'await', 'type',
+  'interface', 'enum', 'extends', 'implements', 'class', 'public', 'private', 'readonly', 'true', 'false', 'null',
+  'undefined', 'void', 'as', 'in', 'of', 'typeof', 'keyof',
+])
+
+function tokenizeCodeLine(line: string): Array<{ text: string; cls?: string }> {
+  const tokens: Array<{ text: string; cls?: string }> = []
+  let i = 0
+  const len = line.length
+  while (i < len) {
+    // Line comment
+    if (line[i] === '/' && line[i + 1] === '/') {
+      tokens.push({ text: line.slice(i), cls: 'text-muted-foreground italic' })
+      break
+    }
+    // String literal
+    if (line[i] === '"' || line[i] === "'" || line[i] === '`') {
+      const q = line[i]
+      let j = i + 1
+      while (j < len && line[j] !== q) {
+        if (line[j] === '\\') j += 2
+        else j += 1
+      }
+      if (j < len) j += 1
+      tokens.push({ text: line.slice(i, j), cls: 'text-emerald-700 dark:text-emerald-400' })
+      i = j
+      continue
+    }
+    // HTML/JSX tag
+    if (line[i] === '<' && i + 1 < len && (line[i + 1] === '/' || /[A-Za-z]/.test(line[i + 1]))) {
+      let j = i + 1
+      if (line[j] === '/') j += 1
+      while (j < len && /[A-Za-z0-9_.-]/.test(line[j])) j += 1
+      tokens.push({ text: line.slice(i, j), cls: 'text-sky-700 dark:text-sky-400' })
+      i = j
+      continue
+    }
+    // Number
+    if (/[0-9]/.test(line[i]) && (i === 0 || !/[A-Za-z0-9_$]/.test(line[i - 1]))) {
+      let j = i
+      while (j < len && /[0-9._xXa-fA-F]/.test(line[j])) j += 1
+      tokens.push({ text: line.slice(i, j), cls: 'text-amber-700 dark:text-amber-400' })
+      i = j
+      continue
+    }
+    // Identifier / keyword
+    if (/[A-Za-z_$]/.test(line[i])) {
+      let j = i
+      while (j < len && /[A-Za-z0-9_$-]/.test(line[j])) j += 1
+      const word = line.slice(i, j)
+      if (CODE_KEYWORDS.has(word)) {
+        tokens.push({ text: word, cls: 'font-medium text-indigo-700 dark:text-indigo-400' })
+      } else if (word[0] >= 'A' && word[0] <= 'Z') {
+        tokens.push({ text: word, cls: 'text-teal-700 dark:text-teal-400' })
+      } else {
+        tokens.push({ text: word })
+      }
+      i = j
+      continue
+    }
+    tokens.push({ text: line[i] })
+    i += 1
+  }
+  return tokens
+}
+
+function HighlightedCode({ code, filename }: { code: string; filename: string }) {
+  const lines = useMemo(() => code.split('\n'), [code])
+  const highlight = /\.(tsx?|jsx?|css|scss|html?|json|mjs|cjs)$/i.test(filename)
+  return (
+    <pre className="m-0 font-mono text-xs leading-relaxed" data-syntax-highlighted={highlight ? '1' : '0'}>
+      <code>
+        {lines.map((line, idx) => (
+          <div key={idx} className="flex gap-3 hover:bg-muted/40">
+            <span className="w-8 shrink-0 select-none text-right text-[11px] text-muted-foreground/60">{idx + 1}</span>
+            <span className="min-w-0 flex-1 whitespace-pre">
+              {highlight
+                ? tokenizeCodeLine(line).map((t, ti) => (t.cls ? <span key={ti} className={t.cls}>{t.text}</span> : <span key={ti}>{t.text}</span>))
+                : line}
+            </span>
+          </div>
+        ))}
+      </code>
+    </pre>
   )
 }

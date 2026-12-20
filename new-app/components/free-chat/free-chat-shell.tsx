@@ -214,7 +214,7 @@ const PRO_MODES = {
       'Seamless handoff to Transovo Agent for backends, APIs, and automations',
     ],
     cta: 'Open Transovo Builder',
-    href: hrefs.app,
+    href: hrefs.builderApp,
   },
 } as const
 
