@@ -3,6 +3,7 @@
 import { useMemo, useState } from 'react'
 import { useDialogDismiss } from '@/components/free-chat/use-dialog-dismiss'
 import ReactMarkdown from 'react-markdown'
+import { MarkdownTableScroll } from '@/components/free-chat/markdown-table-scroll'
 import remarkGfm from 'remark-gfm'
 import {
   Check,
@@ -473,9 +474,9 @@ export function ReportArtifactCard({
                         </InlineCitationLink>
                       ),
                       table: ({ children }) => (
-                        <div className="fc-md-table">
+                        <MarkdownTableScroll>
                           <table>{children}</table>
-                        </div>
+                        </MarkdownTableScroll>
                       ),
                     }}
                   >
