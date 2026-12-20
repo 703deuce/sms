@@ -467,7 +467,17 @@ export function setSessionCookie(res: NextResponse | Response, session: FreeChat
   res.headers.append('Set-Cookie', cookie)
 }
 
-export const FREE_CHAT_MAX_SOURCES = 8
+export const FREE_CHAT_MAX_SOURCES_BY_MODE: Record<FreeChatDepth, number> = {
+  speed: 6,
+  balanced: 12,
+  deep: 15,
+}
+export const FREE_CHAT_MAX_SOURCES = 12
+
+export function maxSourcesForDepth(depth?: FreeChatDepth): number {
+  if (depth && depth in FREE_CHAT_MAX_SOURCES_BY_MODE) return FREE_CHAT_MAX_SOURCES_BY_MODE[depth]
+  return FREE_CHAT_MAX_SOURCES
+}
 
 /** Dedupe key: lower-case host without www, no hash, no tracking params, no trailing slash. */
 export function normalizeSourceUrl(rawUrl: string): string {
@@ -676,17 +686,16 @@ function buildFocusedPrompt(
   }
 
   if (depth === 'speed') {
-    directives.push('Keep research ultra-fast (at most 1–2 concise searches if web facts are needed), stop searching within 20 seconds, and give a crisp, direct answer.')
+    directives.push('Keep research fast (1–2 focused web_search calls and 1–2 web_fetch calls if needed), stop searching within 15 seconds, and synthesize ~5 distinct sources/domains (never collapsing to 1–2 sources unless only 1–2 genuinely exist).')
   } else if (depth === 'deep' || focus === 'discussions') {
-    directives.push('Perform thorough multi-angle web research (at most 5 web_search calls and 2 web_fetch calls), finish all searches within 40 seconds, and immediately synthesize a comprehensive, well-structured answer with inline citations.')
+    directives.push('Perform thorough multi-angle web research (up to 5 web_search rounds and 6–8 web_fetch calls across diverse domains, at most 2 pages per domain), finish searching within 48 seconds, and synthesize up to ~15 distinct sources/domains.')
   } else {
-    directives.push('Keep research tightly bounded (at most 3–4 focused searches), finish searching within 25 seconds, and synthesize a clear, complete answer with inline citations.')
+    directives.push('Run 2–3 rounds of focused web_search calls and web_fetch 4–6 pages across diverse domains (at most 2 pages per domain), stop searching within 28 seconds, and synthesize ~10 distinct sources/domains rather than repeating 5–6 quotes from 1–2 pages.')
   }
 
-  // Strict citation rule (Tony, Dec 19 2026): full natural summaries/synthesis stay welcome; only the
-  // placement of citation links is constrained. The server strips any citation that is not verified.
+  // Vane-inspired editorial writing + Tony's natural citation density & strict bare [n](URL) contract.
   directives.push(
-    "CITATION RULE: Write your normal, full, helpful summary, explanation, and analysis freely, including context and synthesis in your own words without citations. Write every fact, rate, fee, name, domain, page title, and all other prose as plain text. Attach a citation strictly as a bare numbered markdown link [1](URL), [2](URL), ... placed right after the claim or sentence it supports, and never wrap facts, rates, domains, names, or page titles inside a markdown link such as [label](URL). Only attach a citation to a sentence when that specific sentence or claim comes directly from a verbatim line in that exact URL's retrieved text. Any citation that cannot be matched to a verbatim line from its URL will be removed automatically, so never cite a source for a sentence it does not directly support.",
+    "WRITING & CITATION STYLE: Write cohesive, engaging, journalistic editorial prose with clear narrative flow — an opening direct synthesis, well-structured ## sections with flowing explanatory paragraphs connecting facts across multiple sources, and a brief concluding takeaway. Use Markdown tables only for genuinely tabular side-by-side numeric comparisons, never as a substitute for writing. Every sentence does NOT need a citation: leave connective, framing, and editorial synthesis sentences clean and uncited. Attach citations only to specific factual claims, figures, or quotes directly supported by a verbatim line in that exact URL's retrieved text. Write every fact, rate, fee, name, domain, and page title as plain text, and emit citations strictly as bare numbered markdown links [1](URL), [2](URL) placed right after the claim — never wrap facts, rates, domains, names, or page titles inside [label](URL).",
   )
   if (directives.length === 0) return message
   return `[Search preferences: ${directives.join(' ')}]\n\n${message}`
@@ -1166,12 +1175,13 @@ export function selectFinalSources(
   answer: string,
   ranked: FreeChatSource[],
   sourcesByUrl: Map<string, FreeChatSource>,
+  maxSources = FREE_CHAT_MAX_SOURCES,
 ): FreeChatSource[] {
   const selected: FreeChatSource[] = []
   const seen = new Set<string>()
 
   for (const m of answer.matchAll(/\[([^\]\n]{1,160})\]\((https?:\/\/[^\s)]+)\)/g)) {
-    if (selected.length >= FREE_CHAT_MAX_SOURCES) break
+    if (selected.length >= maxSources) break
     const url = m[2].replace(/[),.;\]]+$/, '')
     const key = normalizeSourceUrl(url)
     if (seen.has(key)) continue
@@ -1187,14 +1197,14 @@ export function selectFinalSources(
   }
 
   for (const src of ranked) {
-    if (selected.length >= FREE_CHAT_MAX_SOURCES) break
+    if (selected.length >= maxSources) break
     const key = normalizeSourceUrl(src.url)
     if (seen.has(key)) continue
     seen.add(key)
     selected.push(src)
   }
 
-  return selected.slice(0, FREE_CHAT_MAX_SOURCES)
+  return selected.slice(0, maxSources)
 }
 
 export type FreeChatTextAttachment = {
@@ -1354,9 +1364,10 @@ export async function streamFreeChatTurn(opts: {
   const rawPassagesByUrl = new Map<string, string[]>()
   const toolCallUrls = new Map<string, string>()
   let lastSnapshot = ''
+  const maxSources = maxSourcesForDepth(depth)
   const rankedSources = () =>
     rankSources([...sourcesByUrl.values()], focus)
-      .slice(0, FREE_CHAT_MAX_SOURCES)
+      .slice(0, maxSources)
       .map((s) => ({ ...s, title: normalizeSourceTitle(s.title, s.url, s.domain) }))
   const addSources = (list: FreeChatSource[]) => {
     let changed = false
@@ -1737,7 +1748,7 @@ export async function streamFreeChatTurn(opts: {
       }
       const fallbackPrompt =
         evidenceLines.length > 0
-          ? `Answer the user's question directly and thoroughly using the verified web evidence below. Write every fact, rate, fee, name, domain, and page title as plain text, and cite sources strictly as bare numbered markdown links [1](URL), [2](URL) placed right after the claim or sentence they support, never wrapping facts, rates, domains, names, or page titles inside [label](URL); cite only on sentences whose specific claim comes directly from a verbatim line in that exact URL's evidence; write your normal full summary and explanation freely and leave synthesis or context sentences uncited rather than attaching a citation that the evidence does not directly support.\n\nUser question: ${opts.message}\n\nVerified web evidence:\n${evidenceLines.join('\n')}`
+          ? `Write a cohesive, engaging, journalistic answer using the verified web evidence below, drawing across multiple diverse sources/domains rather than leaning on 1–2 pages. Use an opening synthesis, clear ## sections with flowing explanatory paragraphs, a brief concluding takeaway, and Markdown tables only for genuinely tabular numeric comparisons. Write every fact, rate, fee, name, domain, and page title as plain text, and cite sources strictly as bare numbered markdown links [1](URL), [2](URL) right after the factual claim they directly support (never wrapping prose or titles in [label](URL)). Leave connective, framing, and synthesis sentences clean and uncited.\n\nUser question: ${opts.message}\n\nVerified web evidence:\n${evidenceLines.join('\n')}`
           : opts.message
       const fallbackSystem = buildChatSystemPrompt(harnessClock.line, 0)
       const fbAnswer = await runMuseEmberMultimodalTurn({
@@ -1801,7 +1812,7 @@ export async function streamFreeChatTurn(opts: {
   // verified verbatim match (verified: true + highlight + excerpt + fragmentUrl) in that exact URL stay
   // numbered; unverified citation tokens are removed with the prose untouched; sources with zero
   // remaining verified citations are dropped; the rest are renumbered [1]..[k] (max 8 sources).
-  const strict = enforceStrictVerifiedCitations(answer, evidencedSources, FREE_CHAT_MAX_SOURCES)
+  const strict = enforceStrictVerifiedCitations(answer, evidencedSources, maxSources)
   const finalSources: FreeChatSource[] = strict.sources
   const numberedAnswer = strict.text
   // Final streamed snapshot carries the same strictly verified text + sources as the done event.

@@ -1,7 +1,11 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { maxSourcesForDepth } from '../lib/server/free-chat'
 import {
+  extractSourcesWithSnippets,
+  addPassage,
+  isSyntheticToolControlText,
   addPassage,
   buildSourceEvidence,
   domainOfUrl,
@@ -460,5 +464,52 @@ describe('Strict Citation Gate (structural marker rule: cf0fa932 live edge cases
     expect(code).not.toContain('labelHostForms')
     expect(code).not.toContain('headline')
     expect(code).not.toContain('factSymbol')
+  })
+
+  it('enforces mode-aware source caps (speed=6, balanced=12, deep=15) and retains >8 verified sources', () => {
+    expect(maxSourcesForDepth('speed')).toBe(6)
+    expect(maxSourcesForDepth('balanced')).toBe(12)
+    expect(maxSourcesForDepth('deep')).toBe(15)
+
+    const sources = Array.from({ length: 14 }, (_, idx) => {
+      const n = idx + 1
+      const url = `https://source${n}.example.com/fees`
+      const sentence = `Provider ${n} charges exactly ${(2 + n * 0.1).toFixed(1)}% plus ${10 + n} cents per domestic card transaction.`
+      const ev = buildSourceEvidence(url, [sentence], `${sentence} [${n}](${url})`)
+      return {
+        title: `Provider ${n} Fees`,
+        url,
+        domain: `source${n}.example.com`,
+        ...ev,
+      }
+    })
+    const answer = sources
+      .map((s, idx) => `Provider ${idx + 1} charges exactly ${(2 + (idx + 1) * 0.1).toFixed(1)}% plus ${10 + (idx + 1)} cents per domestic card transaction. [${idx + 1}](${s.url})`)
+      .join(' ')
+
+    const balancedRes = enforceStrictVerifiedCitations(answer, sources, maxSourcesForDepth('balanced'))
+    expect(balancedRes.sources).toHaveLength(12)
+    expect(balancedRes.text).toContain('[12]')
+    expect(balancedRes.text).not.toContain('[13]')
+
+    const deepRes = enforceStrictVerifiedCitations(answer, sources, maxSourcesForDepth('deep'))
+    expect(deepRes.sources).toHaveLength(14)
+    expect(deepRes.text).toContain('[14]')
+  })
+
+  it('never stores synthetic harness control messages as URL passage evidence', () => {
+    const msgs = [
+      '[RESEARCH_BUDGET_REACHED] You have collected sufficient sources (8 sources). Stop calling web_search/web_fetch.',
+      '[SEARCH_DEGRADED_STOP_RETRYING] Upstream search returned no additional results.',
+      '[DOMAIN_FETCH_CAP] You already fetched 2 pages from stripe.com.',
+      '[FETCH_SKIPPED_TRY_NEXT_URL] Could not retrieve usable text from https://paypal.com/fees.',
+    ]
+    for (const msg of msgs) {
+      expect(isSyntheticToolControlText(msg)).toBe(true)
+      expect(extractSourcesWithSnippets(msg, 'https://stripe.com/pricing')).toHaveLength(0)
+      const map = new Map<string, string[]>()
+      addPassage(map, 'https://stripe.com/pricing', msg)
+      expect(map.size).toBe(0)
+    }
   })
 })

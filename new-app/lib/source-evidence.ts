@@ -562,7 +562,21 @@ function isBoundaryLine(line: string): boolean {
  * Fetch results: the whole body belongs only to the fetched URL; links inside the page never
  * create passages for other URLs.
  */
+/** True when a tool result string is a synthetic harness control/error notice, never web evidence. */
+export function isSyntheticToolControlText(raw?: string): boolean {
+  if (!raw) return false
+  const t = raw.trim()
+  if (!t) return true
+  return (
+    t.includes('[RESEARCH_BUDGET_REACHED]') ||
+    t.includes('[SEARCH_DEGRADED_STOP_RETRYING]') ||
+    t.includes('[DOMAIN_FETCH_CAP]') ||
+    t.includes('[FETCH_SKIPPED_TRY_NEXT_URL]')
+  )
+}
+
 export function extractSourcesWithSnippets(rawText: string, fetchedUrl?: string): ExtractedSourceSnippet[] {
+  if (isSyntheticToolControlText(rawText)) return []
   const results: ExtractedSourceSnippet[] = []
   const byNorm = new Map<string, ExtractedSourceSnippet>()
 
@@ -685,7 +699,7 @@ export function extractSourcesWithSnippets(rawText: string, fetchedUrl?: string)
 
 /** Merge a new passage into a per-URL list of passages (dedupe; never mixes URLs). */
 export function addPassage(map: Map<string, string[]>, key: string, passage?: string) {
-  if (!passage || passage.trim().length < 12) return
+  if (!passage || passage.trim().length < 12 || isSyntheticToolControlText(passage)) return
   const list = map.get(key) ?? []
   const p = passage.trim()
   if (!list.includes(p)) list.push(p)
