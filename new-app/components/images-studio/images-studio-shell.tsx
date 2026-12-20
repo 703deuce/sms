@@ -697,7 +697,7 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
       >
         <div className="mx-auto flex h-12 max-w-[1440px] items-center justify-between gap-2 px-3 sm:h-14 sm:px-6">
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2.5">
-            <SidebarTrigger className="lg:hidden" />
+            <SidebarTrigger className="lg:hidden max-md:size-11" />
             <div className="flex items-center gap-1.5 sm:gap-2">
               <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-[#1652f0] to-[#3b82f6] text-white shadow-xs">
                 <Sparkles className="h-3.5 w-3.5" />
@@ -716,7 +716,7 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
               type="button"
               onClick={() => setViewMode('explore')}
               className={cn(
-                'shrink-0 whitespace-nowrap rounded-full px-3 py-1 text-xs font-medium transition-all sm:px-3.5',
+                'shrink-0 whitespace-nowrap rounded-full px-3 py-1 text-xs font-medium transition-all max-md:inline-flex max-md:min-h-11 max-md:items-center sm:px-3.5',
                 viewMode === 'explore'
                   ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900',
@@ -728,7 +728,7 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
               type="button"
               onClick={() => setViewMode('creations')}
               className={cn(
-                'flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-3 py-1 text-xs font-medium transition-all sm:gap-1.5 sm:px-3.5',
+                'flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-3 py-1 text-xs font-medium transition-all max-md:min-h-11 sm:gap-1.5 sm:px-3.5',
                 viewMode === 'creations'
                   ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900',
@@ -948,7 +948,7 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
                   type="button"
                   data-testid="all-styles-toggle"
                   onClick={() => setStyleDrawerOpen((v) => !v)}
-                  className="inline-flex items-center gap-1 rounded-full border border-slate-200/80 bg-white px-2.5 py-0.5 text-[11px] font-medium text-slate-600 transition hover:border-slate-300 hover:text-slate-900"
+                  className="inline-flex items-center gap-1 rounded-full border border-slate-200/80 bg-white px-2.5 py-0.5 text-[11px] font-medium text-slate-600 transition hover:border-slate-300 hover:text-slate-900 max-md:min-h-11"
                 >
                   <SlidersHorizontal className="h-3 w-3" />
                   <span>All Styles ({IMAGE_STYLES.length})</span>
@@ -1025,7 +1025,7 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
                           aria-pressed={active}
                           onClick={() => handleSelectStyle(style)}
                           className={cn(
-                            'group flex shrink-0 items-center gap-2 rounded-xl border p-1 pr-2.5 text-left transition',
+                            'group flex shrink-0 items-center gap-2 rounded-xl border p-1 pr-2.5 text-left transition max-md:min-h-11',
                             active
                               ? 'border-[#1652f0] bg-[#f4f8ff] shadow-[0_0_0_1px_rgba(22,82,240,0.18)]'
                               : 'border-slate-200/80 bg-white hover:border-slate-300',
@@ -1159,7 +1159,7 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
                       onClick={() => setAspectRatio(ar.id)}
                       title={ar.label + ' ' + ar.hint + ' (' + ar.width + '×' + ar.height + ')'}
                       className={cn(
-                        'inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium transition sm:text-xs',
+                        'inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium transition max-md:min-h-11 max-md:min-w-11 max-md:justify-center sm:text-xs',
                         active
                           ? 'bg-slate-900 text-white shadow-2xs'
                           : 'bg-slate-100/90 text-slate-600 hover:bg-slate-200/80 hover:text-slate-900',
@@ -1180,7 +1180,7 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
                       type="button"
                       onClick={() => setCount(n)}
                       className={cn(
-                        'rounded-full px-2.5 py-0.5 text-[11px] font-medium transition sm:text-xs',
+                        'rounded-full px-2.5 py-0.5 text-[11px] font-medium transition max-md:inline-flex max-md:min-h-11 max-md:min-w-11 max-md:items-center max-md:justify-center sm:text-xs',
                         count === n
                           ? 'bg-white text-slate-900 shadow-2xs'
                           : 'text-slate-600 hover:text-slate-900',
@@ -1199,7 +1199,7 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
                   }}
                   aria-pressed={transparent}
                   className={cn(
-                    'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition sm:text-xs',
+                    'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition max-md:min-h-11 sm:text-xs',
                     transparent
                       ? 'border-[#1652f0]/40 bg-[#f4f8ff] text-[#0f3fc4]'
                       : 'border-slate-200/80 bg-white text-slate-600 hover:text-slate-900',
@@ -1320,7 +1320,7 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
                     type="button"
                     onClick={() => setExploreFilter(f.id)}
                     className={cn(
-                      'shrink-0 whitespace-nowrap rounded-full px-3 py-1 text-xs font-medium transition',
+                      'shrink-0 whitespace-nowrap rounded-full px-3 py-1 text-xs font-medium transition max-md:inline-flex max-md:min-h-11 max-md:items-center',
                       exploreFilter === f.id
                         ? 'bg-slate-900 text-white shadow-2xs'
                         : 'border border-slate-200/80 bg-white text-slate-600 hover:border-slate-300 hover:text-slate-900',
@@ -1340,7 +1340,7 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
                   placeholder="Search prompts & styles…"
                   aria-label="Search showcase prompts and styles"
                   data-testid="showcase-search-input"
-                  className="h-8 w-full rounded-full border border-slate-200/80 bg-white pr-3 pl-8 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#1652f0]/50 focus:outline-none"
+                  className="h-8 w-full rounded-full border border-slate-200/80 bg-white pr-3 pl-8 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#1652f0]/50 focus:outline-none max-md:h-11"
                 />
               </div>
             </div>
@@ -1444,7 +1444,7 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
                       placeholder="Search creations…"
                       aria-label="Search my creations"
                       data-testid="creations-search-input"
-                      className="h-8 w-full rounded-full border border-slate-200/80 bg-white pr-3 pl-8 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#1652f0]/50 focus:outline-none"
+                      className="h-8 w-full rounded-full border border-slate-200/80 bg-white pr-3 pl-8 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#1652f0]/50 focus:outline-none max-md:h-11"
                     />
                   </div>
 

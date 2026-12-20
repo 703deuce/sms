@@ -1817,7 +1817,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
                   type="button"
                   onClick={() => removeAttachment(att.id)}
                   aria-label={`Remove ${att.name}`}
-                  className="inline-flex size-5 items-center justify-center rounded-md text-[#64748b] hover:bg-white hover:text-[#0b1f33]"
+                  className="inline-flex size-5 items-center justify-center rounded-md text-[#64748b] hover:bg-white hover:text-[#0b1f33] max-md:size-11"
                 >
                   <X className="size-3" aria-hidden />
                 </button>
@@ -1844,7 +1844,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
               aria-label="Expand composer options"
               data-testid="composer-expand-btn"
               onClick={() => expandMobileComposer(true)}
-              className="inline-flex size-10 shrink-0 items-center justify-center rounded-full bg-[#f2f5fa] text-[#334155] transition-colors hover:bg-[#eaf1ff] hover:text-[#0f3fc4] md:hidden"
+              className="inline-flex size-11 shrink-0 items-center justify-center rounded-full bg-[#f2f5fa] text-[#334155] transition-colors hover:bg-[#eaf1ff] hover:text-[#0f3fc4] md:hidden"
             >
               <Plus className="size-5" aria-hidden />
             </button>
@@ -1889,7 +1889,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
             aria-label="Ask Transovo AI"
             className={cn(
               'min-w-0 flex-1 resize-none bg-transparent text-[15px] leading-relaxed text-[#0b1f33] placeholder:text-[#56677e] focus:outline-none disabled:cursor-not-allowed disabled:opacity-60',
-              mobileComposerCollapsed && 'max-md:h-10 max-md:overflow-hidden max-md:py-2 max-md:leading-6',
+              mobileComposerCollapsed && 'max-md:h-11 max-md:overflow-hidden max-md:py-2 max-md:leading-6',
             )}
           />
           {!mobileComposerCollapsed && (
@@ -1898,7 +1898,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
               aria-label="Collapse composer"
               data-testid="composer-collapse-btn"
               onClick={() => collapseMobileComposer(true)}
-              className="mt-0.5 inline-flex size-8 shrink-0 items-center justify-center rounded-full text-[#64748b] transition-colors hover:bg-[#f2f5fa] hover:text-[#0b1f33] md:hidden"
+              className="mt-0.5 inline-flex size-11 shrink-0 items-center justify-center rounded-full text-[#64748b] transition-colors hover:bg-[#f2f5fa] hover:text-[#0b1f33] md:hidden"
             >
               <ChevronUp className="size-4" aria-hidden />
             </button>
@@ -1910,7 +1910,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
                   type="button"
                   onClick={handleStop}
                   aria-label="Stop generating"
-                  className="inline-flex size-10 items-center justify-center rounded-full bg-[#0b1f33] text-white transition-colors hover:bg-[#1e3a8a]"
+                  className="inline-flex size-11 items-center justify-center rounded-full bg-[#0b1f33] text-white transition-colors hover:bg-[#1e3a8a]"
                 >
                   <Square className="size-3 fill-current" aria-hidden />
                 </button>
@@ -1920,7 +1920,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
                   onClick={() => void sendMessage()}
                   disabled={!input.trim() && attachments.length === 0}
                   aria-label="Send message"
-                  className="inline-flex size-10 items-center justify-center rounded-full bg-[#1652f0] text-white shadow-xs transition-all duration-200 hover:bg-[#0f3fc4] disabled:cursor-not-allowed disabled:bg-[#d5dfea] disabled:text-white"
+                  className="inline-flex size-11 items-center justify-center rounded-full bg-[#1652f0] text-white shadow-xs transition-all duration-200 hover:bg-[#0f3fc4] disabled:cursor-not-allowed disabled:bg-[#d5dfea] disabled:text-white"
                 >
                   <ArrowUp className="size-4" aria-hidden />
                 </button>
@@ -1956,7 +1956,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
               disabled={streaming}
               aria-label="Attach files or images"
               title="Attach images, video, audio, PDFs, or text/CSV/code files"
-              className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-border bg-[#f8fafc] px-2.5 text-xs font-medium text-[#334155] transition-all hover:border-[#1652f0]/35 hover:text-[#0f3fc4] disabled:opacity-50"
+              className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-border bg-[#f8fafc] px-2.5 text-xs font-medium text-[#334155] transition-all hover:border-[#1652f0]/35 hover:text-[#0f3fc4] disabled:opacity-50 max-md:h-11 max-md:min-w-11 max-md:justify-center"
             >
               <Paperclip className="size-3.5" aria-hidden />
               <span className="hidden sm:inline">Attach</span>
@@ -1972,7 +1972,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
                     aria-haspopup="listbox"
                     aria-expanded={focusMenuOpen}
                     className={cn(
-                      'inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-all',
+                      'inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-all max-md:h-11',
                       focus !== 'web'
                         ? 'border-[#1652f0]/40 bg-[#eaf1ff] text-[#0f3fc4]'
                         : 'border-border bg-[#f8fafc] text-[#334155] hover:border-[#1652f0]/35 hover:text-[#0f3fc4]',
@@ -2030,7 +2030,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
                     placeholder="e.g. reuters.com"
                     aria-label="Specific website domain"
                     data-testid="focus-site-input"
-                    className="h-8 w-32 shrink-0 rounded-lg border border-[#1652f0]/35 bg-white px-2.5 text-xs text-[#0b1f33] placeholder:text-[#94a3b8] focus:border-[#1652f0] focus:outline-none"
+                    className="h-8 w-32 shrink-0 rounded-lg border border-[#1652f0]/35 bg-white px-2.5 text-xs text-[#0b1f33] placeholder:text-[#94a3b8] focus:border-[#1652f0] focus:outline-none max-md:h-11"
                   />
                 )}
 
@@ -2039,7 +2039,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
                   role="group"
                   aria-label="Research depth"
                   data-testid="depth-selector"
-                  className="inline-flex h-8 shrink-0 items-center rounded-lg border border-border bg-[#f8fafc] p-0.5"
+                  className="inline-flex h-8 shrink-0 items-center rounded-lg border border-border bg-[#f8fafc] p-0.5 max-md:h-11"
                 >
                   <Gauge className="ml-1.5 mr-1 hidden size-3 text-[#64748b] sm:inline-block" aria-hidden />
                   {DEPTH_OPTIONS.map((opt) => (
@@ -2049,7 +2049,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
                       aria-pressed={depth === opt.id}
                       onClick={() => setDepth(opt.id)}
                       className={cn(
-                        'rounded-md px-2 py-1 text-[11px] font-medium transition-all',
+                        'rounded-md px-2 py-1 text-[11px] font-medium transition-all max-md:min-h-11 max-md:min-w-11',
                         depth === opt.id
                           ? 'bg-white text-[#0f3fc4] shadow-2xs'
                           : 'text-[#52657a] hover:text-[#0b1f33]',
@@ -2067,7 +2067,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
               onClick={() => setImageMode((v) => !v)}
               aria-pressed={imageMode}
               className={cn(
-                'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-all',
+                'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-all max-md:h-11',
                 imageMode
                   ? 'border-[#1652f0]/40 bg-[#eaf1ff] text-[#0f3fc4] shadow-xs'
                   : 'border-border bg-[#f8fafc] text-[#334155] hover:border-[#1652f0]/35 hover:text-[#0f3fc4]',
@@ -2134,7 +2134,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
                 onClick={() => setWebSearch((v) => !v)}
                 title={webSearch ? 'Live web search is on — click for direct answers' : 'Direct answer (web search off) — click to turn on live web search'}
                 className={cn(
-                  'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-medium transition-colors',
+                  'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-medium transition-colors max-md:h-11',
                   !inThread && 'md:hidden',
                   webSearch
                     ? 'border-[#0e8a5f]/25 bg-[#eaf7f1] text-[#0e6b4a] hover:bg-[#dbf2e7]'
@@ -2203,10 +2203,10 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
       <header className="sticky top-0 z-40 border-b border-border/55 bg-background/75 backdrop-blur-xl backdrop-saturate-150">
         <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-2 px-3 sm:px-6 lg:px-8">
           <div className="flex min-w-0 items-center gap-2">
-            <SidebarTrigger className="sm:-ml-1" aria-label="Toggle navigation sidebar" />
+            <SidebarTrigger className="sm:-ml-1 max-md:size-11" aria-label="Toggle navigation sidebar" />
             {/* Show wordmark on mobile OR when desktop sidebar is collapsed */}
             <div className={cn('flex items-center gap-2', desktopSidebarExpanded && 'md:hidden')}>
-              <MarketingLogo className="max-sm:[&_[role=img]]:text-[1.05rem]" />
+              <MarketingLogo className="max-sm:[&_[role=img]]:text-[1.05rem] max-md:min-h-11 max-md:items-center" />
             </div>
             <span className="hidden rounded-full border border-[#1652f0]/20 bg-[#eaf1ff] px-2.5 py-0.5 text-[11px] font-semibold text-[#0f3fc4] md:inline-flex">
               Free Chat
@@ -2220,7 +2220,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
                 onClick={() => void handleNewChat()}
                 aria-label="New chat"
                 data-testid="header-new-chat-btn"
-                className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-border bg-white px-2.5 text-xs font-medium text-foreground whitespace-nowrap transition-colors hover:bg-muted sm:px-3"
+                className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-border bg-white px-2.5 text-xs font-medium text-foreground whitespace-nowrap transition-colors hover:bg-muted max-md:h-11 sm:px-3"
               >
                 <Plus className="size-3.5" aria-hidden />
                 <span>New</span>
@@ -2237,7 +2237,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
             <Link
               href={hrefs.app}
               className={cn(
-                'group inline-flex h-9 shrink-0 items-center gap-1 rounded-lg bg-primary px-3 text-xs font-medium whitespace-nowrap text-primary-foreground shadow-xs transition-all hover:bg-[#0f3fc4] sm:gap-1.5 sm:px-4 sm:text-sm',
+                'group inline-flex h-9 shrink-0 items-center gap-1 rounded-lg bg-primary px-3 text-xs font-medium whitespace-nowrap text-primary-foreground shadow-xs transition-all hover:bg-[#0f3fc4] max-md:h-11 sm:gap-1.5 sm:px-4 sm:text-sm',
                 hasMessages && 'max-md:hidden',
               )}
             >
@@ -2279,7 +2279,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
                   type="button"
                   onClick={() => void sendMessage(item.prompt)}
                   aria-label={item.prompt}
-                  className="group flex items-center justify-between gap-2.5 rounded-xl border border-[#dce5f0] bg-white/90 px-3.5 py-2.5 text-left shadow-2xs backdrop-blur transition-all duration-150 hover:border-[#1652f0]/40 hover:bg-[#f7faff] hover:shadow-xs"
+                  className="group flex min-h-11 items-center justify-between gap-2.5 rounded-xl border border-[#dce5f0] bg-white/90 px-3.5 py-2.5 text-left shadow-2xs backdrop-blur transition-all duration-150 hover:border-[#1652f0]/40 hover:bg-[#f7faff] hover:shadow-xs"
                 >
                   <div className="flex min-w-0 items-center gap-2">
                     <span className="shrink-0 rounded-md bg-[#eaf1ff] px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.06em] text-[#0f3fc4]">
