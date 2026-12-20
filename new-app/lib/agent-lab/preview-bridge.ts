@@ -317,3 +317,68 @@ export function buildVisualEditPatch(
     },
   }
 }
+
+/** Request body accepted by POST /api/builder/projects/:id/visual-edit (BLD-FEAT-019 contract). */
+export type VisualEditRequest = {
+  action: VisualLayoutAction | 'undo' | 'redo'
+  file?: string
+  app?: string
+  line?: number
+  col?: number
+  elementId?: string
+  viewport: 'desktop' | 'mobile'
+  value: Record<string, unknown>
+  rebuild: true
+}
+
+/** Split a structured "src:line:col" locator (no regex) into its parts. */
+function splitLoc(loc: string | null): { file: string | null; line?: number; col?: number } {
+  if (!loc) return { file: null }
+  const parts = loc.split(':')
+  if (parts.length < 3) return { file: loc }
+  const col = Number(parts[parts.length - 1])
+  const line = Number(parts[parts.length - 2])
+  const file = parts.slice(0, parts.length - 2).join(':')
+  const ok = Number.isInteger(line) && Number.isInteger(col) && line > 0 && col > 0
+  return ok ? { file, line, col } : { file: loc }
+}
+
+/**
+ * Map the Builder preview patch onto the exact BLD-FEAT-019 request contract:
+ * reorder {direction|targetIndex}, spacing {mt,mb,px,py,gap}, nudge {dx,dy}, align {text}, reset {}.
+ */
+export function toVisualEditRequest(
+  patch: VisualEditPatchPayload,
+  viewport: 'desktop' | 'tablet' | 'mobile' = 'desktop',
+  app?: string | null,
+): VisualEditRequest {
+  const loc = splitLoc(patch.dataTransovoLoc)
+  const v = patch.value
+  let value: Record<string, unknown> = {}
+  if (patch.action === 'reorder') {
+    value = v.toIndex !== undefined ? { targetIndex: v.toIndex } : { direction: v.direction ?? 'down' }
+  } else if (patch.action === 'spacing') {
+    value = {
+      mt: snapTailwindSpacing(v.marginTop ?? 0),
+      mb: snapTailwindSpacing(v.marginBottom ?? 0),
+      px: snapTailwindSpacing(v.paddingX ?? 0),
+      py: snapTailwindSpacing(v.paddingY ?? 0),
+      gap: snapTailwindSpacing(v.gap ?? 0),
+    }
+  } else if (patch.action === 'nudge') {
+    value = { dx: v.nudgeX ?? 0, dy: v.nudgeY ?? 0 }
+  } else if (patch.action === 'align') {
+    value = v.align ? { text: v.align } : {}
+  }
+  const file = patch.file ?? loc.file
+  return {
+    action: patch.action,
+    ...(file ? { file } : {}),
+    ...(app ? { app } : {}),
+    ...(loc.line !== undefined ? { line: loc.line, col: loc.col } : {}),
+    ...(patch.elementId || patch.dataTransovoLoc ? { elementId: (patch.elementId ?? patch.dataTransovoLoc) as string } : {}),
+    viewport: viewport === 'mobile' ? 'mobile' : 'desktop',
+    value,
+    rebuild: true,
+  }
+}

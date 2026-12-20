@@ -14,7 +14,11 @@ const mockExportClean = vi.fn(async () => Response.json({ ok: true, fileCount: 1
 const mockContext = vi.fn(async () => ({ ok: true }))
 const mockPreviews = vi.fn(async () => ({ previews: [], pending: false, failed: false, errors: [] }))
 
+const mockLauncherRaw = vi.fn(async (_m: string, path: string, body?: unknown) =>
+  Response.json(path.startsWith('/builder/previews') && _m === 'GET' ? { previews: [], pending: [], failed: [], errors: {}, hosting: { ok: true }, runtimeErrors: [], errorSummary: '' } : { ok: true, path, body }),
+)
 vi.mock('@/lib/server/agent-lab-harness', () => ({
+  launcherRaw: (...args: unknown[]) => mockLauncherRaw(...(args as [string, string, unknown?])),
   harnessBuilderFeature: (...args: unknown[]) => mockFeature(...(args as [string, string, string, unknown?])),
   harnessBuilderExportClean: (...args: unknown[]) => mockExportClean(...(args as [])),
   harnessBuilderContext: (...args: unknown[]) => mockContext(...(args as [])),
@@ -90,9 +94,11 @@ describe('Builder Wave 1 BFF routes (BLD-FEAT-001..008)', () => {
   it('BLD-FEAT-006..008: proxies hosting, custom domains, and runtime errors', async () => {
     const pv = await previewsGet(new Request(`http://x/previews?chat=${CID}`))
     expect(pv.status).toBe(200)
+    expect(await pv.json()).toMatchObject({ previews: [], runtimeErrors: [], errorSummary: '' })
+    expect(mockLauncherRaw).toHaveBeenCalledWith('GET', `/builder/previews?chat=${CID}`, undefined)
     const pub = await previewsPost(new Request('http://x/previews', { method: 'POST', body: JSON.stringify({ chat: CID, action: 'unpublish' }) }))
     expect(pub.status).toBe(200)
-    expect(mockFeature).toHaveBeenCalledWith('POST', CID, '/hosting', { action: 'unpublish' })
+    expect(mockLauncherRaw).toHaveBeenCalledWith('POST', '/builder/previews', { chat: CID, action: 'unpublish' })
     const domList = await domainsGet(new Request(`http://x/domains?chat=${CID}`))
     expect(domList.status).toBe(200)
     const domAdd = await domainsPost(new Request('http://x/domains', { method: 'POST', body: JSON.stringify({ chat: CID, domain: 'example.com' }) }))

@@ -900,6 +900,28 @@ export async function harnessBuilderFeature<T = Record<string, unknown>>(
   return launcherMethod<T>(method, `/chats/${encodeURIComponent(id)}${subpath}`, body, timeoutMs)
 }
 
+/**
+ * BLD-PERF-017: raw launcher-rs call for thin Builder BFF pass-throughs. Returns the upstream Response untouched so the
+ * BFF can relay status + body with 100% parity. Same TLS dispatcher, base URL and X-Session-API-Key as launcherMethod.
+ */
+export async function launcherRaw(
+  method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
+  path: string,
+  body?: unknown,
+  timeoutMs = 60_000,
+): Promise<Response> {
+  const token = process.env.AGENT_LAB_TOKEN?.trim()
+  if (!token) throw new AgentLabError('AgentLab is not configured', 503)
+  const res = await tlsFetch(launcherBase() + path, {
+    method,
+    headers: { 'X-Session-API-Key': token, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    dispatcher,
+    signal: AbortSignal.timeout(timeoutMs),
+  })
+  return res as unknown as Response
+}
+
 /** Clean standalone ZIP export (BLD-FEAT-005): excludes node_modules/.env/.git, scans secrets, includes .env.example & README.md. */
 export async function harnessBuilderExportClean(id: string, app?: string, summary = false): Promise<Response> {
   const token = process.env.AGENT_LAB_TOKEN?.trim()

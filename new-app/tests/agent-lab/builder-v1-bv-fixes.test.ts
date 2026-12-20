@@ -7,7 +7,9 @@ const src = (p: string) => readFileSync(resolve(__dirname, '../../', p), 'utf8')
 
 vi.mock('@/lib/server/builder-auth', () => ({ requireBuilderAccess: vi.fn(async () => ({ ok: true, userId: 'u' })) }))
 const mockFeature = vi.fn(async () => ({ ok: true, slug: 'coffee-roastery', slugAvailable: false }))
+const mockLauncherRaw = vi.fn(async () => Response.json({ ok: true, slug: 'coffee-roastery', slugAvailable: false }))
 vi.mock('@/lib/server/agent-lab-harness', () => ({
+  launcherRaw: (...a: unknown[]) => mockLauncherRaw(...(a as [])),
   harnessBuilderFeature: (...a: unknown[]) => mockFeature(...(a as [])),
   harnessBuilderPreviews: vi.fn(async () => ({ previews: [] })),
 }))
@@ -38,7 +40,7 @@ describe('Builder V1 BV fixes', () => {
     expect(r.status).toBe(200)
     const j = (await r.json()) as { available: boolean }
     expect(j.available).toBe(false)
-    expect(mockFeature).toHaveBeenCalledWith('POST', '11111111-2222-4333-8444-555555555555', '/hosting', { action: 'check-slug', slug: 'coffee-roastery' })
+    expect(mockLauncherRaw).toHaveBeenCalledWith('POST', '/builder/previews', { chat: '11111111-2222-4333-8444-555555555555', action: 'check-slug', slug: 'coffee-roastery' })
   })
 
   it('preview cards never fetch *.sites.transovo.ai/__preview/status from the browser', () => {

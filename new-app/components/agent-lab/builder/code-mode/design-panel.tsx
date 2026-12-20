@@ -226,6 +226,7 @@ export function DesignPanel({
       {tab === 'layout' ? (
         <LayoutNudgeToolbar
           chat={chat}
+          app={app}
           activeEl={activeEl}
           viewport={viewport}
           running={running}

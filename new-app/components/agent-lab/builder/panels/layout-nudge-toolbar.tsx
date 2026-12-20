@@ -27,6 +27,7 @@ import {
   buildVisualEditPatch,
   clampNudgeOffset,
   reorderSiblings,
+  toVisualEditRequest,
   type SelectedElement,
   type VisualAlign,
   type VisualEditPatchPayload,
@@ -54,6 +55,7 @@ function nextSpacingStep(current: number, dir: -1 | 1): number {
 
 export function LayoutNudgeToolbar({
   chat,
+  app = null,
   activeEl,
   viewport = 'desktop',
   running = false,
@@ -61,6 +63,7 @@ export function LayoutNudgeToolbar({
   onSaved,
 }: {
   chat: string
+  app?: string | null
   activeEl: SelectedElement | null
   viewport?: 'desktop' | 'tablet' | 'mobile'
   running?: boolean
@@ -73,8 +76,11 @@ export function LayoutNudgeToolbar({
   const [overIdx, setOverIdx] = useState<number | null>(null)
   const [history, setHistory] = useState<{ layout: VisualLayoutState; slots: SectionSlot[] }[]>([])
   const [redoStack, setRedoStack] = useState<{ layout: VisualLayoutState; slots: SectionSlot[] }[]>([])
+  const [serverHistory, setServerHistory] = useState<{ canUndo: boolean; canRedo: boolean }>({ canUndo: false, canRedo: false })
   const [saving, setSaving] = useState(false)
   const [statusMsg, setStatusMsg] = useState<string | null>(null)
+
+  const endpoint = '/api/builder/projects/' + encodeURIComponent(chat) + '/visual-edit'
 
   const commitPatch = useCallback(
     async (
@@ -97,43 +103,91 @@ export function LayoutNudgeToolbar({
       setSaving(true)
       setStatusMsg(null)
       try {
-        const res = await fetch('/api/agent-lab/builder/projects/' + encodeURIComponent(chat) + '/visual-edit', {
+        const res = await fetch(endpoint, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify(patch),
+          body: JSON.stringify(toVisualEditRequest(patch, viewport, app)),
         })
-        if (res.ok) {
-          setStatusMsg('Saved directly to source (<2s)')
+        const data = (await res.json().catch(() => null)) as { ok?: boolean; canUndo?: boolean; canRedo?: boolean } | null
+        if (res.ok && data?.ok !== false) {
+          setServerHistory({ canUndo: data?.canUndo ?? true, canRedo: data?.canRedo ?? false })
+          setStatusMsg('Saved to your site')
           onSaved?.()
-        } else if (res.status === 404 || res.status === 501) {
-          setStatusMsg('Applied live in preview — deterministic AST write-back ready once backend deploys')
+        } else if (res.status === 401 || res.status === 403) {
+          setStatusMsg('Shown in preview only — sign in again to save layout changes to your site.')
         } else {
-          setStatusMsg('Applied live in preview')
+          setStatusMsg('Shown in preview only — we could not save this layout change to your site. Try again.')
         }
       } catch {
-        setStatusMsg('Applied live in preview')
+        setStatusMsg('Shown in preview only — we could not save this layout change to your site. Try again.')
       } finally {
         setSaving(false)
       }
     },
-    [activeEl, chat, layout, onApplyLive, onSaved, slots],
+    [activeEl, app, endpoint, layout, onApplyLive, onSaved, slots, viewport],
   )
 
-  const undo = useCallback(() => {
-    if (!history.length || running) return
-    const prev = history[history.length - 1]
-    setHistory((h) => h.slice(0, -1))
-    setRedoStack((r) => [...r, { layout, slots }])
-    void commitPatch('spacing', prev.layout, prev.slots, undefined, false)
-  }, [commitPatch, history, layout, running, slots])
+  /** Undo / redo restore the previous source snapshot from the server-side visual-edit history stack. */
+  const runHistory = useCallback(
+    async (action: 'undo' | 'redo') => {
+      if (running || saving) return
+      if (action === 'undo' && history.length) {
+        const prev = history[history.length - 1]
+        setHistory((h) => h.slice(0, -1))
+        setRedoStack((r) => [...r, { layout, slots }])
+        setLayout(prev.layout)
+        setSlots(prev.slots)
+        onApplyLive?.(buildVisualEditPatch(activeEl, 'spacing', prev.layout))
+      } else if (action === 'redo' && redoStack.length) {
+        const next = redoStack[redoStack.length - 1]
+        setRedoStack((r) => r.slice(0, -1))
+        setHistory((h) => [...h, { layout, slots }])
+        setLayout(next.layout)
+        setSlots(next.slots)
+        onApplyLive?.(buildVisualEditPatch(activeEl, 'spacing', next.layout))
+      } else if (!(action === 'undo' ? serverHistory.canUndo : serverHistory.canRedo)) {
+        return
+      }
+      setSaving(true)
+      setStatusMsg(null)
+      try {
+        const res = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ action, ...(app ? { app } : {}), viewport: viewport === 'mobile' ? 'mobile' : 'desktop', rebuild: true }),
+        })
+        const data = (await res.json().catch(() => null)) as { ok?: boolean; canUndo?: boolean; canRedo?: boolean } | null
+        if (res.ok && data?.ok !== false) {
+          setServerHistory({ canUndo: data?.canUndo ?? false, canRedo: data?.canRedo ?? false })
+          setStatusMsg(action === 'undo' ? 'Undid the last layout change' : 'Redid the layout change')
+          onSaved?.()
+        } else {
+          setStatusMsg(action === 'undo' ? 'We could not undo that layout change. Try again.' : 'We could not redo that layout change. Try again.')
+        }
+      } catch {
+        setStatusMsg(action === 'undo' ? 'We could not undo that layout change. Try again.' : 'We could not redo that layout change. Try again.')
+      } finally {
+        setSaving(false)
+      }
+    },
+    [activeEl, app, endpoint, history, layout, onApplyLive, onSaved, redoStack, running, saving, serverHistory, slots, viewport],
+  )
 
-  const redo = useCallback(() => {
-    if (!redoStack.length || running) return
-    const next = redoStack[redoStack.length - 1]
-    setRedoStack((r) => r.slice(0, -1))
-    setHistory((h) => [...h, { layout, slots }])
-    void commitPatch('spacing', next.layout, next.slots, undefined, false)
-  }, [commitPatch, layout, redoStack, running, slots])
+  const undo = useCallback(() => void runHistory('undo'), [runHistory])
+  const redo = useCallback(() => void runHistory('redo'), [runHistory])
+
+  // Read the persisted undo/redo history once per project (event-driven; no polling).
+  useEffect(() => {
+    if (!chat) return
+    const ctl = new AbortController()
+    fetch(endpoint, { cache: 'no-store', signal: ctl.signal })
+      .then(async (r) => (r.ok ? ((await r.json()) as { canUndo?: boolean; canRedo?: boolean }) : null))
+      .then((d) => {
+        if (d) setServerHistory({ canUndo: d.canUndo === true, canRedo: d.canRedo === true })
+      })
+      .catch(() => {})
+    return () => ctl.abort()
+  }, [chat, endpoint])
 
   const resetPosition = useCallback(() => {
     if (running) return
@@ -198,7 +252,7 @@ export function LayoutNudgeToolbar({
           <button
             type="button"
             onClick={undo}
-            disabled={!history.length || running}
+            disabled={(!history.length && !serverHistory.canUndo) || running || saving}
             aria-label="Undo layout edit"
             title="Undo (⌘Z)"
             className="inline-flex size-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 disabled:opacity-40 max-md:min-h-11 max-md:min-w-11"
@@ -208,7 +262,7 @@ export function LayoutNudgeToolbar({
           <button
             type="button"
             onClick={redo}
-            disabled={!redoStack.length || running}
+            disabled={(!redoStack.length && !serverHistory.canRedo) || running || saving}
             aria-label="Redo layout edit"
             title="Redo (⌘⇧Z)"
             className="inline-flex size-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 disabled:opacity-40 max-md:min-h-11 max-md:min-w-11"
