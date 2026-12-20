@@ -11304,3 +11304,25 @@ model MotionStudioStockVoice {
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 }
+
+// Images 11/10 BE (IMG-UX-011): public shareable image permalinks (/images/s/<id>).
+model ImagesShare {
+  id          String   @id
+  dedupeKey   String   @unique @map("dedupe_key")
+  sourceId    String?  @map("source_id")
+  ownerUserId String?  @map("owner_user_id")
+  prompt      String   @default("")
+  styleId     String?  @map("style_id")
+  styleLabel  String   @default("") @map("style_label")
+  width       Int      @default(0)
+  height      Int      @default(0)
+  aspectRatio String   @default("1:1") @map("aspect_ratio")
+  transparent Boolean  @default(false)
+  mime        String
+  byteSize    Int      @default(0) @map("byte_size")
+  imageBytes  Bytes    @map("image_bytes")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@index([ownerUserId, createdAt])
+  @@map("images_shares")
+}
