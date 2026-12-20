@@ -12,6 +12,7 @@ import {
   isVerifiedClaimEvidence,
   normalizeEvidenceUrl,
   stripStreamingCitationLinks,
+  findMarkdownWebLinks,
   type SourceEvidenceItem,
 } from '@/lib/source-evidence'
 
@@ -26,6 +27,14 @@ function replayB3() {
     for (const s of extractSourcesWithSnippets(t.text, fetched)) addPassage(map, normalizeEvidenceUrl(s.url), s.passage)
   }
   const answer = tools.find((t) => t.tool === 'answer')!.text
+  const titles = new Map<string, string>()
+  for (const t of tools) {
+    if (t.tool !== 'web_search') continue
+    for (const s of extractSourcesWithSnippets(t.text)) {
+      const k = normalizeEvidenceUrl(s.url)
+      if (s.title && !titles.has(k)) titles.set(k, s.title)
+    }
+  }
   const candidates: SourceEvidenceItem[] = []
   const seen = new Set<string>()
   for (const m of answer.matchAll(/\[[^\]\n]{0,200}\]\((https?:\/\/[^\s)]+)\)/g)) {
@@ -34,7 +43,7 @@ function replayB3() {
     if (seen.has(key)) continue
     seen.add(key)
     const domain = domainOfUrl(url)
-    candidates.push({ title: domain, url, domain, ...buildSourceEvidence(url, map.get(key) ?? [], answer) })
+    candidates.push({ title: titles.get(key) ?? domain, url, domain, ...buildSourceEvidence(url, map.get(key) ?? [], answer) })
   }
   return { answer, candidates, map }
 }
@@ -84,15 +93,17 @@ describe('Strict Citation Gate (live-b3 regression)', () => {
     expect(text).not.toContain('](https://stripe.com/pricing)')
 
     // Prose is preserved where citations were removed.
-    expect(text).toContain('Predictable blended pricing, fast signup, and low volume |')
-    expect(text).toContain('region, and payment method.')
-    expect(text).toContain('custom pricing for larger businesses.')
+    // Structural rule: '[Stripe Pricing]' is not this URL's fetched title, so the label stays as plain text.
+    expect(text).toContain('Predictable blended pricing, fast signup, and low volume Stripe Pricing |')
+    expect(text).not.toContain('](https://stripe.com/pricing)')
+    expect(text).toContain('region, and payment method Adyen Pricing.')
+    expect(text).toContain('custom pricing for larger businesses Stripe Pricing Adyen Pricing.')
 
     // adyen.com/pricing kept only for its verified claims.
     const adyen = sources.find((s) => normalizeEvidenceUrl(s.url) === normalizeEvidenceUrl('https://www.adyen.com/pricing'))!
     expect(adyen).toBeTruthy()
     expect(text).not.toMatch(/similar listings on its pricing page \[\d+\]/)
-    expect(text).toContain('with the pass-through portion varying by card [3]')
+    expect(text).toContain('with the pass-through portion varying by card Adyen Pricing [3]')
 
     const numbered = assertEveryNumberedCitationVerified(text, sources)
     expect(numbered).toBeGreaterThan(10)
@@ -188,7 +199,11 @@ describe('Strict Citation Gate (unit cases)', () => {
   })
 
   it('streaming text never shows citation links before the strict gate', () => {
-    expect(stripStreamingCitationLinks('Fee is $15 [Stripe](https://stripe.com/pricing). Next')).toBe('Fee is $15. Next')
+    // '[Stripe]' is a citation marker only when it equals that URL's source title metadata.
+    const stripeTitle = [{ url: 'https://stripe.com/pricing', title: 'Stripe' }]
+    expect(stripStreamingCitationLinks('Fee is $15 [Stripe](https://stripe.com/pricing). Next', stripeTitle)).toBe('Fee is $15. Next')
+    // Without title metadata a word label is visible text and stays as plain text (never deleted).
+    expect(stripStreamingCitationLinks('Fee is $15 [Stripe](https://stripe.com/pricing). Next')).toBe('Fee is $15 Stripe. Next')
     expect(stripStreamingCitationLinks('Partial sentence [Str')).toBe('Partial sentence ')
     expect(stripStreamingCitationLinks('Partial [Stripe](https://str')).toBe('Partial ')
   })
@@ -282,17 +297,33 @@ describe('Strict Citation Gate (prose link labels are preserved)', () => {
     )
   })
 
-  it('still strips bare citation chips when unverified and renumbers them when verified', () => {
-    for (const chip of ['1', 'stripe.com', 'www.stripe.com', 'Source 1', 'source', '']) {
+  it('strips empty / integer citation markers and title-metadata labels, and keeps every other label as plain text', () => {
+    for (const chip of ['1', '']) {
       const a = `Disputes cost $15 [${chip}](https://stripe.com/pricing). Other text.`
       const out = enforceStrictVerifiedCitations(a, [keyed(a, 'https://stripe.com/pricing', false)])
-      expect(out.text, `unverified chip [${chip}]`).toBe('Disputes cost $15. Other text.')
+      expect(out.text, `unverified marker [${chip}]`).toBe('Disputes cost $15. Other text.')
       expect(out.sources).toEqual([])
     }
-    for (const chip of ['3', 'stripe.com', 'Stripe Pricing', 'Stripe Pricing & Fees | Simple, Transparent Pricing']) {
-      const a = `Disputes cost $15 [${chip}](https://stripe.com/pricing).`
-      const out = enforceStrictVerifiedCitations(a, [keyed(a, 'https://stripe.com/pricing', true)])
-      expect(out.text, `verified chip [${chip}]`).toBe('Disputes cost $15 [1](https://stripe.com/pricing).')
+    const titled = (a: string, url: string, ok: boolean, title: string) => ({ ...keyed(a, url, ok), title })
+    for (const title of ['Stripe Pricing', 'Stripe Pricing & Fees | Simple, Transparent Pricing']) {
+      const uv = `Disputes cost $15 [${title}](https://stripe.com/pricing). Other text.`
+      expect(enforceStrictVerifiedCitations(uv, [titled(uv, 'https://stripe.com/pricing', false, title)]).text).toBe(
+        'Disputes cost $15. Other text.',
+      )
+      const ok = `Disputes cost $15 [${title}](https://stripe.com/pricing).`
+      expect(enforceStrictVerifiedCitations(ok, [titled(ok, 'https://stripe.com/pricing', true, title)]).text).toBe(
+        'Disputes cost $15 [1](https://stripe.com/pricing).',
+      )
+    }
+    const a3 = 'Disputes cost $15 [3](https://stripe.com/pricing).'
+    expect(enforceStrictVerifiedCitations(a3, [keyed(a3, 'https://stripe.com/pricing', true)]).text).toBe(
+      'Disputes cost $15 [1](https://stripe.com/pricing).',
+    )
+    // Domain / name labels are visible text, not markers: kept as plain text (no dangling sentences).
+    for (const label of ['stripe.com', 'www.stripe.com', 'Source 1', 'source']) {
+      const a = `Disputes cost $15 [${label}](https://stripe.com/pricing). Other text.`
+      const out = enforceStrictVerifiedCitations(a, [keyed(a, 'https://stripe.com/pricing', false)])
+      expect(out.text, `unverified label [${label}]`).toBe(`Disputes cost $15 ${label}. Other text.`)
     }
   })
 
@@ -302,7 +333,7 @@ describe('Strict Citation Gate (prose link labels are preserved)', () => {
     )
     expect(stripStreamingCitationLinks(`| [2.9% + 30¢](${vUrl}) | [Interchange++](${uUrl}) |`)).toBe('| 2.9% + 30¢ | Interchange++ |')
     expect(stripStreamingCitationLinks('Fee is $15 [stripe.com](https://stripe.com/pricing) [1](https://stripe.com/pricing). Next')).toBe(
-      'Fee is $15. Next',
+      'Fee is $15 stripe.com. Next',
     )
   })
 
@@ -312,7 +343,7 @@ describe('Strict Citation Gate (prose link labels are preserved)', () => {
     expect(stripStreamingCitationLinks(a)).toContain('[2.9% + 30¢](https://verified.example/pricing)')
   })
 
-  it('never leaks sentence-case or headline source titles into the prose', () => {
+  it('never leaks sentence-case or headline source titles into the prose when they match the source title metadata', () => {
     const titles = [
       'Pricing for supported payment methods - Adyen',
       'Dispute timeframes',
@@ -324,14 +355,110 @@ describe('Strict Citation Gate (prose link labels are preserved)', () => {
     ]
     for (const title of titles) {
       const unver = `Adyen lists fees by payment method [${title}](${uUrl}). Next sentence.`
-      expect(enforceStrictVerifiedCitations(unver, [keyed(unver, uUrl, false)]).text, `unverified title [${title}]`).toBe(
+      const uSrc = { ...keyed(unver, uUrl, false), title }
+      expect(enforceStrictVerifiedCitations(unver, [uSrc]).text, `unverified title [${title}]`).toBe(
         'Adyen lists fees by payment method. Next sentence.',
       )
       const ok = `Adyen lists fees by payment method [${title}](${vUrl}).`
-      expect(enforceStrictVerifiedCitations(ok, [keyed(ok, vUrl, true)]).text, `verified title [${title}]`).toBe(
+      const vSrc = { ...keyed(ok, vUrl, true), title }
+      expect(enforceStrictVerifiedCitations(ok, [vSrc]).text, `verified title [${title}]`).toBe(
         `Adyen lists fees by payment method [1](${vUrl}).`,
       )
-      expect(stripStreamingCitationLinks(unver), `streaming title [${title}]`).toBe('Adyen lists fees by payment method. Next sentence.')
+      expect(stripStreamingCitationLinks(unver, [{ url: uUrl, title }]), `streaming title [${title}]`).toBe(
+        'Adyen lists fees by payment method. Next sentence.',
+      )
     }
+  })
+})
+
+describe('Strict Citation Gate (structural marker rule: cf0fa932 live edge cases)', () => {
+  const ver = (u: string) => ({
+    excerpt: 'Before sentence. Defense material can be uploaded. After sentence.',
+    highlight: 'Defense material can be uploaded.',
+    fragmentUrl: `${u}#:~:text=Defense%20material`,
+    verified: true,
+  })
+  const unver = { excerpt: 'Neutral preview of the page.', verified: false }
+
+  function srcFor(answer: string, url: string, ok: boolean, title: string): SourceEvidenceItem {
+    const claims: Record<string, ReturnType<typeof ver> | typeof unver> = {}
+    for (const link of findMarkdownWebLinks(answer)) {
+      if (link.image || normalizeEvidenceUrl(link.url) !== normalizeEvidenceUrl(url)) continue
+      const at = answer.indexOf(`[${link.label}](${link.url}`)
+      claims[claimKey(claimBefore(answer, at))] = ok ? ver(url) : unver
+    }
+    return { title, url, domain: domainOfUrl(url), verified: ok, claims }
+  }
+
+  const adyenDisputes = 'https://docs.adyen.com/risk-management/manage-disputes/'
+
+  it('strips an unverified escaped-pipe title link inside a markdown table cell', () => {
+    const answer = [
+      '|  | Stripe | Adyen |',
+      '| :--- | :--- | :--- |',
+      `| **Process** | Guided response flow. | Upload defense material using the Handle chargeback button [Manage disputes \\| Adyen Docs](${adyenDisputes}). |`,
+    ].join('\n')
+    expect(answer).toContain('[Manage disputes \\| Adyen Docs](https://docs.adyen.com/risk-management/manage-disputes/)')
+    const out = enforceStrictVerifiedCitations(answer, [srcFor(answer, adyenDisputes, false, 'Manage disputes | Adyen Docs')], 8)
+    expect(out.text.split('\n')[2]).toBe(
+      '| **Process** | Guided response flow. | Upload defense material using the Handle chargeback button. |',
+    )
+    expect(out.text).not.toContain('](')
+    expect(out.sources).toEqual([])
+  })
+
+  it('turns a verified escaped-pipe title link inside a markdown table into its numbered citation', () => {
+    const answer = `| **Process** | Upload defense material [Manage disputes \\| Adyen Docs](${adyenDisputes}). |`
+    const out = enforceStrictVerifiedCitations(answer, [srcFor(answer, adyenDisputes, true, 'Manage disputes | Adyen Docs')], 8)
+    expect(out.text).toBe(`| **Process** | Upload defense material [1](${adyenDisputes}). |`)
+  })
+
+  it('handles an escaped closing bracket inside a link label', () => {
+    const answer = `See the guide [Disputes \\] overview \\| Adyen Docs](${adyenDisputes}). Next.`
+    const out = enforceStrictVerifiedCitations(answer, [srcFor(answer, adyenDisputes, false, 'Disputes ] overview | Adyen Docs')])
+    expect(out.text).toBe('See the guide. Next.')
+  })
+
+  it('keeps an inline domain mention as plain text (zero dangling "published at.")', () => {
+    const pp = 'https://unverified.paypal.com'
+    const answer = `PayPal charges 1.75%, and its consumer fee disclosures are published at [paypal.com](${pp}).`
+    const out = enforceStrictVerifiedCitations(answer, [srcFor(answer, pp, false, 'paypal.com')])
+    expect(out.text).toBe('PayPal charges 1.75%, and its consumer fee disclosures are published at paypal.com.')
+    expect(stripStreamingCitationLinks(answer, [{ url: pp, title: 'paypal.com' }])).toBe(
+      'PayPal charges 1.75%, and its consumer fee disclosures are published at paypal.com.',
+    )
+    const live = 'https://www.paypal.com/us/business/paypal-business-fees'
+    const a2 = `Its consumer fee disclosures are published at [paypal.com](${live}).`
+    expect(enforceStrictVerifiedCitations(a2, [srcFor(a2, live, false, 'PayPal Business Fees | PayPal US')]).text).toBe(
+      'Its consumer fee disclosures are published at paypal.com.',
+    )
+  })
+
+  it('never leaves a raw unnumbered markdown link to a verified source beyond the 8-source cap', () => {
+    const urls = Array.from({ length: 10 }, (_, i) => `https://src${i + 1}.example/page`)
+    const lines = urls.map(
+      (u, i) => `Verified claim number ${i + 1} holds [${i < 8 ? i + 1 : 'Overflow title ' + (i + 1)}](${u}).`,
+    )
+    const answer = [...lines, `Overflow prose rate is [2.9% + 30¢](${urls[9]}).`, `| cell | [10](${urls[8]}) |`].join('\n')
+    const sources = urls.map((u, i) => ({ ...srcFor(answer, u, true, i >= 8 ? `Overflow title ${i + 1}` : `Title ${i + 1}`) }))
+    const out = enforceStrictVerifiedCitations(answer, sources, 8)
+    expect(out.sources).toHaveLength(8)
+    const listed = new Set(out.sources.map((x) => normalizeEvidenceUrl(x.url)))
+    for (const m of out.text.matchAll(/\[[^\]\n]*\]\((https?:\/\/[^\s)]+)\)/g)) {
+      expect(listed.has(normalizeEvidenceUrl(m[1])), `link ${m[0]} must point to a listed source`).toBe(true)
+    }
+    expect(out.text).not.toContain(urls[8])
+    expect(out.text).not.toContain(urls[9])
+    expect(out.text).toContain('Overflow prose rate is 2.9% + 30¢.')
+    expect(out.text).toContain('Verified claim number 9 holds.')
+    expect(assertEveryNumberedCitationVerified(out.text, out.sources)).toBe(8)
+  })
+
+  it('source-evidence.ts has no free-text chip/prose classification heuristic', () => {
+    const code = fs.readFileSync(path.join(__dirname, '../lib/source-evidence.ts'), 'utf8')
+    expect(code).not.toContain('isCitationChipLabel')
+    expect(code).not.toContain('labelHostForms')
+    expect(code).not.toContain('headline')
+    expect(code).not.toContain('factSymbol')
   })
 })

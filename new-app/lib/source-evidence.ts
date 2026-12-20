@@ -944,6 +944,8 @@ export function numberInlineCitations(answer: string, sources: { url: string }[]
 
 export type StrictCitationSource = {
   url: string
+  /** Fetched source title metadata (structural citation-marker comparison). */
+  title?: string
   claims?: Record<string, ClaimEvidence>
   excerpt?: string
   highlight?: string
@@ -965,70 +967,163 @@ export function isVerifiedClaimEvidence(c: ClaimEvidence | undefined | null): c 
   )
 }
 
-const STRICT_LINK = /(!?)\[([^\]\n]{0,200})\]\((https?:\/\/[^\s)]+)\)/g
-const STRICT_BARE = /(?<![\]\)!])\[(\d{1,2}(?:\s*,\s*\d{1,2})*)\](?!\()/g
+// Markdown link scanner (structural, Dec 19 2026): walks the text and honours backslash escapes, so a
+// label such as `Manage disputes \| Adyen Docs` or an escaped `\]` never breaks link detection.
+type MdWebLink = { start: number; end: number; image: boolean; label: string; url: string }
 
-/**
- * Prose-label preservation (Gate 1 defect, Dec 19 2026): Muse sometimes writes the fact itself as the
- * link text, e.g. "self-serve at [2.9% + 30¢](url)" or a table cell "| [Interchange++](url) |".
- * Such a label is factual prose, not a citation chip: it must survive as plain text when the citation
- * is unverified (or still streaming), and stay in front of the numbered pill when it is verified.
- *
- * A label is a citation chip (safe to drop / replace by [n]) only when it is clearly a marker:
- * empty, a number, a "source" tag, a bare domain/hostname, a domain + short separator tag, or a
- * source/page title (the "[Title](URL)" form the model is told to cite with). Everything else is prose.
- */
-function labelHostForms(rawUrl: string): string[] {
-  const host = domainOfUrl(rawUrl.replace(/[),.;\]]+$/, '')).toLowerCase()
-  if (!host) return []
-  const parts = host.split('.')
-  const forms = new Set<string>([host])
-  if (parts.length >= 2) {
-    forms.add(parts.slice(-2).join('.'))
-    // registrable name without TLD, e.g. "swipesum" for swipesum.com
-    forms.add(parts[parts.length - 2])
+function scanMarkdownWebLinks(text: string): MdWebLink[] {
+  const out: MdWebLink[] = []
+  const n = text.length
+  let i = 0
+  while (i < n) {
+    const open = text.indexOf('[', i)
+    if (open < 0) break
+    let j = open + 1
+    let close = -1
+    while (j < n) {
+      const ch = text[j]
+      if (ch === '\n') break
+      if (ch === '\\') {
+        j += 2
+        continue
+      }
+      if (ch === ']') {
+        close = j
+        break
+      }
+      j++
+    }
+    if (close < 0 || text[close + 1] !== '(') {
+      i = open + 1
+      continue
+    }
+    let k = close + 2
+    let paren = -1
+    while (k < n) {
+      const ch = text[k]
+      if (ch === '\n' || ch === ' ' || ch === '\t') break
+      if (ch === '\\') {
+        k += 2
+        continue
+      }
+      if (ch === ')') {
+        paren = k
+        break
+      }
+      k++
+    }
+    if (paren < 0) {
+      i = open + 1
+      continue
+    }
+    const url = text.slice(close + 2, paren)
+    const lower = url.slice(0, 8).toLowerCase()
+    if (!lower.startsWith('http://') && !lower.startsWith('https://')) {
+      i = open + 1
+      continue
+    }
+    const image = open > 0 && text[open - 1] === '!'
+    out.push({ start: image ? open - 1 : open, end: paren + 1, image, label: text.slice(open + 1, close), url })
+    i = paren + 1
   }
-  return [...forms]
+  return out
 }
 
-function isCitationChipLabel(label: string, rawUrl: string): boolean {
-  const t = label.replace(/[*_`]/g, '').trim()
-  if (!t) return true
-  // "1", "[1]", "(2)", "1, 2"
-  if (/^[\[(]?\d{1,3}(?:\s*,\s*\d{1,3})*[\])]?$/.test(t)) return true
-  // "source", "Source 1", "sources [2]"
-  if (/^sources?(?:\s*[\[(]?\d{1,3}[\])]?)?$/i.test(t)) return true
-  const hosts = labelHostForms(rawUrl)
-  const bare = t.replace(/^https?:\/\//i, '').replace(/^www\./i, '').replace(/\/+$/, '').toLowerCase()
-  if (hosts.includes(bare)) return true
-  // any bare domain / hostname label (e.g. "chargeflow.io", "docs.stripe.com/pricing")
-  if (/^(?:[a-z0-9-]+\.)+[a-z]{2,}(?:\/\S*)?$/i.test(bare)) return true
-  // domain + short separator tag, e.g. "stripe.com · Pricing" (no sentence prose)
-  const tag = bare.match(/^((?:[a-z0-9-]+\.)+[a-z]{2,})\s*[·•—–|-]+\s*(.{1,30})$/i)
-  if (tag && tag[2].trim().split(/\s+/).length <= 4) return true
+/** Every web markdown link (images included, flagged) in document order, escape-aware. */
+export function findMarkdownWebLinks(text: string): Array<{ label: string; url: string; image: boolean }> {
+  return scanMarkdownWebLinks(text).map(({ label, url, image }) => ({ label, url, image }))
+}
 
-  // Everything else is treated as a source/page title (citation chip) UNLESS the label carries a
-  // positive prose signal, so title text is never leaked into the answer.
-  const words = t.split(/\s+/).filter(Boolean)
-  // Headline/title shapes: "Title | Site", "Title - Site", "... : r/sub", "... - YouTube", "... | Hacker News".
-  const headline =
-    /\s\|\s|\|/.test(t) ||
-    /\s[-–—]\s/.test(t) ||
-    /:\s*r\/\w+/i.test(t) ||
-    /\b(?:youtube|hacker news|reddit)\s*$/i.test(t)
-  // Factual signals: rates, money, percentages, "++" pricing models ("2.9% + 30¢", "Interchange++").
-  const factSymbol = /%|¢|\$|€|£|\+\+/.test(t)
-  if (factSymbol) {
-    // Page titles can quote a rate too ("Stripe Fee Calculator (2.9% + 30¢): What You Receive").
-    if (headline || /:\s/.test(t) || words.length > 8) return true
-    return false
+function replaceMarkdownWebLinks(text: string, fn: (link: MdWebLink, full: string) => string): string {
+  const links = scanMarkdownWebLinks(text)
+  if (!links.length) return text
+  let out = ''
+  let pos = 0
+  for (const l of links) {
+    out += text.slice(pos, l.start)
+    out += fn(l, text.slice(l.start, l.end))
+    pos = l.end
   }
-  if (headline) return true
-  // Lowercase-leading labels are sentence fragments ("instant payouts", "funds within minutes").
-  if (/^[a-z]/.test(t)) return false
-  // Possessive prose ("Stripe's standard pricing").
-  if (/[’']s\s+[a-z]/.test(t)) return false
+  return out + text.slice(pos)
+}
+
+const STRICT_BARE = /(?<![\]\)!])\[(\d{1,2}(?:\s*,\s*\d{1,2})*)\](?!\()/g
+
+/** Source metadata the structural citation-marker rule compares link labels against. */
+export type CitationTitleSource = { url: string; title?: string }
+
+/** Remove backslash escapes (`\\|` -> `|`, `\\]` -> `]`) for metadata comparison only. */
+function unescapeMarkdownLabel(s: string): string {
+  let out = ''
+  for (let i = 0; i < s.length; i++) {
+    if (s[i] === '\\' && i + 1 < s.length) {
+      out += s[i + 1]
+      i++
+      continue
+    }
+    out += s[i]
+  }
+  return out
+}
+
+/** Normalized metadata comparison key: unescaped, entity-decoded, whitespace-collapsed, case-folded. */
+function normalizeTitleForCompare(s: string): string {
+  return decodeEntities(unescapeMarkdownLabel(s)).split(/\s+/).filter(Boolean).join(' ').toLowerCase()
+}
+
+/** "1", "2", "[1]" — checked character by character (structural token shape, no free-text pattern). */
+function isIntegerCitationLabel(label: string): boolean {
+  let t = label.trim()
+  if (t.length >= 3 && t.startsWith('[') && t.endsWith(']')) t = t.slice(1, -1).trim()
+  if (!t) return false
+  for (const ch of t) if (ch < '0' || ch > '9') return false
   return true
+}
+
+function titlesByUrlKey(sources: CitationTitleSource[] | undefined): Map<string, string[]> {
+  const map = new Map<string, string[]>()
+  for (const s of sources ?? []) {
+    if (!s?.url || typeof s.title !== 'string' || !s.title.trim()) continue
+    const key = normalizeEvidenceUrl(s.url)
+    const list = map.get(key) ?? []
+    list.push(s.title)
+    map.set(key, list)
+  }
+  return map
+}
+
+/**
+ * Structural citation-marker rule (no free-text guessing). A web markdown link `[label](url)` is a
+ * citation marker ONLY when:
+ *   - the label is empty, OR
+ *   - the label is a pure integer or a bracketed integer (`1`, `[1]`), OR
+ *   - the label (escapes removed) equals the fetched source title metadata for that URL.
+ * Every other label is visible text written by the model (a fact, a rate, a name, a domain mention)
+ * and is always preserved as plain text.
+ */
+function isCitationMarkerLabel(label: string, rawUrl: string, titles: Map<string, string[]>): boolean {
+  const t = label.trim()
+  if (!t) return true
+  if (isIntegerCitationLabel(t)) return true
+  const key = normalizeEvidenceUrl(rawUrl.replace(/[),.;\]]+$/, ''))
+  const known = titles.get(key)
+  if (!known?.length) return false
+  // A label that is the URL's own host (e.g. "paypal.com") is an inline domain mention the sentence
+  // relies on, so it stays visible text even when the stored title metadata is only the domain.
+  if (labelIsUrlHost(t, rawUrl)) return false
+  const n = normalizeTitleForCompare(t)
+  return known.some((title) => normalizeTitleForCompare(title) === n)
+}
+
+function labelIsUrlHost(label: string, rawUrl: string): boolean {
+  const host = domainOfUrl(rawUrl.replace(/[),.;\]]+$/, '')).toLowerCase()
+  if (!host) return false
+  let t = unescapeMarkdownLabel(label).trim().toLowerCase()
+  if (t.startsWith('https://')) t = t.slice(8)
+  else if (t.startsWith('http://')) t = t.slice(7)
+  if (t.startsWith('www.')) t = t.slice(4)
+  while (t.endsWith('/')) t = t.slice(0, -1)
+  return t === host || (t.includes('.') && host.endsWith('.' + t))
 }
 
 function tidyAfterCitationRemoval(s: string): string {
@@ -1040,14 +1135,21 @@ function tidyAfterCitationRemoval(s: string): string {
     .replace(/\|[ \t]+/g, '| ')
 }
 
+/** Visible text of a non-marker label, with table-escaped pipes kept escaped. */
+function visibleLabel(label: string): string {
+  return label.trim()
+}
+
 /**
  * Enforce the strict citation rule on a final answer.
  *
- * `answer` is the answer with inline citation links (model-style [Title](url) or numbered [N](url)).
- * `sources` carry per-claim evidence (claims keyed by claimKey) built from the same answer text.
- * Returns the answer with every unverified inline citation removed, the filtered sources (only
- * sources that keep >= 1 verified inline citation, each verified with only its verified claims),
- * and the text renumbered so [N] equals the 1-based index in the returned sources.
+ * `answer` is the answer with inline citation links (bare numbered [N](url), or model-style [Title](url)).
+ * `sources` carry per-claim evidence (claims keyed by claimKey) built from the same answer text, plus
+ * the fetched `title` metadata used by the structural citation-marker rule.
+ * Returns the answer with every unverified citation marker removed, prose/domain link labels unwrapped to
+ * plain text, the filtered sources (only sources that keep >= 1 verified inline citation, each verified
+ * with only its verified claims), and the text renumbered so [N] equals the 1-based index in the returned
+ * sources. No markdown link in the result ever points to a URL absent from the returned sources.
  */
 export function enforceStrictVerifiedCitations<T extends StrictCitationSource>(
   answer: string,
@@ -1060,6 +1162,7 @@ export function enforceStrictVerifiedCitations<T extends StrictCitationSource>(
     const k = normalizeEvidenceUrl(s.url)
     if (!byKey.has(k)) byKey.set(k, s)
   }
+  const titles = titlesByUrlKey(sources)
 
   // Pass 1: decide each inline citation occurrence (outside fenced code) and record kept URLs in order.
   type Decision = { keep: boolean; key: string }
@@ -1068,32 +1171,33 @@ export function enforceStrictVerifiedCitations<T extends StrictCitationSource>(
   const parts = answer.split(/(```[\s\S]*?```)/g)
   parts.forEach((part, pi) => {
     if (pi % 2 === 1) return
-    for (const m of part.matchAll(STRICT_LINK)) {
-      if (m[1] === '!') continue // image
-      const url = m[3].replace(/[),.;\]]+$/, '')
+    for (const m of scanMarkdownWebLinks(part)) {
+      if (m.image) continue
+      const url = m.url.replace(/[),.;\]]+$/, '')
       const key = normalizeEvidenceUrl(url)
       const src = byKey.get(key)
       let keep = false
       if (src?.claims) {
-        const claim = cleanPassageText(stripCitations(segmentClaimBefore(part, m.index ?? 0)))
+        const claim = cleanPassageText(stripCitations(segmentClaimBefore(part, m.image ? m.start + 1 : m.start)))
         const k = claimKey(claim)
         // Exact citing-sentence key only: a missing key means this occurrence was never verified.
         keep = Boolean(k) && isVerifiedClaimEvidence(src.claims[k])
       }
       decisions.push({ keep, key })
-      if (keep && !keptOrder.includes(key)) keptOrder.push(key)
     }
   })
+  // Sources are numbered in order of first verified occurrence.
+  for (const d of decisions) if (d.keep && !keptOrder.includes(d.key)) keptOrder.push(d.key)
 
   const finalKeys = keptOrder.slice(0, Math.max(0, maxSources))
   const numberByKey = new Map(finalKeys.map((k, i) => [k, i + 1]))
 
   // Bare [N] groups: map the model's own numbering (numeric link labels) to URLs.
   const modelNumberToKey = new Map<string, string>()
-  for (const m of answer.matchAll(STRICT_LINK)) {
-    const label = m[2].trim()
-    if (/^\d{1,2}$/.test(label)) {
-      const key = normalizeEvidenceUrl(m[3].replace(/[),.;\]]+$/, ''))
+  for (const m of scanMarkdownWebLinks(answer)) {
+    const label = m.label.trim()
+    if (label.length > 0 && label.length <= 2 && isIntegerCitationLabel(label)) {
+      const key = normalizeEvidenceUrl(m.url.replace(/[),.;\]]+$/, ''))
       if (!modelNumberToKey.has(label)) modelNumberToKey.set(label, key)
     }
   }
@@ -1101,29 +1205,28 @@ export function enforceStrictVerifiedCitations<T extends StrictCitationSource>(
   let di = 0
   const outParts = parts.map((part, pi) => {
     if (pi % 2 === 1) return part
-    let out = part.replace(STRICT_LINK, (full, bang: string, label: string, rawUrl: string) => {
-      if (bang === '!') return full
+    let out = replaceMarkdownWebLinks(part, (m, full) => {
+      if (m.image) return full
       const d = decisions[di++]
-      const url = rawUrl.replace(/[),.;\]]+$/, '')
-      const proseLabel = isCitationChipLabel(label, rawUrl) ? '' : label.trim()
-      if (!d || !d.keep) return proseLabel
+      const url = m.url.replace(/[),.;\]]+$/, '')
+      const marker = isCitationMarkerLabel(m.label, m.url, titles)
+      // Non-marker labels are the model's own visible text: always kept (never deleted).
+      const prose = marker ? '' : visibleLabel(m.label)
+      if (!d || !d.keep) return prose
       const n = numberByKey.get(d.key)
-      if (!n) {
-        // Verified but beyond the source cap: keep it as an unnumbered plain source link label
-        // (never an out-of-range numbered pill, never silently dropped although verified).
-        const cleanLabel = label.trim()
-        return cleanLabel && !/^\d{1,2}$/.test(cleanLabel) ? `[${cleanLabel}](${url})` : proseLabel
-      }
-      return proseLabel ? `${proseLabel} [${n}](${url})` : `[${n}](${url})`
+      // Verified but beyond the source cap (URL not in the final sources list): never leave a link to an
+      // unlisted URL — drop the marker, keep a prose label as plain text.
+      if (!n) return prose
+      return prose ? `${prose} [${n}](${url})` : `[${n}](${url})`
     })
     out = out.replace(STRICT_BARE, (full, group: string) => {
-      const nums = group.split(',').map((x) => x.trim())
-      const mapped = nums.map((n) => modelNumberToKey.get(n)).filter((k): k is string => Boolean(k))
+      const nums = group.split(',').map((x: string) => x.trim())
+      const mapped = nums.map((x: string) => modelNumberToKey.get(x)).filter((k: string | undefined): k is string => Boolean(k))
       if (!mapped.length) return full
       const resolved = mapped
-        .map((k) => numberByKey.get(k))
-        .filter((n): n is number => typeof n === 'number')
-      return [...new Set(resolved)].map((n) => `[${n}](${byKey.get(finalKeys[n - 1])!.url})`).join('')
+        .map((k: string) => numberByKey.get(k))
+        .filter((x: number | undefined): x is number => typeof x === 'number')
+      return [...new Set(resolved)].map((x) => `[${x}](${byKey.get(finalKeys[x - 1])!.url})`).join('')
     })
     return tidyAfterCitationRemoval(out)
   })
@@ -1157,14 +1260,20 @@ export function enforceStrictVerifiedCitations<T extends StrictCitationSource>(
   return { text: outParts.join(''), sources: finalSources }
 }
 
-/** Remove every inline web citation link from streaming text (citations appear only after the strict gate, in `done`). */
-export function stripStreamingCitationLinks(text: string): string {
+/**
+ * Remove every inline web citation link from streaming text (citations appear only after the strict
+ * gate, in `done`). Same structural rule as the final gate: citation markers (empty / integer label, or
+ * a label equal to the URL's source title when `sources` metadata is supplied) are hidden; every other
+ * label (prose, facts, inline domain mentions) stays as plain text.
+ */
+export function stripStreamingCitationLinks(text: string, sources?: CitationTitleSource[]): string {
   if (!text) return text
+  const titles = titlesByUrlKey(sources)
   const parts = text.split(/(```[\s\S]*?```)/g)
   const out = parts.map((part, pi) => {
     if (pi % 2 === 1) return part
-    let s = part.replace(STRICT_LINK, (full, bang: string, label: string, rawUrl: string) =>
-      bang === '!' || isCitationChipLabel(label, rawUrl) ? (bang === '!' ? full : '') : label.trim(),
+    let s = replaceMarkdownWebLinks(part, (m, full) =>
+      m.image ? full : isCitationMarkerLabel(m.label, m.url, titles) ? '' : visibleLabel(m.label),
     )
     // Hide a trailing, not-yet-complete citation link while it streams in.
     s = s.replace(/!?\[[^\]\n]{0,200}\](?:\([^)\n]*)?$/, (full) => (full.startsWith('!') ? full : ''))

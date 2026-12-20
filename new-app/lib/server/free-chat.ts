@@ -9,6 +9,7 @@ import {
   enforceStrictVerifiedCitations,
   extractSourcesWithSnippets,
   stripStreamingCitationLinks,
+  findMarkdownWebLinks,
 } from '@/lib/source-evidence'
 import { fetchRelatedImages, filterValidMedia, type FreeChatImage } from '@/lib/server/free-chat-images'
 import { fetchRelatedVideos } from '@/lib/server/free-chat-videos'
@@ -685,7 +686,7 @@ function buildFocusedPrompt(
   // Strict citation rule (Tony, Dec 19 2026): full natural summaries/synthesis stay welcome; only the
   // placement of citation links is constrained. The server strips any citation that is not verified.
   directives.push(
-    "CITATION RULE: Write your normal, full, helpful summary, explanation, and analysis freely, including context and synthesis in your own words without citations. Only attach an inline citation link [Title](URL) to a sentence when that specific sentence or claim comes directly from a verbatim line in that exact URL's retrieved text. Any citation that cannot be matched to a verbatim line from its URL will be removed automatically, so never cite a source for a sentence it does not directly support.",
+    "CITATION RULE: Write your normal, full, helpful summary, explanation, and analysis freely, including context and synthesis in your own words without citations. Write every fact, rate, fee, name, domain, page title, and all other prose as plain text. Attach a citation strictly as a bare numbered markdown link [1](URL), [2](URL), ... placed right after the claim or sentence it supports, and never wrap facts, rates, domains, names, or page titles inside a markdown link such as [label](URL). Only attach a citation to a sentence when that specific sentence or claim comes directly from a verbatim line in that exact URL's retrieved text. Any citation that cannot be matched to a verbatim line from its URL will be removed automatically, so never cite a source for a sentence it does not directly support.",
   )
   if (directives.length === 0) return message
   return `[Search preferences: ${directives.join(' ')}]\n\n${message}`
@@ -1568,7 +1569,7 @@ export async function streamFreeChatTurn(opts: {
                 if (toolsRunning()) pendingWritingText = true
                 else scheduleWriting()
               }
-              opts.onDelta(stripStreamingCitationLinks(redactSecrets(sawToolCall ? stripStrayPreamble(emitText) : emitText)))
+              opts.onDelta(stripStreamingCitationLinks(redactSecrets(sawToolCall ? stripStrayPreamble(emitText) : emitText), [...sourcesByUrl.values()]))
             }
           }
         }
@@ -1657,7 +1658,7 @@ export async function streamFreeChatTurn(opts: {
           }
         } else if (text) {
           finalText = redactSecrets(deltaGate.onFinalMessage(text))
-          opts.onDelta(stripStreamingCitationLinks(finalText))
+          opts.onDelta(stripStreamingCitationLinks(finalText, [...sourcesByUrl.values()]))
         }
         continue
       }
@@ -1712,7 +1713,7 @@ export async function streamFreeChatTurn(opts: {
   // Pillar C: NEVER discard >= 80 chars of streamed synthesis on timeout/idle — trim cleanly and finalize.
   if (timedOutReason && answer.length >= PARTIAL_PRESERVE_MIN_CHARS) {
     answer = finalizePartialText(answer)
-    opts.onDelta(stripStreamingCitationLinks(answer))
+    opts.onDelta(stripStreamingCitationLinks(answer, [...sourcesByUrl.values()]))
   }
 
   // Pillar C: If :6203 stalled with 0 (or <80 chars) synthesis tokens and client is still connected,
@@ -1736,7 +1737,7 @@ export async function streamFreeChatTurn(opts: {
       }
       const fallbackPrompt =
         evidenceLines.length > 0
-          ? `Answer the user's question directly and thoroughly using the verified web evidence below. Cite sources inline as [Title](URL), but only on sentences whose specific claim comes directly from a verbatim line in that exact URL's evidence; write your normal full summary and explanation freely and leave synthesis or context sentences uncited rather than attaching a citation that the evidence does not directly support.\n\nUser question: ${opts.message}\n\nVerified web evidence:\n${evidenceLines.join('\n')}`
+          ? `Answer the user's question directly and thoroughly using the verified web evidence below. Write every fact, rate, fee, name, domain, and page title as plain text, and cite sources strictly as bare numbered markdown links [1](URL), [2](URL) placed right after the claim or sentence they support, never wrapping facts, rates, domains, names, or page titles inside [label](URL); cite only on sentences whose specific claim comes directly from a verbatim line in that exact URL's evidence; write your normal full summary and explanation freely and leave synthesis or context sentences uncited rather than attaching a citation that the evidence does not directly support.\n\nUser question: ${opts.message}\n\nVerified web evidence:\n${evidenceLines.join('\n')}`
           : opts.message
       const fallbackSystem = buildChatSystemPrompt(harnessClock.line, 0)
       const fbAnswer = await runMuseEmberMultimodalTurn({
@@ -1766,8 +1767,9 @@ export async function streamFreeChatTurn(opts: {
   // citation gate below can keep verified citations that would otherwise fall outside the first 8.
   const candidateSources: FreeChatSource[] = []
   const candidateSeen = new Set<string>()
-  for (const m of answer.matchAll(/\[[^\]\n]{0,200}\]\((https?:\/\/[^\s)]+)\)/g)) {
-    const url = m[1].replace(/[),.;\]]+$/, '')
+  for (const m of findMarkdownWebLinks(answer)) {
+    if (m.image) continue
+    const url = m.url.replace(/[),.;\]]+$/, '')
     const key = normalizeSourceUrl(url)
     if (candidateSeen.has(key)) continue
     const domain = domainOf(url)
