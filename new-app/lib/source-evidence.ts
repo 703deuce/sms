@@ -968,6 +968,68 @@ export function isVerifiedClaimEvidence(c: ClaimEvidence | undefined | null): c 
 const STRICT_LINK = /(!?)\[([^\]\n]{0,200})\]\((https?:\/\/[^\s)]+)\)/g
 const STRICT_BARE = /(?<![\]\)!])\[(\d{1,2}(?:\s*,\s*\d{1,2})*)\](?!\()/g
 
+/**
+ * Prose-label preservation (Gate 1 defect, Dec 19 2026): Muse sometimes writes the fact itself as the
+ * link text, e.g. "self-serve at [2.9% + 30¢](url)" or a table cell "| [Interchange++](url) |".
+ * Such a label is factual prose, not a citation chip: it must survive as plain text when the citation
+ * is unverified (or still streaming), and stay in front of the numbered pill when it is verified.
+ *
+ * A label is a citation chip (safe to drop / replace by [n]) only when it is clearly a marker:
+ * empty, a number, a "source" tag, a bare domain/hostname, a domain + short separator tag, or a
+ * source/page title (the "[Title](URL)" form the model is told to cite with). Everything else is prose.
+ */
+const CHIP_SMALL_WORDS = new Set([
+  'a', 'an', 'the', 'and', 'or', 'of', 'for', 'to', 'in', 'on', 'at', 'by', 'with', 'vs', 'vs.', 'from', 'per',
+  'is', 'are', 'its', 'your', 'you', 'how', 'what', 'who', 'why', 'as', 'into', 'via', '&', '-', '–', '—', '|',
+])
+
+function labelHostForms(rawUrl: string): string[] {
+  const host = domainOfUrl(rawUrl.replace(/[),.;\]]+$/, '')).toLowerCase()
+  if (!host) return []
+  const parts = host.split('.')
+  const forms = new Set<string>([host])
+  if (parts.length >= 2) forms.add(parts.slice(-2).join('.'))
+  // registrable name without TLD, e.g. "swipesum" for swipesum.com
+  if (parts.length >= 2) forms.add(parts[parts.length - 2])
+  return [...forms]
+}
+
+function isCitationChipLabel(label: string, rawUrl: string): boolean {
+  const t = label.replace(/[*_`]/g, '').trim()
+  if (!t) return true
+  // "1", "[1]", "(2)", "1, 2"
+  if (/^[\[(]?\d{1,3}(?:\s*,\s*\d{1,3})*[\])]?$/.test(t)) return true
+  // "source", "Source 1", "sources [2]"
+  if (/^sources?(?:\s*[\[(]?\d{1,3}[\])]?)?$/i.test(t)) return true
+  const hosts = labelHostForms(rawUrl)
+  const bare = t.replace(/^https?:\/\//i, '').replace(/^www\./i, '').replace(/\/+$/, '').toLowerCase()
+  if (hosts.includes(bare)) return true
+  // any bare domain / hostname label (e.g. "chargeflow.io", "docs.stripe.com/pricing")
+  if (/^(?:[a-z0-9-]+\.)+[a-z]{2,}(?:\/\S*)?$/i.test(bare)) return true
+  // domain + short separator tag, e.g. "stripe.com · Pricing" (no sentence prose)
+  const tag = bare.match(/^((?:[a-z0-9-]+\.)+[a-z]{2,})\s*[·•—–|-]+\s*(.{1,30})$/i)
+  if (tag && tag[2].trim().split(/\s+/).length <= 4) return true
+
+  // Factual signals: rates, money, percentages, "++" pricing models.
+  const hasFactSymbol = /\d\s*%|%|¢|\$|€|£|\+\+/.test(t)
+  const words = t.split(/\s+/).filter(Boolean)
+  const titleSeparators = /\s[|–—-]\s|\||:\s/.test(t)
+  if (hasFactSymbol) {
+    // Page titles can quote a rate too ("Stripe Fee Calculator (2.9% + 30¢): What You Receive").
+    if (titleSeparators || words.length > 8) return true
+    return false
+  }
+  // Lowercase-leading labels are sentence fragments ("instant payouts", "funds within minutes").
+  if (/^[a-z]/.test(t)) return false
+  // Possessive prose ("Stripe's standard pricing").
+  if (/[’']s\s+[a-z]/.test(t) && !titleSeparators) return false
+  // Page/source titles: capitalized words (small connector words allowed).
+  const significant = words.filter((w) => !CHIP_SMALL_WORDS.has(w.toLowerCase()))
+  const capitalized = significant.filter((w) => /^[^a-z]/.test(w.replace(/^["'“‘(\[]+/, '')))
+  if (significant.length === 0) return true
+  return capitalized.length / significant.length >= 0.6
+}
+
 function tidyAfterCitationRemoval(s: string): string {
   return s
     .replace(/(\S)[ \t]+([,.;:!?])(?=\s|$)/g, '$1$2')
@@ -1042,15 +1104,16 @@ export function enforceStrictVerifiedCitations<T extends StrictCitationSource>(
       if (bang === '!') return full
       const d = decisions[di++]
       const url = rawUrl.replace(/[),.;\]]+$/, '')
-      if (!d || !d.keep) return ''
+      const proseLabel = isCitationChipLabel(label, rawUrl) ? '' : label.trim()
+      if (!d || !d.keep) return proseLabel
       const n = numberByKey.get(d.key)
       if (!n) {
         // Verified but beyond the source cap: keep it as an unnumbered plain source link label
         // (never an out-of-range numbered pill, never silently dropped although verified).
         const cleanLabel = label.trim()
-        return cleanLabel && !/^\d{1,2}$/.test(cleanLabel) ? `[${cleanLabel}](${url})` : ''
+        return cleanLabel && !/^\d{1,2}$/.test(cleanLabel) ? `[${cleanLabel}](${url})` : proseLabel
       }
-      return `[${n}](${url})`
+      return proseLabel ? `${proseLabel} [${n}](${url})` : `[${n}](${url})`
     })
     out = out.replace(STRICT_BARE, (full, group: string) => {
       const nums = group.split(',').map((x) => x.trim())
@@ -1099,7 +1162,9 @@ export function stripStreamingCitationLinks(text: string): string {
   const parts = text.split(/(```[\s\S]*?```)/g)
   const out = parts.map((part, pi) => {
     if (pi % 2 === 1) return part
-    let s = part.replace(STRICT_LINK, (full, bang: string) => (bang === '!' ? full : ''))
+    let s = part.replace(STRICT_LINK, (full, bang: string, label: string, rawUrl: string) =>
+      bang === '!' || isCitationChipLabel(label, rawUrl) ? (bang === '!' ? full : '') : label.trim(),
+    )
     // Hide a trailing, not-yet-complete citation link while it streams in.
     s = s.replace(/!?\[[^\]\n]{0,200}\](?:\([^)\n]*)?$/, (full) => (full.startsWith('!') ? full : ''))
     s = s.replace(/!?\[[^\]\n]{0,200}$/, (full) => (full.startsWith('!') ? full : ''))

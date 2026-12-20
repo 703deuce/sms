@@ -7,6 +7,7 @@ import {
   domainOfUrl,
   enforceStrictVerifiedCitations,
   extractSourcesWithSnippets,
+  claimKey,
   extractTurnEvidence,
   isVerifiedClaimEvidence,
   normalizeEvidenceUrl,
@@ -190,5 +191,124 @@ describe('Strict Citation Gate (unit cases)', () => {
     expect(stripStreamingCitationLinks('Fee is $15 [Stripe](https://stripe.com/pricing). Next')).toBe('Fee is $15. Next')
     expect(stripStreamingCitationLinks('Partial sentence [Str')).toBe('Partial sentence ')
     expect(stripStreamingCitationLinks('Partial [Stripe](https://str')).toBe('Partial ')
+  })
+})
+
+/** Sentence right before the link at linkStart (same segmentation the gate uses for the citing claim). */
+function claimBefore(text: string, linkStart: number): string {
+  let i = linkStart - 1
+  while (i >= 0 && /[\s"'\u201d\u2019)\]*_`]/.test(text[i])) i--
+  if (i >= 0 && /[.!?]/.test(text[i])) i--
+  let start = 0
+  for (let j = i; j >= 0; j--) {
+    const ch = text[j]
+    if (ch === '\n') { start = j + 1; break }
+    if ((ch === '.' || ch === '!' || ch === '?') && (j + 1 >= text.length || /\s/.test(text[j + 1] ?? ''))) {
+      if (ch === '.' && /\d/.test(text[j - 1] ?? '') && /\d/.test(text[j + 1] ?? '')) continue
+      start = j + 1
+      break
+    }
+  }
+  let seg = text.slice(start, i + 1).replace(/\[[^\]\n]*\]\([^)]*\)/g, ' ')
+  seg = seg.replace(/^\s*(?:[-*+]|\d+[.)])\s+/, '')
+  if (seg.replace(/[^a-z0-9]/gi, '').length < 3) {
+    // citation opens the cell/sentence: gate falls back to following text; include the label itself
+    seg = text.slice(linkStart).split('\n')[0].replace(/\[([^\]\n]*)\]\([^)]*\)/g, ' $1 ')
+  }
+  return seg
+}
+
+describe('Strict Citation Gate (prose link labels are preserved)', () => {
+  const vUrl = 'https://verified.example/pricing'
+  const uUrl = 'https://unverified.example/pricing'
+  const ver = (u: string) => ({
+    excerpt: 'Before sentence. Standard pricing applies to domestic cards. After sentence.',
+    highlight: 'Standard pricing applies to domestic cards.',
+    fragmentUrl: `${u}#:~:text=Standard%20pricing%20applies`,
+    verified: true,
+  })
+  const unver = { excerpt: 'Neutral preview of the page.', verified: false }
+
+  // Sources whose claim keys mirror the citing sentence the gate derives for each occurrence.
+  function keyed(answer: string, url: string, ok: boolean): SourceEvidenceItem {
+    const claims: Record<string, ReturnType<typeof ver> | typeof unver> = {}
+    const re = /\[([^\]\n]{0,200})\]\((https?:\/\/[^\s)]+)\)/g
+    for (const m of answer.matchAll(re)) {
+      if (normalizeEvidenceUrl(m[2]) !== normalizeEvidenceUrl(url)) continue
+      const claim = claimBefore(answer, m.index ?? 0)
+      claims[claimKey(claim)] = ok ? ver(url) : unver
+    }
+    return { title: 'Pricing', url, domain: domainOfUrl(url), verified: ok, claims }
+  }
+
+  it('keeps a verified prose-labeled link as prose followed by its numbered citation', () => {
+    const answer = `Stripe is predictable and self-serve at [2.9% + 30¢](${vUrl}), while others vary.`
+    const out = enforceStrictVerifiedCitations(answer, [keyed(answer, vUrl, true)])
+    expect(out.text).toBe(`Stripe is predictable and self-serve at 2.9% + 30¢ [1](${vUrl}), while others vary.`)
+    expect(out.sources).toHaveLength(1)
+    expect(out.sources[0].fragmentUrl).toContain('#:~:text=')
+  })
+
+  it('keeps an unverified prose-labeled link as plain prose with zero dropped words', () => {
+    const answer = `Adyen is cheaper at scale because it charges [Interchange++](${uUrl}) instead of a blended flat rate.`
+    const out = enforceStrictVerifiedCitations(answer, [keyed(answer, uUrl, false)])
+    expect(out.text).toBe('Adyen is cheaper at scale because it charges Interchange++ instead of a blended flat rate.')
+    expect(out.text).not.toContain('](')
+    expect(out.sources).toEqual([])
+  })
+
+  it('never blanks or pill-onlys table cells that hold prose-labeled links', () => {
+    const answer = [
+      '|  | Stripe | Adyen |',
+      '| :--- | :--- | :--- |',
+      `| Standard online card pricing (US) | [2.9% + 30¢](${vUrl}) | [Interchange++](${uUrl}) |`,
+    ].join('\n')
+    const out = enforceStrictVerifiedCitations(answer, [keyed(answer, vUrl, true), keyed(answer, uUrl, false)])
+    const row = out.text.split('\n')[2]
+    expect(row).toBe(`| Standard online card pricing (US) | 2.9% + 30¢ [1](${vUrl}) | Interchange++ |`)
+    for (const cell of row.split('|').slice(1, -1)) expect(cell.trim()).not.toBe('')
+    expect(out.sources.map((s) => s.url)).toEqual([vUrl])
+  })
+
+  it('preserves prose labels with longer factual text and lowercase fragments', () => {
+    const a1 = `Self-serve at [2.9% + 30¢ per successful domestic card transaction](${vUrl}), while Adyen charges [Interchange++ + 0.60% + $0.13 on Visa/Mastercard](${uUrl}) — varies.`
+    const out = enforceStrictVerifiedCitations(a1, [keyed(a1, vUrl, true), keyed(a1, uUrl, false)])
+    expect(out.text).toBe(
+      `Self-serve at 2.9% + 30¢ per successful domestic card transaction [1](${vUrl}), while Adyen charges Interchange++ + 0.60% + $0.13 on Visa/Mastercard — varies.`,
+    )
+    const a2 = `Funds arrive via [instant payouts](${uUrl}) for eligible accounts.`
+    expect(enforceStrictVerifiedCitations(a2, [keyed(a2, uUrl, false)]).text).toBe(
+      'Funds arrive via instant payouts for eligible accounts.',
+    )
+  })
+
+  it('still strips bare citation chips when unverified and renumbers them when verified', () => {
+    for (const chip of ['1', 'stripe.com', 'www.stripe.com', 'Source 1', 'source', '']) {
+      const a = `Disputes cost $15 [${chip}](https://stripe.com/pricing). Other text.`
+      const out = enforceStrictVerifiedCitations(a, [keyed(a, 'https://stripe.com/pricing', false)])
+      expect(out.text, `unverified chip [${chip}]`).toBe('Disputes cost $15. Other text.')
+      expect(out.sources).toEqual([])
+    }
+    for (const chip of ['3', 'stripe.com', 'Stripe Pricing', 'Stripe Pricing & Fees | Simple, Transparent Pricing']) {
+      const a = `Disputes cost $15 [${chip}](https://stripe.com/pricing).`
+      const out = enforceStrictVerifiedCitations(a, [keyed(a, 'https://stripe.com/pricing', true)])
+      expect(out.text, `verified chip [${chip}]`).toBe('Disputes cost $15 [1](https://stripe.com/pricing).')
+    }
+  })
+
+  it('streaming keeps prose link labels as plain text while hiding citation chips', () => {
+    expect(stripStreamingCitationLinks(`Stripe is self-serve at [2.9% + 30¢](${vUrl}), while Adyen charges [Interchange++](${uUrl}) instead.`)).toBe(
+      'Stripe is self-serve at 2.9% + 30¢, while Adyen charges Interchange++ instead.',
+    )
+    expect(stripStreamingCitationLinks(`| [2.9% + 30¢](${vUrl}) | [Interchange++](${uUrl}) |`)).toBe('| 2.9% + 30¢ | Interchange++ |')
+    expect(stripStreamingCitationLinks('Fee is $15 [stripe.com](https://stripe.com/pricing) [1](https://stripe.com/pricing). Next')).toBe(
+      'Fee is $15. Next',
+    )
+  })
+
+  it('leaves prose labels inside fenced code blocks untouched', () => {
+    const a = 'Text.\n\n```\n[2.9% + 30¢](https://verified.example/pricing)\n```'
+    expect(enforceStrictVerifiedCitations(a, []).text).toContain('[2.9% + 30¢](https://verified.example/pricing)')
+    expect(stripStreamingCitationLinks(a)).toContain('[2.9% + 30¢](https://verified.example/pricing)')
   })
 })
