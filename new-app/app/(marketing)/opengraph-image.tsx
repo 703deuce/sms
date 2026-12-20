@@ -100,7 +100,7 @@ export default function OpenGraphImage() {
         {/* Bottom 3 Product Cards */}
         <div style={{ display: 'flex', gap: '18px' }}>
           {[
-            { title: 'Free Chat', desc: 'Live web search & verified [1] source passages' },
+            { title: 'Free Chat', desc: 'Live web search with verified source citations' },
             { title: 'Images Studio', desc: 'Logos, Signature Styles & true transparent PNGs' },
             { title: 'Builder', desc: 'Responsive websites & left-sidebar SaaS apps' },
           ].map((card) => (

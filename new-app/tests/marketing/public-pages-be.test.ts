@@ -61,7 +61,15 @@ describe('GET /api/builder/showcase (LND-BLD-010)', () => {
 
     for (const item of body.items) {
       expect(item.subdomain).toMatch(/\.sites\.transovo\.ai$/)
-      expect(item.previewUrl).toBe(`https://${item.subdomain}`)
+      expect(item.displayDomain).toBe(item.subdomain)
+      // No dead/404 preview links: previewUrl is either null or a verified live URL.
+      if (item.previewUrl === null) {
+        expect(item.liveUrlAvailable).toBe(false)
+      } else {
+        expect(typeof item.previewUrl).toBe('string')
+        expect(item.liveUrlAvailable).toBe(true)
+        expect(item.previewUrl).toMatch(/^https:\/\/[a-z0-9-]+\.sites\.transovo\.ai\/?$/)
+      }
       expect(item.remixHref).toContain('/app/agent-lab/builder?')
       expect(item.remixHref).toContain('prompt=')
       expect(item.remixHref).toContain(`type=${item.category}`)
@@ -141,6 +149,9 @@ describe('GET /api/marketing/homepage-showcase (HOME-11-014)', () => {
     for (const key of ['saas', 'website'] as const) {
       const frame = body.builderFrames[key]
       expect(frame.subdomain).toMatch(/\.sites\.transovo\.ai$/)
+      expect(frame.displayDomain).toBe(frame.subdomain)
+      if (frame.previewUrl === null) expect(frame.liveUrlAvailable).toBe(false)
+      else expect(frame.liveUrlAvailable).toBe(true)
       expect(frame.remixHref).toContain('src=home-builder')
       expect(fs.existsSync(path.join(APP_ROOT, 'public', frame.desktop.src))).toBe(true)
       expect(fs.existsSync(path.join(APP_ROOT, 'public', frame.mobile.src))).toBe(true)
@@ -162,6 +173,60 @@ describe('GET /api/marketing/homepage-showcase (HOME-11-014)', () => {
       }),
     )
     expect(res304.status).toBe(304)
+  })
+})
+
+type PreviewEntry = { id: string; previewUrl: string | null; liveUrlAvailable: boolean }
+
+describe('Showcase preview URLs never point at dead deployments', () => {
+  it('emits previewUrl null + liveUrlAvailable false for curated items without a live site; any non-null previewUrl must be live', async () => {
+    const body = await (
+      await getBuilderShowcase(makeRequest('https://transovo.ai/api/builder/showcase', { ip: '198.51.100.40' }))
+    ).json()
+    const home = await (
+      await getHomepageShowcase(makeRequest('https://transovo.ai/api/marketing/homepage-showcase', { ip: '198.51.100.41' }))
+    ).json()
+    const entries: PreviewEntry[] = [...body.items, home.builderFrames.saas, home.builderFrames.website]
+    expect(entries).toHaveLength(8)
+    for (const e of entries) {
+      expect(e).toHaveProperty('previewUrl')
+      expect(e).toHaveProperty('liveUrlAvailable')
+      if (e.previewUrl === null) {
+        expect(e.liveUrlAvailable, e.id).toBe(false)
+        continue
+      }
+      expect(e.liveUrlAvailable, e.id).toBe(true)
+      // Live probe only when explicitly requested so default unit runs stay offline.
+      if (process.env.SHOWCASE_LIVE_URL_CHECK === '1') {
+        const probe = await fetch(e.previewUrl, { method: 'GET', redirect: 'follow' })
+        expect(probe.status, e.id + ' -> ' + e.previewUrl).toBe(200)
+      }
+    }
+    // The 6 curated archetypes have no live *.sites.transovo.ai deployment (HTTP 404 verified Dec 20, 2026).
+    expect(body.items.every((i: PreviewEntry) => i.previewUrl === null)).toBe(true)
+  })
+
+  it('ships thumbnails at the exact documented dimensions', async () => {
+    const sharp = (await import('sharp')).default
+    const body = await (
+      await getBuilderShowcase(makeRequest('https://transovo.ai/api/builder/showcase', { ip: '198.51.100.42' }))
+    ).json()
+    for (const item of body.items) {
+      const d = await sharp(path.join(APP_ROOT, 'public', item.thumbnail.desktop)).metadata()
+      const m = await sharp(path.join(APP_ROOT, 'public', item.thumbnail.mobile)).metadata()
+      expect([d.width, d.height], item.id).toEqual([960, 600])
+      expect([m.width, m.height], item.id).toEqual([390, 680])
+      expect(d.format).toBe('webp')
+      expect(m.format).toBe('webp')
+    }
+  })
+})
+
+describe('Homepage OG card copy', () => {
+  it('contains no literal citation markers', async () => {
+    const src = fs.readFileSync(path.join(APP_ROOT, 'app/(marketing)/opengraph-image.tsx'), 'utf8')
+    expect(src).not.toMatch(/\[\d+\]/)
+    expect(src).toContain('Live web search with verified source citations')
   })
 })
 

@@ -17,8 +17,17 @@ export interface BuilderShowcaseThumbnail {
 export interface BuilderShowcaseItem {
   id: string
   name: string
+  /** Display-only label for the browser-chrome pill. Never use it to build an <a href>. */
   subdomain: string
-  previewUrl: string
+  /** Display-only alias of subdomain (same value). */
+  displayDomain: string
+  /**
+   * Absolute URL of a real, HTTP-200 verified *.sites.transovo.ai deployment, or null when the
+   * curated archetype has no live deployment. FE must only render an external preview link when
+   * this is a non-null string (and liveUrlAvailable is true); otherwise use remixHref.
+   */
+  previewUrl: string | null
+  liveUrlAvailable: boolean
   category: BuilderShowcaseItemCategory
   badge: string
   prompt: string
@@ -44,7 +53,7 @@ export interface BuilderShowcaseResponse {
   version: string
 }
 
-const CATALOG_VERSION = '2026-12-20-v1'
+const CATALOG_VERSION = '2026-12-20-v2'
 
 export const ALLOWED_SHOWCASE_CATEGORIES: readonly BuilderShowcaseCategory[] = [
   'all',
@@ -78,7 +87,9 @@ const RAW_SHOWCASE_ITEMS: readonly BuilderShowcaseItem[] = [
     id: 'fleetpulse',
     name: 'FleetPulse Logistics SaaS',
     subdomain: 'fleetpulse.sites.transovo.ai',
-    previewUrl: 'https://fleetpulse.sites.transovo.ai',
+    displayDomain: 'fleetpulse.sites.transovo.ai',
+    previewUrl: null,
+    liveUrlAvailable: false,
     category: 'saas',
     badge: 'SaaS App · Left Sidebar',
     prompt: 'Build a SaaS logistics operations dashboard with left sidebar, live shipments table, and KPI cards',
@@ -105,7 +116,9 @@ const RAW_SHOWCASE_ITEMS: readonly BuilderShowcaseItem[] = [
     id: 'atelier',
     name: 'Atelier Roasters',
     subdomain: 'atelier.sites.transovo.ai',
-    previewUrl: 'https://atelier.sites.transovo.ai',
+    displayDomain: 'atelier.sites.transovo.ai',
+    previewUrl: null,
+    liveUrlAvailable: false,
     category: 'website',
     badge: 'Website',
     prompt: 'Build an editorial specialty coffee roastery website with origin story, menu, and wholesale form',
@@ -131,7 +144,9 @@ const RAW_SHOWCASE_ITEMS: readonly BuilderShowcaseItem[] = [
     id: 'clearline',
     name: 'Clearline Dental Booking',
     subdomain: 'clearline.sites.transovo.ai',
-    previewUrl: 'https://clearline.sites.transovo.ai',
+    displayDomain: 'clearline.sites.transovo.ai',
+    previewUrl: null,
+    liveUrlAvailable: false,
     category: 'booking',
     badge: 'Booking Site',
     prompt: 'Build a modern dental studio website with service grid, provider bios, and online booking',
@@ -157,7 +172,9 @@ const RAW_SHOWCASE_ITEMS: readonly BuilderShowcaseItem[] = [
     id: 'kova',
     name: 'Kova Audio Store',
     subdomain: 'kova-audio.sites.transovo.ai',
-    previewUrl: 'https://kova-audio.sites.transovo.ai',
+    displayDomain: 'kova-audio.sites.transovo.ai',
+    previewUrl: null,
+    liveUrlAvailable: false,
     category: 'store',
     badge: 'Online Store',
     prompt: 'Build a minimalist DTC audio storefront with product grid, colorway swatches, and cart drawer',
@@ -183,7 +200,9 @@ const RAW_SHOWCASE_ITEMS: readonly BuilderShowcaseItem[] = [
     id: 'apex-pipeline',
     name: 'Apex Field Pipeline',
     subdomain: 'apex-ops.sites.transovo.ai',
-    previewUrl: 'https://apex-ops.sites.transovo.ai',
+    displayDomain: 'apex-ops.sites.transovo.ai',
+    previewUrl: null,
+    liveUrlAvailable: false,
     category: 'saas',
     badge: 'SaaS App · Left Sidebar',
     prompt: 'Build a left-sidebar SaaS revenue pipeline workspace with deal stages and inspection drawer',
@@ -210,7 +229,9 @@ const RAW_SHOWCASE_ITEMS: readonly BuilderShowcaseItem[] = [
     id: 'solstice-3d',
     name: 'Solstice 3D Studio',
     subdomain: 'solstice3d.sites.transovo.ai',
-    previewUrl: 'https://solstice3d.sites.transovo.ai',
+    displayDomain: 'solstice3d.sites.transovo.ai',
+    previewUrl: null,
+    liveUrlAvailable: false,
     category: '3d',
     badge: '3D Showcase',
     prompt: 'Build an interactive 3D spatial product showcase landing page with camera presets',
@@ -272,8 +293,12 @@ export interface HomepageBuilderFrame {
   id: string
   mode: 'saas' | 'website'
   title: string
+  /** Display-only label for the browser-chrome pill. Never use it to build an <a href>. */
   subdomain: string
-  previewUrl: string
+  displayDomain: string
+  /** Real HTTP-200 verified live preview URL, or null when none exists (see liveUrlAvailable). */
+  previewUrl: string | null
+  liveUrlAvailable: boolean
   badge: string
   isSidebarApp: boolean
   desktop: { src: string; width: number; height: number; alt: string }
@@ -318,7 +343,9 @@ export function getHomepageShowcaseManifest(): HomepageShowcaseManifest {
         mode: 'saas',
         title: saasItem.name,
         subdomain: saasItem.subdomain,
+        displayDomain: saasItem.displayDomain,
         previewUrl: saasItem.previewUrl,
+        liveUrlAvailable: saasItem.liveUrlAvailable,
         badge: saasItem.badge,
         isSidebarApp: true,
         desktop: {
@@ -331,7 +358,7 @@ export function getHomepageShowcaseManifest(): HomepageShowcaseManifest {
           src: saasItem.thumbnail.mobile,
           width: saasItem.thumbnail.mobileWidth,
           height: saasItem.thumbnail.mobileHeight,
-          alt: `${saasItem.name} mobile preview with persistent left rail`,
+          alt: `${saasItem.name} mobile preview with mobile-first layout`,
         },
         remixHref: buildRemixHref(saasItem.prompt, 'saas', 'home-builder'),
       },
@@ -340,7 +367,9 @@ export function getHomepageShowcaseManifest(): HomepageShowcaseManifest {
         mode: 'website',
         title: webItem.name,
         subdomain: webItem.subdomain,
+        displayDomain: webItem.displayDomain,
         previewUrl: webItem.previewUrl,
+        liveUrlAvailable: webItem.liveUrlAvailable,
         badge: webItem.badge,
         isSidebarApp: false,
         desktop: {
