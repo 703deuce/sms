@@ -485,16 +485,17 @@ export function BuilderProofAndPlayground() {
                   </div>
                   <span className="text-[10px] font-semibold text-emerald-700">✓ 0px overflow</span>
                 </div>
-                <div className="ml-3 flex-1 rounded-xl border border-[#dce6f4] bg-white p-4">
-                  <div className="flex items-center justify-between">
+                <div className="ml-2 min-w-0 flex-1 rounded-xl border border-[#dce6f4] bg-white p-2 sm:ml-3 sm:p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-1">
                     <span className="text-xs font-semibold text-[#0b1f33]">Clean Harbor App Shell</span>
                     <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
                       *.sites.transovo.ai
                     </span>
                   </div>
-                  <div className="mt-3 grid grid-cols-3 gap-2">
+                  {/* Mobile: the mock sidebar leaves too little width for three KPI boxes side by side, so they stack. */}
+                  <div className="mt-3 grid grid-cols-1 gap-1.5 min-[480px]:grid-cols-3 sm:gap-2">
                     {['$84.2k', '99.4%', '148'].map((v) => (
-                      <div key={v} className="rounded-lg border border-[#e5edf7] bg-[#f8fbff] p-2.5 text-sm font-bold text-[#0b1f33]">
+                      <div key={v} className="min-w-0 rounded-lg border border-[#e5edf7] bg-[#f8fbff] px-2 py-1 text-center text-xs font-bold whitespace-nowrap text-[#0b1f33] tabular-nums min-[480px]:px-1 min-[480px]:py-2 sm:p-2.5 sm:text-left sm:text-sm">
                         {v}
                       </div>
                     ))}

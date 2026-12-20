@@ -262,14 +262,17 @@ export function PublishSheet({
             </p>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close publish panel"
-          className="inline-flex size-8 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 max-md:size-11"
-        >
-          <X className="size-4" />
-        </button>
+        {/* On mobile the panel sits inside the bottom sheet, whose header already has the one >=44px close button. */}
+        {!inline && (
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close publish panel"
+            className="inline-flex size-8 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 max-md:size-11"
+          >
+            <X className="size-4" />
+          </button>
+        )}
       </div>
 
       {celebration ? (
@@ -281,7 +284,7 @@ export function PublishSheet({
             <button
               type="button"
               onClick={() => void copyLink(celebration.url)}
-              className="ml-auto inline-flex h-7 shrink-0 items-center gap-1 rounded-lg bg-white px-2 text-[11px] font-semibold text-emerald-800 ring-1 ring-emerald-200 hover:bg-emerald-50"
+              className="ml-auto inline-flex h-7 shrink-0 items-center gap-1 rounded-lg bg-white px-2 text-[11px] font-semibold text-emerald-800 ring-1 ring-emerald-200 hover:bg-emerald-50 max-md:h-11 max-md:min-w-11 max-md:px-3"
             >
               {copied ? <Check className="size-3" /> : <Copy className="size-3" />}
               {copied ? 'Copied!' : 'Copy'}
@@ -386,7 +389,7 @@ export function PublishSheet({
                 <button
                   type="button"
                   onClick={() => void copyLink(liveUrl)}
-                  className="inline-flex items-center gap-1 font-medium text-blue-600 hover:underline"
+                  className="-my-2 inline-flex min-h-8 items-center gap-1 rounded-md px-1.5 font-medium text-blue-600 hover:bg-blue-50 hover:underline max-md:min-h-11 max-md:min-w-11 max-md:justify-center"
                 >
                   {copied ? <Check className="size-3 text-emerald-600" /> : <Copy className="size-3" />}
                   {copied ? 'Copied!' : 'Copy link'}

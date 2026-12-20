@@ -228,8 +228,8 @@ export function CitationProofDemo({
       </div>
 
       {tab === 'web' ? (
-        <div className="grid gap-0 lg:grid-cols-[1.35fr_1fr]">
-          <div className="border-b border-[#e5edf7] p-5 sm:p-7 lg:border-r lg:border-b-0">
+        <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-0 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
+          <div className="min-w-0 border-b border-[#e5edf7] p-5 break-words sm:p-7 lg:border-r lg:border-b-0">
             <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
               <Sparkles className="size-3.5 text-primary" aria-hidden />
               <span>Prompt: &ldquo;Compare Stripe vs Adyen fees in 2026&rdquo;</span>
@@ -284,9 +284,9 @@ export function CitationProofDemo({
             </div>
           </div>
 
-          <div className="flex flex-col justify-between bg-[#f8fbff] p-5 sm:p-7">
+          <div className="flex min-w-0 flex-col justify-between bg-[#f8fbff] p-5 break-words sm:p-7">
             <div>
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
                   SOURCE PASSAGE · [{currentWeb.id}]
                 </span>
@@ -315,7 +315,7 @@ export function CitationProofDemo({
                   {currentWeb.excerptAfter}
                 </blockquote>
 
-                <div className="mt-3 flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
                   <span>{currentWeb.verifiedAt}</span>
                   <span className="font-medium text-primary">Jump to highlighted passage ↗</span>
                 </div>
@@ -328,8 +328,8 @@ export function CitationProofDemo({
           </div>
         </div>
       ) : (
-        <div className="grid gap-0 lg:grid-cols-[1.35fr_1fr]">
-          <div className="border-b border-[#e5edf7] p-5 sm:p-7 lg:border-r lg:border-b-0">
+        <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-0 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
+          <div className="min-w-0 border-b border-[#e5edf7] p-5 break-words sm:p-7 lg:border-r lg:border-b-0">
             <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
               <Play className="size-3.5 text-primary" aria-hidden />
               <span>Prompt: &ldquo;What did the keynote say about inline citation latency?&rdquo;</span>
@@ -351,7 +351,7 @@ export function CitationProofDemo({
             </div>
           </div>
 
-          <div className="bg-[#f8fbff] p-5 sm:p-7">
+          <div className="min-w-0 bg-[#f8fbff] p-5 break-words sm:p-7">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
                 TRANSCRIPT PASSAGE

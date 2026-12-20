@@ -23,6 +23,11 @@ export const metadata: Metadata = {
     url: siteOrigin + '/free-chat',
     type: 'website',
   },
+  twitter: {
+    card: 'summary_large_image',
+    title,
+    description,
+  },
 }
 
 const FAQ_ITEMS: FaqItem[] = [

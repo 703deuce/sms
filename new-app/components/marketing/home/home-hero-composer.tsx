@@ -133,7 +133,7 @@ export function HomeHeroComposer() {
             <div
               role="tablist"
               aria-label="Choose Transovo product"
-              className="flex items-center gap-1 rounded-xl bg-[#f4f8fe] p-1"
+              className="grid w-full min-w-0 grid-cols-3 gap-1 rounded-xl bg-[#f4f8fe] p-1"
             >
               {MODES.map((m, idx) => {
                 const Icon = m.icon
@@ -150,7 +150,7 @@ export function HomeHeroComposer() {
                     }}
                     onKeyDown={(e) => handleTabKeyDown(e, idx)}
                     className={cn(
-                      'inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-all sm:min-h-[38px] sm:px-3.5 sm:text-sm',
+                      'inline-flex min-h-[44px] min-w-0 items-center justify-center gap-1 rounded-lg px-1 text-xs font-medium whitespace-nowrap transition-all min-[360px]:gap-1.5 sm:min-h-[38px] sm:gap-1.5 sm:px-3.5 sm:text-sm',
                       selected
                         ? 'bg-white text-[#0b1f33] shadow-xs'
                         : 'text-[#4b5f73] hover:text-[#0b1f33]',
@@ -160,7 +160,7 @@ export function HomeHeroComposer() {
                     <span>{m.label}</span>
                     <span
                       className={cn(
-                        'hidden rounded-full px-1.5 py-0.5 text-[10px] font-semibold min-[360px]:inline-flex',
+                        'hidden shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-semibold min-[360px]:inline-flex',
                         selected ? 'bg-[#eef4ff] text-[#0f3fc4]' : 'bg-white/70 text-slate-500',
                       )}
                     >

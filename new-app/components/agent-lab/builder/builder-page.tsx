@@ -141,6 +141,20 @@ async function api<T>(url: string, init?: RequestInit): Promise<T> {
   return d as T
 }
 
+/**
+ * Customer-safe text for a failed composer send. Server replies already carry plain-English errors; browser runtime
+ * failures (TypeError and friends, e.g. "x is not a function") and network failures become one plain sentence instead
+ * of raw technical text above the composer.
+ */
+export function customerSafeSendError(e: unknown): string {
+  const fallback = 'Could not send that message. Please try again.'
+  if (!(e instanceof Error)) return fallback
+  const technical = e instanceof TypeError || e instanceof ReferenceError || e instanceof RangeError || e instanceof SyntaxError || e.name === 'AbortError'
+  const msg = e.message.trim()
+  if (technical || !msg || msg === 'Failed to fetch' || msg === 'Load failed' || msg === 'NetworkError when attempting to fetch resource.') return fallback
+  return msg
+}
+
 type PublishRecord = { version: number; at: number; slug: string }
 const publishKey = (chat: string) => `builder-published-${chat}`
 export function readPublishRecord(chat: string): PublishRecord | null {
@@ -865,15 +879,15 @@ function BuilderWorkspace({ id }: { id: string }) {
 
   const visual = useVisualEdits({
     chat: id,
-    frame: frameRef,
-    origin: base ? new URL(base).origin : null,
-    app: currentApp ?? pStatus?.name ?? null,
-    device,
+    base,
+    status: pStatus,
+    frameRef,
     onSaved: () => {
       onCodeChanged()
       setFrameKey((k) => k + 1)
     },
-    onStatus: setPStatus,
+    onAskAgent: useCallback((t: string) => setDraft(t), []),
+    running,
   })
 
   useEffect(() => {
@@ -888,13 +902,16 @@ function BuilderWorkspace({ id }: { id: string }) {
     async (text: string, extraFiles: File[] = []) => {
       setSendErr(null)
       try {
-        const ctx = visual.takeContext()
+        // Select-and-ask context (picked preview elements + preview problems since the last message) rides with the message.
+        const ctx = visual.contextFor({ pane, device, mobileTab })
         await send(text, extraFiles, ctx, planNext)
+        visual.clearContext()
       } catch (e) {
-        setSendErr(e instanceof Error ? e.message : String(e))
+        // Never surface a raw technical error to the customer.
+        setSendErr(customerSafeSendError(e))
       }
     },
-    [send, visual, planNext],
+    [send, visual, planNext, pane, device, mobileTab],
   )
 
   const submit = async () => {
@@ -912,7 +929,7 @@ function BuilderWorkspace({ id }: { id: string }) {
     if (!t) return
     setDraft('')
     setMobileQuickEditOpen(false)
-    await sendLater(t).catch((e) => setSendErr(e instanceof Error ? e.message : String(e)))
+    await sendLater(t).catch((e) => setSendErr(customerSafeSendError(e)))
   }
 
   const stopRun = async () => {
@@ -933,7 +950,7 @@ function BuilderWorkspace({ id }: { id: string }) {
       const words = String(data.text ?? '').trim()
       if (words) setDraft((d) => (d.trim() ? `${d} ${words}` : words))
     } catch (e) {
-      setSendErr(e instanceof Error ? e.message : String(e))
+      setSendErr(customerSafeSendError(e))
     } finally {
       setTranscribing(false)
     }
