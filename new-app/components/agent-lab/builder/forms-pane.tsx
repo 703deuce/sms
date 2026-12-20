@@ -1,7 +1,8 @@
 'use client'
+import { HarborPulseDot } from './harbor-ui'
 
 import { useCallback, useEffect, useState } from 'react'
-import { Inbox, Loader2, RefreshCw } from 'lucide-react'
+import { Inbox, RefreshCw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 
 /**
@@ -45,7 +46,7 @@ export function FormsPane({ chat, signal, onData }: { chat: string; signal: numb
         <span className="font-medium">Form submissions</span>
         <span className="text-xs text-muted-foreground">{apps ? `${total} in total` : ''}</span>
         <Button type="button" variant="ghost" size="icon" className="ml-auto size-7" aria-label="Refresh" onClick={() => void load()} disabled={busy}>
-          {busy ? <Loader2 className="size-3.5 animate-spin" /> : <RefreshCw className="size-3.5" />}
+          {busy ? <HarborPulseDot /> : <RefreshCw className="size-3.5" />}
         </Button>
       </div>
       <p className="-mt-1.5 text-xs text-muted-foreground" data-builder="forms-teach">

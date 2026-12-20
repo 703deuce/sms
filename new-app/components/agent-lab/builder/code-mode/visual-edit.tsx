@@ -1,4 +1,5 @@
 'use client'
+import { HarborPulseDot } from '../harbor-ui'
 
 /**
  * Builder visual edits (Tony t2395u/t2396u; recipe from the edit-experience study). For static sites the preview gateway tags
@@ -9,7 +10,7 @@
  * such as <span>/<em>/<br> and entities stay), committed as a version. While the agent works the server answers 423: the edit
  * stays here and is saved as soon as the turn ends (no polling: the stream's running flag flips). No AI call.
  */
-import { AlertTriangle, Crosshair, Loader2, MousePointerClick, Redo2, Save, Undo2, X } from 'lucide-react'
+import { AlertTriangle, Crosshair, MousePointerClick, Redo2, Save, Undo2, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { Button } from '@/components/ui/button'
 import { escapeHtmlText } from '@/lib/agent-lab/builder-code'
@@ -204,7 +205,7 @@ export function VisualEditBar({ ve, running, onDiscard, onUndo, onRedo }: { ve: 
       ) : n && (ve.waitAgent || running) ? (
         <span data-visual-waiting>{n} text change{n === 1 ? '' : 's'} kept here; saved as soon as the agent finishes</span>
       ) : n || ve.saving ? (
-        <span className="inline-flex items-center gap-1" data-visual-saving><Loader2 className="size-3.5 animate-spin" /> Saving your change…</span>
+        <span className="inline-flex items-center gap-1" data-visual-saving><HarborPulseDot /> Saving your change…</span>
       ) : (
         <span>Click any text in the preview to change it. Press Enter or click away to save it. Other things: ask the agent.</span>
       )}

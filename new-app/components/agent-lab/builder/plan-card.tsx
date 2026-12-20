@@ -1,4 +1,5 @@
 'use client'
+import { HarborPulseDot } from './harbor-ui'
 
 /**
  * Item 9 (Cursor's plan-then-build), LC11 (Dec 5 2026, Tony): the stock plan review (dsh-plan-mode exit_plan_mode ->
@@ -14,7 +15,7 @@
  * the next revision on a new card ("Revision 2"), and Build is held while a typed change is unsent. Build approves exactly the
  * revision on screen; that plan is kept for the progress dock while it is built.
  */
-import { Hammer, Loader2, MessageSquare } from 'lucide-react'
+import { Hammer, MessageSquare } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 
@@ -170,10 +171,10 @@ export function PlanCard({ chat, reviewKey, plan, approveLabel, keepLabel, busy,
         />
         <div className="flex flex-wrap items-center gap-2">
           <Button type="button" size="sm" disabled={busy || step !== null || action === 'hold'} title={action === 'hold' ? 'Send your change first (Enter or Revise plan); you get the new revision to build' : undefined} onClick={() => void build()} data-plan-build>
-            {step === 'build' ? <Loader2 className="size-3.5 animate-spin" /> : <Hammer className="size-3.5" />} Build
+            {step === 'build' ? <HarborPulseDot /> : <Hammer className="size-3.5" />} Build
           </Button>
           <Button type="button" size="sm" variant="outline" disabled={busy || step !== null || !feedback.trim()} onClick={revise} data-plan-keep>
-            {step === 'keep' ? <Loader2 className="size-3.5 animate-spin" /> : <MessageSquare className="size-3.5" />} Revise plan
+            {step === 'keep' ? <HarborPulseDot /> : <MessageSquare className="size-3.5" />} Revise plan
           </Button>
         </div>
       </div>

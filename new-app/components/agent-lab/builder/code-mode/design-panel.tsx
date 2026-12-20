@@ -6,11 +6,13 @@
  * - Direct Visual Editor (P1 #1): Image / Pixabay stock photo swapper & Link / Button URL editor
  * - Per-Element Style & Section Inspector (P1 #2): spacing, text/bg color, alignment, section move up/down, hide & delete
  */
-import { ArrowDown, ArrowUp, EyeOff, Image as ImageIcon, Link2, Loader2, Palette, Save, Search, Sliders, Trash2 } from 'lucide-react'
+import { ArrowDown, ArrowUp, EyeOff, Image as ImageIcon, Link2, Move, Palette, Save, Search, Sliders, Trash2 } from 'lucide-react'
+import { HarborPulseDot, HarborShimmer } from '../harbor-ui'
+import { LayoutNudgeToolbar } from '../panels/layout-nudge-toolbar'
 import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { DESIGN_COLOR, FONT_CHOICES, isFontVar } from '@/lib/agent-lab/builder-code'
-import type { SelectedElement } from '@/lib/agent-lab/preview-bridge'
+import type { SelectedElement, VisualEditPatchPayload } from '@/lib/agent-lab/preview-bridge'
 import { codeAction } from './api'
 
 type ThemeVar = { name: string; value: string; file: string }
@@ -25,6 +27,8 @@ export function DesignPanel({
   selected = [],
   onLive,
   onDirectImageSwap,
+  viewport = 'desktop',
+  onVisualLayoutEdit,
   onSaved,
   onAskAgent,
 }: {
@@ -33,12 +37,14 @@ export function DesignPanel({
   rev?: number
   running: boolean
   selected?: SelectedElement[]
+  viewport?: 'desktop' | 'tablet' | 'mobile'
   onLive: (name: string, value: string) => void
   onDirectImageSwap?: (selector: string | null, url: string, alt: string) => void
+  onVisualLayoutEdit?: (patch: VisualEditPatchPayload) => void
   onSaved: () => void
   onAskAgent?: (prompt: string) => void
 }) {
-  const [tab, setTab] = useState<'theme' | 'element'>(selected.length > 0 ? 'element' : 'theme')
+  const [tab, setTab] = useState<'theme' | 'element' | 'layout'>(selected.length > 0 ? 'element' : 'theme')
   const [vars, setVars] = useState<ThemeVar[] | null>(null)
   const [draft, setDraft] = useState<Record<string, string>>({})
   const [err, setErr] = useState<string | null>(null)
@@ -60,7 +66,8 @@ export function DesignPanel({
     setStockErr(null)
     setStockSearched(true)
     try {
-      const r = await fetch(`/api/agent-lab/builder/stock-photos?q=${encodeURIComponent(clean)}`, { cache: 'no-store' })
+      let r = await fetch(`/api/agent-lab/builder/media-search?q=${encodeURIComponent(clean)}`, { cache: 'no-store' })
+      if (!r.ok) r = await fetch(`/api/agent-lab/builder/stock-photos?q=${encodeURIComponent(clean)}`, { cache: 'no-store' })
       const d = (await r.json().catch(() => null)) as { photos?: StockPhoto[]; error?: string } | null
       if (!r.ok) {
         setStockErr(d?.error || 'Could not search stock photos right now.')
@@ -189,7 +196,7 @@ export function DesignPanel({
           role="tab"
           aria-selected={tab === 'theme'}
           onClick={() => setTab('theme')}
-          className={`flex flex-1 items-center justify-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${tab === 'theme' ? 'bg-background text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground'}`}
+          className={`flex flex-1 items-center justify-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors max-md:min-h-11 ${tab === 'theme' ? 'bg-background text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground'}`}
           data-design-tab="theme"
         >
           <Palette className="size-3.5" /> Theme
@@ -199,16 +206,35 @@ export function DesignPanel({
           role="tab"
           aria-selected={tab === 'element'}
           onClick={() => setTab('element')}
-          className={`flex flex-1 items-center justify-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${tab === 'element' ? 'bg-background text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground'}`}
+          className={`flex flex-1 items-center justify-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors max-md:min-h-11 ${tab === 'element' ? 'bg-background text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground'}`}
           data-design-tab="element"
         >
           <Sliders className="size-3.5" /> Inspector
         </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'layout'}
+          onClick={() => setTab('layout')}
+          className={`flex flex-1 items-center justify-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors max-md:min-h-11 ${tab === 'layout' ? 'bg-background text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground'}`}
+          data-design-tab="layout"
+        >
+          <Move className="size-3.5" /> Layout
+        </button>
       </div>
 
-      {tab === 'theme' ? (
+      {tab === 'layout' ? (
+        <LayoutNudgeToolbar
+          chat={chat}
+          activeEl={activeEl}
+          viewport={viewport}
+          running={running}
+          onApplyLive={onVisualLayoutEdit}
+          onSaved={onSaved}
+        />
+      ) : tab === 'theme' ? (
         !vars ? (
-          <p className="p-2 text-sm text-muted-foreground"><Loader2 className="mr-2 inline size-4 animate-spin" />Reading the theme…</p>
+          <div className="space-y-2.5 p-2" aria-label="Reading theme"><div className="flex items-center gap-2 text-xs font-medium text-slate-600"><HarborPulseDot />Reading theme tokens…</div><HarborShimmer className="h-8 w-full rounded-lg" /><HarborShimmer className="h-20 w-full rounded-lg" /></div>
         ) : (
           <>
             <div className="flex items-center gap-2">
@@ -246,7 +272,7 @@ export function DesignPanel({
             {vars.length ? (
               <div className="flex gap-2">
                 <Button size="sm" onClick={() => void save()} disabled={!dirty || busy || running} title={running ? 'Wait for the agent to finish' : undefined} data-design-save>
-                  {busy ? <Loader2 className="size-4 animate-spin" /> : <Save className="size-4" />} Save design
+                  {busy ? <HarborPulseDot /> : <Save className="size-4" />} Save design
                 </Button>
                 {dirty ? <Button size="sm" variant="ghost" onClick={() => { for (const v of vars) if (draft[v.name]) onLive(v.name, v.value); setDraft({}) }}>Reset</Button> : null}
               </div>
@@ -296,7 +322,7 @@ export function DesignPanel({
                 />
               </div>
               <Button type="submit" size="sm" variant="outline" className="h-7 px-2 text-xs" disabled={stockBusy || !stockQuery.trim()} data-inspector="stock-search-btn">
-                {stockBusy ? <Loader2 className="size-3 animate-spin" /> : 'Search'}
+                {stockBusy ? 'Searching…' : 'Search'}
               </Button>
             </form>
             {stockErr ? <p className="text-[11px] text-destructive">{stockErr}</p> : null}
@@ -388,7 +414,7 @@ export function DesignPanel({
               disabled={elBusy || running}
               onClick={() => void applyElementChange(`Update inline/CSS styles: color ${elColor}, background-color ${elBg}${elPadding ? `, padding ${elPadding}` : ''}${elAlign ? `, text-align ${elAlign}` : ''}`)}
             >
-              {elBusy ? <Loader2 className="mr-1.5 size-3.5 animate-spin" /> : null} Apply style to element
+              {elBusy ? <HarborPulseDot className="mr-1.5" /> : null} Apply style to element
             </Button>
           </div>
 

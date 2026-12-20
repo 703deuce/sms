@@ -1,11 +1,12 @@
 'use client'
+import { HarborPulseDot } from '../harbor-ui'
 
 /**
  * Builder Code mode (Tony t2392u/t2393u, advanced, off by default): file tree, viewer/editor, the agent's live edits, and per-turn
  * change history with Cursor-style restore. Self-contained and driven by props so it can be reused later; today only the Builder
  * mounts it. Live view = the harness's own edit tool calls as they stream; history/diffs = the harness's turn snapshots.
  */
-import { Check, ChevronDown, ChevronRight, Copy, Download, FileCode, FilePlus2, Folder, FolderOpen, History, Loader2, Pencil, RotateCcw, Save, Trash2, X } from 'lucide-react'
+import { Check, ChevronDown, ChevronRight, Copy, Download, FileCode, FilePlus2, Folder, FolderOpen, History, Pencil, RotateCcw, Save, Trash2, X } from 'lucide-react'
 import { copyText } from '@/lib/copy'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
@@ -185,7 +186,7 @@ export function CodePanel({
     }
   }
 
-  if (files === null) return <div className="p-4 text-sm text-muted-foreground"><Loader2 className="mr-2 inline size-4 animate-spin" />Loading files…</div>
+  if (files === null) return <div className="p-4 text-sm text-muted-foreground"><HarborPulseDot />Loading files…</div>
   return (
     <div className="flex h-full min-h-0" data-builder="code-mode">
       <div className="flex w-60 shrink-0 flex-col border-r border-border bg-background text-xs max-md:w-40">
@@ -233,7 +234,7 @@ export function CodePanel({
           </button>
           {editingPath ? (
             <span className="ml-auto inline-flex items-center gap-1 text-primary" data-builder="agent-editing">
-              <Loader2 className="size-3 animate-spin" /> Agent is editing {editingPath.replace(/^out\//, '')}
+              <HarborPulseDot /> Agent is editing {editingPath.replace(/^out\//, '')}
             </span>
           ) : null}
           {tab === 'file' && open && !editingPath ? (
@@ -242,7 +243,7 @@ export function CodePanel({
                 <>
                   <Button size="sm" variant="ghost" className="h-7" onClick={() => { if (open) drafts.current.delete(open); setText(disk ?? orig); setOrig(disk ?? orig); setDisk(null); setErr(null); setEditing(false) }}><X className="size-3.5" /> {disk !== null ? 'Discard mine' : 'Cancel'}</Button>
                   <Button size="sm" className="h-7" onClick={() => void save(disk !== null)} disabled={busy || running || (text === orig && disk === null)} title={running ? 'Saving waits until the agent finishes; your text is kept' : disk !== null ? 'Save your text over the newer version' : undefined} data-code-save>
-                    {busy ? <Loader2 className="size-3.5 animate-spin" /> : <Save className="size-3.5" />} {disk !== null ? 'Save mine anyway' : 'Save'}
+                    {busy ? <HarborPulseDot /> : <Save className="size-3.5" />} {disk !== null ? 'Save mine anyway' : 'Save'}
                   </Button>
                 </>
               ) : (
@@ -360,7 +361,7 @@ function TurnHistory({ chat, changes, running, refresh, onRestored }: { chat: st
       .then((d) => setTurnCheck({ seq, files: d.files ?? [], handEdited: d.handEdited ?? [] }))
       .catch(() => setTurnCheck(null))
   }
-  if (!changes) return <p className="p-4 text-xs text-muted-foreground"><Loader2 className="mr-1 inline size-3 animate-spin" />Loading…</p>
+  if (!changes) return <p className="p-4 text-xs text-muted-foreground"><HarborPulseDot />Loading…</p>
   const turns = [...changes.turns].reverse()
   const saved = [...(changes.saved ?? [])].reverse()
   if (!turns.length && !saved.length) return <p className="p-4 text-xs text-muted-foreground">Each agent turn&apos;s file changes show here once it edits the project.</p>
@@ -415,7 +416,7 @@ function TurnHistory({ chat, changes, running, refresh, onRestored }: { chat: st
               <p>Put the project&apos;s files back to how they were before this turn? This undoes this turn and every later one. Only code is restored: data saved in the app&apos;s database is not rolled back.</p>
               {turnCheck?.seq === t.seq ? <RestoreFiles files={turnCheck.files} handEdited={turnCheck.handEdited} /> : null}
               <div className="mt-2 flex gap-2">
-                <Button size="sm" className="h-7" disabled={busy} onClick={() => void restore(t.seq)} data-restore-confirm>{busy ? <Loader2 className="size-3.5 animate-spin" /> : null} Restore</Button>
+                <Button size="sm" className="h-7" disabled={busy} onClick={() => void restore(t.seq)} data-restore-confirm>{busy ? <HarborPulseDot /> : null} Restore</Button>
                 <Button size="sm" variant="ghost" className="h-7" onClick={() => setConfirm(null)}>Cancel</Button>
               </div>
             </div>
@@ -463,7 +464,7 @@ function TurnHistory({ chat, changes, running, refresh, onRestored }: { chat: st
                   <p>Put {v.app} back to how it was before this version? Nothing is lost: the current files are saved as a version first. Only code is restored: data saved in the app&apos;s database is not rolled back.</p>
                   {check?.commit === v.commit ? <RestoreFiles files={check.files} handEdited={check.handEdited} /> : null}
                   <div className="mt-2 flex gap-2">
-                    <Button size="sm" className="h-7" disabled={busy} onClick={() => void restoreSaved(v.app, v.commit)}>{busy ? <Loader2 className="size-3.5 animate-spin" /> : null} Restore</Button>
+                    <Button size="sm" className="h-7" disabled={busy} onClick={() => void restoreSaved(v.app, v.commit)}>{busy ? <HarborPulseDot /> : null} Restore</Button>
                     <Button size="sm" variant="ghost" className="h-7" onClick={() => setConfirm(null)}>Cancel</Button>
                   </div>
                 </div>

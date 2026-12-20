@@ -1,4 +1,5 @@
 'use client'
+import { HarborPulseDot } from '../harbor-ui'
 
 /**
  * Item 6: the security check of each app's CURRENT version (its latest saved commit): known-vulnerable npm packages (npm audit of
@@ -6,7 +7,7 @@
  * event on the live stream when it is done; this panel fetches on open and on that event (no polling). "Ask the agent to fix"
  * sends the findings as a normal message; the agent decides how.
  */
-import { AlertTriangle, Loader2, ShieldCheck } from 'lucide-react'
+import { AlertTriangle, ShieldCheck } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import type { SecurityResult } from '@/lib/server/agent-lab-harness'
@@ -58,7 +59,7 @@ export function SecurityPanel({ chat, running, signal, onAsk }: { chat: string; 
         const s = securitySummary(r)
         return (
           <div key={`${r.app}-${r.commit}`} className="flex items-start gap-2 rounded-lg border border-border bg-background px-3 py-2 text-xs" data-security-app={r.app} data-security-state={r.state}>
-            {r.state === 'scanning' ? <Loader2 className="mt-0.5 size-3.5 animate-spin" /> : s.ok ? <ShieldCheck className="mt-0.5 size-3.5 text-emerald-600" /> : <AlertTriangle className="mt-0.5 size-3.5 text-amber-600" />}
+            {r.state === 'scanning' ? <HarborPulseDot /> : s.ok ? <ShieldCheck className="mt-0.5 size-3.5 text-emerald-600" /> : <AlertTriangle className="mt-0.5 size-3.5 text-amber-600" />}
             <div className="min-w-0 flex-1">
               <div>{apps.length > 1 ? <span className="font-medium">{r.app}: </span> : null}{s.line}</div>
               {s.ask ? <pre className="mt-1 max-h-28 overflow-auto whitespace-pre-wrap text-[11px] text-muted-foreground">{s.ask.split('\n').slice(1, -1).join('\n')}</pre> : null}

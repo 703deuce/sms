@@ -1,7 +1,8 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
-import { KeyRound, Loader2, Lock, Trash2 } from 'lucide-react'
+import { KeyRound, Lock, Trash2 } from 'lucide-react'
+import { HarborPulseDot } from './harbor-ui'
 import { Button } from '@/components/ui/button'
 
 type Secret = { name: string; protected: boolean }
@@ -45,8 +46,7 @@ export function SecretsPane({ chat, app, running, onData }: { chat: string; app:
     }
   }
   const remove = async (n: string) => {
-    if (!window.confirm(`Remove ${n}? Features that use it stop working until you add it again.`)) return
-    setBusy(true)
+        setBusy(true)
     try {
       await call({ action: 'delete', name: n })
     } catch (e) {
@@ -72,7 +72,7 @@ export function SecretsPane({ chat, app, running, onData }: { chat: string; app:
           error ? (
             <li className="p-3 text-muted-foreground">The secrets list could not load — the note above says why.</li>
           ) : (
-            <li className="p-3 text-muted-foreground"><Loader2 className="mr-2 inline size-4 animate-spin" />Loading…</li>
+            <li className="p-3 text-muted-foreground"><HarborPulseDot />Loading…</li>
           )
         ) : list.length ? (
           list.map((s) => (
@@ -106,7 +106,7 @@ export function SecretsPane({ chat, app, running, onData }: { chat: string; app:
         <label className="text-xs font-medium" htmlFor="al-secret-value">Value</label>
         <input id="al-secret-value" type="password" value={value} onChange={(e) => setValue(e.target.value)} maxLength={4000} autoComplete="new-password" className="h-9 rounded-md border border-border bg-background px-2 font-mono text-xs" />
         <Button type="submit" size="sm" disabled={busy || running || !/^[A-Z][A-Z0-9_]{0,63}$/.test(name.trim()) || !value} className="self-start">
-          {busy ? <Loader2 className="size-4 animate-spin" /> : null} Save secret
+          {busy ? <HarborPulseDot /> : null} Save secret
         </Button>
         {running ? <p className="text-[11px] text-muted-foreground">You can save once the agent finishes its turn.</p> : null}
       </form>

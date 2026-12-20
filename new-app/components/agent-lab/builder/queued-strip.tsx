@@ -1,11 +1,12 @@
 'use client'
+import { HarborPulseDot } from './harbor-ui'
 
 /**
  * Builder item 8 (Lovable's message queue on the stock harness queue): messages the customer queued "after this run" wait in the
  * agent's inbox as stock next-turn items. Until the agent takes one, it can be edited, removed or sent now (joins the running
  * turn as a steer). The server applies it with session/updateQueue and answers 409 once the agent already has it.
  */
-import { Check, Loader2, Pencil, SendHorizontal, Trash2, X } from 'lucide-react'
+import { Check, Pencil, SendHorizontal, Trash2, X } from 'lucide-react'
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 
@@ -48,7 +49,7 @@ export function QueuedStrip({ queued, running, act }: { queued: QueuedMessage[];
           ) : (
             <>
               <span className="line-clamp-3 flex-1 whitespace-pre-wrap">{q.text}</span>
-              {busy === q.id ? <Loader2 className="size-3.5 animate-spin" /> : null}
+              {busy === q.id ? <HarborPulseDot /> : null}
               <Button type="button" size="icon" variant="ghost" className="size-6" aria-label="Edit" title="Edit" disabled={!!busy} onClick={() => { setEditing(q.id); setDraft(q.text) }} data-queued-edit><Pencil className="size-3.5" /></Button>
               {running ? <Button type="button" size="icon" variant="ghost" className="size-6" aria-label="Send now" title="Send now (the agent reads it at its next step)" disabled={!!busy} onClick={() => void run(q.id, 'steer')} data-queued-steer><SendHorizontal className="size-3.5" /></Button> : null}
               <Button type="button" size="icon" variant="ghost" className="size-6" aria-label="Remove" title="Remove" disabled={!!busy} onClick={() => void run(q.id, 'remove')} data-queued-remove><Trash2 className="size-3.5" /></Button>
