@@ -407,6 +407,8 @@
    unstyled (no list markers, flat headings, table cells with 0 padding that ran into each other). */
 .fc-md {
   overflow-wrap: anywhere;
+  max-width: 72ch;
+  line-height: 1.68;
 }
 .fc-md > :first-child {
   margin-top: 0;
@@ -431,9 +433,11 @@
   font-size: 1.375rem;
 }
 .fc-md h2 {
+  margin-top: 1.5rem;
   font-size: 1.2rem;
 }
 .fc-md h3 {
+  margin-top: 1.1rem;
   font-size: 1.0625rem;
 }
 .fc-md h4 {
@@ -607,4 +611,25 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .live-status-shimmer { animation: none; background-image: none; color: inherit; }
+}
+
+/* Harbor pre-first-token shimmer skeleton (UX-006) & quiet horizontal scroller utility */
+.fc-shimmer-line {
+  background: linear-gradient(90deg, #eef3fa 0%, #e0ebff 45%, #eef3fa 100%);
+  background-size: 220% 100%;
+  animation: fc-shimmer-sweep 1.6s ease-in-out infinite;
+}
+@keyframes fc-shimmer-sweep {
+  0% { background-position: 100% 0; }
+  100% { background-position: -120% 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fc-shimmer-line { animation: none; background: #eef3fa; }
+}
+.fc-no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.fc-no-scrollbar::-webkit-scrollbar {
+  display: none;
 }

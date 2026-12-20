@@ -11,19 +11,20 @@ import {
   type ReactNode,
 } from 'react'
 import { createPortal } from 'react-dom'
-import { ExternalLink, Globe, Quote, X } from 'lucide-react'
+import { ExternalLink, Globe, Play, Quote, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { domainOfUrl, normalizeEvidenceUrl, type SourceEvidenceItem } from '@/lib/source-evidence'
 import {
   citationIdFromHref,
   citationToEvidenceItem,
+  formatYoutubeTimestamp,
   resolveVerifiedCitation,
   type CitationMap,
 } from '@/lib/citation-binding'
 
 type SourceEvidenceContextValue = {
   sources: SourceEvidenceItem[]
-  /** Deterministic per-citation evidence from SSE \`sources\`/\`done\` (absent on reloaded persisted chats). */
+  /** Deterministic per-citation evidence from SSE `sources`/`done` (absent on reloaded persisted chats). */
   citations?: CitationMap
   findByUrl: (url: string) => SourceEvidenceItem | undefined
   indexOfUrl?: (url: string) => number | undefined
@@ -73,21 +74,35 @@ export function useSourceEvidence() {
   return useContext(SourceEvidenceContext)
 }
 
-function HighlightedExcerpt({ excerpt, highlight, mobile }: { excerpt: string; highlight?: string; mobile?: boolean }) {
-  const bodySize = mobile ? 'text-[15px] leading-[1.65]' : 'text-[13px] leading-[1.6]'
+function HighlightedExcerpt({
+  excerpt,
+  highlight,
+  mobile,
+  compact,
+}: {
+  excerpt: string
+  highlight?: string
+  mobile?: boolean
+  compact?: boolean
+}) {
+  const bodySize = mobile
+    ? 'text-[15px] leading-[1.65]'
+    : compact
+      ? 'line-clamp-3 text-[12.5px] leading-[1.52]'
+      : 'text-[13px] leading-[1.6]'
   if (!highlight) {
-    return <p className={cn(bodySize, "break-words text-[#1e293b]")}>{excerpt}</p>
+    return <p className={cn(bodySize, 'break-words text-[#1e293b]')}>{excerpt}</p>
   }
   const idx = excerpt.indexOf(highlight)
   if (idx < 0) {
-    return <p className={cn(bodySize, "break-words text-[#1e293b]")}>{excerpt}</p>
+    return <p className={cn(bodySize, 'break-words text-[#1e293b]')}>{excerpt}</p>
   }
   const before = excerpt.slice(0, idx)
   const after = excerpt.slice(idx + highlight.length)
   return (
-    <p className={cn(bodySize, "break-words text-[#475569]")}>
+    <p className={cn(bodySize, 'break-words text-[#475569]')}>
       {before}
-      <mark className="rounded bg-[#fef08a]/75 px-0.5 py-0.5 font-medium text-[#0b1f33]">
+      <mark className="rounded bg-[#fef08a]/80 px-0.5 py-0.5 font-medium text-[#0b1f33]">
         {highlight}
       </mark>
       {after}
@@ -101,6 +116,7 @@ function SourceEvidencePopover({
   source,
   anchor,
   mobile,
+  compact,
   onClose,
   onMouseEnter,
   onMouseLeave,
@@ -108,12 +124,17 @@ function SourceEvidencePopover({
   source: SourceEvidenceItem
   anchor: AnchorRect | null
   mobile: boolean
+  compact?: boolean
   onClose: () => void
   onMouseEnter?: () => void
   onMouseLeave?: () => void
 }) {
+  const [thumbBroken, setThumbBroken] = useState(false)
   const verified = Boolean(source.verified && source.highlight)
+  const isYoutube = source.sourceType === 'youtube_transcript'
+  const tsLabel = isYoutube ? formatYoutubeTimestamp(source.timestampSec, source.timestampLabel) : null
   const openUrl = verified && source.fragmentUrl ? source.fragmentUrl : source.url.split('#')[0]
+  const domain = source.domain || domainOfUrl(source.url)
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -128,6 +149,7 @@ function SourceEvidencePopover({
   const cardBody = (
     <div
       data-testid="source-evidence-popover"
+      data-source-type={isYoutube ? 'youtube_transcript' : 'web'}
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}
       onClick={(e) => e.stopPropagation()}
@@ -135,7 +157,9 @@ function SourceEvidencePopover({
         'overflow-hidden rounded-2xl border border-[#d6e0f0] bg-white text-left shadow-[0_20px_50px_-14px_rgba(11,31,51,0.28)]',
         mobile
           ? 'w-full max-w-full rounded-b-none rounded-t-[22px] border-x-0 border-b-0 border-t border-[#c9d6ea] shadow-[0_-18px_48px_-12px_rgba(11,31,51,0.38)]'
-          : 'w-[372px] max-w-[calc(100vw-24px)]',
+          : compact
+            ? 'w-[348px] max-w-[calc(100vw-24px)]'
+            : 'w-[372px] max-w-[calc(100vw-24px)]',
       )}
     >
       {mobile ? (
@@ -149,10 +173,43 @@ function SourceEvidencePopover({
           mobile ? 'px-4 py-3' : 'px-3.5 py-2.5',
         )}
       >
+        {isYoutube && source.thumbnailUrl && !thumbBroken && (
+          <a
+            href={openUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="relative mt-0.5 h-11 w-16 shrink-0 overflow-hidden rounded-lg border border-[#dce6f2] bg-[#0b1f33]/10"
+          >
+            <img
+              src={source.thumbnailUrl}
+              alt={source.title}
+              onError={() => setThumbBroken(true)}
+              className="size-full object-cover"
+            />
+            <span className="absolute inset-0 flex items-center justify-center bg-[#0b1f33]/25">
+              <Play className="size-3.5 fill-white text-white" aria-hidden />
+            </span>
+          </a>
+        )}
         <div className="min-w-0 flex-1">
-          <div className={cn('flex items-center gap-1.5 font-medium text-[#1652f0]', mobile ? 'text-[12px]' : 'text-[11px]')}>
-            <Globe className="size-3 shrink-0" aria-hidden />
-            <span className="truncate">{source.domain || domainOfUrl(source.url)}</span>
+          <div className={cn('flex flex-wrap items-center gap-1.5 font-medium text-[#1652f0]', mobile ? 'text-[12px]' : 'text-[11px]')}>
+            {isYoutube ? (
+              <Play className="size-3 shrink-0 fill-current" aria-hidden />
+            ) : (
+              <Globe className="size-3 shrink-0" aria-hidden />
+            )}
+            <span className="truncate">{isYoutube && source.channel ? source.channel : domain}</span>
+            {tsLabel && (
+              <a
+                href={openUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-0.5 rounded-full bg-[#1652f0] px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-white no-underline hover:bg-[#0f3fc4]"
+              >
+                <Play className="size-2.5 fill-current" aria-hidden />
+                {tsLabel}
+              </a>
+            )}
           </div>
           <div
             className={cn(
@@ -176,7 +233,7 @@ function SourceEvidencePopover({
         </button>
       </div>
 
-      <div className={cn('overflow-y-auto', mobile ? 'max-h-[52vh] px-4 py-3.5' : 'max-h-[240px] px-3.5 py-3')}>
+      <div className={cn('overflow-y-auto', mobile ? 'max-h-[52vh] px-4 py-3.5' : compact ? 'max-h-[170px] px-3.5 py-2.5' : 'max-h-[240px] px-3.5 py-3')}>
         {verified && source.excerpt ? (
           <div className="space-y-1.5">
             <div
@@ -186,13 +243,13 @@ function SourceEvidencePopover({
               )}
             >
               <Quote className="size-3 text-[#1652f0]" aria-hidden />
-              <span>Source passage</span>
+              <span>{isYoutube ? 'Transcript passage' : 'Source passage'}</span>
             </div>
-            <HighlightedExcerpt excerpt={source.excerpt} highlight={source.highlight} mobile={mobile} />
+            <HighlightedExcerpt excerpt={source.excerpt} highlight={source.highlight} mobile={mobile} compact={compact} />
           </div>
         ) : (
           <p className="text-xs leading-relaxed text-[#64748b]">
-            Cited source from <span className="font-medium text-[#0b1f33]">{source.domain}</span>. Open the page to view the full context.
+            Cited source from <span className="font-medium text-[#0b1f33]">{domain}</span>. Open the page to view the full context.
           </p>
         )}
       </div>
@@ -204,7 +261,11 @@ function SourceEvidencePopover({
         )}
       >
         <span className={cn('min-w-0 text-[#64748b]', mobile ? 'text-[12px] leading-snug' : 'truncate text-[11px]')}>
-          {verified ? 'Jumps directly to highlighted text' : 'Opens source in a new tab'}
+          {isYoutube && tsLabel
+            ? `Jumps directly to ${tsLabel} in video`
+            : verified
+              ? 'Jumps directly to highlighted text'
+              : 'Opens source in a new tab'}
         </span>
         <a
           href={openUrl}
@@ -216,7 +277,7 @@ function SourceEvidencePopover({
             mobile ? 'min-h-[44px] rounded-xl px-4 text-[14px]' : 'px-2.5 py-1 text-xs',
           )}
         >
-          Open source
+          {isYoutube && tsLabel ? `Watch at ${tsLabel}` : 'Open source'}
           <ExternalLink className="size-3" aria-hidden />
         </a>
       </div>
@@ -238,7 +299,7 @@ function SourceEvidencePopover({
     )
   }
 
-  const width = 372
+  const width = compact ? 348 : 372
   const vw = typeof window !== 'undefined' ? window.innerWidth : 1280
   const vh = typeof window !== 'undefined' ? window.innerHeight : 800
   const left = anchor
@@ -248,17 +309,17 @@ function SourceEvidencePopover({
   const showAbove = anchor ? spaceBelow < 270 && anchor.top > 270 : false
   const top = anchor
     ? showAbove
-      ? Math.max(12, anchor.top - 8)
-      : Math.min(vh - 24, anchor.bottom + 8)
-    : 100
+      ? Math.max(12, anchor.top - 10)
+      : Math.min(vh - 60, anchor.bottom + 8)
+    : 120
 
   return createPortal(
     <div
       style={{
         position: 'fixed',
+        top: showAbove ? undefined : top,
+        bottom: showAbove ? vh - anchor!.top + 8 : undefined,
         left,
-        top,
-        transform: showAbove ? 'translateY(-100%)' : undefined,
         zIndex: 100,
       }}
     >
@@ -271,11 +332,17 @@ function SourceEvidencePopover({
 function useEvidenceTrigger(source: SourceEvidenceItem | null) {
   const [open, setOpen] = useState(false)
   const [mobile, setMobile] = useState(false)
+  const [hoverCompact, setHoverCompact] = useState(false)
   const [anchor, setAnchor] = useState<AnchorRect | null>(null)
+  const openTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const triggerRef = useRef<HTMLElement | null>(null)
 
-  const clearTimer = useCallback(() => {
+  const clearTimers = useCallback(() => {
+    if (openTimer.current) {
+      clearTimeout(openTimer.current)
+      openTimer.current = null
+    }
     if (closeTimer.current) {
       clearTimeout(closeTimer.current)
       closeTimer.current = null
@@ -283,33 +350,56 @@ function useEvidenceTrigger(source: SourceEvidenceItem | null) {
   }, [])
 
   const openFromEl = useCallback(
-    (el: HTMLElement | null, isTap = false) => {
+    (el: HTMLElement | null, isTap = false, compactHover = false) => {
       if (!source) return
-      clearTimer()
+      clearTimers()
       const isSmall = typeof window !== 'undefined' && window.innerWidth < 640
       setMobile(isSmall || (isTap && typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches))
+      setHoverCompact(compactHover)
       if (el) {
         const r = el.getBoundingClientRect()
         setAnchor({ top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width })
       }
       setOpen(true)
     },
-    [source, clearTimer],
+    [source, clearTimers],
+  )
+
+  /** UX-007: 150ms desktop hover delay so accidental mouse sweeps never flash popovers. */
+  const scheduleHoverOpen = useCallback(
+    (el: HTMLElement | null) => {
+      if (!source) return
+      if (closeTimer.current) {
+        clearTimeout(closeTimer.current)
+        closeTimer.current = null
+      }
+      if (open) return
+      if (openTimer.current) clearTimeout(openTimer.current)
+      openTimer.current = setTimeout(() => {
+        openTimer.current = null
+        openFromEl(el, false, true)
+      }, 150)
+    },
+    [source, open, openFromEl],
   )
 
   const scheduleClose = useCallback(() => {
-    clearTimer()
+    if (openTimer.current) {
+      clearTimeout(openTimer.current)
+      openTimer.current = null
+    }
+    if (closeTimer.current) clearTimeout(closeTimer.current)
     closeTimer.current = setTimeout(() => setOpen(false), 160)
-  }, [clearTimer])
+  }, [])
 
   const closeNow = useCallback(() => {
-    clearTimer()
+    clearTimers()
     setOpen(false)
-  }, [clearTimer])
+  }, [clearTimers])
 
-  useEffect(() => () => clearTimer(), [clearTimer])
+  useEffect(() => () => clearTimers(), [clearTimers])
 
-  return { open, mobile, anchor, triggerRef, openFromEl, scheduleClose, closeNow, clearTimer }
+  return { open, mobile, hoverCompact, anchor, triggerRef, openFromEl, scheduleHoverOpen, scheduleClose, closeNow, clearTimer: clearTimers }
 }
 
 export function InlineCitationLink({
@@ -359,7 +449,7 @@ export function InlineCitationLink({
   // Perplexity-style: any inline citation that maps to a listed source shows its source number.
   const showNumberPill = Boolean(sourceNumber)
 
-  const { open, mobile, anchor, triggerRef, openFromEl, scheduleClose, closeNow, clearTimer } =
+  const { open, mobile, hoverCompact, anchor, triggerRef, openFromEl, scheduleHoverOpen, scheduleClose, closeNow, clearTimer } =
     useEvidenceTrigger(resolvedSource)
 
   // Defense-in-depth: a #cite- pill whose citationId is unknown or not verified is never rendered.
@@ -376,6 +466,7 @@ export function InlineCitationLink({
   }
 
   const shown = resolvedSource
+  const isYoutube = shown.sourceType === 'youtube_transcript'
   const isCitationPill = Boolean(citationId) || Boolean(legacyNumber)
   const openUrl = shown.verified && shown.fragmentUrl ? shown.fragmentUrl : shown.url.split('#')[0]
 
@@ -390,23 +481,24 @@ export function InlineCitationLink({
         rel="noopener noreferrer"
         data-citation-link={isCitationPill ? 'true' : undefined}
         data-citation-id={citationId ?? undefined}
+        data-source-type={isYoutube ? 'youtube_transcript' : undefined}
         onMouseEnter={(e) => {
           if (typeof window !== 'undefined' && window.innerWidth >= 640) {
-            openFromEl(e.currentTarget, false)
+            scheduleHoverOpen(e.currentTarget)
           }
         }}
         onMouseLeave={() => {
           if (!mobile) scheduleClose()
         }}
         onFocus={(e) => {
-          openFromEl(e.currentTarget, false)
+          openFromEl(e.currentTarget, false, true)
         }}
         onClick={(e) => {
           const isSmall = typeof window !== 'undefined' && window.innerWidth < 640
           const isCoarse = typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches
           if ((isSmall || isCoarse) && !open) {
             e.preventDefault()
-            openFromEl(e.currentTarget, true)
+            openFromEl(e.currentTarget, true, false)
             return
           }
           const isDesktop = typeof window !== 'undefined' && window.innerWidth >= 1024
@@ -419,14 +511,19 @@ export function InlineCitationLink({
         data-citation-number={showNumberPill ? sourceNumber : undefined}
         className={cn(
           showNumberPill
-            ? 'mx-[1.5px] inline-flex h-[18px] min-w-[18px] translate-y-[-1px] items-center justify-center rounded-[6px] bg-[#e6eeff] px-[5px] align-baseline text-[11px] font-semibold leading-none tabular-nums text-[#0f3fc4] no-underline ring-1 ring-inset ring-[#1652f0]/15 transition-colors hover:bg-[#1652f0] hover:text-white'
+            ? 'mx-[1.5px] inline-flex h-[18px] min-w-[18px] translate-y-[-1px] items-center justify-center gap-0.5 rounded-[6px] bg-[#e6eeff] px-[5px] align-baseline text-[11px] font-semibold leading-none tabular-nums text-[#0f3fc4] no-underline ring-1 ring-inset ring-[#1652f0]/15 transition-colors hover:bg-[#1652f0] hover:text-white'
             : variant === 'free-chat'
-            ? 'inline-flex items-baseline gap-0.5 rounded bg-[#eaf1ff]/85 px-1.5 py-0.5 text-[13px] font-medium text-[#0f3fc4] no-underline transition-colors hover:bg-[#1652f0] hover:text-white'
-            : 'inline-flex items-baseline gap-0.5 rounded bg-primary/10 px-1.5 py-0.5 text-[0.9em] font-medium text-primary no-underline transition-colors hover:bg-primary hover:text-primary-foreground',
+              ? 'inline-flex items-baseline gap-0.5 rounded bg-[#eaf1ff]/85 px-1.5 py-0.5 text-[13px] font-medium text-[#0f3fc4] no-underline transition-colors hover:bg-[#1652f0] hover:text-white'
+              : 'inline-flex items-baseline gap-0.5 rounded bg-primary/10 px-1.5 py-0.5 text-[0.9em] font-medium text-primary no-underline transition-colors hover:bg-primary hover:text-primary-foreground',
         )}
       >
         {showNumberPill ? (
-          <span aria-label={'Source ' + sourceNumber + (resolvedSource?.domain ? ' (' + resolvedSource.domain + ')' : '')}>{sourceNumber}</span>
+          <>
+            {isYoutube && <Play className="size-2 shrink-0 fill-current opacity-80" aria-hidden />}
+            <span aria-label={'Source ' + sourceNumber + (resolvedSource?.domain ? ' (' + resolvedSource.domain + ')' : '')}>
+              {sourceNumber}
+            </span>
+          </>
         ) : (
           children
         )}
@@ -436,6 +533,7 @@ export function InlineCitationLink({
           source={shown}
           anchor={anchor}
           mobile={mobile}
+          compact={hoverCompact && !mobile}
           onClose={closeNow}
           onMouseEnter={clearTimer}
           onMouseLeave={() => {
@@ -456,56 +554,67 @@ function SourceStripCard({
   index: number
   compact?: boolean
 }) {
-  const { open, mobile, anchor, triggerRef, openFromEl, scheduleClose, closeNow, clearTimer } =
+  const { open, mobile, anchor, triggerRef, openFromEl, scheduleHoverOpen, scheduleClose, closeNow, clearTimer } =
     useEvidenceTrigger(source)
+  const verified = Boolean(source.verified && source.highlight)
+  const isYoutube = source.sourceType === 'youtube_transcript'
+  const tsLabel = isYoutube ? formatYoutubeTimestamp(source.timestampSec, source.timestampLabel) : null
+  const openUrl = verified && source.fragmentUrl ? source.fragmentUrl : source.url.split('#')[0]
 
   return (
     <>
-      <button
+      <a
         ref={(el) => {
           triggerRef.current = el
         }}
-        type="button"
-        data-testid="source-evidence-card"
+        href={openUrl}
+        target="_blank"
+        rel="noopener noreferrer"
         onMouseEnter={(e) => {
           if (typeof window !== 'undefined' && window.innerWidth >= 640) {
-            openFromEl(e.currentTarget, false)
+            scheduleHoverOpen(e.currentTarget)
           }
         }}
         onMouseLeave={() => {
           if (!mobile) scheduleClose()
         }}
         onClick={(e) => {
-          if (open) closeNow()
-          else openFromEl(e.currentTarget, true)
+          const isSmall = typeof window !== 'undefined' && window.innerWidth < 640
+          const isCoarse = typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches
+          if ((isSmall || isCoarse) && !open) {
+            e.preventDefault()
+            openFromEl(e.currentTarget, true, false)
+          }
         }}
         className={cn(
-          'group flex shrink-0 flex-col justify-between rounded-xl border border-border bg-[#f8fafd] text-left transition-all duration-200 hover:border-[#1652f0]/40 hover:bg-white hover:shadow-xs dark:bg-muted/40 dark:hover:bg-card',
-          compact ? 'min-w-[155px] max-w-[205px] px-2.5 py-1.5' : 'min-w-[170px] max-w-[225px] px-3 py-2',
+          'group flex shrink-0 flex-col justify-between rounded-xl border border-border bg-[#f8fafd] text-left transition-all duration-200 hover:border-[#1652f0]/40 hover:bg-white hover:shadow-xs dark:bg-card/80',
+          compact ? 'w-[184px] p-2.5' : 'w-[216px] p-3',
         )}
       >
         <div className="line-clamp-2 text-xs font-medium leading-snug text-foreground group-hover:text-[#0f3fc4] dark:group-hover:text-primary">
           {source.title}
         </div>
-        <div className="mt-1.5 flex items-center justify-between gap-1.5 text-[11px] text-muted-foreground">
-          <span className="inline-flex items-center gap-1.5 truncate">
+        <div className="mt-2 flex items-center justify-between gap-1.5 text-[11px] text-muted-foreground">
+          <span className="inline-flex min-w-0 items-center gap-1.5 truncate">
             <span className="inline-flex size-4 shrink-0 items-center justify-center rounded-full bg-[#eaf1ff] text-[10px] font-semibold text-[#0f3fc4] dark:bg-primary/15 dark:text-primary">
               {index + 1}
             </span>
-            <span className="truncate">{source.domain}</span>
+            <span className="truncate">{isYoutube && source.channel ? source.channel : source.domain}</span>
+            {tsLabel && <span className="shrink-0 font-semibold tabular-nums text-[#1652f0]">▶ {tsLabel}</span>}
           </span>
-          {source.excerpt ? (
+          {verified ? (
             <Quote className="size-3 shrink-0 text-[#1652f0]/70 opacity-75 transition-opacity group-hover:opacity-100" aria-hidden />
           ) : (
             <ExternalLink className="size-3 shrink-0 opacity-0 transition-opacity group-hover:opacity-100" aria-hidden />
           )}
         </div>
-      </button>
+      </a>
       {open && (
         <SourceEvidencePopover
           source={source}
           anchor={anchor}
           mobile={mobile}
+          compact={!mobile}
           onClose={closeNow}
           onMouseEnter={clearTimer}
           onMouseLeave={() => {
@@ -520,22 +629,20 @@ function SourceStripCard({
 export function SourceEvidenceStrip({
   sources,
   compact = false,
-  className,
 }: {
   sources: SourceEvidenceItem[]
   compact?: boolean
-  className?: string
 }) {
   if (!sources.length) return null
   return (
-    <div className={cn('mb-3.5', className)} data-testid="source-evidence-strip">
-      <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-[0.08em] text-muted-foreground">
-        <Globe className="size-3 text-[#1652f0] dark:text-primary" aria-hidden />
+    <div className="mb-3" data-testid="source-evidence-strip">
+      <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-[0.06em] text-muted-foreground">
+        <Globe className="size-3 text-[#1652f0]" aria-hidden />
         <span>Sources · hover or tap to verify</span>
       </div>
       <div className="flex gap-2 overflow-x-auto pb-1">
         {sources.map((src, i) => (
-          <SourceStripCard key={src.url} source={src} index={i} compact={compact} />
+          <SourceStripCard key={src.url + i} source={src} index={i} compact={compact} />
         ))}
       </div>
     </div>

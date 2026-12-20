@@ -70,6 +70,7 @@ import { DriveWorkspaceSwitcher } from '@/components/drive/drive-workspace-switc
 import { ClipsProjectsNav } from '@/components/shell/clips-projects-nav'
 import { SidebarCreateMenu } from '@/components/shell/sidebar-create-menu'
 import { SidebarRecentThreads } from '@/components/shell/sidebar-recent-threads'
+import { requestOpenProModal } from '@/lib/free-chat-threads'
 import { useClipsWorkspace } from '@/components/providers/clips-workspace-provider'
 import { AgentAvatar } from '@/components/agent-lab/team/agent-avatar'
 import { useAgents } from '@/components/agent-lab/team/use-team'
@@ -378,6 +379,28 @@ export function AppSidebar({
 
   const footerBody = (
     <>
+      {isFreeChatRoute(pathname ?? '') && (
+        <button
+          type="button"
+          onClick={() => {
+            requestOpenProModal('builder')
+            if (isMobile) setOpenMobile(false)
+          }}
+          data-testid="sidebar-builder-pro-card"
+          className="group mb-1 flex w-full flex-col rounded-xl border border-[#d6e3fb] bg-gradient-to-br from-[#f2f6ff] via-white to-[#eef8ff] p-2.5 text-left shadow-2xs transition-all hover:border-[#1652f0]/40 hover:shadow-xs group-data-[collapsible=icon]:hidden"
+        >
+          <div className="flex items-center justify-between gap-1.5">
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0b1f33] group-hover:text-[#0f3fc4]">
+              <Hammer className="size-3.5 text-[#1652f0]" aria-hidden />
+              Transovo Builder
+            </span>
+            <ChevronRight className="size-3.5 text-[#1652f0] transition-transform group-hover:translate-x-0.5" aria-hidden />
+          </div>
+          <p className="mt-1 text-[11px] leading-snug text-[#52657a]">
+            Turn ideas into live websites &amp; apps in minutes.
+          </p>
+        </button>
+      )}
       <SidebarMenu data-nav-group="footer">
         {footerSettings && <NavItemRow item={footerSettings} active={activeAgentId === footerSettings.id || activeId === footerSettings.id} />}
         {footerLearn && (

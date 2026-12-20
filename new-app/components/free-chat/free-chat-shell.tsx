@@ -6,6 +6,7 @@ import ReactMarkdown from 'react-markdown'
 import { MarkdownTableScroll } from '@/components/free-chat/markdown-table-scroll'
 import remarkGfm from 'remark-gfm'
 import {
+  ArrowDown,
   ArrowRight,
   ArrowUp,
   ArrowUpRight,
@@ -13,6 +14,7 @@ import {
   Bot,
   Check,
   ChevronDown,
+  ChevronLeft,
   ChevronUp,
   ChevronRight,
   Copy,
@@ -28,23 +30,30 @@ import {
   Lock,
   MessageSquareText,
   Paperclip,
+  Pencil,
   Plus,
   RefreshCw,
   Search,
+  Share2,
   Sparkles,
   Square,
+  ThumbsDown,
+  ThumbsUp,
   Video,
   Volume2,
   X,
 } from 'lucide-react'
 import { MarketingLogo } from '@/components/marketing/logo'
-import { SidebarTrigger } from '@/components/ui/sidebar'
+import { SidebarTrigger, useSidebar } from '@/components/ui/sidebar'
 import {
   FREE_CHAT_DELETE_EVENT,
   FREE_CHAT_NEW_EVENT,
+  FREE_CHAT_PRO_MODAL_EVENT,
   FREE_CHAT_SELECT_EVENT,
   getActiveFreeChatThreadId,
   getFreeChatThread,
+  listFreeChatThreads,
+  requestOpenFreeChatSearch,
   saveFreeChatThread,
   setActiveFreeChatThreadId,
   setFreeChatThreadServerChatId,
@@ -62,6 +71,7 @@ import {
 import {
   DesktopResearchRail,
   MobileResearchBar,
+  StackedSourceBadge,
   type ResearchImageItem,
 } from '@/components/free-chat/research-rail'
 import { InstantWidgetCard } from '@/components/free-chat/instant-widget-card'
@@ -86,6 +96,7 @@ type ActivityStep = {
   kind: 'thinking' | 'search' | 'fetch' | 'writing'
   label: string
   detail?: string
+  query?: string
   done: boolean
 }
 
@@ -128,6 +139,10 @@ type ChatMessage = {
   followUps?: string[]
   streaming?: boolean
   elapsedMs?: number
+  feedback?: 'up' | 'down'
+  /** Saved assistant drafts for 1/N Regenerate navigation (UX-009). */
+  versions?: ChatMessage[]
+  activeVersion?: number
   error?: string
   imageProgress?: string
   generatedImage?: {
@@ -169,22 +184,22 @@ function normalizeDepthParam(raw: string | null | undefined): FreeChatDepth | nu
 const STARTER_PROMPTS = [
   {
     tag: 'Compare',
-    title: 'Compare Stripe vs Adyen pricing & developer experience in 2026',
+    label: 'Stripe vs Adyen pricing in 2026',
     prompt: 'Compare Stripe vs Adyen pricing, payout speeds, and developer experience in 2026 with sources.',
   },
   {
     tag: 'Research',
-    title: 'Latest NIST post-quantum encryption standards explained',
+    label: 'NIST post-quantum encryption standards',
     prompt: 'What are the latest finalized NIST post-quantum encryption standards and which algorithms should engineering teams adopt first?',
   },
   {
     tag: 'Write',
-    title: 'Draft a crisp launch post for a new AI assistant feature',
+    label: 'Launch post for a new AI feature',
     prompt: 'Write a sharp, Stripe-style 1-page launch announcement for a new AI assistant feature in a SaaS product.',
   },
   {
     tag: 'Plan',
-    title: 'Design a high-converting pricing page for an AI platform',
+    label: '3-tier SaaS pricing page outline',
     prompt: 'Outline the structure, tier breakdown, and copy for a modern 3-tier SaaS pricing page for an AI Agent & Builder platform.',
   },
 ] as const
@@ -218,41 +233,10 @@ const PRO_MODES = {
   },
 } as const
 
-type EmptyStatePillar =
-  | { kind: 'modal'; key: string; mode: Exclude<ProMode, null>; icon: typeof Bot; title: string; body: string }
-  | { kind: 'link'; key: string; href: string; icon: typeof Bot; title: string; body: string }
-
-const EMPTY_STATE_PILLARS: EmptyStatePillar[] = [
-  {
-    kind: 'modal',
-    key: 'agent',
-    mode: 'agent',
-    icon: Bot,
-    title: 'The Agent',
-    body: 'Full autonomous execution with its own computer, browser, terminal, files, and tools.',
-  },
-  {
-    kind: 'modal',
-    key: 'builder',
-    mode: 'builder',
-    icon: Hammer,
-    title: 'The Builder',
-    body: 'Production websites and web apps designed with craft, live previews, and instant publishing.',
-  },
-  {
-    kind: 'link',
-    key: 'images',
-    href: hrefs.images,
-    icon: ImageIcon,
-    title: 'Images',
-    body: 'Free image creation and editing in Images Studio, with styles, variations, and transparent PNGs.',
-  },
-]
-
 type FreeChatHistoryTurn = { role: 'user' | 'assistant'; text: string }
 
 /** Regenerate/Retry target: re-answer `userMessageId` and replace `replaceAssistantId` in place. */
-type RegenerateTarget = { replaceAssistantId: string; userMessageId: string }
+type RegenerateTarget = { replaceAssistantId: string; userMessageId: string; editedUserText?: string }
 
 const HISTORY_MAX_TURNS = 12
 const HISTORY_MAX_CHARS_PER_TURN = 2000
@@ -279,42 +263,43 @@ function buildBoundedHistory(messages: ChatMessage[], endIndex: number): FreeCha
 
 function FreeChatRibbon() {
   return (
-    <div aria-hidden className="pointer-events-none absolute inset-x-0 top-0 h-[34rem] overflow-hidden">
-      <div className="tv-fc-band absolute inset-0">
-        <div className="tv-fc-band-fill absolute -inset-[25%]" />
-      </div>
-      <div className="absolute inset-x-0 bottom-0 h-44 bg-gradient-to-b from-transparent to-background" />
+    <div aria-hidden className="pointer-events-none absolute inset-x-0 top-0 h-[30rem] overflow-hidden">
+      <div className="tv-fc-wash absolute inset-0" />
+      <div className="absolute inset-x-0 bottom-0 h-40 bg-gradient-to-b from-transparent to-background" />
       <style>{`
-        .tv-fc-band {
-          clip-path: polygon(54% 0, 100% 0, 100% 48%, 62% 72%);
-          opacity: 0.78;
-        }
-        @media (max-width: 1023px) {
-          .tv-fc-band { clip-path: polygon(38% 0, 100% 0, 100% 32%, 12% 52%); opacity: 0.45; }
-        }
-        @media (max-width: 639px) {
-          .tv-fc-band { clip-path: polygon(52% 0, 100% 0, 100% 18%); opacity: 0.5; }
-        }
-        .tv-fc-band-fill {
+        .tv-fc-wash {
           background:
-            radial-gradient(28% 38% at 30% 42%, #1e3a8a 0%, transparent 72%),
-            radial-gradient(30% 40% at 52% 30%, #2563eb 0%, transparent 72%),
-            radial-gradient(28% 36% at 64% 52%, #38bdf8 0%, transparent 72%),
-            radial-gradient(26% 34% at 78% 34%, #2dd4bf 0%, transparent 72%),
-            radial-gradient(30% 40% at 86% 58%, #a7f3d0 0%, transparent 72%),
-            linear-gradient(120deg, #3b82f6, #38bdf8 55%, #5eead4);
-          animation: tv-fc-drift 18s cubic-bezier(0.45, 0, 0.55, 1) infinite alternate;
-          will-change: transform;
+            radial-gradient(ellipse 65% 45% at 50% 0%, rgba(37, 99, 235, 0.085) 0%, transparent 70%),
+            radial-gradient(ellipse 42% 36% at 80% 10%, rgba(56, 189, 248, 0.07) 0%, transparent 68%),
+            radial-gradient(ellipse 38% 32% at 18% 14%, rgba(45, 212, 191, 0.055) 0%, transparent 66%);
+          animation: tv-fc-breathe 16s ease-in-out infinite alternate;
+          will-change: transform, opacity;
         }
-        @keyframes tv-fc-drift {
-          0% { transform: translate3d(0, 0, 0) rotate(0deg) scale(1); }
-          50% { transform: translate3d(-5%, 3%, 0) rotate(3deg) scale(1.05); }
-          100% { transform: translate3d(4%, -2%, 0) rotate(-2deg) scale(1.02); }
+        @keyframes tv-fc-breathe {
+          0% { transform: translate3d(0, 0, 0) scale(1); opacity: 0.9; }
+          100% { transform: translate3d(0, -6px, 0) scale(1.03); opacity: 1; }
         }
-        @media (prefers-reduced-motion: reduce) { .tv-fc-band-fill { animation: none; } }
+        @media (prefers-reduced-motion: reduce) { .tv-fc-wash { animation: none; } }
       `}</style>
     </div>
   )
+}
+
+/** UX-006: plain-English step formatting using startsWith/slice only (zero regex on free text). */
+function formatActivityStepLabel(step: ActivityStep): string {
+  const rawQuery = (step.query ?? step.detail ?? '').trim()
+  if (step.kind === 'search' && rawQuery) {
+    const shortQ = rawQuery.length > 72 ? rawQuery.slice(0, 72) + '…' : rawQuery
+    return step.done ? `Searched "${shortQ}"` : `Searching "${shortQ}"…`
+  }
+  const lbl = step.label || ''
+  if (lbl.startsWith('Calculated on the server:')) {
+    return 'Verified calculation:' + lbl.slice('Calculated on the server:'.length)
+  }
+  if (lbl.startsWith('Calculating on the server')) {
+    return 'Verifying calculation…'
+  }
+  return lbl
 }
 
 function ActivityRail({
@@ -322,11 +307,13 @@ function ActivityRail({
   streaming,
   elapsedMs,
   sourceCount,
+  trailing,
 }: {
   activities: ActivityStep[]
   streaming?: boolean
   elapsedMs?: number
   sourceCount: number
+  trailing?: React.ReactNode
 }) {
   const [open, setOpen] = useState(false)
   if (!activities.length) return null
@@ -335,55 +322,67 @@ function ActivityRail({
   const searchSteps = activities.filter((a) => a.kind === 'search' || a.kind === 'fetch')
   const secs = elapsedMs ? `${(elapsedMs / 1000).toFixed(1)}s` : null
 
-  const summaryLabel = streaming
-    ? activeStep.label
+  const desktopLabel = streaming
+    ? formatActivityStepLabel(activeStep)
     : searchSteps.length > 0
       ? `Researched ${searchSteps.length} ${searchSteps.length === 1 ? 'search' : 'searches'}${sourceCount > 0 ? ` · ${sourceCount} sources` : ''}${secs ? ` · ${secs}` : ''}`
       : `Answered directly${secs ? ` · ${secs}` : ''}`
 
+  const mobileLabel = streaming
+    ? formatActivityStepLabel(activeStep)
+    : searchSteps.length > 0
+      ? `Researched${sourceCount > 0 ? ` · ${sourceCount} sources` : ''}${secs ? ` · ${secs}` : ''}`
+      : `Answered${secs ? ` · ${secs}` : ''}`
+
   return (
-    <div className="mb-3" data-testid="research-progress-card">
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        aria-expanded={open}
-        className={cn(
-          'inline-flex max-w-full items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium transition-all',
-          streaming
-            ? 'border-[#1652f0]/30 bg-[#f2f6ff] text-[#0f3fc4] shadow-[0_2px_10px_-4px_rgba(22,82,240,0.28)]'
-            : 'border-[#dce5f0] bg-[#f8fafd] text-[#475569] hover:border-[#1652f0]/30 hover:text-[#0b1f33]',
-        )}
-      >
-        {streaming ? (
-          <span className="relative flex size-3.5 shrink-0 items-center justify-center">
-            <span className="absolute inline-flex size-3 animate-ping rounded-full bg-[#1652f0]/35" />
-            <Loader2 className="relative size-3.5 animate-spin text-[#1652f0]" aria-hidden />
-          </span>
-        ) : searchSteps.length > 0 ? (
-          <Search className="size-3.5 shrink-0 text-[#1652f0]" aria-hidden />
-        ) : (
-          <Sparkles className="size-3.5 shrink-0 text-[#1652f0]" aria-hidden />
-        )}
-        <span className="max-w-[230px] truncate sm:max-w-[460px]">{summaryLabel}</span>
-        {streaming && sourceCount > 0 && (
-          <span className="shrink-0 rounded-full bg-white px-1.5 py-0.5 text-[10.5px] font-semibold tabular-nums text-[#0f3fc4]">
-            {sourceCount} {sourceCount === 1 ? 'source' : 'sources'}
-          </span>
-        )}
-        <ChevronDown className={cn('size-3.5 shrink-0 transition-transform duration-200', open && 'rotate-180')} aria-hidden />
-      </button>
+    <div className="mb-2.5" data-testid="research-progress-card">
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          onClick={() => setOpen((v) => !v)}
+          aria-expanded={open}
+          className={cn(
+            'inline-flex max-w-full items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium tabular-nums transition-all',
+            streaming
+              ? 'border-[#1652f0]/30 bg-[#f2f6ff] text-[#0f3fc4] shadow-[0_2px_10px_-4px_rgba(22,82,240,0.28)]'
+              : 'border-[#dce5f0] bg-[#f8fafd] text-[#475569] hover:border-[#1652f0]/30 hover:text-[#0b1f33]',
+          )}
+        >
+          {streaming ? (
+            <span className="relative flex size-3.5 shrink-0 items-center justify-center">
+              <span className="absolute inline-flex size-3 animate-ping rounded-full bg-[#1652f0]/35" />
+              <Loader2 className="relative size-3.5 animate-spin text-[#1652f0]" aria-hidden />
+            </span>
+          ) : searchSteps.length > 0 ? (
+            <Search className="size-3.5 shrink-0 text-[#1652f0]" aria-hidden />
+          ) : (
+            <Sparkles className="size-3.5 shrink-0 text-[#1652f0]" aria-hidden />
+          )}
+          <span className="hidden sm:inline">{desktopLabel}</span>
+          <span className="sm:hidden">{mobileLabel}</span>
+          {streaming && sourceCount > 0 && (
+            <span className="shrink-0 rounded-full bg-white px-1.5 py-0.5 text-[10.5px] font-semibold tabular-nums text-[#0f3fc4]">
+              {sourceCount} {sourceCount === 1 ? 'source' : 'sources'}
+            </span>
+          )}
+          <ChevronDown className={cn('size-3.5 shrink-0 transition-transform duration-200', open && 'rotate-180')} aria-hidden />
+        </button>
+        {trailing}
+      </div>
 
       {open && (
         <div className="mt-2 rounded-xl border border-[#dce5f0] bg-[#f8fafd] px-3.5 py-2.5 text-xs">
           <ul className="space-y-1.5">
             {activities.map((step) => (
-              <li key={step.id} className="flex items-center gap-2 text-[#475569]">
+              <li key={step.id} className="flex items-start gap-2 text-[#475569]">
                 {step.done ? (
-                  <Check className="size-3.5 shrink-0 text-[#0e8a5f]" aria-hidden />
+                  <Check className="mt-0.5 size-3.5 shrink-0 text-[#0e8a5f]" aria-hidden />
                 ) : (
-                  <Loader2 className="size-3.5 shrink-0 animate-spin text-[#1652f0]" aria-hidden />
+                  <Loader2 className="mt-0.5 size-3.5 shrink-0 animate-spin text-[#1652f0]" aria-hidden />
                 )}
-                <span className={cn('truncate', !step.done && 'font-medium text-[#0b1f33]')}>{step.label}</span>
+                <span className={cn('min-w-0 break-words', !step.done && 'font-medium text-[#0b1f33]')}>
+                  {formatActivityStepLabel(step)}
+                </span>
               </li>
             ))}
           </ul>
@@ -414,6 +413,67 @@ function isBareCalculatorEcho(widget: FreeChatWidget | null | undefined, text: s
   }
   const answer = unwrap(text)
   return answer.length > 0 && answer === unwrap(widget.result)
+}
+
+function extractNodeText(node: React.ReactNode): string {
+  if (typeof node === 'string' || typeof node === 'number') return String(node)
+  if (Array.isArray(node)) return node.map(extractNodeText).join('')
+  if (node && typeof node === 'object' && 'props' in (node as { props?: { children?: React.ReactNode } })) {
+    return extractNodeText((node as { props?: { children?: React.ReactNode } }).props?.children)
+  }
+  return ''
+}
+
+function extractCodeLanguage(node: React.ReactNode): string {
+  const first = Array.isArray(node) ? node[0] : node
+  if (!first || typeof first !== 'object' || !('props' in (first as { props?: { className?: string } }))) return ''
+  const cls = (first as { props?: { className?: string } }).props?.className ?? ''
+  for (const token of cls.split(' ')) {
+    if (token.startsWith('language-')) return token.slice('language-'.length).trim()
+  }
+  return ''
+}
+
+function CodeBlockFrame({ children }: { children?: React.ReactNode }) {
+  const [copied, setCopied] = useState(false)
+  const lang = extractCodeLanguage(children)
+  const handleCopy = () => {
+    const raw = extractNodeText(children)
+    if (!raw) return
+    const mark = () => {
+      setCopied(true)
+      window.setTimeout(() => setCopied(false), 1800)
+    }
+    if (navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(raw).then(mark).catch(() => {})
+    }
+  }
+  return (
+    <div className="my-3.5 overflow-hidden rounded-xl border border-[#1e3a5f] bg-[#0b1f33] shadow-xs" data-testid="code-block-frame">
+      <div className="flex items-center justify-between border-b border-[#1e3a5f]/90 bg-[#102944] px-3.5 py-1.5 text-[11px] font-medium text-[#cbd5e1]">
+        <span className="font-mono tracking-wide uppercase">{lang || 'code'}</span>
+        <button
+          type="button"
+          onClick={handleCopy}
+          data-testid="code-block-copy-btn"
+          className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-[#cbd5e1] transition-colors hover:bg-white/10 hover:text-white"
+        >
+          {copied ? (
+            <>
+              <Check className="size-3 text-[#34d399]" aria-hidden />
+              <span>Copied</span>
+            </>
+          ) : (
+            <>
+              <Copy className="size-3" aria-hidden />
+              <span>Copy</span>
+            </>
+          )}
+        </button>
+      </div>
+      <pre className="!m-0 !rounded-none !border-0">{children}</pre>
+    </div>
+  )
 }
 
 function MarkdownAnswer({
@@ -468,6 +528,7 @@ function MarkdownAnswer({
                     <table>{children}</table>
                   </MarkdownTableScroll>
                 ),
+                pre: ({ children }) => <CodeBlockFrame>{children}</CodeBlockFrame>,
               }}
             >
               {seg.content}
@@ -551,12 +612,17 @@ function ProModeModal({ mode, onClose }: { mode: Exclude<ProMode, null>; onClose
 }
 
 export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
+  const { open: sidebarOpen, isMobile: sidebarIsMobile } = useSidebar()
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [input, setInput] = useState('')
   const [streaming, setStreaming] = useState(false)
   const [webSearch, setWebSearch] = useState(true)
   const [proModal, setProModal] = useState<ProMode>(null)
   const [copiedId, setCopiedId] = useState<string | null>(null)
+  const [sharedId, setSharedId] = useState<string | null>(null)
+  const [editingMsgId, setEditingMsgId] = useState<string | null>(null)
+  const [editDraft, setEditDraft] = useState('')
+  const [showScrollDown, setShowScrollDown] = useState(false)
   const [imageMode, setImageMode] = useState(false)
   const [imageTransparent, setImageTransparent] = useState(false)
   const [focus, setFocus] = useState<FreeChatFocus>('web')
@@ -665,6 +731,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
         id: m.id,
         role: m.role,
         text: m.text,
+        activities: m.activities,
         sources: m.sources,
         citations: m.citations,
         images: m.images,
@@ -672,6 +739,23 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
         widget: m.widget,
         followUps: m.followUps,
         elapsedMs: m.elapsedMs,
+        feedback: m.feedback,
+        versions: m.versions?.map((v) => ({
+          id: v.id,
+          role: v.role,
+          text: v.text,
+          activities: v.activities,
+          sources: v.sources,
+          citations: v.citations,
+          images: v.images,
+          videos: v.videos,
+          widget: v.widget,
+          followUps: v.followUps,
+          elapsedMs: v.elapsedMs,
+          feedback: v.feedback,
+          generatedImage: v.generatedImage,
+        })),
+        activeVersion: m.activeVersion,
         generatedImage: m.generatedImage,
       })),
       serverChatId: serverChatIdRef.current,
@@ -975,7 +1059,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
           snapshot.find((m) => m.id === regenerate.replaceAssistantId && m.role === 'assistant') ?? null
         if (!regenerateUser || !regenerateAssistant) return
       }
-      const rawText = (regenerateUser ? regenerateUser.text : (overrideText ?? input)).trim()
+      const rawText = (regenerate?.editedUserText ?? (regenerateUser ? regenerateUser.text : (overrideText ?? input))).trim()
       const currentAttachments = overrideText || regenerate ? [] : attachments
       const hasFiles = currentAttachments.length > 0
       if ((!rawText && !hasFiles) || streaming) return
@@ -987,16 +1071,53 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
       const requestThreadId = threadIdRef.current
       const requestChatId = serverChatIdRef.current
 
+      // UX-009: Preserve previous assistant drafts so users can step 1/N across regenerations.
+      const priorVersions: ChatMessage[] = (() => {
+        if (!regenerate || regenerate.editedUserText || !regenerateAssistant) return []
+        const strip = (m: ChatMessage): ChatMessage => {
+          const { versions: _v, activeVersion: _av, ...rest } = m
+          return rest
+        }
+        if (regenerateAssistant.versions && regenerateAssistant.versions.length > 0) {
+          const curIdx = regenerateAssistant.activeVersion ?? regenerateAssistant.versions.length - 1
+          return regenerateAssistant.versions.map((v, i) => (i === curIdx ? strip(regenerateAssistant) : strip(v)))
+        }
+        if (regenerateAssistant.text && !regenerateAssistant.error) return [strip(regenerateAssistant)]
+        return []
+      })()
+
+      const withVersionSync = (m: ChatMessage): ChatMessage => {
+        if (priorVersions.length === 0) return m
+        const { versions: _v, activeVersion: _av, ...snap } = m
+        return {
+          ...m,
+          versions: [...priorVersions, snap],
+          activeVersion: priorVersions.length,
+        }
+      }
+
       /** Append a new user+assistant turn, or reset the regenerated assistant in place and drop later turns. */
       const placeAssistantTurn = (asstMsg: ChatMessage) => {
+        const placed = withVersionSync(asstMsg)
         if (!regenerate) {
-          setMessages((prev) => [...prev, userMsg, asstMsg])
+          setMessages((prev) => [...prev, userMsg, placed])
           return
         }
         setMessages((prev) => {
           const idx = prev.findIndex((m) => m.id === regenerate.replaceAssistantId)
-          if (idx === -1) return prev
-          return [...prev.slice(0, idx), asstMsg]
+          if (idx === -1) {
+            // Edited user message that had no assistant reply yet
+            const uIdx = prev.findIndex((m) => m.id === regenerate.userMessageId)
+            if (uIdx === -1) return prev
+            const updatedUser = regenerate.editedUserText
+              ? { ...prev[uIdx], text: regenerate.editedUserText }
+              : prev[uIdx]
+            return [...prev.slice(0, uIdx), updatedUser, placed]
+          }
+          const updatedPrev = regenerate.editedUserText
+            ? prev.slice(0, idx).map((m) => (m.id === regenerate.userMessageId ? { ...m, text: regenerate.editedUserText! } : m))
+            : prev.slice(0, idx)
+          return [...updatedPrev, placed]
         })
       }
 
@@ -1155,7 +1276,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
       abortRef.current = ctrl
 
       const patchAssistant = (fn: (m: ChatMessage) => ChatMessage) => {
-        setMessages((prev) => prev.map((m) => (m.id === asstId ? fn(m) : m)))
+        setMessages((prev) => prev.map((m) => (m.id === asstId ? withVersionSync(fn(m)) : m)))
       }
 
       try {
@@ -1231,8 +1352,16 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
               setServerChatId(payload.chatId)
               setFreeChatThreadServerChatId(requestThreadId, payload.chatId)
             }
-          } else if (eventName === 'activity') {
-            const step = payload as ActivityStep
+          } else if (eventName === 'activity' || eventName === 'progress') {
+            const raw = payload as Partial<ActivityStep> & { query?: string; step?: string }
+            const step: ActivityStep = {
+              id: typeof raw.id === 'string' && raw.id ? raw.id : `step-${Date.now()}`,
+              kind: raw.kind ?? (raw.query ? 'search' : 'thinking'),
+              label: raw.label ?? raw.step ?? 'Working…',
+              detail: raw.detail ?? raw.query,
+              query: raw.query,
+              done: Boolean(raw.done),
+            }
             patchAssistant((m) => {
               const list = [...(m.activities ?? [])]
               const idx = list.findIndex((a) => a.id === step.id)
@@ -1356,7 +1485,149 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
       fallbackCopy()
     }
   }, [])
-  // Close Focus menu on outside click
+  const handleShare = useCallback((id: string, text: string) => {
+    const markShared = () => {
+      setSharedId(id)
+      window.setTimeout(() => setSharedId((cur) => (cur === id ? null : cur)), 1800)
+    }
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function' && window.innerWidth < 768) {
+      void navigator.share({ title: 'Transovo AI Answer', text }).then(markShared).catch(() => handleCopy(id, text))
+      return
+    }
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(text).then(markShared).catch(() => handleCopy(id, text))
+    } else {
+      handleCopy(id, text)
+    }
+  }, [handleCopy])
+
+  const handleFeedback = useCallback((id: string, value: 'up' | 'down') => {
+    setMessages((prev) =>
+      prev.map((m) => (m.id === id ? { ...m, feedback: m.feedback === value ? undefined : value } : m)),
+    )
+  }, [])
+
+  const switchAssistantVersion = useCallback((assistantId: string, delta: -1 | 1) => {
+    setMessages((prev) =>
+      prev.map((m) => {
+        if (m.id !== assistantId || !m.versions || m.versions.length < 2) return m
+        const cur = m.activeVersion ?? m.versions.length - 1
+        const nextIdx = Math.max(0, Math.min(m.versions.length - 1, cur + delta))
+        if (nextIdx === cur) return m
+        const chosen = m.versions[nextIdx]
+        return {
+          ...chosen,
+          id: m.id,
+          versions: m.versions,
+          activeVersion: nextIdx,
+        }
+      }),
+    )
+  }, [])
+
+  const handleSaveEditedPrompt = useCallback(
+    (userMsgId: string) => {
+      const trimmed = editDraft.trim()
+      if (!trimmed || streaming) return
+      const list = messagesRef.current
+      const uIdx = list.findIndex((m) => m.id === userMsgId && m.role === 'user')
+      if (uIdx < 0) return
+      const nextAsst = list[uIdx + 1]?.role === 'assistant' ? list[uIdx + 1] : null
+      setEditingMsgId(null)
+      setEditDraft('')
+      void sendMessage(undefined, {
+        replaceAssistantId: nextAsst ? nextAsst.id : `a-${Date.now() + 1}`,
+        userMessageId: userMsgId,
+        editedUserText: trimmed,
+      })
+    },
+    [editDraft, streaming, sendMessage],
+  )
+
+  // UX-002: Listen for sidebar Builder Pro card event
+  useEffect(() => {
+    const onPro = (e: Event) => {
+      const mode = (e as CustomEvent<{ mode?: ProMode }>).detail?.mode
+      if (mode === 'builder' || mode === 'agent') setProModal(mode)
+    }
+    window.addEventListener(FREE_CHAT_PRO_MODAL_EVENT, onPro)
+    return () => window.removeEventListener(FREE_CHAT_PRO_MODAL_EVENT, onPro)
+  }, [])
+
+  // UX-009: Passive scroll listener for Scroll-to-bottom FAB (>160px above bottom, zero polling)
+  useEffect(() => {
+    const onScroll = () => {
+      const doc = document.documentElement
+      const distFromBottom = doc.scrollHeight - (window.scrollY + window.innerHeight)
+      setShowScrollDown(distFromBottom > 160)
+    }
+    onScroll()
+    window.addEventListener('scroll', onScroll, { passive: true })
+    window.addEventListener('resize', onScroll, { passive: true })
+    return () => {
+      window.removeEventListener('scroll', onScroll)
+      window.removeEventListener('resize', onScroll)
+    }
+  }, [messages.length])
+
+  // UX-011: Global keyboard shortcuts (/, Cmd/Ctrl+K, Esc)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null
+      const inEditable = Boolean(
+        target &&
+          (target.tagName === 'INPUT' ||
+            target.tagName === 'TEXTAREA' ||
+            target.isContentEditable),
+      )
+
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        if (listFreeChatThreads().length > 0) {
+          requestOpenFreeChatSearch()
+        } else {
+          void handleNewChat()
+          textareaRef.current?.focus()
+        }
+        return
+      }
+
+      if (e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey && !inEditable) {
+        e.preventDefault()
+        if (isMobileViewport) setMobileComposerExpanded(true)
+        textareaRef.current?.focus()
+        return
+      }
+
+      if (e.key === 'Escape') {
+        if (proModal) {
+          setProModal(null)
+          return
+        }
+        if (focusMenuOpen) {
+          setFocusMenuOpen(false)
+          return
+        }
+        if (editingMsgId) {
+          setEditingMsgId(null)
+          return
+        }
+        // Let open dialogs/popovers handle their own Escape first
+        if (document.querySelector('[role="dialog"]')) return
+        if (isMobileViewport && mobileComposerExpandedRef.current) {
+          collapseMobileComposer(true)
+          return
+        }
+        if (streaming) {
+          handleStop()
+        }
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [proModal, focusMenuOpen, editingMsgId, isMobileViewport, streaming, handleNewChat, handleStop, collapseMobileComposer])
+
+    // Close Focus menu on outside click
   useEffect(() => {
     if (!focusMenuOpen) return
     const onDown = (e: MouseEvent) => {
@@ -1413,208 +1684,442 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
   }, [sendMessage])
 
 
-  const renderComposer = (compact: boolean) => (
-    <div
-      ref={composerCardRef}
-      data-testid="chat-composer"
-      data-mobile-collapsed={mobileComposerCollapsed ? 'true' : 'false'}
-      onFocusCapture={handleComposerFocus}
-      onPointerDownCapture={() => {
-        pointerGestureRef.current = true
-      }}
-      onClickCapture={(e) => {
-        pointerGestureRef.current = false
-        if (!mobileComposerCollapsed || !isMobileViewport) return
-        const target = e.target as HTMLElement
-        // The compact Send button sends (or does nothing while disabled) without opening the full composer.
-        if (target.closest('[data-compact-send]')) return
-        // Expand on click (not pointerdown/focus): expanding earlier moves the layout under the finger, so the
-        // click that ends the tap would land on whatever control moved into that spot (e.g. the Agent tab).
-        // [+] must focus the textarea here: expanding unmounts [+], and React flushes that before its own onClick.
-        const onExpandButton = Boolean(target.closest('[data-testid="composer-expand-btn"]'))
-        expandMobileComposer(onExpandButton || !target.closest('button, a, input'))
-      }}
-      onDragOver={(e) => {
-        e.preventDefault()
-        setDragOver(true)
-      }}
-      onDragLeave={() => setDragOver(false)}
-      onDrop={(e) => {
-        e.preventDefault()
-        setDragOver(false)
-        if (e.dataTransfer?.files?.length) addFiles(e.dataTransfer.files)
-      }}
-      className={cn(
-        'w-full max-w-full border bg-white shadow-[0_14px_40px_-18px_rgba(11,31,51,0.16)] transition-[border-radius,box-shadow,border-color] duration-200 focus-within:border-[#1652f0]/50 focus-within:shadow-[0_16px_44px_-16px_rgba(22,82,240,0.22)]',
-        mobileComposerCollapsed ? 'rounded-2xl max-md:rounded-[28px]' : 'rounded-2xl',
-        dragOver ? 'border-[#1652f0] ring-2 ring-[#1652f0]/20' : 'border-[#d5dfea]',
-      )}
-    >
-      {/* Mode switcher bar */}
+  const renderComposer = (compact: boolean) => {
+    const inThread = hasMessages
+    return (
       <div
+        ref={composerCardRef}
+        data-testid="chat-composer"
+        data-mobile-collapsed={mobileComposerCollapsed ? 'true' : 'false'}
+        data-in-thread={inThread ? 'true' : 'false'}
+        onFocusCapture={handleComposerFocus}
+        onPointerDownCapture={() => {
+          pointerGestureRef.current = true
+        }}
+        onClickCapture={(e) => {
+          pointerGestureRef.current = false
+          if (!mobileComposerCollapsed || !isMobileViewport) return
+          const target = e.target as HTMLElement
+          if (target.closest('[data-compact-send]')) return
+          const onExpandButton = Boolean(target.closest('[data-testid="composer-expand-btn"]'))
+          expandMobileComposer(onExpandButton || !target.closest('button, a, input'))
+        }}
+        onDragOver={(e) => {
+          e.preventDefault()
+          setDragOver(true)
+        }}
+        onDragLeave={() => setDragOver(false)}
+        onDrop={(e) => {
+          e.preventDefault()
+          setDragOver(false)
+          if (e.dataTransfer?.files?.length) addFiles(e.dataTransfer.files)
+        }}
         className={cn(
-          'flex flex-wrap items-center justify-between gap-2 border-b border-border/70 px-2.5 py-2.5 sm:px-3.5',
-          mobileComposerCollapsed && 'max-md:hidden',
+          'w-full max-w-full border bg-white/95 backdrop-blur-md shadow-[0_14px_40px_-18px_rgba(11,31,51,0.18)] transition-[border-radius,box-shadow,border-color] duration-200 focus-within:border-[#1652f0]/55 focus-within:shadow-[0_16px_44px_-16px_rgba(22,82,240,0.24)]',
+          mobileComposerCollapsed ? 'rounded-2xl max-md:rounded-[28px]' : 'rounded-2xl',
+          dragOver ? 'border-[#1652f0] ring-2 ring-[#1652f0]/20' : 'border-[#d5dfea]',
         )}
       >
-        <div className="inline-flex min-w-0 max-w-full items-center gap-0.5 rounded-xl bg-[#f2f5fa] p-1 sm:gap-1" role="tablist" aria-label="Transovo modes">
-          <button
-            type="button"
-            role="tab"
-            aria-selected="true"
-            className="inline-flex items-center gap-1 rounded-lg bg-white px-2 py-1.5 text-xs font-semibold text-[#0b1f33] shadow-xs sm:gap-1.5 sm:px-3"
-          >
-            <Sparkles className="size-3.5 text-[#1652f0]" aria-hidden />
-            <span>Chat</span>
-            <span className="rounded-full bg-[#eaf1ff] px-1.5 py-0.5 text-[10px] font-semibold text-[#0f3fc4]">Free</span>
-          </button>
-          {SHOW_PHASE2_NAV_SURFACES && (
-          <button
-            type="button"
-            role="tab"
-            aria-selected="false"
-            onClick={() => setProModal('agent')}
-            className="inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-white/70 hover:text-foreground sm:gap-1.5 sm:px-3"
-          >
-            <Bot className="size-3.5" aria-hidden />
-            <span>Agent</span>
-          </button>
-          )}
-          <button
-            type="button"
-            role="tab"
-            aria-selected="false"
-            onClick={() => setProModal('builder')}
-            className="inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-white/70 hover:text-foreground sm:gap-1.5 sm:px-3"
-          >
-            <Hammer className="size-3.5" aria-hidden />
-            <span>Builder</span>
-          </button>
-        </div>
-
-        <div className="flex items-center gap-2 text-xs text-muted-foreground">
-          <button
-            type="button"
-            role="switch"
-            aria-checked={webSearch}
-            data-testid="live-web-search-toggle"
-            onClick={() => setWebSearch((v) => !v)}
-            title={webSearch ? 'Click to turn off live web search for direct answers' : 'Click to turn on live web search'}
+        {/* Mode switcher bar: shown on Welcome screen only; hidden in active threads to keep desktop composer <=92px (UX-003) */}
+        {!inThread && (
+          <div
             className={cn(
-              'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors',
-              webSearch
-                ? 'bg-[#eaf7f1] text-[#0e6b4a] hover:bg-[#dbf2e7]'
-                : 'bg-[#f1f5f9] text-[#64748b] hover:bg-[#e2e8f0]',
+              'hidden md:flex flex-wrap items-center justify-between gap-2 border-b border-border/70 px-3.5 py-2',
             )}
           >
-            <span className={cn('size-1.5 rounded-full', webSearch ? 'bg-[#0e8a5f]' : 'bg-[#94a3b8]')} />
-            {webSearch ? 'Live web search' : 'Web search off'}
-          </button>
-        </div>
-      </div>
-
-      {/* Pending attachments */}
-      {(attachments.length > 0 || uploadError) && (
-        <div className="flex flex-wrap items-center gap-2 px-4 pt-3" data-testid="chat-attachment-chips">
-          {attachments.map((att) => (
-            <div
-              key={att.id}
-              className="inline-flex items-center gap-2 rounded-xl border border-[#dce6fb] bg-[#f5f8ff] py-1 pr-1.5 pl-2 text-xs text-[#0b1f33]"
-            >
-              {att.kind === 'image' && att.previewUrl ? (
-                <img src={att.previewUrl} alt={att.name} className="size-7 rounded-md object-cover" />
-              ) : att.kind === 'video' ? (
-                <Video className="size-4 shrink-0 text-[#1652f0]" aria-hidden />
-              ) : att.kind === 'audio' ? (
-                <Volume2 className="size-4 shrink-0 text-[#1652f0]" aria-hidden />
-              ) : (
-                <FileText className="size-4 shrink-0 text-[#1652f0]" aria-hidden />
-              )}
-              <span className="max-w-[160px] truncate font-medium">{att.name}</span>
-              <span className="text-[10px] text-[#64748b]">{att.sizeLabel}</span>
+            <div className="inline-flex min-w-0 max-w-full items-center gap-0.5 rounded-xl bg-[#f2f5fa] p-1 sm:gap-1" role="tablist" aria-label="Transovo modes">
               <button
                 type="button"
-                onClick={() => removeAttachment(att.id)}
-                aria-label={`Remove ${att.name}`}
-                className="inline-flex size-5 items-center justify-center rounded-md text-[#64748b] hover:bg-white hover:text-[#0b1f33]"
+                role="tab"
+                aria-selected="true"
+                className="inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-xs font-semibold text-[#0b1f33] shadow-xs sm:gap-1.5 sm:px-3"
               >
-                <X className="size-3" aria-hidden />
+                <Sparkles className="size-3.5 text-[#1652f0]" aria-hidden />
+                <span>Chat</span>
+                <span className="rounded-full bg-[#eaf1ff] px-1.5 py-0.5 text-[10px] font-semibold text-[#0f3fc4]">Free</span>
+              </button>
+              {SHOW_PHASE2_NAV_SURFACES && (
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected="false"
+                  onClick={() => setProModal('agent')}
+                  className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-white/70 hover:text-foreground sm:gap-1.5 sm:px-3"
+                >
+                  <Bot className="size-3.5" aria-hidden />
+                  <span>Agent</span>
+                </button>
+              )}
+              <button
+                type="button"
+                role="tab"
+                aria-selected="false"
+                onClick={() => setProModal('builder')}
+                className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-white/70 hover:text-foreground sm:gap-1.5 sm:px-3"
+              >
+                <Hammer className="size-3.5" aria-hidden />
+                <span>Builder</span>
               </button>
             </div>
-          ))}
-          {uploadError && <span className="text-xs font-medium text-destructive">{uploadError}</span>}
-        </div>
-      )}
 
-      {/* Textarea (single element; on mobile it doubles as the compact idle bar's input) */}
-      <div
-        className={cn(
-          'px-4 pt-3 pb-2',
-          mobileComposerCollapsed && 'max-md:flex max-md:items-center max-md:gap-1.5 max-md:py-2 max-md:pr-2 max-md:pl-2',
+            <button
+              type="button"
+              role="switch"
+              aria-checked={webSearch}
+              data-testid="live-web-search-toggle"
+              onClick={() => setWebSearch((v) => !v)}
+              title={webSearch ? 'Click to turn off live web search for direct answers' : 'Click to turn on live web search'}
+              className={cn(
+                'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors',
+                webSearch
+                  ? 'bg-[#eaf7f1] text-[#0e6b4a] hover:bg-[#dbf2e7]'
+                  : 'bg-[#f1f5f9] text-[#64748b] hover:bg-[#e2e8f0]',
+              )}
+            >
+              <span className={cn('size-1.5 rounded-full', webSearch ? 'bg-[#0e8a5f]' : 'bg-[#94a3b8]')} />
+              {webSearch ? 'Live web search' : 'Direct answer (web search off)'}
+            </button>
+          </div>
         )}
-      >
-        {mobileComposerCollapsed && (
-          <button
-            type="button"
-            aria-label="Expand composer options"
-            data-testid="composer-expand-btn"
-            onClick={() => expandMobileComposer(true)}
-            className="inline-flex size-10 shrink-0 items-center justify-center rounded-full bg-[#f2f5fa] text-[#334155] transition-colors hover:bg-[#eaf1ff] hover:text-[#0f3fc4] md:hidden"
-          >
-            <Plus className="size-5" aria-hidden />
-          </button>
+
+        {/* Pending attachments */}
+        {(attachments.length > 0 || uploadError) && (
+          <div className="flex flex-wrap items-center gap-2 px-3.5 pt-2.5" data-testid="chat-attachment-chips">
+            {attachments.map((att) => (
+              <div
+                key={att.id}
+                className="inline-flex items-center gap-2 rounded-xl border border-[#dce6fb] bg-[#f5f8ff] py-1 pr-1.5 pl-2 text-xs text-[#0b1f33]"
+              >
+                {att.kind === 'image' && att.previewUrl ? (
+                  <img src={att.previewUrl} alt={att.name} className="size-7 rounded-md object-cover" />
+                ) : att.kind === 'video' ? (
+                  <Video className="size-4 shrink-0 text-[#1652f0]" aria-hidden />
+                ) : att.kind === 'audio' ? (
+                  <Volume2 className="size-4 shrink-0 text-[#1652f0]" aria-hidden />
+                ) : (
+                  <FileText className="size-4 shrink-0 text-[#1652f0]" aria-hidden />
+                )}
+                <span className="max-w-[160px] truncate font-medium">{att.name}</span>
+                <span className="text-[10px] text-[#64748b]">{att.sizeLabel}</span>
+                <button
+                  type="button"
+                  onClick={() => removeAttachment(att.id)}
+                  aria-label={`Remove ${att.name}`}
+                  className="inline-flex size-5 items-center justify-center rounded-md text-[#64748b] hover:bg-white hover:text-[#0b1f33]"
+                >
+                  <X className="size-3" aria-hidden />
+                </button>
+              </div>
+            ))}
+            {uploadError && <span className="text-xs font-medium text-destructive">{uploadError}</span>}
+          </div>
         )}
-        <textarea
-          ref={textareaRef}
-          rows={mobileComposerCollapsed && isMobileViewport ? 1 : hasMessages ? 1 : 2}
-          value={input}
-          onChange={(e) => {
-            setInput(e.target.value)
-            autoResize()
-          }}
-          onPaste={(e) => {
-            const items = e.clipboardData?.items
-            if (!items) return
-            const pastedFiles: File[] = []
-            for (const item of Array.from(items)) {
-              if (item.kind === 'file') {
-                const f = item.getAsFile()
-                if (f) pastedFiles.push(f)
-              }
-            }
-            if (pastedFiles.length > 0) addFiles(pastedFiles)
-          }}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey) {
-              e.preventDefault()
-              void sendMessage()
-            }
-          }}
-          placeholder={
-            mobileComposerCollapsed && isMobileViewport
-              ? imageMode
-                ? 'Describe your image...'
-                : 'Ask anything...'
-              : imageMode
-                ? 'Describe the image or transparent logo you want to create…'
-                : 'Ask anything — compare products, research live facts, draft, or plan…'
-          }
-          aria-label="Ask Transovo AI"
+
+        {/* Row 1: Textarea + mobile top-right Collapse chevron (keeps expanded mobile composer <=180px) */}
+        <div
           className={cn(
-            'w-full resize-none bg-transparent text-[15px] leading-relaxed text-[#0b1f33] placeholder:text-[#56677e] focus:outline-none disabled:cursor-not-allowed disabled:opacity-60',
-            mobileComposerCollapsed && 'max-md:h-10 max-md:min-w-0 max-md:flex-1 max-md:overflow-hidden max-md:py-2 max-md:leading-6',
+            'flex items-start gap-1.5',
+            mobileComposerCollapsed
+              ? 'max-md:items-center max-md:py-2 max-md:pr-2 max-md:pl-2 md:px-3.5 md:pt-2.5 md:pb-1'
+              : inThread
+                ? 'px-3.5 pt-2.5 pb-1'
+                : 'px-3.5 pt-3 pb-1.5',
           )}
-        />
-        {mobileComposerCollapsed && (
-          <div className="flex shrink-0 items-center md:hidden" data-compact-send>
+        >
+          {mobileComposerCollapsed && (
+            <button
+              type="button"
+              aria-label="Expand composer options"
+              data-testid="composer-expand-btn"
+              onClick={() => expandMobileComposer(true)}
+              className="inline-flex size-10 shrink-0 items-center justify-center rounded-full bg-[#f2f5fa] text-[#334155] transition-colors hover:bg-[#eaf1ff] hover:text-[#0f3fc4] md:hidden"
+            >
+              <Plus className="size-5" aria-hidden />
+            </button>
+          )}
+          <textarea
+            ref={textareaRef}
+            rows={mobileComposerCollapsed && isMobileViewport ? 1 : inThread ? 1 : 2}
+            value={input}
+            onChange={(e) => {
+              setInput(e.target.value)
+              autoResize()
+            }}
+            onPaste={(e) => {
+              const items = e.clipboardData?.items
+              if (!items) return
+              const pastedFiles: File[] = []
+              for (const item of Array.from(items)) {
+                if (item.kind === 'file') {
+                  const f = item.getAsFile()
+                  if (f) pastedFiles.push(f)
+                }
+              }
+              if (pastedFiles.length > 0) addFiles(pastedFiles)
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault()
+                void sendMessage()
+              }
+            }}
+            placeholder={
+              mobileComposerCollapsed && isMobileViewport
+                ? imageMode
+                  ? 'Describe your image...'
+                  : 'Ask anything...'
+                : imageMode
+                  ? 'Describe the image or transparent logo you want to create…'
+                  : inThread
+                    ? 'Ask a follow-up…'
+                    : 'Ask anything — compare products, research live facts, draft, or plan…'
+            }
+            aria-label="Ask Transovo AI"
+            className={cn(
+              'min-w-0 flex-1 resize-none bg-transparent text-[15px] leading-relaxed text-[#0b1f33] placeholder:text-[#56677e] focus:outline-none disabled:cursor-not-allowed disabled:opacity-60',
+              mobileComposerCollapsed && 'max-md:h-10 max-md:overflow-hidden max-md:py-2 max-md:leading-6',
+            )}
+          />
+          {!mobileComposerCollapsed && (
+            <button
+              type="button"
+              aria-label="Collapse composer"
+              data-testid="composer-collapse-btn"
+              onClick={() => collapseMobileComposer(true)}
+              className="mt-0.5 inline-flex size-8 shrink-0 items-center justify-center rounded-full text-[#64748b] transition-colors hover:bg-[#f2f5fa] hover:text-[#0b1f33] md:hidden"
+            >
+              <ChevronUp className="size-4" aria-hidden />
+            </button>
+          )}
+          {mobileComposerCollapsed && (
+            <div className="flex shrink-0 items-center md:hidden" data-compact-send>
+              {streaming ? (
+                <button
+                  type="button"
+                  onClick={handleStop}
+                  aria-label="Stop generating"
+                  className="inline-flex size-10 items-center justify-center rounded-full bg-[#0b1f33] text-white transition-colors hover:bg-[#1e3a8a]"
+                >
+                  <Square className="size-3 fill-current" aria-hidden />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => void sendMessage()}
+                  disabled={!input.trim() && attachments.length === 0}
+                  aria-label="Send message"
+                  className="inline-flex size-10 items-center justify-center rounded-full bg-[#1652f0] text-white shadow-xs transition-all duration-200 hover:bg-[#0f3fc4] disabled:cursor-not-allowed disabled:bg-[#d5dfea] disabled:text-white"
+                >
+                  <ArrowUp className="size-4" aria-hidden />
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Row 2: Single-row compact toolbar — horizontal pill scroller on left + Send button pinned bottom-right! (UX-003) */}
+        <div
+          className={cn(
+            'flex items-center justify-between gap-2 px-3 pb-2.5 pt-1',
+            mobileComposerCollapsed && 'max-md:hidden',
+          )}
+        >
+          <div className="fc-no-scrollbar flex min-w-0 flex-1 flex-nowrap items-center gap-1.5 overflow-x-auto text-xs text-muted-foreground">
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              accept="image/*,video/*,audio/*,.pdf,.txt,.md,.csv,.tsv,.json,.xml,.yaml,.yml,.html,.css,.js,.ts,.tsx,.jsx,.py,.sql,.log"
+              data-testid="chat-file-input"
+              className="hidden"
+              onChange={(e) => {
+                if (e.target.files?.length) addFiles(e.target.files)
+                e.target.value = ''
+              }}
+            />
+            <button
+              type="button"
+              data-testid="chat-attach-btn"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={streaming}
+              aria-label="Attach files or images"
+              title="Attach images, video, audio, PDFs, or text/CSV/code files"
+              className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-border bg-[#f8fafc] px-2.5 text-xs font-medium text-[#334155] transition-all hover:border-[#1652f0]/35 hover:text-[#0f3fc4] disabled:opacity-50"
+            >
+              <Paperclip className="size-3.5" aria-hidden />
+              <span className="hidden sm:inline">Attach</span>
+            </button>
+            {!imageMode && (
+              <>
+                {/* Quiet Focus selector */}
+                <div className="relative shrink-0" ref={focusMenuRef}>
+                  <button
+                    type="button"
+                    data-testid="focus-selector-btn"
+                    onClick={() => setFocusMenuOpen((v) => !v)}
+                    aria-haspopup="listbox"
+                    aria-expanded={focusMenuOpen}
+                    className={cn(
+                      'inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-all',
+                      focus !== 'web'
+                        ? 'border-[#1652f0]/40 bg-[#eaf1ff] text-[#0f3fc4]'
+                        : 'border-border bg-[#f8fafc] text-[#334155] hover:border-[#1652f0]/35 hover:text-[#0f3fc4]',
+                    )}
+                  >
+                    {(() => {
+                      const ActiveIcon = FOCUS_OPTIONS.find((o) => o.id === focus)?.icon ?? Globe
+                      return <ActiveIcon className="size-3.5 shrink-0" aria-hidden />
+                    })()}
+                    <span>{FOCUS_OPTIONS.find((o) => o.id === focus)?.shortLabel ?? 'Web'}</span>
+                    <ChevronDown className={cn('size-3 transition-transform', focusMenuOpen && 'rotate-180')} aria-hidden />
+                  </button>
+                  {focusMenuOpen && (
+                    <div
+                      role="listbox"
+                      aria-label="Search focus"
+                      data-testid="focus-selector-menu"
+                      className="fixed z-50 mt-1 w-48 overflow-hidden rounded-xl border border-[#dce5f0] bg-white p-1 shadow-[0_12px_32px_-12px_rgba(11,31,51,0.22)] sm:absolute sm:bottom-full sm:left-0 sm:mt-0 sm:mb-1.5"
+                    >
+                      {FOCUS_OPTIONS.map((opt) => {
+                        const Icon = opt.icon
+                        const active = focus === opt.id
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            role="option"
+                            aria-selected={active}
+                            onClick={() => {
+                              setFocus(opt.id)
+                              setFocusMenuOpen(false)
+                            }}
+                            className={cn(
+                              'flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium transition-colors',
+                              active
+                                ? 'bg-[#eaf1ff] text-[#0f3fc4]'
+                                : 'text-[#334155] hover:bg-[#f4f7fb] hover:text-[#0b1f33]',
+                            )}
+                          >
+                            <Icon className="size-3.5 shrink-0" aria-hidden />
+                            <span className="flex-1">{opt.label}</span>
+                            {active && <Check className="size-3.5 text-[#1652f0]" aria-hidden />}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {focus === 'site' && (
+                  <input
+                    type="text"
+                    value={siteDomain}
+                    onChange={(e) => setSiteDomain(e.target.value)}
+                    placeholder="e.g. reuters.com"
+                    aria-label="Specific website domain"
+                    data-testid="focus-site-input"
+                    className="h-8 w-32 shrink-0 rounded-lg border border-[#1652f0]/35 bg-white px-2.5 text-xs text-[#0b1f33] placeholder:text-[#94a3b8] focus:border-[#1652f0] focus:outline-none"
+                  />
+                )}
+
+                {/* Quiet research depth pill (Standard / Deep) */}
+                <div
+                  role="group"
+                  aria-label="Research depth"
+                  data-testid="depth-selector"
+                  className="inline-flex h-8 shrink-0 items-center rounded-lg border border-border bg-[#f8fafc] p-0.5"
+                >
+                  <Gauge className="ml-1.5 mr-1 hidden size-3 text-[#64748b] sm:inline-block" aria-hidden />
+                  {DEPTH_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      aria-pressed={depth === opt.id}
+                      onClick={() => setDepth(opt.id)}
+                      className={cn(
+                        'rounded-md px-2 py-1 text-[11px] font-medium transition-all',
+                        depth === opt.id
+                          ? 'bg-white text-[#0f3fc4] shadow-2xs'
+                          : 'text-[#52657a] hover:text-[#0b1f33]',
+                      )}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setImageMode((v) => !v)}
+              aria-pressed={imageMode}
+              className={cn(
+                'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-all',
+                imageMode
+                  ? 'border-[#1652f0]/40 bg-[#eaf1ff] text-[#0f3fc4] shadow-xs'
+                  : 'border-border bg-[#f8fafc] text-[#334155] hover:border-[#1652f0]/35 hover:text-[#0f3fc4]',
+              )}
+            >
+              <ImageIcon className="size-3.5" aria-hidden />
+              <span className="hidden sm:inline">Create image</span>
+              <span className="sm:hidden">Image</span>
+            </button>
+
+            {imageMode && (
+              <button
+                type="button"
+                onClick={() => setImageTransparent((v) => !v)}
+                aria-pressed={imageTransparent}
+                className={cn(
+                  'inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border px-2 text-[11px] font-medium transition-all',
+                  imageTransparent
+                    ? 'border-[#1652f0]/40 bg-[#eaf1ff] text-[#0f3fc4]'
+                    : 'border-border bg-white text-muted-foreground hover:text-foreground',
+                )}
+              >
+                <span>{imageTransparent ? 'Transparent on' : 'Transparent PNG'}</span>
+              </button>
+            )}
+
+            {/* Compact Live web search toggle inside toolbar (always on mobile, and on desktop when inThread) */}
+            {!imageMode && (
+              <button
+                type="button"
+                role="switch"
+                aria-checked={webSearch}
+                data-testid={inThread ? 'live-web-search-toggle' : 'mobile-web-search-toggle'}
+                onClick={() => setWebSearch((v) => !v)}
+                title={webSearch ? 'Live web search is on — click for direct answers' : 'Direct answer (web search off) — click to turn on live web search'}
+                className={cn(
+                  'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-medium transition-colors',
+                  !inThread && 'md:hidden',
+                  webSearch
+                    ? 'border-[#0e8a5f]/25 bg-[#eaf7f1] text-[#0e6b4a] hover:bg-[#dbf2e7]'
+                    : 'border-border bg-[#f1f5f9] text-[#64748b] hover:bg-[#e2e8f0]',
+                )}
+              >
+                <span className={cn('size-1.5 rounded-full', webSearch ? 'bg-[#0e8a5f]' : 'bg-[#94a3b8]')} />
+                <span>{webSearch ? 'Live search' : 'Direct'}</span>
+              </button>
+            )}
+
+            {!inThread && !compact && !webSearch && (
+              <span className="hidden text-[11px] text-[#64748b] lg:inline">Direct answer (web search off)</span>
+            )}
+          </div>
+
+          {/* Send / Stop button pinned bottom-right (44x44 thumb target on mobile, 36x36 on desktop) */}
+          <div className="flex shrink-0 items-center gap-2">
             {streaming ? (
               <button
                 type="button"
                 onClick={handleStop}
                 aria-label="Stop generating"
-                className="inline-flex size-10 items-center justify-center rounded-full bg-[#0b1f33] text-white transition-colors hover:bg-[#1e3a8a]"
+                className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-[#0b1f33] px-3.5 text-xs font-medium text-white transition-colors hover:bg-[#1e3a8a] md:h-9"
               >
                 <Square className="size-3 fill-current" aria-hidden />
+                Stop
               </button>
             ) : (
               <button
@@ -1622,303 +2127,66 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
                 onClick={() => void sendMessage()}
                 disabled={!input.trim() && attachments.length === 0}
                 aria-label="Send message"
-                className="inline-flex size-10 items-center justify-center rounded-full bg-[#1652f0] text-white shadow-xs transition-all duration-200 hover:bg-[#0f3fc4] disabled:cursor-not-allowed disabled:bg-[#d5dfea] disabled:text-white"
+                data-testid="composer-send-btn"
+                title="Send message (Enter to send · Shift+Enter for new line)"
+                className="inline-flex size-11 items-center justify-center rounded-xl bg-[#1652f0] text-white shadow-xs transition-all duration-200 hover:bg-[#0f3fc4] disabled:cursor-not-allowed disabled:bg-[#d5dfea] disabled:text-white md:size-9"
               >
                 <ArrowUp className="size-4" aria-hidden />
               </button>
             )}
           </div>
-        )}
-      </div>
-
-      {/* Mobile-only collapse control row (expanded state) */}
-      {!mobileComposerCollapsed && (
-        <div className="flex justify-end px-2.5 pt-1.5 md:hidden">
-          <button
-            type="button"
-            aria-label="Collapse composer"
-            data-testid="composer-collapse-btn"
-            onClick={() => collapseMobileComposer(true)}
-            className="inline-flex h-7 items-center gap-1 rounded-full px-2 text-[11px] font-medium text-[#64748b] transition-colors hover:bg-[#f2f5fa] hover:text-[#0b1f33]"
-          >
-            <ChevronUp className="size-3.5" aria-hidden />
-            <span>Collapse</span>
-          </button>
-        </div>
-      )}
-
-      {/* Bottom toolbar: stays on one row when the desktop Research rail narrows the composer (compact). */}
-      <div
-        className={cn(
-          'flex items-center justify-between gap-2 px-3.5 pb-3 pt-1',
-          mobileComposerCollapsed && 'max-md:hidden',
-          // Compact (desktop Research rail open) only applies at lg+, where the rail exists.
-          compact ? 'flex-wrap lg:flex-nowrap' : 'flex-wrap',
-        )}
-      >
-        <div
-          className={cn(
-            'flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground',
-            // Below lg the mobile Research Bar is inline, so keep wrapping and never clip controls.
-            compact ? 'flex-wrap lg:flex-nowrap lg:overflow-hidden' : 'flex-wrap',
-          )}
-        >
-          <input
-            ref={fileInputRef}
-            type="file"
-            multiple
-            accept="image/*,video/*,audio/*,.pdf,.txt,.md,.csv,.tsv,.json,.xml,.yaml,.yml,.html,.css,.js,.ts,.tsx,.jsx,.py,.sql,.log"
-            data-testid="chat-file-input"
-            className="hidden"
-            onChange={(e) => {
-              if (e.target.files?.length) addFiles(e.target.files)
-              e.target.value = ''
-            }}
-          />
-          <button
-            type="button"
-            data-testid="chat-attach-btn"
-            onClick={() => fileInputRef.current?.click()}
-            disabled={streaming}
-            aria-label="Attach files or images"
-            title="Attach images, video, audio, PDFs, or text/CSV/code files"
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-[#f8fafc] px-2.5 text-xs font-medium text-[#334155] transition-all hover:border-[#1652f0]/35 hover:text-[#0f3fc4] disabled:opacity-50"
-          >
-            <Paperclip className="size-3.5" aria-hidden />
-            <span className="hidden sm:inline">Attach</span>
-          </button>
-          {!imageMode && (
-            <>
-              {/* Quiet Focus selector */}
-              <div className="relative" ref={focusMenuRef}>
-                <button
-                  type="button"
-                  data-testid="focus-selector-btn"
-                  onClick={() => setFocusMenuOpen((v) => !v)}
-                  aria-haspopup="listbox"
-                  aria-expanded={focusMenuOpen}
-                  className={cn(
-                    'inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-all',
-                    focus !== 'web'
-                      ? 'border-[#1652f0]/40 bg-[#eaf1ff] text-[#0f3fc4]'
-                      : 'border-border bg-[#f8fafc] text-[#334155] hover:border-[#1652f0]/35 hover:text-[#0f3fc4]',
-                  )}
-                >
-                  {(() => {
-                    const ActiveIcon = FOCUS_OPTIONS.find((o) => o.id === focus)?.icon ?? Globe
-                    return <ActiveIcon className="size-3.5 shrink-0" aria-hidden />
-                  })()}
-                  <span>{FOCUS_OPTIONS.find((o) => o.id === focus)?.label ?? 'Web'}</span>
-                  <ChevronDown className={cn('size-3 transition-transform', focusMenuOpen && 'rotate-180')} aria-hidden />
-                </button>
-                {focusMenuOpen && (
-                  <div
-                    role="listbox"
-                    aria-label="Search focus"
-                    data-testid="focus-selector-menu"
-                    className="absolute bottom-full left-0 z-50 mb-1.5 w-48 overflow-hidden rounded-xl border border-[#dce5f0] bg-white p-1 shadow-[0_12px_32px_-12px_rgba(11,31,51,0.22)]"
-                  >
-                    {FOCUS_OPTIONS.map((opt) => {
-                      const Icon = opt.icon
-                      const active = focus === opt.id
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          role="option"
-                          aria-selected={active}
-                          onClick={() => {
-                            setFocus(opt.id)
-                            setFocusMenuOpen(false)
-                          }}
-                          className={cn(
-                            'flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium transition-colors',
-                            active
-                              ? 'bg-[#eaf1ff] text-[#0f3fc4]'
-                              : 'text-[#334155] hover:bg-[#f4f7fb] hover:text-[#0b1f33]',
-                          )}
-                        >
-                          <Icon className="size-3.5 shrink-0" aria-hidden />
-                          <span className="flex-1">{opt.label}</span>
-                          {active && <Check className="size-3.5 text-[#1652f0]" aria-hidden />}
-                        </button>
-                      )
-                    })}
-                  </div>
-                )}
-              </div>
-
-              {focus === 'site' && (
-                <input
-                  type="text"
-                  value={siteDomain}
-                  onChange={(e) => setSiteDomain(e.target.value)}
-                  placeholder="e.g. reuters.com"
-                  aria-label="Specific website domain"
-                  data-testid="focus-site-input"
-                  className="h-8 w-36 rounded-lg border border-[#1652f0]/35 bg-white px-2.5 text-xs text-[#0b1f33] placeholder:text-[#94a3b8] focus:border-[#1652f0] focus:outline-none"
-                />
-              )}
-
-              {/* Quiet research depth pill (Standard / Deep) */}
-              <div
-                role="group"
-                aria-label="Research depth"
-                data-testid="depth-selector"
-                className="inline-flex h-8 items-center rounded-lg border border-border bg-[#f8fafc] p-0.5"
-              >
-                <Gauge className="ml-1.5 mr-1 hidden size-3 text-[#64748b] sm:inline-block" aria-hidden />
-                {DEPTH_OPTIONS.map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    aria-pressed={depth === opt.id}
-                    onClick={() => setDepth(opt.id)}
-                    className={cn(
-                      'rounded-md px-2 py-1 text-[11px] font-medium transition-all',
-                      depth === opt.id
-                        ? 'bg-white text-[#0f3fc4] shadow-2xs'
-                        : 'text-[#52657a] hover:text-[#0b1f33]',
-                    )}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-            </>
-          )}
-          <button
-            type="button"
-            onClick={() => setImageMode((v) => !v)}
-            aria-pressed={imageMode}
-            className={cn(
-              'inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-all',
-              imageMode
-                ? 'border-[#1652f0]/40 bg-[#eaf1ff] text-[#0f3fc4] shadow-xs'
-                : 'border-border bg-[#f8fafc] text-[#334155] hover:border-[#1652f0]/35 hover:text-[#0f3fc4]',
-            )}
-          >
-            <ImageIcon className="size-3.5" aria-hidden />
-            <span>Create image</span>
-          </button>
-          {imageMode && (
-            <button
-              type="button"
-              onClick={() => setImageTransparent((v) => !v)}
-              aria-pressed={imageTransparent}
-              className={cn(
-                'inline-flex h-8 items-center gap-1 rounded-lg border px-2 text-[11px] font-medium transition-all',
-                imageTransparent
-                  ? 'border-[#1652f0]/40 bg-[#eaf1ff] text-[#0f3fc4]'
-                  : 'border-border bg-white text-muted-foreground hover:text-foreground',
-              )}
-            >
-              <span>{imageTransparent ? 'Transparent PNG on' : 'Transparent PNG'}</span>
-            </button>
-          )}
-          {!compact && (
-            <span className="hidden sm:inline">
-              {webSearch ? 'Free unlimited chat · Clickable web citations · Enter to send' : 'Free unlimited chat · Direct Muse Ember 1.1 · Enter to send'}
-            </span>
-          )}
-        </div>
-
-        <div className="flex shrink-0 items-center gap-2">
-          {streaming ? (
-            <button
-              type="button"
-              onClick={handleStop}
-              aria-label="Stop generating"
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#0b1f33] px-3.5 text-xs font-medium text-white transition-colors hover:bg-[#1e3a8a]"
-            >
-              <Square className="size-3 fill-current" aria-hidden />
-              Stop
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => void sendMessage()}
-              disabled={!input.trim() && attachments.length === 0}
-              aria-label="Send message"
-              className="inline-flex size-9 items-center justify-center rounded-xl bg-[#1652f0] text-white shadow-xs transition-all duration-200 hover:bg-[#0f3fc4] disabled:cursor-not-allowed disabled:bg-[#d5dfea] disabled:text-white"
-            >
-              <ArrowUp className="size-4" aria-hidden />
-            </button>
-          )}
         </div>
       </div>
-    </div>
-  )
+    )
+  }
+
+  const desktopSidebarExpanded = !sidebarIsMobile && sidebarOpen
 
   return (
     <div data-marketing className="relative flex min-h-dvh flex-col overflow-x-clip bg-background text-foreground">
       <style>{`@media (min-width: 768px) { html:has([data-marketing]) { font-size: 100%; } }`}</style>
 
-      {/* Top Navigation matching transovo.ai */}
-      <header className="sticky top-0 z-40 border-b border-border/60 bg-background/80 backdrop-blur-xl backdrop-saturate-150">
-        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-1.5 px-3 sm:gap-4 sm:px-8">
-          <div className="flex min-w-0 items-center gap-1.5 sm:gap-2.5">
+      {/* Top Header (UX-001): zero duplicate sidebar chrome on desktop; clean 3-item mobile header */}
+      <header className="sticky top-0 z-40 border-b border-border/55 bg-background/75 backdrop-blur-xl backdrop-saturate-150">
+        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-2 px-3 sm:px-6 lg:px-8">
+          <div className="flex min-w-0 items-center gap-2">
             <SidebarTrigger className="sm:-ml-1" aria-label="Toggle navigation sidebar" />
-            <MarketingLogo className="max-sm:[&_[role=img]]:text-[1.05rem]" />
-            <span className="hidden rounded-full border border-[#1652f0]/20 bg-[#eaf1ff] px-2.5 py-0.5 text-[11px] font-semibold text-[#0f3fc4] sm:inline-flex">
+            {/* Show wordmark on mobile OR when desktop sidebar is collapsed */}
+            <div className={cn('flex items-center gap-2', desktopSidebarExpanded && 'md:hidden')}>
+              <MarketingLogo className="max-sm:[&_[role=img]]:text-[1.05rem]" />
+            </div>
+            <span className="hidden rounded-full border border-[#1652f0]/20 bg-[#eaf1ff] px-2.5 py-0.5 text-[11px] font-semibold text-[#0f3fc4] md:inline-flex">
               Free Chat
             </span>
           </div>
 
-          <nav aria-label="Transovo Pillars" className="hidden items-center gap-1 md:flex">
-            <Link
-              href={hrefs.images}
-              className="rounded-md px-3 py-1.5 text-sm font-medium text-foreground/75 transition-colors hover:bg-muted hover:text-foreground"
-            >
-              Images
-            </Link>
-            {SHOW_PHASE2_NAV_SURFACES && (
-            <button
-              type="button"
-              onClick={() => setProModal('agent')}
-              className="rounded-md px-3 py-1.5 text-sm font-medium text-foreground/75 transition-colors hover:bg-muted hover:text-foreground"
-            >
-              Agent
-            </button>
-            )}
-            <button
-              type="button"
-              onClick={() => setProModal('builder')}
-              className="rounded-md px-3 py-1.5 text-sm font-medium text-foreground/75 transition-colors hover:bg-muted hover:text-foreground"
-            >
-              Builder
-            </button>
-
-          </nav>
-
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-            <Link
-              href={hrefs.images}
-              className="inline-flex h-9 items-center gap-1 rounded-lg border border-border bg-white px-2 text-xs font-medium text-foreground transition-colors hover:bg-muted md:hidden"
-            >
-              <ImageIcon className="size-3.5 text-[#1652f0] max-[379px]:hidden" aria-hidden />
-              Images
-            </Link>
             {hasMessages && (
               <button
                 type="button"
                 onClick={() => void handleNewChat()}
                 aria-label="New chat"
-                className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-border bg-white px-2 text-xs font-medium text-foreground whitespace-nowrap transition-colors hover:bg-muted sm:px-3"
+                data-testid="header-new-chat-btn"
+                className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-border bg-white px-2.5 text-xs font-medium text-foreground whitespace-nowrap transition-colors hover:bg-muted sm:px-3"
               >
                 <Plus className="size-3.5" aria-hidden />
-                <span className="hidden sm:inline">New chat</span>
+                <span>New</span>
+                <span className="hidden sm:inline">chat</span>
               </button>
             )}
             <Link
               href={hrefs.app}
-              className="hidden h-9 items-center rounded-lg px-3 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground sm:inline-flex"
+              className="hidden h-9 items-center rounded-lg px-3 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground md:inline-flex"
             >
               Log in
             </Link>
+            {/* On mobile active threads, keep header to 3 clean items ([Sidebar] Transovo AI [+ New]); show Get started on welcome + desktop */}
             <Link
               href={hrefs.app}
-              className="group inline-flex h-9 shrink-0 items-center gap-1 rounded-md bg-primary px-2.5 text-xs font-medium whitespace-nowrap text-primary-foreground shadow-sm transition-all hover:bg-[#0f3fc4] sm:gap-1.5 sm:px-4 sm:text-sm"
+              className={cn(
+                'group inline-flex h-9 shrink-0 items-center gap-1 rounded-lg bg-primary px-3 text-xs font-medium whitespace-nowrap text-primary-foreground shadow-xs transition-all hover:bg-[#0f3fc4] sm:gap-1.5 sm:px-4 sm:text-sm',
+                hasMessages && 'max-md:hidden',
+              )}
             >
               Get started
               <ChevronRight className="size-3.5 transition-transform group-hover:translate-x-0.5" aria-hidden />
@@ -1932,74 +2200,45 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
         {!hasMessages && <FreeChatRibbon />}
 
         {!hasMessages ? (
-          /* Empty State Hero */
-          <div className="relative mx-auto flex w-full max-w-[1024px] flex-1 flex-col items-center justify-center px-6 pt-14 pb-20 sm:pt-20 lg:px-8">
-            <div className="inline-flex items-center gap-2 rounded-full border border-border bg-white/85 py-1 pr-3.5 pl-1.5 text-xs font-medium text-foreground/85 shadow-xs backdrop-blur">
-              <span className="rounded-full bg-[#1652f0] px-2 py-0.5 text-[11px] font-semibold text-white">Free</span>
-              Live search-backed answers · No sign-up required
+          /* Empty State Hero (UX-002: calm Harbor zen canvas, 100% above the fold on 1280x800, 390x844, 375x812) */
+          <div className="relative mx-auto flex w-full max-w-[820px] flex-1 flex-col items-center justify-center px-4 pt-8 pb-12 sm:px-6 sm:pt-12 sm:pb-16">
+            <div className="inline-flex items-center gap-2 rounded-full border border-[#dce6f7] bg-white/90 py-1 pr-3 pl-1.5 text-xs font-medium whitespace-nowrap text-[#334155] shadow-2xs backdrop-blur">
+              <span className="rounded-full bg-[#1652f0] px-2 py-0.5 text-[10.5px] font-semibold text-white">Free</span>
+              <span>Live search-backed answers</span>
             </div>
 
-            <h1 className="mt-6 max-w-3xl text-center text-balance text-4xl font-light leading-[1.06] tracking-[-0.035em] text-[#0b1f33] sm:text-6xl">
-              Ask anything. Get cited answers in seconds.
+            <h1 className="mt-5 max-w-2xl text-center text-balance text-3xl font-light leading-[1.1] tracking-[-0.035em] text-[#0b1f33] sm:text-5xl">
+              Ask anything. Verified answers in seconds.
             </h1>
 
-            <p className="mt-4 max-w-2xl text-center text-pretty text-base leading-relaxed text-muted-foreground sm:text-lg">
-              Instant web research and clear problem-solving for free. When you want AI to actually do the work, switch
-              to Transovo <strong className="font-medium text-foreground">Agents</strong>,{' '}
-              <strong className="font-medium text-foreground">Images</strong>, and{' '}
-              <strong className="font-medium text-foreground">Builder</strong>.
+            <p className="mt-3 max-w-xl text-center text-pretty text-sm leading-relaxed text-[#52657a] sm:text-[15px]">
+              Live web research with highlighted source proof · Free, no sign-up required
             </p>
 
             {/* Centered Flagship Composer */}
-            <div className="mt-9 w-full max-w-[960px]">{renderComposer(false)}</div>
+            <div className="mt-7 w-full max-w-[780px]">{renderComposer(false)}</div>
 
-            {/* Starter Prompt Chips */}
-            <div className="mt-6 grid w-full max-w-[960px] grid-cols-1 gap-2.5 sm:grid-cols-2">
+            {/* Compact Single-Row Starter Prompt Chips (2x2 on desktop, fits 100% above fold) */}
+            <div className="mt-4 grid w-full max-w-[780px] grid-cols-1 gap-2 sm:grid-cols-2" data-testid="starter-prompt-chips">
               {STARTER_PROMPTS.map((item) => (
                 <button
-                  key={item.title}
+                  key={item.label}
                   type="button"
                   onClick={() => void sendMessage(item.prompt)}
-                  className="group flex items-start justify-between gap-3 rounded-xl border border-border bg-white/85 px-4 py-3 text-left backdrop-blur transition-all duration-200 hover:border-[#1652f0]/35 hover:bg-white hover:shadow-xs"
+                  aria-label={item.prompt}
+                  className="group flex items-center justify-between gap-2.5 rounded-xl border border-[#dce5f0] bg-white/90 px-3.5 py-2.5 text-left shadow-2xs backdrop-blur transition-all duration-150 hover:border-[#1652f0]/40 hover:bg-[#f7faff] hover:shadow-xs"
                 >
-                  <div>
-                    <span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#1652f0]">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className="shrink-0 rounded-md bg-[#eaf1ff] px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.06em] text-[#0f3fc4]">
                       {item.tag}
                     </span>
-                    <div className="mt-0.5 text-sm font-medium leading-snug text-foreground group-hover:text-[#0f3fc4]">
-                      {item.title}
-                    </div>
+                    <span className="truncate text-[13px] font-medium text-[#0b1f33] group-hover:text-[#0f3fc4]">
+                      {item.label}
+                    </span>
                   </div>
-                  <ArrowRight className="mt-1 size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-[#1652f0]" aria-hidden />
+                  <ArrowRight className="size-3.5 shrink-0 text-[#94a3b8] transition-transform group-hover:translate-x-0.5 group-hover:text-[#1652f0]" aria-hidden />
                 </button>
               ))}
-            </div>
-
-            {/* 3-Pillar Strip (Stripe-style hairline dividers): Agent, Builder, Images */}
-            <div className={cn('mt-16 grid w-full max-w-[960px] grid-cols-1 gap-6 border-t border-border pt-10', SHOW_PHASE2_NAV_SURFACES ? 'sm:grid-cols-3' : 'sm:grid-cols-2')}>
-              {EMPTY_STATE_PILLARS.filter((p) => SHOW_PHASE2_NAV_SURFACES || p.key !== 'agent').map((p) => {
-                const Icon = p.icon
-                const content = (
-                  <>
-                    <span className="flex size-9 items-center justify-center rounded-lg bg-[#eaf1ff] text-[#1652f0]">
-                      <Icon className="size-4" aria-hidden />
-                    </span>
-                    <h2 className="mt-3 text-sm font-semibold text-foreground group-hover:text-[#0f3fc4]">{p.title}</h2>
-                    <p className="mt-1 text-sm leading-relaxed text-muted-foreground">{p.body}</p>
-                  </>
-                )
-                const className =
-                  'group flex flex-col items-start rounded-xl p-2 text-left transition-colors hover:bg-[#f6f9fc]'
-                return p.kind === 'link' ? (
-                  <Link key={p.key} href={p.href} className={className}>
-                    {content}
-                  </Link>
-                ) : (
-                  <button key={p.key} type="button" onClick={() => setProModal(p.mode)} className={className}>
-                    {content}
-                  </button>
-                )
-              })}
             </div>
           </div>
         ) : (
@@ -2008,234 +2247,403 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
             <div
               style={{
                 paddingBottom:
-                  'calc(var(--fc-composer-h, 180px) + 32px + env(safe-area-inset-bottom, 0px) + var(--fc-vv-bottom, 0px))',
+                  'calc(var(--fc-composer-h, 110px) + 36px + env(safe-area-inset-bottom, 0px) + var(--fc-vv-bottom, 0px))',
               }}
               className={cn(
-                'mx-auto w-full flex-1 px-6 pt-8 lg:px-8',
-                activeResearchMsg ? 'max-w-[1240px] lg:flex lg:items-start lg:gap-7' : 'max-w-[960px]',
+                'mx-auto w-full flex-1 px-4 pt-5 sm:px-6 sm:pt-7 lg:px-8',
+                activeResearchMsg ? 'max-w-[1240px] lg:flex lg:items-start lg:gap-7' : 'max-w-[920px]',
               )}
             >
-              <div className="min-w-0 flex-1 space-y-8">
-                {messages.map((msg) => (
-                  <div key={msg.id} className="min-w-0 max-w-full">
-                    {msg.role === 'user' ? (
-                      <div className="flex justify-end">
-                        <div className="max-w-[85%] space-y-2 break-words rounded-2xl border border-[#dce6fb] bg-[#f2f6ff] px-4 py-3 text-[15px] leading-relaxed text-[#0b1f33]">
-                          {msg.attachments && msg.attachments.length > 0 && (
-                            <div className="flex flex-wrap gap-2">
-                              {msg.attachments.map((att, idx) => (
-                                <div
-                                  key={`${att.name}-${idx}`}
-                                  className="inline-flex items-center gap-2 rounded-xl border border-[#cfe0fb] bg-white px-2.5 py-1.5 text-xs text-[#0b1f33]"
+              <div className="min-w-0 flex-1 space-y-7">
+                {messages.map((msg) => {
+                  const isActiveRailMsg = Boolean(activeResearchMsg && activeResearchMsg.id === msg.id && !railCollapsed)
+                  const versionCount = msg.versions?.length ?? 0
+                  const activeVersionIdx = msg.activeVersion ?? (versionCount > 0 ? versionCount - 1 : 0)
+
+                  return (
+                    <div key={msg.id} className="min-w-0 max-w-full">
+                      {msg.role === 'user' ? (
+                        <div className="group/user flex flex-col items-end gap-1">
+                          {editingMsgId === msg.id ? (
+                            <div className="w-full max-w-[85%] rounded-2xl border border-[#1652f0]/40 bg-white p-3 shadow-sm">
+                              <textarea
+                                value={editDraft}
+                                onChange={(e) => setEditDraft(e.target.value)}
+                                rows={2}
+                                aria-label="Edit your prompt"
+                                data-testid="edit-prompt-textarea"
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter' && !e.shiftKey) {
+                                    e.preventDefault()
+                                    handleSaveEditedPrompt(msg.id)
+                                  }
+                                  if (e.key === 'Escape') setEditingMsgId(null)
+                                }}
+                                className="w-full resize-none bg-transparent text-[15px] leading-relaxed text-[#0b1f33] focus:outline-none"
+                              />
+                              <div className="mt-2 flex items-center justify-end gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingMsgId(null)}
+                                  className="rounded-lg border border-border px-2.5 py-1 text-xs font-medium text-[#475569] hover:bg-muted"
                                 >
-                                  {att.kind === 'image' && att.previewUrl ? (
-                                    <img src={att.previewUrl} alt={att.name} className="size-10 rounded-md object-cover" />
-                                  ) : att.kind === 'video' ? (
-                                    <Video className="size-4 shrink-0 text-[#1652f0]" aria-hidden />
-                                  ) : att.kind === 'audio' ? (
-                                    <Volume2 className="size-4 shrink-0 text-[#1652f0]" aria-hidden />
-                                  ) : (
-                                    <FileText className="size-4 shrink-0 text-[#1652f0]" aria-hidden />
-                                  )}
-                                  <span className="max-w-[180px] truncate font-medium">{att.name}</span>
-                                </div>
-                              ))}
+                                  Cancel
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={!editDraft.trim() || streaming}
+                                  onClick={() => handleSaveEditedPrompt(msg.id)}
+                                  data-testid="edit-prompt-save-btn"
+                                  className="rounded-lg bg-[#1652f0] px-3 py-1 text-xs font-semibold text-white hover:bg-[#0f3fc4] disabled:opacity-50"
+                                >
+                                  Save &amp; resend
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            <>
+                              <div className="max-w-[88%] space-y-2 break-words rounded-2xl border border-[#dce6fb] bg-[#f2f6ff] px-4 py-2.5 text-[15px] leading-relaxed text-[#0b1f33]">
+                                {msg.attachments && msg.attachments.length > 0 && (
+                                  <div className="flex flex-wrap gap-2">
+                                    {msg.attachments.map((att, idx) => (
+                                      <div
+                                        key={`${att.name}-${idx}`}
+                                        className="inline-flex items-center gap-2 rounded-xl border border-[#cfe0fb] bg-white px-2.5 py-1.5 text-xs text-[#0b1f33]"
+                                      >
+                                        {att.kind === 'image' && att.previewUrl ? (
+                                          <img src={att.previewUrl} alt={att.name} className="size-10 rounded-md object-cover" />
+                                        ) : att.kind === 'video' ? (
+                                          <Video className="size-4 shrink-0 text-[#1652f0]" aria-hidden />
+                                        ) : att.kind === 'audio' ? (
+                                          <Volume2 className="size-4 shrink-0 text-[#1652f0]" aria-hidden />
+                                        ) : (
+                                          <FileText className="size-4 shrink-0 text-[#1652f0]" aria-hidden />
+                                        )}
+                                        <span className="max-w-[180px] truncate font-medium">{att.name}</span>
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+                                <div>{msg.text}</div>
+                              </div>
+                              {!streaming && (
+                                <button
+                                  type="button"
+                                  data-testid="edit-prompt-btn"
+                                  onClick={() => {
+                                    setEditingMsgId(msg.id)
+                                    setEditDraft(msg.text)
+                                  }}
+                                  className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-[#64748b] opacity-0 transition-opacity hover:bg-muted hover:text-[#0b1f33] group-hover/user:opacity-100 focus-visible:opacity-100"
+                                >
+                                  <Pencil className="size-3" aria-hidden />
+                                  Edit
+                                </button>
+                              )}
+                            </>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="min-w-0 max-w-full space-y-1">
+                          <ActivityRail
+                            activities={msg.activities ?? []}
+                            streaming={msg.streaming}
+                            elapsedMs={msg.elapsedMs}
+                            sourceCount={msg.sources?.length ?? 0}
+                            trailing={
+                              isActiveRailMsg && msg.sources && msg.sources.length > 0 ? (
+                                <StackedSourceBadge
+                                  sources={msg.sources}
+                                  onClick={() => {
+                                    setSelectedResearchMsgId(msg.id)
+                                    setRailCollapsed(false)
+                                  }}
+                                />
+                              ) : undefined
+                            }
+                          />
+
+                          {/* UX-004: Hide duplicate inline SourceEvidenceStrip on desktop when Research rail is open for this message */}
+                          {msg.sources && msg.sources.length > 0 && !isActiveRailMsg && (
+                            <div className="hidden lg:block">
+                              <SourceEvidenceStrip sources={msg.sources} />
                             </div>
                           )}
-                          <div>{msg.text}</div>
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="min-w-0 max-w-full space-y-1">
-                        <ActivityRail
-                          activities={msg.activities ?? []}
-                          streaming={msg.streaming}
-                          elapsedMs={msg.elapsedMs}
-                          sourceCount={msg.sources?.length ?? 0}
-                        />
-                        {msg.sources && msg.sources.length > 0 && (
-                          <div className="hidden lg:block">
-                            <SourceEvidenceStrip sources={msg.sources} />
-                          </div>
-                        )}
-                        {((msg.sources && msg.sources.length > 0) ||
-                          (msg.images && msg.images.length > 0) ||
-                          (msg.videos && msg.videos.length > 0)) && (
-                          <MobileResearchBar
-                            sources={msg.sources ?? []}
-                            images={msg.images ?? []}
-                            videos={msg.videos ?? []}
-                          />
-                        )}
-                        {msg.widget && <InstantWidgetCard widget={msg.widget} />}
-                        {msg.imageProgress && msg.streaming && (
-                          <div className="my-2 max-w-md rounded-2xl border border-[#1652f0]/20 bg-white px-4 py-3 shadow-xs">
-                            <div className="flex items-center gap-2.5 text-sm font-medium text-[#0b1f33]">
-                              <span className="inline-block size-2 animate-pulse rounded-full bg-[#1652f0]" />
-                              <span>{msg.imageProgress}</span>
-                            </div>
-                            <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-[#eef2f8]">
-                              <div
-                                className="h-full w-2/3 animate-pulse rounded-full"
-                                style={{ background: 'linear-gradient(90deg, #1652f0 0%, #38bdf8 60%, #2dd4bf 100%)' }}
-                              />
-                            </div>
-                          </div>
-                        )}
-                        {msg.generatedImage && msg.generatedImage.dataUrl && (
-                          <div className="my-3 max-w-md overflow-hidden rounded-2xl border border-border bg-white shadow-sm">
-                            <div
-                              style={
-                                msg.generatedImage.transparent
-                                  ? {
-                                      backgroundColor: '#f8fafc',
-                                      backgroundImage:
-                                        'linear-gradient(45deg, #e2e8f0 25%, transparent 25%), linear-gradient(-45deg, #e2e8f0 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #e2e8f0 75%), linear-gradient(-45deg, transparent 75%, #e2e8f0 75%)',
-                                      backgroundSize: '18px 18px',
-                                      backgroundPosition: '0 0, 0 9px, 9px -9px, -9px 0px',
-                                    }
-                                  : undefined
-                              }
-                              className="relative aspect-square w-full bg-[#f8fafc]"
-                            >
-                              <img
-                                src={msg.generatedImage.dataUrl}
-                                alt={msg.generatedImage.prompt}
-                                onLoad={() => {
-                                  endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
-                                }}
-                                className={cn(
-                                  'size-full',
-                                  msg.generatedImage.transparent ? 'object-contain p-4' : 'object-cover',
-                                )}
-                              />
-                              {msg.generatedImage.transparent && (
-                                <span className="absolute top-2.5 left-2.5 rounded-full bg-white/95 px-2.5 py-0.5 text-[11px] font-semibold text-[#0f3fc4] shadow-xs">
-                                  Transparent PNG
-                                </span>
-                              )}
-                            </div>
-                            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 px-3.5 py-2.5">
-                              <a
-                                href={msg.generatedImage.dataUrl}
-                                download={`transovo-${msg.generatedImage.id}.png`}
-                                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#eaf1ff] px-3 text-xs font-semibold text-[#0f3fc4] hover:bg-[#dce8ff]"
-                              >
-                                <Download className="size-3.5" aria-hidden />
-                                Download PNG
-                              </a>
-                              <Link
-                                href={hrefs.images}
-                                onClick={() =>
-                                  saveStudioHandoff({
-                                    prompt: msg.generatedImage!.prompt,
-                                    imageUrl: msg.generatedImage!.dataUrl,
-                                    transparent: msg.generatedImage!.transparent,
-                                  })
-                                }
-                                className="inline-flex h-8 items-center gap-1 rounded-lg border border-border bg-white px-3 text-xs font-medium text-[#0b1f33] hover:bg-muted"
-                              >
-                                Open in Images Studio
-                                <ArrowRight className="size-3.5" aria-hidden />
-                              </Link>
-                            </div>
-                          </div>
-                        )}
-                        {msg.error ? (
-                          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#df1b41]/25 bg-[#df1b41]/5 px-4 py-3 text-sm text-[#0b1f33]">
-                            <span>{msg.error}</span>
-                            <button
-                              type="button"
-                              data-testid="chat-regenerate-btn"
-                              disabled={streaming}
-                              onClick={() => regenerateAssistantResponse(msg.id)}
-                              className="inline-flex items-center gap-1.5 rounded-lg border border-[#df1b41]/30 bg-white px-2.5 py-1 text-xs font-medium text-[#0b1f33] hover:bg-[#fef2f2] disabled:opacity-50"
-                            >
-                              <RefreshCw className="size-3.5" aria-hidden />
-                              Retry
-                            </button>
-                          </div>
-                        ) : msg.text ? (
-                          <>
-                          {!isBareCalculatorEcho(msg.widget, msg.text) ? (
-                          <MarkdownAnswer
-                            text={msg.text}
-                            sources={msg.sources}
-                            citations={msg.citations}
-                            onSelectSource={(num, src) => handleSelectInlineSource(msg.id, num, src)}
-                          />
-                          ) : null}
-                          </>
-                        ) : msg.streaming ? (
-                          <div className="flex items-center gap-2 py-2 text-sm text-muted-foreground">
-                            <span className="inline-block size-2 animate-pulse rounded-full bg-[#1652f0]" />
-                            <span>Working on your answer…</span>
-                          </div>
-                        ) : null}
 
-                        {!msg.streaming && msg.followUps && msg.followUps.length > 0 && !msg.error && (
-                          <div className="mt-4 pt-3 border-t border-[#e8eff7]" data-testid="follow-up-questions">
-                            <div className="mb-2 text-[11px] font-semibold uppercase tracking-[0.06em] text-[#64748b]">
-                              Related follow-ups
+                          {/* UX-004: Mobile 1-row Answer-First pill bar (Answer | Sources | Videos | Images) */}
+                          {((msg.sources && msg.sources.length > 0) ||
+                            (msg.images && msg.images.length > 0) ||
+                            (msg.videos && msg.videos.length > 0)) && (
+                            <MobileResearchBar
+                              sources={msg.sources ?? []}
+                              images={msg.images ?? []}
+                              videos={msg.videos ?? []}
+                            />
+                          )}
+
+                          {msg.widget && <InstantWidgetCard widget={msg.widget} />}
+                          {msg.imageProgress && msg.streaming && (
+                            <div className="my-2 max-w-md rounded-2xl border border-[#1652f0]/20 bg-white px-4 py-3 shadow-xs">
+                              <div className="flex items-center gap-2.5 text-sm font-medium text-[#0b1f33]">
+                                <span className="inline-block size-2 animate-pulse rounded-full bg-[#1652f0]" />
+                                <span>{msg.imageProgress}</span>
+                              </div>
+                              <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-[#eef2f8]">
+                                <div
+                                  className="h-full w-2/3 animate-pulse rounded-full"
+                                  style={{ background: 'linear-gradient(90deg, #1652f0 0%, #38bdf8 60%, #2dd4bf 100%)' }}
+                                />
+                              </div>
                             </div>
-                            <div className="flex flex-col gap-1.5">
-                              {msg.followUps.map((q) => (
-                                <button
-                                  key={q}
-                                  type="button"
-                                  disabled={streaming}
-                                  onClick={() => void sendMessage(q)}
-                                  className="group flex items-center justify-between gap-3 rounded-xl border border-[#e2ebf5] bg-[#f8fafd] px-3.5 py-2.5 text-left text-[13.5px] font-medium text-[#0b1f33] transition-all hover:border-[#1652f0]/35 hover:bg-[#f2f6ff] hover:text-[#0f3fc4] disabled:cursor-not-allowed disabled:opacity-50"
+                          )}
+                          {msg.generatedImage && msg.generatedImage.dataUrl && (
+                            <div className="my-3 max-w-md overflow-hidden rounded-2xl border border-border bg-white shadow-sm">
+                              <div
+                                style={
+                                  msg.generatedImage.transparent
+                                    ? {
+                                        backgroundColor: '#f8fafc',
+                                        backgroundImage:
+                                          'linear-gradient(45deg, #e2e8f0 25%, transparent 25%), linear-gradient(-45deg, #e2e8f0 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #e2e8f0 75%), linear-gradient(-45deg, transparent 75%, #e2e8f0 75%)',
+                                        backgroundSize: '18px 18px',
+                                        backgroundPosition: '0 0, 0 9px, 9px -9px, -9px 0px',
+                                      }
+                                    : undefined
+                                }
+                                className="relative aspect-square w-full bg-[#f8fafc]"
+                              >
+                                <img
+                                  src={msg.generatedImage.dataUrl}
+                                  alt={msg.generatedImage.prompt}
+                                  onLoad={() => {
+                                    endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
+                                  }}
+                                  className={cn(
+                                    'size-full',
+                                    msg.generatedImage.transparent ? 'object-contain p-4' : 'object-cover',
+                                  )}
+                                />
+                                {msg.generatedImage.transparent && (
+                                  <span className="absolute top-2.5 left-2.5 rounded-full bg-white/95 px-2.5 py-0.5 text-[11px] font-semibold text-[#0f3fc4] shadow-xs">
+                                    Transparent PNG
+                                  </span>
+                                )}
+                              </div>
+                              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 px-3.5 py-2.5">
+                                <a
+                                  href={msg.generatedImage.dataUrl}
+                                  download={`transovo-${msg.generatedImage.id}.png`}
+                                  className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#eaf1ff] px-3 text-xs font-semibold text-[#0f3fc4] hover:bg-[#dce8ff]"
                                 >
-                                  <span className="min-w-0 flex-1">{q}</span>
-                                  <ArrowUpRight className="size-3.5 shrink-0 text-[#64748b] transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-[#1652f0]" aria-hidden />
-                                </button>
-                              ))}
+                                  <Download className="size-3.5" aria-hidden />
+                                  Download PNG
+                                </a>
+                                <Link
+                                  href={hrefs.images}
+                                  onClick={() =>
+                                    saveStudioHandoff({
+                                      prompt: msg.generatedImage!.prompt,
+                                      imageUrl: msg.generatedImage!.dataUrl,
+                                      transparent: msg.generatedImage!.transparent,
+                                    })
+                                  }
+                                  className="inline-flex h-8 items-center gap-1 rounded-lg border border-border bg-white px-3 text-xs font-medium text-[#0b1f33] hover:bg-muted"
+                                >
+                                  Open in Images Studio
+                                  <ArrowRight className="size-3.5" aria-hidden />
+                                </Link>
+                              </div>
                             </div>
-                          </div>
-                        )}
-                        {!msg.streaming && msg.text && !msg.error && (
-                          <div className="mt-2 flex items-center gap-3 pt-1">
-                            <button
-                              type="button"
-                              onClick={() => handleCopy(msg.id, msg.text)}
-                              className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                          )}
+                          {msg.error ? (
+                            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#df1b41]/25 bg-[#df1b41]/5 px-4 py-3 text-sm text-[#0b1f33]">
+                              <span>{msg.error}</span>
+                              <button
+                                type="button"
+                                data-testid="chat-regenerate-btn"
+                                disabled={streaming}
+                                onClick={() => regenerateAssistantResponse(msg.id)}
+                                className="inline-flex items-center gap-1.5 rounded-lg border border-[#df1b41]/30 bg-white px-2.5 py-1 text-xs font-medium text-[#0b1f33] hover:bg-[#fef2f2] disabled:opacity-50"
+                              >
+                                <RefreshCw className="size-3.5" aria-hidden />
+                                Retry
+                              </button>
+                            </div>
+                          ) : msg.text ? (
+                            <>
+                              {!isBareCalculatorEcho(msg.widget, msg.text) ? (
+                                <MarkdownAnswer
+                                  text={msg.text}
+                                  sources={msg.sources}
+                                  citations={msg.citations}
+                                  onSelectSource={(num, src) => handleSelectInlineSource(msg.id, num, src)}
+                                />
+                              ) : null}
+                            </>
+                          ) : msg.streaming ? (
+                            /* UX-006: Harbor breathing shimmer skeleton before first token */
+                            <div
+                              role="status"
+                              aria-live="polite"
+                              data-testid="pre-token-shimmer"
+                              className="max-w-[60ch] space-y-2.5 py-2"
                             >
-                              {copiedId === msg.id ? (
-                                <>
-                                  <Check className="size-3.5 text-[#0e8a5f]" aria-hidden />
-                                  Copied
-                                </>
-                              ) : (
-                                <>
-                                  <Copy className="size-3.5" aria-hidden />
-                                  Copy
-                                </>
+                              <span className="sr-only">Working on your answer</span>
+                              <div className="fc-shimmer-line h-3.5 w-[92%] rounded-full" />
+                              <div className="fc-shimmer-line h-3.5 w-[78%] rounded-full" />
+                              <div className="fc-shimmer-line h-3.5 w-[56%] rounded-full" />
+                            </div>
+                          ) : null}
+
+                          {!msg.streaming && msg.followUps && msg.followUps.length > 0 && !msg.error && (
+                            <div className="mt-4 border-t border-[#e8eff7] pt-3" data-testid="follow-up-questions">
+                              <div className="mb-2 text-[11px] font-semibold uppercase tracking-[0.06em] text-[#64748b]">
+                                Related follow-ups
+                              </div>
+                              <div className="flex flex-col gap-1.5">
+                                {msg.followUps.map((q) => (
+                                  <button
+                                    key={q}
+                                    type="button"
+                                    disabled={streaming}
+                                    onClick={() => void sendMessage(q)}
+                                    className="group flex items-center justify-between gap-3 rounded-xl border border-[#e2ebf5] bg-[#f8fafd] px-3.5 py-2.5 text-left text-[13.5px] font-medium text-[#0b1f33] transition-all hover:border-[#1652f0]/35 hover:bg-white hover:text-[#0f3fc4] hover:shadow-2xs disabled:opacity-50"
+                                  >
+                                    <span className="min-w-0 flex-1">{q}</span>
+                                    <ArrowUpRight className="size-3.5 shrink-0 text-[#64748b] transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-[#1652f0]" aria-hidden />
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+
+                          {/* UX-009: Upgraded Message Action Bar ([Copy] [Regenerate] [1/N] [Share] [Helpful] [Not helpful]) */}
+                          {!msg.streaming && msg.text && !msg.error && (
+                            <div className="mt-2 flex flex-wrap items-center gap-1 pt-1" data-testid="message-action-bar">
+                              <button
+                                type="button"
+                                onClick={() => handleCopy(msg.id, msg.text)}
+                                title="Copy answer"
+                                className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                              >
+                                {copiedId === msg.id ? (
+                                  <>
+                                    <Check className="size-3.5 text-[#0e8a5f]" aria-hidden />
+                                    <span>Copied</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Copy className="size-3.5" aria-hidden />
+                                    <span>Copy</span>
+                                  </>
+                                )}
+                              </button>
+                              <button
+                                type="button"
+                                data-testid="chat-regenerate-btn"
+                                disabled={streaming}
+                                onClick={() => regenerateAssistantResponse(msg.id)}
+                                title="Regenerate answer"
+                                className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50"
+                              >
+                                <RefreshCw className="size-3.5" aria-hidden />
+                                <span>Regenerate</span>
+                              </button>
+                              {versionCount > 1 && (
+                                <div
+                                  className="inline-flex items-center gap-0.5 rounded-lg border border-[#dce5f0] bg-[#f8fafd] px-1 py-0.5 text-[11px] font-medium tabular-nums text-[#334155]"
+                                  data-testid="version-switcher"
+                                >
+                                  <button
+                                    type="button"
+                                    disabled={activeVersionIdx <= 0}
+                                    onClick={() => switchAssistantVersion(msg.id, -1)}
+                                    aria-label="Previous version"
+                                    className="inline-flex size-5 items-center justify-center rounded hover:bg-white disabled:opacity-35"
+                                  >
+                                    <ChevronLeft className="size-3" />
+                                  </button>
+                                  <span className="px-1">
+                                    {activeVersionIdx + 1} / {versionCount}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    disabled={activeVersionIdx >= versionCount - 1}
+                                    onClick={() => switchAssistantVersion(msg.id, 1)}
+                                    aria-label="Next version"
+                                    className="inline-flex size-5 items-center justify-center rounded hover:bg-white disabled:opacity-35"
+                                  >
+                                    <ChevronRight className="size-3" />
+                                  </button>
+                                </div>
                               )}
-                            </button>
-                            <button
-                              type="button"
-                              data-testid="chat-regenerate-btn"
-                              disabled={streaming}
-                              onClick={() => regenerateAssistantResponse(msg.id)}
-                              className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50"
-                            >
-                              <RefreshCw className="size-3.5" aria-hidden />
-                              Regenerate
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                ))}
+                              <button
+                                type="button"
+                                onClick={() => handleShare(msg.id, msg.text)}
+                                title="Share or copy Markdown"
+                                data-testid="chat-share-btn"
+                                className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                              >
+                                {sharedId === msg.id ? (
+                                  <>
+                                    <Check className="size-3.5 text-[#0e8a5f]" aria-hidden />
+                                    <span>Copied</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Share2 className="size-3.5" aria-hidden />
+                                    <span className="hidden sm:inline">Share</span>
+                                  </>
+                                )}
+                              </button>
+                              <div className="ml-1 flex items-center gap-0.5 border-l border-[#e6ecf5] pl-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => handleFeedback(msg.id, 'up')}
+                                  aria-pressed={msg.feedback === 'up'}
+                                  aria-label="Helpful"
+                                  title="Helpful"
+                                  data-testid="chat-feedback-up"
+                                  className={cn(
+                                    'inline-flex size-7 items-center justify-center rounded-lg transition-colors',
+                                    msg.feedback === 'up'
+                                      ? 'bg-[#eaf7f1] text-[#0e8a5f]'
+                                      : 'text-muted-foreground hover:bg-muted hover:text-foreground',
+                                  )}
+                                >
+                                  <ThumbsUp className="size-3.5" aria-hidden />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleFeedback(msg.id, 'down')}
+                                  aria-pressed={msg.feedback === 'down'}
+                                  aria-label="Not helpful"
+                                  title="Not helpful"
+                                  data-testid="chat-feedback-down"
+                                  className={cn(
+                                    'inline-flex size-7 items-center justify-center rounded-lg transition-colors',
+                                    msg.feedback === 'down'
+                                      ? 'bg-[#fef2f2] text-[#df1b41]'
+                                      : 'text-muted-foreground hover:bg-muted hover:text-foreground',
+                                  )}
+                                >
+                                  <ThumbsDown className="size-3.5" aria-hidden />
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )
+                })}
 
                 <div
                   ref={endRef}
                   className="h-px w-full"
                   style={{
                     scrollMarginBottom:
-                      'calc(var(--fc-composer-h, 180px) + 28px + env(safe-area-inset-bottom, 0px) + var(--fc-vv-bottom, 0px))',
+                      'calc(var(--fc-composer-h, 110px) + 28px + env(safe-area-inset-bottom, 0px) + var(--fc-vv-bottom, 0px))',
                   }}
                 />
               </div>
@@ -2255,18 +2663,31 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
               )}
             </div>
 
-            {/* Sticky Bottom Composer */}
+            {/* Sticky Bottom Composer + Scroll-to-bottom FAB (UX-003, UX-009) */}
             <div
               ref={composerBarRef}
-              className="pointer-events-none sticky bottom-0 z-30 mt-auto w-full bg-gradient-to-t from-background via-background/95 to-transparent pt-6 pb-[calc(0.75rem+env(safe-area-inset-bottom)+var(--fc-vv-bottom,0px))]"
+              className="pointer-events-none sticky bottom-0 z-30 mt-auto w-full bg-gradient-to-t from-background via-background/95 to-transparent pt-6 pb-[calc(0.65rem+env(safe-area-inset-bottom)+var(--fc-vv-bottom,0px))]"
             >
               <div
                 className={cn(
-                  'mx-auto w-full px-5 sm:px-6 lg:px-8',
-                  activeResearchMsg ? 'max-w-[1240px] lg:flex lg:items-end lg:gap-7' : 'max-w-[960px]',
+                  'relative mx-auto w-full px-3 sm:px-6 lg:px-8',
+                  activeResearchMsg ? 'max-w-[1240px] lg:flex lg:items-end lg:gap-7' : 'max-w-[920px]',
                 )}
               >
-                <div className="pointer-events-auto min-w-0 flex-1">{renderComposer(Boolean(activeResearchMsg && !railCollapsed))}</div>
+                <div className="pointer-events-auto relative min-w-0 flex-1">
+                  {showScrollDown && (
+                    <button
+                      type="button"
+                      data-testid="scroll-to-bottom-fab"
+                      aria-label="Scroll to bottom"
+                      onClick={() => endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })}
+                      className="absolute -top-12 left-1/2 z-40 inline-flex size-9 -translate-x-1/2 items-center justify-center rounded-full border border-[#d6e0f0] bg-white/95 text-[#0b1f33] shadow-[0_6px_20px_-6px_rgba(11,31,51,0.28)] backdrop-blur transition-all hover:border-[#1652f0]/40 hover:bg-[#f4f8ff] hover:text-[#1652f0]"
+                    >
+                      <ArrowDown className="size-4" aria-hidden />
+                    </button>
+                  )}
+                  {renderComposer(Boolean(activeResearchMsg && !railCollapsed))}
+                </div>
                 {activeResearchMsg && !railCollapsed && <div className="hidden w-[280px] shrink-0 lg:block" aria-hidden />}
               </div>
             </div>
