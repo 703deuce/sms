@@ -76,6 +76,7 @@ import { hrefs } from '@/components/marketing/links'
 import { loadCreationsByIds, saveCreation, saveStudioHandoff } from '@/lib/image-gallery-db'
 import { CustomerSafeImageError, toCustomerSafeImageError } from '@/lib/image-error-copy'
 import { cn } from '@/lib/utils'
+import { SHOW_PHASE2_NAV_SURFACES } from '@/lib/sidebar-nav'
 import { useDialogDismiss } from '@/components/free-chat/use-dialog-dismiss'
 
 type ActivityStep = {
@@ -377,6 +378,29 @@ function ActivityRail({
       )}
     </div>
   )
+}
+
+/**
+ * Calculator answers: the instant calculator card already shows the result, and the model usually replies with just
+ * that bare number (e.g. "4"), which used to print a duplicate result line under the card. Hide the text only when it
+ * is nothing more than the result (optionally wrapped in markdown emphasis/code or ending in "=" / punctuation).
+ * Any real explanation beyond the bare number is kept.
+ */
+function isBareCalculatorEcho(widget: FreeChatWidget | null | undefined, text: string): boolean {
+  if (!widget || widget.kind !== 'calculator') return false
+  const unwrap = (value: string) => {
+    let out = value.trim()
+    for (const mark of ['**', '__', '`', '*', '_']) {
+      while (out.length > mark.length * 2 && out.startsWith(mark) && out.endsWith(mark)) {
+        out = out.slice(mark.length, out.length - mark.length).trim()
+      }
+    }
+    while (out.length > 0 && '.!='.includes(out[out.length - 1])) out = out.slice(0, -1).trim()
+    if (out.startsWith('=')) out = out.slice(1).trim()
+    return out
+  }
+  const answer = unwrap(text)
+  return answer.length > 0 && answer === unwrap(widget.result)
 }
 
 function MarkdownAnswer({
@@ -1421,6 +1445,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
             <span>Chat</span>
             <span className="rounded-full bg-[#eaf1ff] px-1.5 py-0.5 text-[10px] font-semibold text-[#0f3fc4]">Free</span>
           </button>
+          {SHOW_PHASE2_NAV_SURFACES && (
           <button
             type="button"
             role="tab"
@@ -1430,11 +1455,12 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
           >
             <Bot className="size-3.5" aria-hidden />
             <span>Agent</span>
-            <span className="hidden items-center gap-0.5 rounded-full border border-border bg-white/80 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground min-[380px]:inline-flex">
+            <span className="inline-flex items-center gap-0.5 rounded-full border border-border bg-white/80 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
               <Lock className="size-2.5" aria-hidden />
               Pro
             </span>
           </button>
+          )}
           <button
             type="button"
             role="tab"
@@ -1444,7 +1470,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
           >
             <Hammer className="size-3.5" aria-hidden />
             <span>Builder</span>
-            <span className="hidden items-center gap-0.5 rounded-full border border-border bg-white/80 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground min-[380px]:inline-flex">
+            <span className="inline-flex items-center gap-0.5 rounded-full border border-border bg-white/80 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
               <Lock className="size-2.5" aria-hidden />
               Pro
             </span>
@@ -1831,6 +1857,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
             >
               Images
             </Link>
+            {SHOW_PHASE2_NAV_SURFACES && (
             <button
               type="button"
               onClick={() => setProModal('agent')}
@@ -1838,6 +1865,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
             >
               Agent
             </button>
+            )}
             <button
               type="button"
               onClick={() => setProModal('builder')}
@@ -1933,8 +1961,8 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
             </div>
 
             {/* 3-Pillar Strip (Stripe-style hairline dividers): Agent, Builder, Images */}
-            <div className="mt-16 grid w-full max-w-[960px] grid-cols-1 gap-6 border-t border-border pt-10 sm:grid-cols-3">
-              {EMPTY_STATE_PILLARS.map((p) => {
+            <div className={cn('mt-16 grid w-full max-w-[960px] grid-cols-1 gap-6 border-t border-border pt-10', SHOW_PHASE2_NAV_SURFACES ? 'sm:grid-cols-3' : 'sm:grid-cols-2')}>
+              {EMPTY_STATE_PILLARS.filter((p) => SHOW_PHASE2_NAV_SURFACES || p.key !== 'agent').map((p) => {
                 const Icon = p.icon
                 const content = (
                   <>
@@ -2113,11 +2141,15 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
                             </button>
                           </div>
                         ) : msg.text ? (
+                          <>
+                          {!isBareCalculatorEcho(msg.widget, msg.text) ? (
                           <MarkdownAnswer
                             text={msg.text}
                             sources={msg.sources}
                             onSelectSource={(num, src) => handleSelectInlineSource(msg.id, num, src)}
                           />
+                          ) : null}
+                          </>
                         ) : msg.streaming ? (
                           <div className="flex items-center gap-2 py-2 text-sm text-muted-foreground">
                             <span className="inline-block size-2 animate-pulse rounded-full bg-[#1652f0]" />

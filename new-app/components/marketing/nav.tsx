@@ -7,11 +7,12 @@ import { hrefs } from './links'
 import { MarketingLogo } from './logo'
 import { PrimaryCta } from './cta'
 import { cn } from '../../lib/utils'
+import { SHOW_PHASE2_NAV_SURFACES } from '../../lib/sidebar-nav'
 
 const links = [
   { href: hrefs.chat, label: 'Free Chat' },
   { href: hrefs.images, label: 'Images' },
-  { href: hrefs.agent, label: 'Agent' },
+  ...(SHOW_PHASE2_NAV_SURFACES ? [{ href: hrefs.agent, label: 'Agent' }] : []),
   { href: hrefs.builder, label: 'Builder' },
   { href: hrefs.security, label: 'Security' },
 ] as const

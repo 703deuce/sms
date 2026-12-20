@@ -115,6 +115,21 @@ export const NAV_GROUP_LABELS: Partial<Record<SidebarNavGroup, string>> = {
   build: 'Build',
 }
 
+/**
+ * Phase 2 surfaces (Deuce t123u/t124u, Dec 19 2026): Agents and World are hidden from every main navigation menu
+ * and mode bar (left sidebar + mobile drawer, top headers, /chat composer mode tabs). No pages, routes, components,
+ * or APIs are removed; they still open by URL. Flip this to true in Phase 2 to restore every entry in one line.
+ */
+export const SHOW_PHASE2_NAV_SURFACES = false
+
+/** Nav ids that belong to Phase 2 and stay hidden while SHOW_PHASE2_NAV_SURFACES is false. */
+export const PHASE2_NAV_IDS: ReadonlySet<string> = new Set(['agent', 'world'])
+
+/** True when a Phase 2 surface (Agents / World) may appear in navigation and mode bars. */
+export function isPhase2NavVisible(): boolean {
+  return SHOW_PHASE2_NAV_SURFACES
+}
+
 /** Top-level Agents item (no bloated dropdown; internals live inside Agent Settings). */
 export const AGENT_PARENT: SidebarNavItem = { id: 'agent', label: 'Agents', href: '/app/agent-lab', icon: 'agentLab', group: 'top' }
 
@@ -142,7 +157,8 @@ export function visibleSidebarNav(f: SidebarNavFlags): SidebarNavItem[] {
   const base = buildSidebarNav(f).filter(
     (i) => i.id !== 'agent-lab' && i.id !== 'learn' && !(VIDEO_NAV_HIDDEN && VIDEO_NAV_IDS.has(i.id)),
   )
-  return [...AGENT_NAV, ...base]
+  const top = SHOW_PHASE2_NAV_SURFACES ? AGENT_NAV : AGENT_NAV.filter((i) => !PHASE2_NAV_IDS.has(i.id))
+  return [...top, ...base]
 }
 
 /** Which unified sidebar item is active for a path. */
