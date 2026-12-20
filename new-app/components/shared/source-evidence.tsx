@@ -13,16 +13,18 @@ import {
 import { createPortal } from 'react-dom'
 import { ExternalLink, Globe, Quote, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { domainOfUrl, normalizeEvidenceUrl, type SourceEvidenceItem } from '@/lib/source-evidence'
 import {
-  claimFromRenderedBlock,
-  domainOfUrl,
-  evidenceForRenderedClaim,
-  normalizeEvidenceUrl,
-  type SourceEvidenceItem,
-} from '@/lib/source-evidence'
+  citationIdFromHref,
+  citationToEvidenceItem,
+  resolveVerifiedCitation,
+  type CitationMap,
+} from '@/lib/citation-binding'
 
 type SourceEvidenceContextValue = {
   sources: SourceEvidenceItem[]
+  /** Deterministic per-citation evidence from SSE \`sources\`/\`done\` (absent on reloaded persisted chats). */
+  citations?: CitationMap
   findByUrl: (url: string) => SourceEvidenceItem | undefined
   indexOfUrl?: (url: string) => number | undefined
   onSelectSource?: (sourceNumber: number, source: SourceEvidenceItem) => void
@@ -35,10 +37,12 @@ const SourceEvidenceContext = createContext<SourceEvidenceContextValue>({
 
 export function SourceEvidenceProvider({
   sources,
+  citations,
   onSelectSource,
   children,
 }: {
   sources?: SourceEvidenceItem[]
+  citations?: CitationMap
   onSelectSource?: (sourceNumber: number, source: SourceEvidenceItem) => void
   children: ReactNode
 }) {
@@ -55,11 +59,12 @@ export function SourceEvidenceProvider({
     }
     return {
       sources: list,
+      citations,
       findByUrl: (url: string) => map.get(normalizeEvidenceUrl(url)),
       indexOfUrl: (url: string) => indexMap.get(normalizeEvidenceUrl(url)),
       onSelectSource,
     }
-  }, [sources, onSelectSource])
+  }, [sources, citations, onSelectSource])
 
   return <SourceEvidenceContext.Provider value={value}>{children}</SourceEvidenceContext.Provider>
 }
@@ -172,7 +177,7 @@ function SourceEvidencePopover({
       </div>
 
       <div className={cn('overflow-y-auto', mobile ? 'max-h-[52vh] px-4 py-3.5' : 'max-h-[240px] px-3.5 py-3')}>
-        {source.excerpt ? (
+        {verified && source.excerpt ? (
           <div className="space-y-1.5">
             <div
               className={cn(
@@ -181,9 +186,9 @@ function SourceEvidencePopover({
               )}
             >
               <Quote className="size-3 text-[#1652f0]" aria-hidden />
-              <span>{verified ? 'Source passage' : 'Page preview'}</span>
+              <span>Source passage</span>
             </div>
-            <HighlightedExcerpt excerpt={source.excerpt} highlight={verified ? source.highlight : undefined} mobile={mobile} />
+            <HighlightedExcerpt excerpt={source.excerpt} highlight={source.highlight} mobile={mobile} />
           </div>
         ) : (
           <p className="text-xs leading-relaxed text-[#64748b]">
@@ -316,16 +321,25 @@ export function InlineCitationLink({
   children: ReactNode
   variant?: 'free-chat' | 'agent'
 }) {
-  const { findByUrl, indexOfUrl, onSelectSource } = useSourceEvidence()
-  const isHttp = typeof href === 'string' && /^https?:\/\//i.test(href)
-  const sourceNumber = isHttp && href && indexOfUrl ? indexOfUrl(href) : undefined
-  // Perplexity-style: any inline citation that maps to a listed source shows its source number.
-  const showNumberPill = Boolean(sourceNumber)
+  const { sources, citations, findByUrl, indexOfUrl, onSelectSource } = useSourceEvidence()
+  // Deterministic citation anchor: [N](#cite-cK). Bound by citationId only, never by rendered text.
+  const citationId = citationIdFromHref(href)
+  const citation = useMemo(
+    () => (citationId ? resolveVerifiedCitation(citationId, citations, sources) : null),
+    [citationId, citations, sources],
+  )
 
-  const resolvedSource = useMemo<SourceEvidenceItem | null>(() => {
-    if (!isHttp || !href) return null
+  const isHttp = typeof href === 'string' && /^https?:\/\//i.test(href)
+  const legacyNumber = isHttp && href && indexOfUrl ? indexOfUrl(href) : undefined
+
+  const legacySource = useMemo<SourceEvidenceItem | null>(() => {
+    if (citationId || !isHttp || !href) return null
     const found = findByUrl(href)
-    if (found) return found
+    if (found) {
+      // Legacy [N](url) chats: show the source-level quote only when it is itself verified.
+      if (found.verified === true && typeof found.highlight === 'string' && found.highlight.trim()) return found
+      return { ...found, excerpt: undefined, highlight: undefined, fragmentUrl: found.url.split('#')[0], verified: false }
+    }
     const domain = domainOfUrl(href)
     if (!domain) return null
     const labelText = typeof children === 'string' ? children.trim() : ''
@@ -335,44 +349,25 @@ export function InlineCitationLink({
       domain,
       fragmentUrl: href,
     }
-  }, [isHttp, href, findByUrl, children])
+  }, [citationId, isHttp, href, findByUrl, children])
+
+  const resolvedSource = useMemo<SourceEvidenceItem | null>(
+    () => (citation ? citationToEvidenceItem(citation) : legacySource),
+    [citation, legacySource],
+  )
+  const sourceNumber = citation ? citation.sourceIndex : legacyNumber
+  // Perplexity-style: any inline citation that maps to a listed source shows its source number.
+  const showNumberPill = Boolean(sourceNumber)
 
   const { open, mobile, anchor, triggerRef, openFromEl, scheduleClose, closeNow, clearTimer } =
     useEvidenceTrigger(resolvedSource)
-  const [citationSource, setCitationSource] = useState<SourceEvidenceItem | null>(null)
 
-  /** Resolve evidence for THIS citation occurrence from the sentence right beside it. */
-  const resolveForCitation = (el: HTMLElement | null): SourceEvidenceItem | null => {
-    if (!resolvedSource || !el) return resolvedSource
-    const block =
-      (el.closest('p, li, td, th, blockquote, h1, h2, h3, h4, h5, h6, dd, dt') as HTMLElement | null) ?? el.parentElement
-    if (!block) return resolvedSource
-    let offset = -1
-    const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT)
-    let acc = 0
-    let node: Node | null
-    while ((node = walker.nextNode())) {
-      if (el.contains(node)) {
-        offset = acc
-        break
-      }
-      acc += node.textContent?.length ?? 0
-    }
-    if (offset < 0) return resolvedSource
-    const blockText = block.textContent ?? ''
-    const label = el.textContent ?? ''
-    const claim = claimFromRenderedBlock(blockText, offset, offset + label.length)
-    const ev = evidenceForRenderedClaim(resolvedSource, claim)
-    return {
-      ...resolvedSource,
-      excerpt: ev.excerpt,
-      highlight: ev.verified ? ev.highlight : undefined,
-      fragmentUrl: ev.verified ? ev.fragmentUrl : resolvedSource.url.split('#')[0],
-      verified: ev.verified,
-    }
-  }
+  // Defense-in-depth: a #cite- pill whose citationId is unknown or not verified is never rendered.
+  if (citationId && !citation) return null
 
-  if (!isHttp || !href || !resolvedSource) {
+  if (!resolvedSource) {
+    // A stray #cite- anchor never becomes a clickable link; any other link renders as before.
+    if (typeof href === 'string' && href.startsWith('#cite-')) return null
     return (
       <a href={href} target="_blank" rel="noopener noreferrer">
         {children}
@@ -380,8 +375,9 @@ export function InlineCitationLink({
     )
   }
 
-  const shown = citationSource ?? resolvedSource
-  const openUrl = shown.verified && shown.fragmentUrl ? shown.fragmentUrl : resolvedSource.url.split('#')[0]
+  const shown = resolvedSource
+  const isCitationPill = Boolean(citationId) || Boolean(legacyNumber)
+  const openUrl = shown.verified && shown.fragmentUrl ? shown.fragmentUrl : shown.url.split('#')[0]
 
   return (
     <>
@@ -392,10 +388,10 @@ export function InlineCitationLink({
         href={openUrl}
         target="_blank"
         rel="noopener noreferrer"
-        data-citation-link="true"
+        data-citation-link={isCitationPill ? 'true' : undefined}
+        data-citation-id={citationId ?? undefined}
         onMouseEnter={(e) => {
           if (typeof window !== 'undefined' && window.innerWidth >= 640) {
-            setCitationSource(resolveForCitation(e.currentTarget))
             openFromEl(e.currentTarget, false)
           }
         }}
@@ -403,7 +399,6 @@ export function InlineCitationLink({
           if (!mobile) scheduleClose()
         }}
         onFocus={(e) => {
-          setCitationSource(resolveForCitation(e.currentTarget))
           openFromEl(e.currentTarget, false)
         }}
         onClick={(e) => {
@@ -411,17 +406,14 @@ export function InlineCitationLink({
           const isCoarse = typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches
           if ((isSmall || isCoarse) && !open) {
             e.preventDefault()
-            setCitationSource(resolveForCitation(e.currentTarget))
             openFromEl(e.currentTarget, true)
             return
           }
           const isDesktop = typeof window !== 'undefined' && window.innerWidth >= 1024
           if (isDesktop && onSelectSource && sourceNumber) {
             e.preventDefault()
-            const resolved = resolveForCitation(e.currentTarget) ?? resolvedSource
-            setCitationSource(resolved)
             closeNow()
-            onSelectSource(sourceNumber, resolved)
+            onSelectSource(sourceNumber, shown)
           }
         }}
         data-citation-number={showNumberPill ? sourceNumber : undefined}

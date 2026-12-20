@@ -73,6 +73,7 @@ import {
   type FreeChatWidget,
 } from '@/lib/free-chat-types'
 import type { SourceEvidenceItem } from '@/lib/source-evidence'
+import { asCitationMap, type CitationMap } from '@/lib/citation-binding'
 import { hrefs } from '@/components/marketing/links'
 import { loadCreationsByIds, saveCreation, saveStudioHandoff } from '@/lib/image-gallery-db'
 import { CustomerSafeImageError, toCustomerSafeImageError } from '@/lib/image-error-copy'
@@ -119,6 +120,8 @@ type ChatMessage = {
   attachments?: ChatAttachmentBadge[]
   activities?: ActivityStep[]
   sources?: SourceItem[]
+  /** Deterministic per-citation evidence keyed by citationId ([N](#cite-cK)). */
+  citations?: CitationMap
   images?: ResearchImageItem[]
   videos?: FreeChatVideo[]
   widget?: FreeChatWidget | null
@@ -416,15 +419,17 @@ function isBareCalculatorEcho(widget: FreeChatWidget | null | undefined, text: s
 function MarkdownAnswer({
   text,
   sources,
+  citations,
   onSelectSource,
 }: {
   text: string
   sources?: SourceItem[]
+  citations?: CitationMap
   onSelectSource?: (sourceNumber: number, source: SourceItem) => void
 }) {
   const segments = splitMessageArtifacts(text)
   return (
-    <SourceEvidenceProvider sources={sources} onSelectSource={onSelectSource}>
+    <SourceEvidenceProvider sources={sources} citations={citations} onSelectSource={onSelectSource}>
       <div className="fc-md min-w-0 max-w-full text-[15px] leading-[1.68] text-[#0b1f33]">
         {segments.map((seg, idx) => {
           if (seg.type === 'csv') {
@@ -444,6 +449,7 @@ function MarkdownAnswer({
                 title={seg.title}
                 content={seg.content}
                 sources={sources}
+                citations={citations}
               />
             )
           }
@@ -660,6 +666,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
         role: m.role,
         text: m.text,
         sources: m.sources,
+        citations: m.citations,
         images: m.images,
         videos: m.videos,
         widget: m.widget,
@@ -1237,7 +1244,8 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
             // Server sends the full ranked, deduped, capped (<= 8) snapshot each time sources change.
             const list: SourceItem[] = Array.isArray(payload.sources) ? payload.sources : [payload as SourceItem]
             setSelectedResearchMsgId(asstId)
-            patchAssistant((m) => ({ ...m, sources: list }))
+            const citations = asCitationMap(payload.citations)
+            patchAssistant((m) => ({ ...m, sources: list, citations: citations ?? m.citations }))
           } else if (eventName === 'images') {
             const imgs: ResearchImageItem[] = Array.isArray(payload.images) ? payload.images : []
             if (imgs.length > 0) {
@@ -1263,6 +1271,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
               ...m,
               text: typeof payload.text === 'string' && payload.text ? payload.text : m.text,
               sources: Array.isArray(payload.sources) ? payload.sources : m.sources,
+              citations: asCitationMap(payload.citations) ?? m.citations,
               images: Array.isArray(payload.images) && payload.images.length ? payload.images : m.images,
               videos: Array.isArray(payload.videos) && payload.videos.length ? payload.videos : m.videos,
               widget: payload.widget ?? m.widget,
@@ -2160,6 +2169,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
                           <MarkdownAnswer
                             text={msg.text}
                             sources={msg.sources}
+                            citations={msg.citations}
                             onSelectSource={(num, src) => handleSelectInlineSource(msg.id, num, src)}
                           />
                           ) : null}

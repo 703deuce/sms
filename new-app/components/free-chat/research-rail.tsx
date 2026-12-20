@@ -429,13 +429,13 @@ function CollapsibleSourceCard({
 
       {expanded && (
         <div className="border-t border-[#edf2f7] bg-[#f8fafd]/75 px-3 py-2.5">
-          {shown.excerpt ? (
+          {verified && shown.excerpt ? (
             <div className="space-y-1.5">
               <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-[#64748b]">
                 <Quote className="size-2.5 text-[#1652f0]" aria-hidden />
-                <span>{verified ? 'Source passage' : 'Page preview'}</span>
+                <span>Source passage</span>
               </div>
-              <HighlightedQuote excerpt={shown.excerpt} highlight={verified ? shown.highlight : undefined} />
+              <HighlightedQuote excerpt={shown.excerpt} highlight={shown.highlight} />
             </div>
           ) : (
             <p className="text-[12px] leading-relaxed text-[#64748b]">
