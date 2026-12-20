@@ -301,7 +301,11 @@ function ProviderRow({ icon: Icon, title, description, checked, onChange }: { ic
         aria-checked={checked}
         aria-label={`Toggle ${title}`}
         onClick={() => onChange(!checked)}
-        className={cn('relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors', checked ? 'bg-blue-600' : 'bg-slate-200')}
+        className={cn(
+        'relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors max-md:h-11 max-md:bg-transparent',
+        "max-md:before:absolute max-md:before:inset-x-0 max-md:before:top-1/2 max-md:before:h-6 max-md:before:-translate-y-1/2 max-md:before:rounded-full max-md:before:content-[''] [&>span]:z-10",
+        checked ? 'bg-blue-600 max-md:before:bg-blue-600' : 'bg-slate-200 max-md:before:bg-slate-200',
+      )}
       >
         <span className={cn('inline-flex size-4 transform items-center justify-center rounded-full bg-white shadow-xs transition-transform', checked ? 'translate-x-6' : 'translate-x-1')}>
           {checked && <Check className="size-2.5 text-blue-600" />}

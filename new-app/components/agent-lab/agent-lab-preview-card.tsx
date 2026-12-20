@@ -44,7 +44,12 @@ function PreviewCard({ id }: { id: string }) {
   const [open, setOpen] = useState(false)
   useEffect(() => {
     let live = true
-    fetch(`${base}/__preview/status`, { cache: 'no-store' })
+    // Slug previews live on another origin (*.sites.transovo.ai): check readiness through our same-origin API so the
+    // browser never makes a cross-origin request that fails CORS. Preview-id bases are already same-origin.
+    const statusUrl = base.startsWith('https://')
+      ? `/api/agent-lab/preview-status?slug=${encodeURIComponent(id)}`
+      : `${base}/__preview/status`
+    fetch(statusUrl, { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : null))
       .then((j) => { if (live) setSt(j ?? { status: 'missing' }) })
       .catch(() => { if (live) setSt({ status: 'missing' }) })

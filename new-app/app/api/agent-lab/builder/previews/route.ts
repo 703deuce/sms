@@ -10,6 +10,18 @@ export async function GET(req: Request) {
     const chat = new URL(req.url).searchParams.get('chat') ?? ''
     const auth = await requireBuilderAccess(req, chat)
     if (!auth.ok) return auth.response
+    // Optional slug availability check: GET ?chat=<id>&slug=<slug> answers 200 { available } (same source as POST check-slug).
+    const slug = new URL(req.url).searchParams.get('slug')
+    if (slug !== null) {
+      const chk = await harnessBuilderFeature<{ ok?: boolean; slug?: string; slugAvailable?: boolean; reason?: string }>('POST', chat, '/hosting', {
+        action: 'check-slug',
+        slug,
+      })
+      return Response.json(
+        { ok: chk.ok !== false, slug: chk.slug ?? slug, available: chk.slugAvailable === true, slugAvailable: chk.slugAvailable === true, ...(chk.reason ? { reason: chk.reason } : {}) },
+        { headers: { 'Cache-Control': 'no-store' } },
+      )
+    }
     const [state, hosting, runtime] = await Promise.all([
       harnessBuilderPreviews(chat),
       harnessBuilderFeature<Record<string, unknown>>('GET', chat, '/hosting').catch(() => null),

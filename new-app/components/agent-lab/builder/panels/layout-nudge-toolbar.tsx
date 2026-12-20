@@ -335,19 +335,19 @@ export function LayoutNudgeToolbar({
         <div className="grid grid-cols-2 gap-1.5">
           {(
             [
-              { key: 'marginTop', label: 'Top Margin', prefix: 'mt' },
-              { key: 'marginBottom', label: 'Bottom Margin', prefix: 'mb' },
-              { key: 'paddingX', label: 'Horizontal Pad', prefix: 'px' },
-              { key: 'paddingY', label: 'Vertical Pad', prefix: 'py' },
-              { key: 'gap', label: 'Flex / Grid Gap', prefix: 'gap' },
+              { key: 'marginTop', label: 'Margin Top', prefix: 'mt' },
+              { key: 'marginBottom', label: 'Margin Bottom', prefix: 'mb' },
+              { key: 'paddingX', label: 'Padding X', prefix: 'px' },
+              { key: 'paddingY', label: 'Padding Y', prefix: 'py' },
+              { key: 'gap', label: 'Gap', prefix: 'gap' },
             ] as const
           ).map(({ key, label, prefix }) => (
             <div
               key={key}
-              className="flex items-center justify-between gap-1 rounded-xl border border-slate-200 bg-white px-2 py-1.5"
+              className="flex flex-wrap items-center justify-between gap-x-1 gap-y-1 rounded-xl border border-slate-200 bg-white px-2 py-1.5"
             >
-              <div className="min-w-0">
-                <div className="truncate text-[10px] font-medium text-slate-500">{label}</div>
+              <div className="min-w-0 shrink-0">
+                <div className="whitespace-nowrap text-[10px] font-medium text-slate-500" data-spacing-label={key}>{label}</div>
                 <div className="font-mono text-[11px] font-semibold text-slate-800">
                   {prefix}-{layout[key]}
                 </div>
@@ -440,7 +440,7 @@ export function LayoutNudgeToolbar({
             <div className="font-mono text-xs font-semibold text-slate-800">
               X: {layout.nudgeX}px · Y: {layout.nudgeY}px
             </div>
-            <p className="text-[11px] leading-snug text-slate-500">
+            <p className="whitespace-normal break-words text-[11px] leading-snug text-slate-500 [overflow-wrap:anywhere]" data-testid="layout-nudge-helper">
               {isMobileViewport
                 ? 'Horizontal nudge is locked on Mobile (390px) to guarantee 0px overflow.'
                 : 'Uses md:translate-* classes so 390px mobile resets cleanly to natural flow.'}

@@ -60,7 +60,7 @@ export function PublishSheet({
 }) {
   const currentSlug = pubState.slug || entry?.published?.slug || null
   const [slug, setSlug] = useState(() => currentSlug || slugifyName(app || projectTitle || 'my-site'))
-  const [slugState, setSlugState] = useState<'idle' | 'checking' | 'available' | 'taken' | 'invalid'>('idle')
+  const [slugState, setSlugState] = useState<'idle' | 'checking' | 'available' | 'taken' | 'invalid' | 'unknown'>('idle')
   const [checks, setChecks] = useState<{
     seo: SeoReport | null
     seoDone: boolean
@@ -133,24 +133,30 @@ export function PublishSheet({
     setSlugState('checking')
     const ctl = new AbortController()
     const timer = setTimeout(() => {
-      fetch(`/api/agent-lab/builder/previews?slug=${encodeURIComponent(s)}`, {
+      // Same-origin slug check (POST action=check-slug). Truthful: "available" only on HTTP 200 + slugAvailable === true.
+      fetch('/api/agent-lab/builder/previews', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ chat, action: 'check-slug', slug: s }),
         signal: ctl.signal,
         cache: 'no-store',
       })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((d: { available?: boolean } | null) => {
+        .then(async (r) => (r.ok ? ((await r.json().catch(() => null)) as { ok?: boolean; slugAvailable?: boolean; reason?: string } | null) : null))
+        .then((d) => {
           if (ctl.signal.aborted) return
-          setSlugState(d?.available === false ? 'taken' : 'available')
+          if (!d || d.ok === false || typeof d.slugAvailable !== 'boolean') setSlugState('unknown')
+          else if (d.slugAvailable) setSlugState('available')
+          else setSlugState(d.reason ? 'invalid' : 'taken')
         })
         .catch(() => {
-          if (!ctl.signal.aborted) setSlugState('available')
+          if (!ctl.signal.aborted) setSlugState('unknown')
         })
     }, 400)
     return () => {
       clearTimeout(timer)
       ctl.abort()
     }
-  }, [slug, currentSlug])
+  }, [slug, currentSlug, chat])
 
   const findings = (checks.security ?? []).reduce((n, r) => n + (r.findings?.length ?? 0), 0)
   const secBlocked = checks.secDone && findings > 0
@@ -359,7 +365,9 @@ export function PublishSheet({
                     ? 'font-medium text-red-600'
                     : slugState === 'available'
                       ? 'font-medium text-emerald-700'
-                      : 'text-slate-500',
+                      : slugState === 'unknown'
+                        ? 'font-medium text-amber-700'
+                        : 'text-slate-500',
                 )}
               >
                 {slugState === 'checking'
@@ -368,7 +376,11 @@ export function PublishSheet({
                     ? 'Address already taken — try another.'
                     : slugState === 'invalid'
                       ? 'Use lowercase letters, numbers, and hyphens.'
-                      : 'Address available'}
+                      : slugState === 'unknown'
+                        ? 'Could not check availability'
+                        : slugState === 'available'
+                          ? 'Address available'
+                          : ''}
               </span>
               {liveUrl && (
                 <button
