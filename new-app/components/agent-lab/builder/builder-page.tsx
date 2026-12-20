@@ -193,6 +193,16 @@ function BuilderHome() {
   // Plan first: the agent writes a plan and waits for the customer's approval card before it builds (stock plan mode).
   // On for a first project (Dec 6 study fix): beginners are steered into plan/questions by default, like both benchmarks.
   const [planFirst, setPlanFirst] = useState(true)
+  useEffect(() => {
+    if (typeof window === undefined) return
+    const sp = new URLSearchParams(window.location.search)
+    if (sp.get(p)) return
+    const qPrompt = sp.get(prompt)?.trim().slice(0, 2000)
+    const qMode = sp.get(mode)
+    if (qPrompt) setDraft(qPrompt)
+    if (qMode === fast) setPlanFirst(false)
+    else if (qMode === plan) setPlanFirst(true)
+  }, [])
   // The rotating example line under the prompt box: a complete, real ask the customer can take over in one click.
   const [exIdx, setExIdx] = useState(0)
   useEffect(() => {
