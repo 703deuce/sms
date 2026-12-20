@@ -277,6 +277,7 @@ export function SelectToggle({ ve, disabled }: { ve: ReturnType<typeof useVisual
       title="Select an element in the preview and ask about it"
       onClick={() => ve.setSelecting(!ve.selecting)}
       disabled={disabled || !ve.supported}
+      className="max-md:size-11"
       data-builder="select-toggle"
     >
       <Crosshair className="size-4" />

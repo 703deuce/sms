@@ -55,7 +55,7 @@ export function SelfCheckToggle({ on, set }: { on: boolean; set: (v: boolean) =>
       aria-label="Self-check"
       title={on ? 'Self-check is on: the agent clicks through each change in your preview and shows you screenshots' : 'Turn on Self-check: watch the agent click through each change in your preview'}
       onClick={() => set(!on)}
-      className={cn(on && 'bg-primary/10 text-primary')}
+      className={cn('max-md:size-11', on && 'bg-primary/10 text-primary')}
       data-builder-selfcheck={on ? 'on' : 'off'}
     >
       <ScanEye className="size-4" />

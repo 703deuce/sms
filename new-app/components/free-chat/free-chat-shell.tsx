@@ -191,7 +191,7 @@ const STARTER_PROMPTS = [
 
 const PRO_MODES = {
   agent: {
-    badge: 'Agent · Pro',
+    badge: 'Transovo Agent',
     icon: Bot,
     title: 'Autonomous AI Agent with its own computer',
     subtitle: 'Go beyond chat. Hand off real multi-step work and watch Transovo Agent execute it end to end.',
@@ -204,7 +204,7 @@ const PRO_MODES = {
     href: hrefs.app,
   },
   builder: {
-    badge: 'Builder · Pro',
+    badge: 'Transovo Builder',
     icon: Hammer,
     title: 'High-craft websites & web apps, live in minutes',
     subtitle: 'Describe what you want. Transovo Builder designs, builds, previews, and publishes production web apps.',
@@ -1478,10 +1478,6 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
           >
             <Bot className="size-3.5" aria-hidden />
             <span>Agent</span>
-            <span className="inline-flex items-center gap-0.5 rounded-full border border-border bg-white/80 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
-              <Lock className="size-2.5" aria-hidden />
-              Pro
-            </span>
           </button>
           )}
           <button
@@ -1493,10 +1489,6 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
           >
             <Hammer className="size-3.5" aria-hidden />
             <span>Builder</span>
-            <span className="inline-flex items-center gap-0.5 rounded-full border border-border bg-white/80 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
-              <Lock className="size-2.5" aria-hidden />
-              Pro
-            </span>
           </button>
         </div>
 

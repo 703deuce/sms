@@ -526,6 +526,9 @@ function useBuilderChat(id: string) {
   // 'loading' until the server answers; 'queued' only for a project this page just started (its first message is waiting).
   const [status, setStatus] = useState('loading')
   const [title, setTitle] = useState('New project')
+  // The projects list title (customer rename in Builder meta, else the project record) is the name shown on Home.
+  // The conversation payload often still says "New conversation", so that generic label must not replace the real title.
+  const projectTitleRef = useRef<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const lastTs = useRef<string | null>(null)
   // Preview state and open question cards are PUSHED on the live stream (`builder` / `questions` frames); the preview state is
@@ -561,7 +564,8 @@ function useBuilderChat(id: string) {
     // catch-up on open / reconnect: the server's queue is the truth for messages still waiting (item 8)
     if (d.queued) setQueued(d.queued.map((q) => ({ id: q.id, text: q.text, at: Date.now() })))
     setStatus(d.status)
-    if (d.title) setTitle(d.title)
+    if (projectTitleRef.current) setTitle(projectTitleRef.current)
+    else if (d.title && d.title !== 'New conversation') setTitle(d.title)
     setItems((prev) => mergeBuilderItems(prev, d.items))
     return d.status
   }, [id])
@@ -726,7 +730,7 @@ function useBuilderChat(id: string) {
     }
   }, [id, queued])
 
-  return { items, status, title, error, send, reload: load, pv, setPv, questions, builderEv, queued, sendLater, queueAct, newBuild, verify, sentBack }
+  return { items, status, title, setTitle, projectTitleRef, error, send, reload: load, pv, setPv, questions, builderEv, queued, sendLater, queueAct, newBuild, verify, sentBack }
 }
 
 type Pane = 'preview' | 'code' | 'database' | 'secrets' | 'seo' | 'history' | 'forms'
@@ -751,7 +755,22 @@ export function writePlanFirst(chat: string, on: boolean) {
 }
 
 function BuilderWorkspace({ id }: { id: string }) {
-  const { items: allItems, status, title, error, send, pv, setPv, questions, builderEv, queued, sendLater, queueAct, newBuild, verify, sentBack } = useBuilderChat(id)
+  const { items: allItems, status, title, setTitle, projectTitleRef, error, send, pv, setPv, questions, builderEv, queued, sendLater, queueAct, newBuild, verify, sentBack } = useBuilderChat(id)
+  useEffect(() => {
+    let live = true
+    api<{ projects: Project[] }>('/api/agent-lab/builder/projects')
+      .then((d) => {
+        const p = d.projects.find((x) => x.id === id)
+        const next = p?.title?.trim()
+        if (!live || !next || next === 'New conversation') return
+        projectTitleRef.current = next
+        setTitle(next)
+      })
+      .catch(() => undefined)
+    return () => {
+      live = false
+    }
+  }, [id, projectTitleRef, setTitle])
   const running = RUNNING.has(status)
   // LC11: replies the finish check sent back are never shown, and the run's final answer waits until the platform completes the job
   const hidden = useMemo(() => rejectedIds(sentBack), [sentBack])
@@ -1186,13 +1205,13 @@ function BuilderWorkspace({ id }: { id: string }) {
             data-builder-input="chat"
           />
           <div className="flex items-center gap-1">
-            <Button type="button" variant="ghost" size="icon" className="size-8 shrink-0" aria-label="Attach files" onClick={() => fileInput.current?.click()}>
+            <Button type="button" variant="ghost" size="icon" className="size-8 shrink-0 max-md:size-11" aria-label="Attach files" onClick={() => fileInput.current?.click()}>
               <Paperclip className="size-4" />
             </Button>
             <SelectToggle ve={ve} disabled={!current} />
             <SelfCheckToggle on={selfCheck} set={setSelfCheck} />
             {!running ? (
-              <Button type="button" variant="ghost" size="sm" role="switch" aria-checked={planNext} aria-label="Plan first" title="Plan this change first: you get an editable plan and a Build button" onClick={() => setPlanNext((v) => !v)} className={cn('h-8 shrink-0 gap-1 px-2', planNext && 'bg-primary/10 text-primary')} data-builder-plan-next={planNext ? 'on' : 'off'}>
+              <Button type="button" variant="ghost" size="sm" role="switch" aria-checked={planNext} aria-label="Plan first" title="Plan this change first: you get an editable plan and a Build button" onClick={() => setPlanNext((v) => !v)} className={cn('h-8 shrink-0 gap-1 px-2 max-md:h-11 max-md:min-w-11', planNext && 'bg-primary/10 text-primary')} data-builder-plan-next={planNext ? 'on' : 'off'}>
                 <ListChecks className="size-4" /> <span className="text-xs">Plan first</span>
               </Button>
             ) : null}
@@ -1225,7 +1244,7 @@ function BuilderWorkspace({ id }: { id: string }) {
               {isMobile ? (
                 <VoiceButton disabled={transcribing} busy={transcribing} onRecorded={(f) => void transcribeInto(f)} onRecordingChange={setRecording} stopRef={stopRecordingRef} />
               ) : null}
-              <Button type="button" size="icon" aria-label="Send" onClick={() => void submit()} disabled={!draft.trim() && !files.length} data-builder-send="chat" className="size-8 max-md:size-10 max-md:rounded-full">
+              <Button type="button" size="icon" aria-label="Send" onClick={() => void submit()} disabled={!draft.trim() && !files.length} data-builder-send="chat" className="size-8 max-md:size-11 max-md:rounded-full">
                 <Send className="size-4" />
               </Button>
             </div>
@@ -1553,7 +1572,7 @@ function BuilderWorkspace({ id }: { id: string }) {
             </span>
           </button>
           {doneBuilding ? (
-            <Button type="button" size="sm" className="h-9 shrink-0 gap-1.5 rounded-full bg-brand-gradient px-3.5 text-white" onClick={() => setPublishOpen(true)} data-builder="publish">
+            <Button type="button" size="sm" className="h-9 shrink-0 gap-1.5 rounded-full bg-brand-gradient px-3.5 text-white max-md:h-11" onClick={() => setPublishOpen(true)} data-builder="publish">
               <Rocket className="size-4" /> {isPublished ? 'Update' : 'Publish'}
             </Button>
           ) : null}
