@@ -888,3 +888,49 @@ export async function harnessSoulChatId(): Promise<string | null> {
     .sort((a, b) => String(b.updatedAt ?? b.createdAt ?? '').localeCompare(String(a.updatedAt ?? a.createdAt ?? '')))
   return own[0]?.id ?? null
 }
+
+/** Generic thin BFF proxy for Builder V1 Competitor Features (BLD-FEAT-001..008) in launcher-rs. */
+export async function harnessBuilderFeature<T = Record<string, unknown>>(
+  method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE',
+  id: string,
+  subpath: string,
+  body?: unknown,
+  timeoutMs = 60_000,
+): Promise<T> {
+  return launcherMethod<T>(method, `/chats/${encodeURIComponent(id)}${subpath}`, body, timeoutMs)
+}
+
+/** Clean standalone ZIP export (BLD-FEAT-005): excludes node_modules/.env/.git, scans secrets, includes .env.example & README.md. */
+export async function harnessBuilderExportClean(id: string, app?: string, summary = false): Promise<Response> {
+  const token = process.env.AGENT_LAB_TOKEN?.trim()
+  if (!token) throw new AgentLabError('AgentLab is not configured', 503)
+  const qs = new URLSearchParams()
+  if (app) qs.set('app', app)
+  if (summary) qs.set('summary', '1')
+  const qstr = qs.toString() ? `?${qs.toString()}` : ''
+  const res = await tlsFetch(`${launcherBase()}/chats/${encodeURIComponent(id)}/export-clean${qstr}`, {
+    headers: { 'X-Session-API-Key': token },
+    dispatcher,
+    signal: AbortSignal.timeout(180_000),
+  })
+  if (!res.ok) {
+    const d = (await res.json().catch(() => ({}))) as { error?: string; blockedSecrets?: string[] }
+    if (res.status === 409 && d.blockedSecrets) {
+      return Response.json({ ok: false, error: d.error || 'Export blocked', blockedSecrets: d.blockedSecrets }, { status: 409, headers: { 'Cache-Control': 'no-store' } })
+    }
+    throw new AgentLabError(d.error || `Could not package the app (${res.status})`, res.status === 401 ? 502 : res.status)
+  }
+  if (summary) {
+    const json = await res.json()
+    return Response.json(json, { headers: { 'Cache-Control': 'no-store' } })
+  }
+  const data = await res.arrayBuffer()
+  const safeName = (app || 'project').replace(/[^A-Za-z0-9._-]/g, '') || 'project'
+  return new Response(data, {
+    headers: {
+      'Content-Type': 'application/zip',
+      'Content-Disposition': `attachment; filename="${safeName}.zip"`,
+      'Cache-Control': 'no-store',
+    },
+  })
+}
