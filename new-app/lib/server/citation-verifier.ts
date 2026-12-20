@@ -76,11 +76,21 @@ function isPublicHttpUrl(rawUrl: string): boolean {
 }
 
 function htmlToCleanText(html: string): string {
-  let s = html
-    .replace(/<(script|style|noscript|svg|nav|header|footer|aside|form|iframe)[^>]*>[\s\S]*?<\/\1>/gi, ' ')
-    .replace(/<!--([\s\S]*?)-->/g, ' ')
+  let s = html.slice(0, 150_000)
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<noscript\b[^>]*>[\s\S]*?<\/noscript>/gi, ' ')
+    .replace(/<svg\b[^>]*>[\s\S]*?<\/svg>/gi, ' ')
+    .replace(/<nav\b[^>]*>[\s\S]*?<\/nav>/gi, ' ')
+    .replace(/<header\b[^>]*>[\s\S]*?<\/header>/gi, ' ')
+    .replace(/<footer\b[^>]*>[\s\S]*?<\/footer>/gi, ' ')
+    .replace(/<aside\b[^>]*>[\s\S]*?<\/aside>/gi, ' ')
+    .replace(/<form\b[^>]*>[\s\S]*?<\/form>/gi, ' ')
+    .replace(/<iframe\b[^>]*>[\s\S]*?<\/iframe>/gi, ' ')
+    .replace(/<!--[\s\S]*?-->/g, ' ')
     .replace(/<\/?(?:p|div|li|tr|td|th|h[1-6]|br|section|article|blockquote)[^>]*>/gi, '\n')
     .replace(/<[^>]+>/g, ' ')
+    .replace(/\n{2,}/g, '\n')
   s = cleanPassageText(s)
   return s.slice(0, 40_000)
 }

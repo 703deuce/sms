@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   addPassage,
   applyVerifiedCitations,
+  cleanPassageText,
   extractCitationOccurrences,
   normalizeEvidenceUrl,
   verifyVerbatimQuoteInPassages,
@@ -271,5 +272,14 @@ describe('Chat Citations Zero-Drift (RC-1..RC-6 + deterministic citationId contr
     expect(out.text).toContain('[1](#cite-c1)')
     expect(out.text).toContain('[2](#cite-c2)')
     expect(out.text).not.toContain('#cite-c3')
+  })
+
+  it('ReDoS guard: cleanPassageText handles 500+ consecutive dot/newline boundaries in < 50ms', () => {
+    const t0 = Date.now()
+    const nasty = 'Intro ' + ' . '.repeat(500) + '\n'.repeat(300) + 'Final sentence.'
+    const out = cleanPassageText(nasty)
+    expect(Date.now() - t0).toBeLessThan(50)
+    expect(out).toContain('Intro')
+    expect(out).toContain('Final sentence')
   })
 })

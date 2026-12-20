@@ -156,9 +156,9 @@ export function cleanPassageText(raw: string): string {
     // line breaks -> sentence boundaries
     .replace(/[ \t]*[\r\n]+[ \t]*/g, ' . ')
     .replace(/\s+/g, ' ')
-    .replace(/(\s\.\s*){2,}/g, ' . ')
-    .replace(/^(\s*\.\s*)+/, '')
-    .replace(/(\s*\.\s*)+$/, '')
+    .replace(/(?: \.)+/g, ' .')
+    .replace(/^[\s.]+/, '')
+    .replace(/[\s.]+$/, '')
     .trim()
   // leftover empty brackets from stripped links
   s = s.replace(/\[\s*\]/g, ' ').replace(/\(\s*\)/g, ' ').replace(/\s+/g, ' ').trim()
