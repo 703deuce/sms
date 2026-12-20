@@ -266,3 +266,55 @@ export function HarborConfirmModal({
     </div>
   )
 }
+
+/**
+ * Accessible checkbox with a >=44x44 touch target on mobile (the input is visually hidden inside a tappable label;
+ * the visible box stays a crisp 16x16). Used by Vault, Domains & Hosting and GitHub & Export.
+ */
+export function HarborCheckbox({
+  checked,
+  onChange,
+  children,
+  className,
+  disabled,
+}: {
+  checked: boolean
+  onChange: (next: boolean) => void
+  children: ReactNode
+  className?: string
+  disabled?: boolean
+}) {
+  return (
+    <label
+      className={cn(
+        'inline-flex cursor-pointer select-none items-center gap-2 text-xs text-slate-600 max-md:min-h-11',
+        disabled && 'cursor-not-allowed opacity-60',
+        className,
+      )}
+    >
+      <span className="relative inline-flex shrink-0 items-center justify-center max-md:min-h-11 max-md:min-w-11">
+        <input
+          type="checkbox"
+          checked={checked}
+          disabled={disabled}
+          onChange={(e) => onChange(e.target.checked)}
+          className="peer sr-only"
+        />
+        <span
+          aria-hidden="true"
+          className={cn(
+            'inline-flex size-4 items-center justify-center rounded border transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-blue-400 peer-focus-visible:ring-offset-1',
+            checked ? 'border-blue-600 bg-blue-600 text-white' : 'border-slate-300 bg-white',
+          )}
+        >
+          {checked ? (
+            <svg viewBox="0 0 16 16" className="size-3" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M3.5 8.5l3 3 6-6.5" />
+            </svg>
+          ) : null}
+        </span>
+      </span>
+      <span className="min-w-0">{children}</span>
+    </label>
+  )
+}

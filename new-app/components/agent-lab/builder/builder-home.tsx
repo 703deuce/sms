@@ -195,7 +195,7 @@ export function BuilderHome({
         <h1 className="text-2xl font-semibold tracking-tight text-slate-950 sm:text-3xl md:text-[34px] md:leading-[1.15]">
           What should we build today?
         </h1>
-        <p className="mx-auto mt-1.5 max-w-xl text-sm text-slate-600">
+        <p className="mx-auto mt-1.5 max-w-xl text-sm text-balance text-slate-600">
           Describe a website, web app, or store — preview it live in minutes, then publish with one click.
         </p>
 
@@ -438,12 +438,12 @@ export function BuilderHome({
               <StarterThumbnail id={s.id} className="transition-transform duration-300 group-hover:scale-[1.02]" />
               <div className="flex flex-1 flex-col p-3.5">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-sm font-semibold text-slate-900 group-hover:text-blue-700">
-                    {s.title}
+                  <span className="text-sm font-semibold text-slate-900 group-hover:text-blue-700" data-starter-title={s.id}>
+                    {s.label}
                   </span>
                   <ArrowRight className="size-3.5 shrink-0 text-slate-300 transition-transform group-hover:translate-x-0.5 group-hover:text-blue-600" />
                 </div>
-                <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-slate-500">{s.blurb}</p>
+                <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-slate-500" data-starter-teach={s.id}>{s.teach}</p>
               </div>
             </button>
           ))}

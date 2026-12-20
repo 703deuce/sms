@@ -156,8 +156,12 @@ export function StagePill({
                   aria-label="Preview as Signed-In User"
                   onClick={() => onTogglePreviewAsSignedIn(!previewAsSignedIn)}
                   className={cn(
-                    'relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors',
-                    previewAsSignedIn ? 'bg-blue-600' : 'bg-slate-200',
+                    'relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors max-md:h-11 max-md:bg-transparent',
+                    previewAsSignedIn
+                      ? 'bg-blue-600 max-md:before:bg-blue-600'
+                      : 'bg-slate-200 max-md:before:bg-slate-200',
+                    "max-md:before:absolute max-md:before:inset-x-0 max-md:before:top-1/2 max-md:before:h-6 max-md:before:-translate-y-1/2 max-md:before:rounded-full max-md:before:content-[''] [&>span]:z-10",
+
                   )}
                 >
                   <span

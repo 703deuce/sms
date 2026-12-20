@@ -946,7 +946,7 @@ function BuilderWorkspace({ id }: { id: string }) {
   const chatPane = (
     <div
       data-builder="chat"
-      className="flex min-h-0 flex-1 flex-col bg-white [&_.bg-primary]:bg-[#EFF6FF] [&_.bg-primary]:text-slate-900 [&_.bg-primary]:ring-1 [&_.bg-primary]:ring-[#BFDBFE] [&_.text-primary-foreground]:text-slate-900"
+      className="flex min-h-0 w-full min-w-0 max-w-full flex-1 flex-col overflow-x-hidden bg-white [&_.bg-primary]:bg-[#EFF6FF] [&_.bg-primary]:text-slate-900 [&_.bg-primary]:ring-1 [&_.bg-primary]:ring-[#BFDBFE] [&_.text-primary-foreground]:text-slate-900"
     >
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-3.5 py-4">
         {items.length === 0 ? (
@@ -969,7 +969,7 @@ function BuilderWorkspace({ id }: { id: string }) {
 
       {/* Single-row horizontally scrollable Design-First quick-action chip rail (BLD-UX-004) */}
       {!running && (
-        <div className="relative border-t border-slate-100 bg-slate-50/50 px-3 py-2">
+        <div className="relative w-full min-w-0 max-w-full border-t border-slate-100 bg-slate-50/50 px-3 py-2">
           <div
             data-builder="next-steps"
             className="flex items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
@@ -1675,7 +1675,7 @@ function BuilderWorkspace({ id }: { id: string }) {
           </>
         )}
 
-        {isMobile && mobileTab === 'chat' && <div className="flex min-h-0 flex-1 flex-col">{chatPane}</div>}
+        {isMobile && mobileTab === 'chat' && <div className="flex min-h-0 w-full min-w-0 max-w-full flex-1 flex-col overflow-x-hidden">{chatPane}</div>}
 
         {(!isMobile || mobileTab === 'preview') && (
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">{activePanelContent}</div>

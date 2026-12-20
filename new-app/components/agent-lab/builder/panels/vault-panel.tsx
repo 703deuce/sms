@@ -5,7 +5,7 @@ import { AlertCircle, Check, Copy, Globe, KeyRound, Lock, Plus, RefreshCw, Searc
 import { Button } from '@/components/ui/button'
 import { copyText } from '@/lib/copy'
 import { cn } from '@/lib/utils'
-import { HarborConfirmModal, HarborShimmer } from '../harbor-ui'
+import { HarborCheckbox, HarborConfirmModal, HarborShimmer } from '../harbor-ui'
 
 export type VaultEnvScope = 'both' | 'preview' | 'production'
 export type VaultSecretRow = {
@@ -321,10 +321,9 @@ export function VaultPanel({
                     </button>
                   ))}
                 </div>
-                <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-slate-600 max-md:min-h-11">
-                  <input type="checkbox" checked={isPublic} onChange={(e) => setIsPublic(e.target.checked)} className="size-4 rounded border-slate-300 text-blue-600" />
-                  <span>Public client config</span>
-                </label>
+                <HarborCheckbox checked={isPublic} onChange={setIsPublic}>
+                  Public client config
+                </HarborCheckbox>
               </div>
 
               <div className="flex items-center gap-2">

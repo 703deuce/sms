@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Check, CheckCircle2, Download, ExternalLink, GitBranch, GitCommit, Lock, Plus, RefreshCw, Upload } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
-import { HarborShimmer } from '../harbor-ui'
+import { HarborCheckbox, HarborShimmer } from '../harbor-ui'
 
 type GitHubCommit = {
   sha: string
@@ -345,15 +345,9 @@ export function GitHubExportPanel({
                   placeholder="my-project"
                   className="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-xs outline-none focus:border-blue-400 max-md:h-11"
                 />
-                <label className="inline-flex items-center gap-2 text-xs text-slate-700">
-                  <input
-                    type="checkbox"
-                    checked={isPrivate}
-                    onChange={(e) => setIsPrivate(e.target.checked)}
-                    className="size-4 rounded border-slate-300"
-                  />
+                <HarborCheckbox checked={isPrivate} onChange={setIsPrivate}>
                   <Lock className="size-3 text-slate-400" /> Private repository
-                </label>
+                </HarborCheckbox>
                 <Button type="submit" size="sm" disabled={busy || !newRepoName.trim()} className="w-full bg-blue-600 text-xs text-white hover:bg-blue-700 max-md:h-11">
                   Create & Link Repo
                 </Button>
@@ -403,15 +397,9 @@ export function GitHubExportPanel({
                     {status.linkedRepo.branch || 'main'}
                   </span>
                 </div>
-                <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-slate-700">
-                  <input
-                    type="checkbox"
-                    checked={autoPush}
-                    onChange={(e) => setAutoPush(e.target.checked)}
-                    className="size-4 rounded border-slate-300"
-                  />
+                <HarborCheckbox checked={autoPush} onChange={setAutoPush}>
                   Auto-Push on Every Publish
-                </label>
+                </HarborCheckbox>
               </div>
 
               <div className="flex flex-wrap gap-2">

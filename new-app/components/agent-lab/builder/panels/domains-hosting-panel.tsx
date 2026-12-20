@@ -20,7 +20,7 @@ import { copyText } from '@/lib/copy'
 import { cn } from '@/lib/utils'
 import { cleanDomainInput, isValidCustomDomain } from '@/lib/agent-lab/builder-ux'
 import type { PreviewEntry } from '@/lib/agent-lab/builder'
-import { HarborConfirmModal, HarborShimmer } from '../harbor-ui'
+import { HarborCheckbox, HarborConfirmModal, HarborShimmer } from '../harbor-ui'
 
 type DnsRecordCheck = {
   type: 'A' | 'CNAME' | 'TXT'
@@ -434,15 +434,9 @@ export function DomainsHostingPanel({
                 Add Custom Domain
               </Button>
             </div>
-            <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-600">
-              <input
-                type="checkbox"
-                checked={includeWww}
-                onChange={(e) => setIncludeWww(e.target.checked)}
-                className="size-4 rounded border-slate-300"
-              />
+            <HarborCheckbox checked={includeWww} onChange={setIncludeWww}>
               Also connect <code className="font-mono">www.</code> with automatic 301 redirect
-            </label>
+            </HarborCheckbox>
           </form>
 
           {domains === null ? (
