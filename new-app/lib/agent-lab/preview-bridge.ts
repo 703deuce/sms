@@ -288,7 +288,7 @@ export function buildVisualEditPatch(
 ): VisualEditPatchPayload {
   const loc = el?.attrs?.['data-transovo-loc'] ?? null
   return {
-    file: el?.source?.src ?? null,
+    file: sourceFilePath(el?.source?.src),
     elementId: el?.source?.id ?? el?.attrs?.id ?? null,
     selector: el?.selector ?? 'section',
     dataTransovoLoc: loc,
@@ -331,6 +331,28 @@ export type VisualEditRequest = {
   rebuild: true
 }
 
+function isDigits(s: string): boolean {
+  if (!s) return false
+  for (const ch of s) if (ch < '0' || ch > '9') return false
+  return true
+}
+
+/**
+ * The preview overlay reports source.src as "file:start:end" (byte offsets, e.g. "index.html:13522:17494").
+ * The visual-edit API needs the plain relative file path, so drop a trailing ":start:end" (no regex).
+ */
+export function sourceFilePath(src: string | null | undefined): string | null {
+  if (!src) return null
+  const trimmed = src.trim()
+  if (!trimmed) return null
+  const parts = trimmed.split(':')
+  if (parts.length >= 3 && isDigits(parts[parts.length - 1]) && isDigits(parts[parts.length - 2])) {
+    const file = parts.slice(0, parts.length - 2).join(':').trim()
+    if (file) return file
+  }
+  return trimmed
+}
+
 /** Split a structured "src:line:col" locator (no regex) into its parts. */
 function splitLoc(loc: string | null): { file: string | null; line?: number; col?: number } {
   if (!loc) return { file: null }
@@ -370,7 +392,7 @@ export function toVisualEditRequest(
   } else if (patch.action === 'align') {
     value = v.align ? { text: v.align } : {}
   }
-  const file = patch.file ?? loc.file
+  const file = sourceFilePath(patch.file) ?? loc.file
   return {
     action: patch.action,
     ...(file ? { file } : {}),
@@ -401,7 +423,7 @@ export type ReorderSection = {
 /** Source mapping of one preview element: file from source.src (or the loc prefix), id from source/attrs, line/col from data-transovo-loc. */
 export function sectionSourceOf(el: SelectedElement | null | undefined): SectionSource {
   const loc = splitLoc(el?.attrs?.['data-transovo-loc'] ?? null)
-  const file = el?.source?.src ?? loc.file ?? null
+  const file = sourceFilePath(el?.source?.src) ?? loc.file ?? null
   const elementId = el?.attrs?.id ?? el?.source?.id ?? null
   return {
     file: file && file.trim() ? file : null,

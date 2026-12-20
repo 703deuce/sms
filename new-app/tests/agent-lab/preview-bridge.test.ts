@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { addLog, bridgeQuery, buildContext, describeView, newBridgeSession, PreviewBridge, type PreviewLog } from '@/lib/agent-lab/preview-bridge'
+import { addLog, bridgeQuery, buildContext, describeView, newBridgeSession, PreviewBridge, type PreviewLog, type SelectedElement } from '@/lib/agent-lab/preview-bridge'
 
 describe('builder preview bridge (select-and-ask + handshake)', () => {
   it('makes an unguessable session and puts it in the frame query', () => {
@@ -43,5 +43,55 @@ describe('builder preview bridge (select-and-ask + handshake)', () => {
     // once the port is up, window messages are ignored (only the private port counts)
     expect(b.handleWindowMessage(ev({ source: 'agentlab-visual', type: 'selected', elements: [] }))).toBe(false)
     b.reset()
+  })
+})
+
+describe('BLD-FEAT-019 overlay source.src "file:start:end" is sent as a plain file path', () => {
+  const cases: Array<[string, string]> = [
+    ['index.html:13522:17494', 'index.html'],
+    ['index.html:378:399', 'index.html'],
+    ['src/app/page.tsx:10:42', 'src/app/page.tsx'],
+  ]
+  it('sourceFilePath strips a trailing :start:end and keeps plain paths', async () => {
+    const { sourceFilePath } = await import('@/lib/agent-lab/preview-bridge')
+    for (const [raw, file] of cases) expect(sourceFilePath(raw)).toBe(file)
+    expect(sourceFilePath('index.html')).toBe('index.html')
+    expect(sourceFilePath('src/app/page.tsx')).toBe('src/app/page.tsx')
+    expect(sourceFilePath(null)).toBeNull()
+    expect(sourceFilePath('')).toBeNull()
+  })
+
+  it('Move down / reorder sends the clean file with the line/col from data-transovo-loc', async () => {
+    const { sectionsFromPreview, planSingleSectionMove, planReorderRequests } = await import('@/lib/agent-lab/preview-bridge')
+    for (const [raw, file] of cases) {
+      const el: SelectedElement = {
+        tag: 'section', selector: 'section#menu', text: 'Menu', attrs: { id: 'menu', 'data-transovo-loc': file + ':218:3' },
+        source: { src: raw, id: null, exact: true },
+      }
+      const [sec] = sectionsFromPreview(el)
+      expect(sec.file).toBe(file)
+      const [down] = planSingleSectionMove(sec, 'down', 'desktop', 'coffee-roastery')
+      expect(down).toEqual({ action: 'reorder', file, app: 'coffee-roastery', line: 218, col: 3, elementId: 'menu', viewport: 'desktop', value: { direction: 'down' }, rebuild: true })
+
+      const kids = [1, 2, 3].map((n) => ({ ...el, selector: 'section:nth-of-type(' + n + ')', attrs: { 'data-transovo-loc': file + ':' + (200 + n) + ':3' } }))
+      const container: SelectedElement = { tag: 'main', selector: 'main', source: { src: raw, id: null, exact: true }, children: kids }
+      const steps = planReorderRequests(sectionsFromPreview(container), 0, 2)
+      expect(steps.map((s) => s.file)).toEqual([file, file])
+      expect(steps[0]).toMatchObject({ line: 201, col: 3 })
+    }
+  })
+
+  it('nudge, spacing, align and reset patches carry the clean file', async () => {
+    const { buildVisualEditPatch, toVisualEditRequest } = await import('@/lib/agent-lab/preview-bridge')
+    for (const [raw, file] of cases) {
+      const el: SelectedElement = { tag: 'section', selector: 'section#menu', attrs: { 'data-transovo-loc': file + ':218:3' }, source: { src: raw, id: 'menu', exact: true } }
+      for (const action of ['nudge', 'spacing', 'align', 'reset', 'reorder'] as const) {
+        const req = toVisualEditRequest(buildVisualEditPatch(el, action, { nudgeX: 4 }), 'desktop', 'coffee-roastery')
+        expect(req.file).toBe(file)
+        expect(req).toMatchObject({ line: 218, col: 3 })
+      }
+      // defensive: a raw src handed in as patch.file is cleaned too
+      expect(toVisualEditRequest({ ...buildVisualEditPatch(el, 'nudge', {}), file: raw }).file).toBe(file)
+    }
   })
 })
