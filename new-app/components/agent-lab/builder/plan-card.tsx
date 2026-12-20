@@ -1,5 +1,7 @@
 'use client'
 import { HarborPulseDot } from './harbor-ui'
+import { Input } from '@/components/ui/input'
+import { Textarea } from '@/components/ui/textarea'
 
 /**
  * Item 9 (Cursor's plan-then-build), LC11 (Dec 5 2026, Tony): the stock plan review (dsh-plan-mode exit_plan_mode ->
@@ -147,7 +149,7 @@ export function PlanCard({ chat, reviewKey, plan, approveLabel, keepLabel, busy,
         <span className="rounded bg-primary/10 px-1.5 py-0.5 font-normal normal-case" data-plan-revision-label>Revision {revision}</span>
         <span className="font-normal normal-case text-muted-foreground">Edit anything below, then Build.</span>
       </div>
-      <textarea
+      <Textarea
         value={text}
         onChange={(e) => setText(e.target.value)}
         spellCheck={false}
@@ -156,7 +158,7 @@ export function PlanCard({ chat, reviewKey, plan, approveLabel, keepLabel, busy,
       />
       {edited ? <p className="pt-1 text-[11px] text-muted-foreground" data-plan-edited>Your edited plan becomes revision {revision + 1}; only that version will be built.</p> : null}
       <div className="mt-2 flex flex-col gap-2">
-        <input
+        <Input
           value={feedback}
           onChange={(e) => setFeedback(e.target.value)}
           onKeyDown={(e) => {

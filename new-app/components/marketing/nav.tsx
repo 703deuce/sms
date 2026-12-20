@@ -7,6 +7,7 @@ import { hrefs } from './links'
 import { MarketingLogo } from './logo'
 import { PrimaryCta } from './cta'
 import { cn } from '../../lib/utils'
+import { Button } from '@/components/ui/button'
 
 export type MarketingPageKey = 'home' | 'free-chat' | 'ai-images' | 'builder' | 'ai-clipper' | 'video-editor'
 
@@ -95,7 +96,7 @@ export function MarketingNav({ current }: { current?: MarketingPageKey }) {
           </PrimaryCta>
 
           <div className="relative md:hidden">
-            <button
+            <Button variant="outline"
               type="button"
               onClick={() => setMobileOpen((v) => !v)}
               aria-expanded={mobileOpen}
@@ -104,7 +105,7 @@ export function MarketingNav({ current }: { current?: MarketingPageKey }) {
               className="flex size-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-border bg-card text-foreground outline-none transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50"
             >
               {mobileOpen ? <X className="size-5" aria-hidden /> : <Menu className="size-5" aria-hidden />}
-            </button>
+            </Button>
             {mobileOpen ? (
               <div
                 role="dialog"

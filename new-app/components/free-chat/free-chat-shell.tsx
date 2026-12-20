@@ -93,6 +93,10 @@ import { CustomerSafeImageError, toCustomerSafeImageError } from '@/lib/image-er
 import { cn } from '@/lib/utils'
 import { SHOW_PHASE2_NAV_SURFACES } from '@/lib/sidebar-nav'
 import { useDialogDismiss } from '@/components/free-chat/use-dialog-dismiss'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Textarea } from '@/components/ui/textarea'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 
 type ActivityStep = {
   id: string
@@ -340,7 +344,7 @@ function ActivityRail({
   return (
     <div className="mb-2.5" data-testid="research-progress-card">
       <div className="flex flex-wrap items-center gap-2">
-        <button
+        <Button variant="ghost" size="sm"
           type="button"
           onClick={() => setOpen((v) => !v)}
           aria-expanded={open}
@@ -369,7 +373,7 @@ function ActivityRail({
             </span>
           )}
           <ChevronDown className={cn('size-3.5 shrink-0 transition-transform duration-200', open && 'rotate-180')} aria-hidden />
-        </button>
+        </Button>
         {trailing}
       </div>
 
@@ -455,11 +459,11 @@ function CodeBlockFrame({ children }: { children?: React.ReactNode }) {
     <div className="my-3.5 overflow-hidden rounded-xl border border-[#1e3a5f] bg-[#0b1f33] shadow-xs" data-testid="code-block-frame">
       <div className="flex items-center justify-between border-b border-[#1e3a5f]/90 bg-[#102944] px-3.5 py-1.5 text-[11px] font-medium text-[#cbd5e1]">
         <span className="font-mono tracking-wide uppercase">{lang || 'code'}</span>
-        <button
+        <Button variant="ghost"
           type="button"
           onClick={handleCopy}
           data-testid="code-block-copy-btn"
-          className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-[#cbd5e1] transition-colors hover:bg-white/10 hover:text-white"
+          className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-[#cbd5e1] transition-colors hover:bg-white/10 hover:text-white h-auto whitespace-normal"
         >
           {copied ? (
             <>
@@ -472,7 +476,7 @@ function CodeBlockFrame({ children }: { children?: React.ReactNode }) {
               <span>Copy</span>
             </>
           )}
-        </button>
+        </Button>
       </div>
       <pre className="!m-0 !rounded-none !border-0">{children}</pre>
     </div>
@@ -565,14 +569,14 @@ function ProModeModal({ mode, onClose }: { mode: Exclude<ProMode, null>; onClose
           className="h-1.5 w-full"
           style={{ background: 'linear-gradient(120deg, #1e3a8a 0%, #2563eb 35%, #38bdf8 68%, #2dd4bf 100%)' }}
         />
-        <button
+        <Button variant="ghost" size="icon-sm"
           type="button"
           onClick={onClose}
           aria-label="Close"
           className="absolute top-4 right-4 flex size-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
         >
           <X className="size-4" />
-        </button>
+        </Button>
         <div className="p-6 sm:p-7">
           <div className="inline-flex items-center gap-2 rounded-full bg-[#eaf1ff] px-3 py-1 text-xs font-medium text-[#0f3fc4]">
             <Icon className="size-3.5" aria-hidden />
@@ -600,13 +604,13 @@ function ProModeModal({ mode, onClose }: { mode: Exclude<ProMode, null>; onClose
               {info.cta}
               <ArrowRight className="size-4 transition-transform group-hover:translate-x-0.5" aria-hidden />
             </Link>
-            <button
+            <Button variant="outline"
               type="button"
               onClick={onClose}
               className="inline-flex h-10 items-center justify-center rounded-lg border border-border bg-white px-4 text-sm font-medium text-foreground transition-colors hover:bg-muted"
             >
               Keep using Free Chat
-            </button>
+            </Button>
           </div>
         </div>
       </div>
@@ -1739,38 +1743,38 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
             )}
           >
             <div className="inline-flex min-w-0 max-w-full items-center gap-0.5 rounded-xl bg-[#f2f5fa] p-1 sm:gap-1" role="tablist" aria-label="Transovo modes">
-              <button
+              <Button variant="ghost" size="sm"
                 type="button"
                 role="tab"
                 aria-selected="true"
-                className="inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-xs font-semibold text-[#0b1f33] shadow-xs sm:gap-1.5 sm:px-3"
+                className="inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-xs font-semibold text-[#0b1f33] shadow-xs sm:gap-1.5 sm:px-3 h-auto"
               >
                 <Sparkles className="size-3.5 text-[#1652f0]" aria-hidden />
                 <span>Chat</span>
                 <span className="rounded-full bg-[#eaf1ff] px-1.5 py-0.5 text-[10px] font-semibold text-[#0f3fc4]">Free</span>
-              </button>
+              </Button>
               {SHOW_PHASE2_NAV_SURFACES && (
-                <button
+                <Button variant="ghost" size="sm"
                   type="button"
                   role="tab"
                   aria-selected="false"
                   onClick={() => setProModal('agent')}
-                  className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-white/70 hover:text-foreground sm:gap-1.5 sm:px-3"
+                  className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-white/70 hover:text-foreground sm:gap-1.5 sm:px-3 h-auto"
                 >
                   <Bot className="size-3.5" aria-hidden />
                   <span>Agent</span>
-                </button>
+                </Button>
               )}
-              <button
+              <Button variant="ghost" size="sm"
                 type="button"
                 role="tab"
                 aria-selected="false"
                 onClick={() => setProModal('builder')}
-                className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-white/70 hover:text-foreground sm:gap-1.5 sm:px-3"
+                className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-white/70 hover:text-foreground sm:gap-1.5 sm:px-3 h-auto"
               >
                 <Hammer className="size-3.5" aria-hidden />
                 <span>Builder</span>
-              </button>
+              </Button>
             </div>
 
             {imageMode ? (
@@ -1782,14 +1786,14 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
                 <span>Open Images Studio ↗</span>
               </Link>
             ) : (
-              <button
+              <Button variant="ghost"
                 type="button"
                 role="switch"
                 aria-checked={webSearch}
                 data-testid="live-web-search-toggle"
                 onClick={() => setWebSearch((v) => !v)}
                 title={webSearch ? 'Click to turn off live web search for direct answers' : 'Click to turn on live web search'}
-                className={cn(
+                className={cn('h-auto', 
                   'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors',
                   webSearch
                     ? 'bg-[#eaf7f1] text-[#0e6b4a] hover:bg-[#dbf2e7]'
@@ -1798,7 +1802,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
               >
                 <span className={cn('size-1.5 rounded-full', webSearch ? 'bg-[#0e8a5f]' : 'bg-[#94a3b8]')} />
                 {webSearch ? 'Live web search' : 'Direct answer (web search off)'}
-              </button>
+              </Button>
             )}
           </div>
         )}
@@ -1822,14 +1826,14 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
                 )}
                 <span className="max-w-[160px] truncate font-medium">{att.name}</span>
                 <span className="text-[10px] text-[#64748b]">{att.sizeLabel}</span>
-                <button
+                <Button variant="ghost"
                   type="button"
                   onClick={() => removeAttachment(att.id)}
                   aria-label={`Remove ${att.name}`}
                   className="inline-flex size-5 items-center justify-center rounded-md text-[#64748b] hover:bg-white hover:text-[#0b1f33] max-md:size-11"
                 >
                   <X className="size-3" aria-hidden />
-                </button>
+                </Button>
               </div>
             ))}
             {uploadError && <span className="text-xs font-medium text-destructive">{uploadError}</span>}
@@ -1848,7 +1852,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
           )}
         >
           {mobileComposerCollapsed && (
-            <button
+            <Button variant="ghost"
               type="button"
               aria-label="Expand composer options"
               data-testid="composer-expand-btn"
@@ -1856,9 +1860,9 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
               className="inline-flex size-11 shrink-0 items-center justify-center rounded-full bg-[#f2f5fa] text-[#334155] transition-colors hover:bg-[#eaf1ff] hover:text-[#0f3fc4] md:hidden"
             >
               <Plus className="size-5" aria-hidden />
-            </button>
+            </Button>
           )}
-          <textarea
+          <Textarea
             ref={textareaRef}
             rows={mobileComposerCollapsed && isMobileViewport ? 1 : inThread ? 1 : 2}
             value={input}
@@ -1896,13 +1900,13 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
                     : 'Ask anything — compare products, research live facts, draft, or plan…'
             }
             aria-label="Ask Transovo AI"
-            className={cn(
+            className={cn('border-0 bg-transparent shadow-none focus-visible:ring-0', 
               'min-w-0 flex-1 resize-none bg-transparent text-[15px] leading-relaxed text-[#0b1f33] placeholder:text-[#56677e] focus:outline-none disabled:cursor-not-allowed disabled:opacity-60',
               mobileComposerCollapsed && 'max-md:h-11 max-md:overflow-hidden max-md:py-2 max-md:leading-6',
             )}
           />
           {!mobileComposerCollapsed && (
-            <button
+            <Button variant="ghost"
               type="button"
               aria-label="Collapse composer"
               data-testid="composer-collapse-btn"
@@ -1910,21 +1914,21 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
               className="mt-0.5 inline-flex size-11 shrink-0 items-center justify-center rounded-full text-[#64748b] transition-colors hover:bg-[#f2f5fa] hover:text-[#0b1f33] md:hidden"
             >
               <ChevronUp className="size-4" aria-hidden />
-            </button>
+            </Button>
           )}
           {mobileComposerCollapsed && (
             <div className="flex shrink-0 items-center md:hidden" data-compact-send>
               {streaming ? (
-                <button
+                <Button variant="ghost"
                   type="button"
                   onClick={handleStop}
                   aria-label="Stop generating"
                   className="inline-flex size-11 items-center justify-center rounded-full bg-[#0b1f33] text-white transition-colors hover:bg-[#1e3a8a]"
                 >
                   <Square className="size-3 fill-current" aria-hidden />
-                </button>
+                </Button>
               ) : (
-                <button
+                <Button variant="ghost"
                   type="button"
                   onClick={() => void sendMessage()}
                   disabled={!input.trim() && attachments.length === 0}
@@ -1932,7 +1936,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
                   className="inline-flex size-11 items-center justify-center rounded-full bg-[#1652f0] text-white shadow-xs transition-all duration-200 hover:bg-[#0f3fc4] disabled:cursor-not-allowed disabled:bg-[#d5dfea] disabled:text-white"
                 >
                   <ArrowUp className="size-4" aria-hidden />
-                </button>
+                </Button>
               )}
             </div>
           )}
@@ -1958,7 +1962,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
                 e.target.value = ''
               }}
             />
-            <button
+            <Button variant="ghost" size="sm"
               type="button"
               data-testid="chat-attach-btn"
               onClick={() => fileInputRef.current?.click()}
@@ -1969,12 +1973,12 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
             >
               <Paperclip className="size-3.5" aria-hidden />
               <span className="hidden sm:inline">Attach</span>
-            </button>
+            </Button>
             {!imageMode && (
               <>
                 {/* Quiet Focus selector */}
                 <div className="relative shrink-0" ref={focusMenuRef}>
-                  <button
+                  <Button variant="ghost" size="sm"
                     type="button"
                     data-testid="focus-selector-btn"
                     onClick={() => setFocusMenuOpen((v) => !v)}
@@ -1993,7 +1997,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
                     })()}
                     <span>{FOCUS_OPTIONS.find((o) => o.id === focus)?.shortLabel ?? 'Web'}</span>
                     <ChevronDown className={cn('size-3 transition-transform', focusMenuOpen && 'rotate-180')} aria-hidden />
-                  </button>
+                  </Button>
                   {focusMenuOpen && (
                     <div
                       role="listbox"
@@ -2005,7 +2009,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
                         const Icon = opt.icon
                         const active = focus === opt.id
                         return (
-                          <button
+                          <Button variant="ghost" size="sm"
                             key={opt.id}
                             type="button"
                             role="option"
@@ -2014,7 +2018,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
                               setFocus(opt.id)
                               setFocusMenuOpen(false)
                             }}
-                            className={cn(
+                            className={cn('whitespace-normal', 
                               'flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium transition-colors max-md:min-h-11',
                               active
                                 ? 'bg-[#eaf1ff] text-[#0f3fc4]'
@@ -2024,7 +2028,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
                             <Icon className="size-3.5 shrink-0" aria-hidden />
                             <span className="flex-1">{opt.label}</span>
                             {active && <Check className="size-3.5 text-[#1652f0]" aria-hidden />}
-                          </button>
+                          </Button>
                         )
                       })}
                     </div>
@@ -2032,7 +2036,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
                 </div>
 
                 {focus === 'site' && (
-                  <input
+                  <Input
                     type="text"
                     value={siteDomain}
                     onChange={(e) => setSiteDomain(e.target.value)}
@@ -2052,7 +2056,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
                 >
                   <Gauge className="ml-1.5 mr-1 hidden size-3 text-[#64748b] sm:inline-block" aria-hidden />
                   {DEPTH_OPTIONS.map((opt) => (
-                    <button
+                    <Button variant="ghost"
                       key={opt.id}
                       type="button"
                       aria-pressed={depth === opt.id}
@@ -2065,13 +2069,13 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
                       )}
                     >
                       {opt.label}
-                    </button>
+                    </Button>
                   ))}
                 </div>
               </>
             )}
 
-            <button
+            <Button variant="ghost" size="sm"
               type="button"
               onClick={() => setImageMode((v) => !v)}
               aria-pressed={imageMode}
@@ -2084,11 +2088,11 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
             >
               <ImageIcon className="size-3.5" aria-hidden />
               <span>Create image</span>
-            </button>
+            </Button>
 
             {imageMode && (
               <>
-                <button
+                <Button variant="outline" size="sm"
                   type="button"
                   data-testid="chat-image-transparent-toggle"
                   onClick={() => setImageTransparent((v) => !v)}
@@ -2101,22 +2105,31 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
                   )}
                 >
                   <span>{imageTransparent ? 'Transparent on' : 'Transparent PNG'}</span>
-                </button>
+                </Button>
                 <label className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-border bg-white px-2 text-[11px] font-medium text-[#334155] max-md:h-11">
                   <span className="text-[#64748b]">Ratio</span>
-                  <select
-                    aria-label="Image aspect ratio"
-                    data-testid="chat-image-ratio-select"
+                  <Select
                     value={imageAspectRatio}
-                    onChange={(e) => setImageAspectRatio(e.target.value as '1:1' | '16:9' | '9:16' | '3:4' | '4:3')}
-                    className="bg-transparent font-semibold text-[#0b1f33] focus:outline-none max-md:min-h-11 max-md:min-w-11"
+                    onValueChange={(val) => {
+                      if (val) setImageAspectRatio(val as '1:1' | '16:9' | '9:16' | '3:4' | '4:3')
+                    }}
                   >
-                    <option value="1:1">1:1</option>
-                    <option value="16:9">16:9</option>
-                    <option value="9:16">9:16</option>
-                    <option value="3:4">3:4</option>
-                    <option value="4:3">4:3</option>
-                  </select>
+                    <SelectTrigger
+                      aria-label="Image aspect ratio"
+                      data-testid="chat-image-ratio-select"
+                      size="sm"
+                      className="h-7 border-0 bg-transparent px-1.5 text-xs font-semibold text-[#0b1f33] shadow-none focus-visible:ring-0 max-md:min-h-11 max-md:min-w-11"
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="1:1">1:1</SelectItem>
+                      <SelectItem value="16:9">16:9</SelectItem>
+                      <SelectItem value="9:16">9:16</SelectItem>
+                      <SelectItem value="3:4">3:4</SelectItem>
+                      <SelectItem value="4:3">4:3</SelectItem>
+                    </SelectContent>
+                  </Select>
                 </label>
                 {/* Images 11/10: reachable on mobile and inside threads, where the desktop welcome mode bar is hidden */}
                 <Link
@@ -2134,7 +2147,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
 
             {/* Compact Live web search toggle inside toolbar (always on mobile, and on desktop when inThread) */}
             {!imageMode && (
-              <button
+              <Button variant="ghost" size="sm"
                 type="button"
                 role="switch"
                 aria-checked={webSearch}
@@ -2151,7 +2164,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
               >
                 <span className={cn('size-1.5 rounded-full', webSearch ? 'bg-[#0e8a5f]' : 'bg-[#94a3b8]')} />
                 <span>{webSearch ? 'Live search' : 'Direct'}</span>
-              </button>
+              </Button>
             )}
 
             {imageMode
@@ -2166,7 +2179,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
           {/* Send / Stop button pinned bottom-right (44x44 thumb target on mobile, 36x36 on desktop) */}
           <div className="flex shrink-0 items-center gap-2">
             {streaming ? (
-              <button
+              <Button variant="ghost" size="sm"
                 type="button"
                 onClick={handleStop}
                 aria-label="Stop generating"
@@ -2174,9 +2187,9 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
               >
                 <Square className="size-3 fill-current" aria-hidden />
                 Stop
-              </button>
+              </Button>
             ) : (
-              <button
+              <Button variant="ghost" size="icon"
                 type="button"
                 onClick={() => void sendMessage()}
                 disabled={!input.trim() && attachments.length === 0}
@@ -2186,7 +2199,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
                 className="inline-flex size-11 items-center justify-center rounded-xl bg-[#1652f0] text-white shadow-xs transition-all duration-200 hover:bg-[#0f3fc4] disabled:cursor-not-allowed disabled:bg-[#d5dfea] disabled:text-white md:size-9"
               >
                 <ArrowUp className="size-4" aria-hidden />
-              </button>
+              </Button>
             )}
           </div>
         </div>
@@ -2216,7 +2229,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
 
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             {hasMessages && (
-              <button
+              <Button variant="outline" size="sm"
                 type="button"
                 onClick={() => void handleNewChat()}
                 aria-label="New chat"
@@ -2226,7 +2239,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
                 <Plus className="size-3.5" aria-hidden />
                 <span>New</span>
                 <span className="hidden sm:inline">chat</span>
-              </button>
+              </Button>
             )}
             <Link
               href={hrefs.app}
@@ -2275,12 +2288,12 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
             {/* Compact Single-Row Starter Prompt Chips (2x2 on desktop, fits 100% above fold) */}
             <div className="mt-4 grid w-full max-w-[780px] grid-cols-1 gap-2 sm:grid-cols-2" data-testid="starter-prompt-chips">
               {STARTER_PROMPTS.map((item) => (
-                <button
+                <Button variant="outline"
                   key={item.label}
                   type="button"
                   onClick={() => void sendMessage(item.prompt)}
                   aria-label={item.prompt}
-                  className="group flex min-h-11 items-center justify-between gap-2.5 rounded-xl border border-[#dce5f0] bg-white/90 px-3.5 py-2.5 text-left shadow-2xs backdrop-blur transition-all duration-150 hover:border-[#1652f0]/40 hover:bg-[#f7faff] hover:shadow-xs"
+                  className="group flex min-h-11 items-center justify-between gap-2.5 rounded-xl border border-[#dce5f0] bg-white/90 px-3.5 py-2.5 text-left shadow-2xs backdrop-blur transition-all duration-150 hover:border-[#1652f0]/40 hover:bg-[#f7faff] hover:shadow-xs whitespace-normal"
                 >
                   <div className="flex min-w-0 items-center gap-2">
                     <span className="shrink-0 rounded-md bg-[#eaf1ff] px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.06em] text-[#0f3fc4]">
@@ -2291,7 +2304,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
                     </span>
                   </div>
                   <ArrowRight className="size-3.5 shrink-0 text-[#94a3b8] transition-transform group-hover:translate-x-0.5 group-hover:text-[#1652f0]" aria-hidden />
-                </button>
+                </Button>
               ))}
             </div>
           </div>
@@ -2320,7 +2333,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
                         <div className="group/user flex flex-col items-end gap-1">
                           {editingMsgId === msg.id ? (
                             <div className="w-full max-w-[85%] rounded-2xl border border-[#1652f0]/40 bg-white p-3 shadow-sm">
-                              <textarea
+                              <Textarea
                                 value={editDraft}
                                 onChange={(e) => setEditDraft(e.target.value)}
                                 rows={2}
@@ -2336,22 +2349,22 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
                                 className="w-full resize-none bg-transparent text-[15px] leading-relaxed text-[#0b1f33] focus:outline-none"
                               />
                               <div className="mt-2 flex items-center justify-end gap-2">
-                                <button
+                                <Button variant="ghost" size="sm"
                                   type="button"
                                   onClick={() => setEditingMsgId(null)}
-                                  className="rounded-lg border border-border px-2.5 py-1 text-xs font-medium text-[#475569] hover:bg-muted"
+                                  className="rounded-lg border border-border px-2.5 py-1 text-xs font-medium text-[#475569] hover:bg-muted h-auto"
                                 >
                                   Cancel
-                                </button>
-                                <button
+                                </Button>
+                                <Button variant="ghost" size="sm"
                                   type="button"
                                   disabled={!editDraft.trim() || streaming}
                                   onClick={() => handleSaveEditedPrompt(msg.id)}
                                   data-testid="edit-prompt-save-btn"
-                                  className="rounded-lg bg-[#1652f0] px-3 py-1 text-xs font-semibold text-white hover:bg-[#0f3fc4] disabled:opacity-50"
+                                  className="rounded-lg bg-[#1652f0] px-3 py-1 text-xs font-semibold text-white hover:bg-[#0f3fc4] disabled:opacity-50 h-auto"
                                 >
                                   Save &amp; resend
-                                </button>
+                                </Button>
                               </div>
                             </div>
                           ) : (
@@ -2381,18 +2394,18 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
                                 <div>{msg.text}</div>
                               </div>
                               {!streaming && (
-                                <button
+                                <Button variant="ghost"
                                   type="button"
                                   data-testid="edit-prompt-btn"
                                   onClick={() => {
                                     setEditingMsgId(msg.id)
                                     setEditDraft(msg.text)
                                   }}
-                                  className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-[#64748b] opacity-0 transition-opacity hover:bg-muted hover:text-[#0b1f33] group-hover/user:opacity-100 focus-visible:opacity-100"
+                                  className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-[#64748b] opacity-0 transition-opacity hover:bg-muted hover:text-[#0b1f33] group-hover/user:opacity-100 focus-visible:opacity-100 h-auto"
                                 >
                                   <Pencil className="size-3" aria-hidden />
                                   Edit
-                                </button>
+                                </Button>
                               )}
                             </>
                           )}
@@ -2513,7 +2526,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
                           {msg.error ? (
                             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#df1b41]/25 bg-[#df1b41]/5 px-4 py-3 text-sm text-[#0b1f33]">
                               <span>{msg.error}</span>
-                              <button
+                              <Button variant="outline" size="sm"
                                 type="button"
                                 data-testid="chat-regenerate-btn"
                                 disabled={streaming}
@@ -2522,7 +2535,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
                               >
                                 <RefreshCw className="size-3.5" aria-hidden />
                                 Retry
-                              </button>
+                              </Button>
                             </div>
                           ) : msg.text ? (
                             <>
@@ -2562,16 +2575,16 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
                               </div>
                               <div className="flex flex-col gap-1.5">
                                 {msg.followUps.map((q) => (
-                                  <button
+                                  <Button variant="outline"
                                     key={q}
                                     type="button"
                                     disabled={streaming}
                                     onClick={() => void sendMessage(q)}
-                                    className="group flex items-center justify-between gap-3 rounded-xl border border-[#e2ebf5] bg-[#f8fafd] px-3.5 py-2.5 text-left text-[13.5px] font-medium text-[#0b1f33] transition-all hover:border-[#1652f0]/35 hover:bg-white hover:text-[#0f3fc4] hover:shadow-2xs disabled:opacity-50 max-md:min-h-11"
+                                    className="group flex items-center justify-between gap-3 rounded-xl border border-[#e2ebf5] bg-[#f8fafd] px-3.5 py-2.5 text-left text-[13.5px] font-medium text-[#0b1f33] transition-all hover:border-[#1652f0]/35 hover:bg-white hover:text-[#0f3fc4] hover:shadow-2xs disabled:opacity-50 max-md:min-h-11 whitespace-normal"
                                   >
                                     <span className="min-w-0 flex-1">{q}</span>
                                     <ArrowUpRight className="size-3.5 shrink-0 text-[#64748b] transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-[#1652f0]" aria-hidden />
-                                  </button>
+                                  </Button>
                                 ))}
                               </div>
                             </div>
@@ -2580,7 +2593,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
                           {/* UX-009: Upgraded Message Action Bar ([Copy] [Regenerate] [1/N] [Share] [Helpful] [Not helpful]) */}
                           {!msg.streaming && msg.text && !msg.error && (
                             <div className="mt-2 flex flex-wrap items-center gap-1 pt-1" data-testid="message-action-bar">
-                              <button
+                              <Button variant="ghost" size="sm"
                                 type="button"
                                 onClick={() => handleCopy(msg.id, msg.text)}
                                 title="Copy answer"
@@ -2597,8 +2610,8 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
                                     <span>Copy</span>
                                   </>
                                 )}
-                              </button>
-                              <button
+                              </Button>
+                              <Button variant="ghost" size="sm"
                                 type="button"
                                 data-testid="chat-regenerate-btn"
                                 disabled={streaming}
@@ -2608,13 +2621,13 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
                               >
                                 <RefreshCw className="size-3.5" aria-hidden />
                                 <span>Regenerate</span>
-                              </button>
+                              </Button>
                               {versionCount > 1 && (
                                 <div
                                   className="inline-flex items-center gap-0.5 rounded-lg border border-[#dce5f0] bg-[#f8fafd] px-1 py-0.5 text-[11px] font-medium tabular-nums text-[#334155]"
                                   data-testid="version-switcher"
                                 >
-                                  <button
+                                  <Button variant="ghost"
                                     type="button"
                                     disabled={activeVersionIdx <= 0}
                                     onClick={() => switchAssistantVersion(msg.id, -1)}
@@ -2622,11 +2635,11 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
                                     className="inline-flex size-5 items-center justify-center rounded hover:bg-white disabled:opacity-35 max-md:size-11"
                                   >
                                     <ChevronLeft className="size-3" />
-                                  </button>
+                                  </Button>
                                   <span className="px-1">
                                     {activeVersionIdx + 1} / {versionCount}
                                   </span>
-                                  <button
+                                  <Button variant="ghost"
                                     type="button"
                                     disabled={activeVersionIdx >= versionCount - 1}
                                     onClick={() => switchAssistantVersion(msg.id, 1)}
@@ -2634,10 +2647,10 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
                                     className="inline-flex size-5 items-center justify-center rounded hover:bg-white disabled:opacity-35 max-md:size-11"
                                   >
                                     <ChevronRight className="size-3" />
-                                  </button>
+                                  </Button>
                                 </div>
                               )}
-                              <button
+                              <Button variant="ghost" size="sm"
                                 type="button"
                                 onClick={() => handleShare(msg.id, msg.text)}
                                 title="Share or copy Markdown"
@@ -2655,9 +2668,9 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
                                     <span className="hidden sm:inline">Share</span>
                                   </>
                                 )}
-                              </button>
+                              </Button>
                               <div className="ml-1 flex items-center gap-0.5 border-l border-[#e6ecf5] pl-1.5">
-                                <button
+                                <Button variant="ghost" size="icon-xs"
                                   type="button"
                                   onClick={() => handleFeedback(msg.id, 'up')}
                                   aria-pressed={msg.feedback === 'up'}
@@ -2672,8 +2685,8 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
                                   )}
                                 >
                                   <ThumbsUp className="size-3.5" aria-hidden />
-                                </button>
-                                <button
+                                </Button>
+                                <Button variant="ghost" size="icon-xs"
                                   type="button"
                                   onClick={() => handleFeedback(msg.id, 'down')}
                                   aria-pressed={msg.feedback === 'down'}
@@ -2688,7 +2701,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
                                   )}
                                 >
                                   <ThumbsDown className="size-3.5" aria-hidden />
-                                </button>
+                                </Button>
                               </div>
                             </div>
                           )}
@@ -2736,15 +2749,15 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
               >
                 <div className="pointer-events-auto relative min-w-0 flex-1">
                   {showScrollDown && (
-                    <button
+                    <Button variant="outline" size="icon"
                       type="button"
                       data-testid="scroll-to-bottom-fab"
                       aria-label="Scroll to bottom"
                       onClick={() => endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })}
-                      className="absolute -top-12 left-1/2 z-40 inline-flex size-9 -translate-x-1/2 items-center justify-center rounded-full max-md:size-11 border border-[#d6e0f0] bg-white/95 text-[#0b1f33] shadow-[0_6px_20px_-6px_rgba(11,31,51,0.28)] backdrop-blur transition-all hover:border-[#1652f0]/40 hover:bg-[#f4f8ff] hover:text-[#1652f0]"
+                      className="absolute -top-12 left-1/2 z-40 inline-flex size-9 -translate-x-1/2 items-center justify-center rounded-full max-md:size-11 border border-[#d6e0f0] bg-white/95 text-[#0b1f33] shadow-[0_6px_20px_-6px_rgba(11,31,51,0.28)] backdrop-blur transition-all hover:border-[#1652f0]/40 hover:bg-[#f4f8ff] hover:text-[#1652f0] whitespace-normal"
                     >
                       <ArrowDown className="size-4" aria-hidden />
-                    </button>
+                    </Button>
                   )}
                   {renderComposer(Boolean(activeResearchMsg && !railCollapsed))}
                 </div>

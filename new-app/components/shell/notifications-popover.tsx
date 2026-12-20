@@ -88,7 +88,7 @@ export function NotificationsPopover() {
           ) : (
             groups.slice(0, 50).map((g) => { const n = g.latest; const read = !g.unread; return (
               <li key={g.key} className="border-b last:border-0">
-                <button type="button" onClick={() => openItem(g)} className="flex min-h-14 w-full gap-3 px-4 py-3 text-left hover:bg-muted">
+                <Button variant="ghost" type="button" onClick={() => openItem(g)} className="flex min-h-14 w-full gap-3 px-4 py-3 text-left hover:bg-muted whitespace-normal">
                   <span aria-hidden className={cn('mt-1.5 size-2 shrink-0 rounded-full', read ? 'bg-border' : 'bg-primary')} />
                   <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                     <span className="flex items-baseline gap-2">
@@ -99,7 +99,7 @@ export function NotificationsPopover() {
                     {n.body && n.body !== n.title ? <span className="line-clamp-2 text-xs leading-relaxed text-muted-foreground">{n.body}</span> : null}
                     <span className="text-xs text-muted-foreground">{g.count > 1 ? `Latest ${formatWhen(n.createdAt)} · ${g.count - 1} earlier` : formatWhen(n.createdAt)}</span>
                   </span>
-                </button>
+                </Button>
                 {n.files.length ? (
                   <div className="flex flex-wrap gap-x-3 gap-y-1 px-9 pb-3 text-xs">
                     {n.files.slice(0, 4).map((f, i) => (

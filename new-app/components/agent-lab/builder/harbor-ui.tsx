@@ -5,6 +5,7 @@ import { AlertTriangle, Check, Sparkles, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { WAKE_STAGE_STEPS, type WakeStage } from '@/lib/agent-lab/builder-ux'
+import { Input } from '@/components/ui/input'
 
 /** Crisp custom vector Transovo Builder glyph (replaces pixelated robot icon — BLD-UX-004). */
 export function BuilderBrandMark({ className }: { className?: string }) {
@@ -208,7 +209,7 @@ export function HarborConfirmModal({
               <p className="mt-1 text-xs leading-relaxed text-slate-600">{description}</p>
             </div>
           </div>
-          <button
+          <Button variant="ghost" size="icon-sm"
             type="button"
             onClick={onCancel}
             disabled={busy}
@@ -216,7 +217,7 @@ export function HarborConfirmModal({
             className="inline-flex size-8 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 max-md:size-11"
           >
             <X className="size-4" />
-          </button>
+          </Button>
         </div>
 
         {children && <div className="mt-3">{children}</div>}
@@ -226,7 +227,7 @@ export function HarborConfirmModal({
             <label className="block text-xs font-medium text-slate-700">
               Type <span className="font-mono font-semibold text-slate-900">{requireText}</span> to confirm
             </label>
-            <input
+            <Input
               type="text"
               value={typedText ?? ''}
               onChange={(e) => onTypedTextChange(e.target.value)}

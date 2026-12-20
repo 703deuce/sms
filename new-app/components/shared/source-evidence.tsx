@@ -21,6 +21,7 @@ import {
   resolveVerifiedCitation,
   type CitationMap,
 } from '@/lib/citation-binding'
+import { Button } from '@/components/ui/button'
 
 type SourceEvidenceContextValue = {
   sources: SourceEvidenceItem[]
@@ -220,7 +221,7 @@ function SourceEvidencePopover({
             {source.title}
           </div>
         </div>
-        <button
+        <Button variant="ghost" size="icon-xs"
           type="button"
           onClick={onClose}
           aria-label="Close source preview"
@@ -230,7 +231,7 @@ function SourceEvidencePopover({
           )}
         >
           <X className={mobile ? 'size-5' : 'size-3.5'} aria-hidden />
-        </button>
+        </Button>
       </div>
 
       <div className={cn('overflow-y-auto', mobile ? 'max-h-[52vh] px-4 py-3.5' : compact ? 'max-h-[170px] px-3.5 py-2.5' : 'max-h-[240px] px-3.5 py-3')}>

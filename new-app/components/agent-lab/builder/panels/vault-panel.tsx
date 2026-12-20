@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button'
 import { copyText } from '@/lib/copy'
 import { cn } from '@/lib/utils'
 import { HarborCheckbox, HarborConfirmModal, HarborShimmer } from '../harbor-ui'
+import { Input } from '@/components/ui/input'
 
 export type VaultEnvScope = 'both' | 'preview' | 'production'
 export type VaultSecretRow = {
@@ -240,7 +241,7 @@ export function VaultPanel({
             </div>
             <div className="mt-2.5 flex flex-wrap gap-2">
               {missingDetected.map((item) => (
-                <button
+                <Button variant="outline" size="sm"
                   key={item.name}
                   type="button"
                   onClick={() => {
@@ -251,7 +252,7 @@ export function VaultPanel({
                   className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-xs font-medium text-amber-900 hover:bg-amber-100/60 max-md:min-h-11"
                 >
                   <Plus className="size-3" /> Add <code className="font-mono">{item.name}</code>
-                </button>
+                </Button>
               ))}
             </div>
           </div>
@@ -262,14 +263,14 @@ export function VaultPanel({
             <span className="text-xs font-semibold text-slate-900">{editingKey ? `Rotate value for ${editingKey}` : 'Add Key or Secret'}</span>
             <div className="flex flex-wrap gap-1.5">
               {PRESETS.map((preset) => (
-                <button
+                <Button variant="ghost"
                   key={preset.id}
                   type="button"
                   onClick={() => { setKeyName(preset.key); setIsPublic(Boolean(preset.isPublic)); setEditingKey(null) }}
                   className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:border-blue-200 hover:bg-blue-50 hover:text-blue-700 max-md:min-h-11"
                 >
                   + {preset.label}
-                </button>
+                </Button>
               ))}
             </div>
           </div>
@@ -278,7 +279,7 @@ export function VaultPanel({
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
                 <label className="mb-1 block text-[11px] font-medium text-slate-600">Key Name</label>
-                <input
+                <Input
                   type="text"
                   value={keyName}
                   disabled={Boolean(editingKey)}
@@ -293,7 +294,7 @@ export function VaultPanel({
               </div>
               <div>
                 <label className="mb-1 block text-[11px] font-medium text-slate-600">Value <span className="text-slate-400">(write-only)</span></label>
-                <input
+                <Input
                   type="password"
                   value={keyValue}
                   onChange={(e) => setKeyValue(e.target.value)}
@@ -308,7 +309,7 @@ export function VaultPanel({
               <div className="flex flex-wrap items-center gap-2">
                 <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-0.5">
                   {(['both', 'preview', 'production'] as VaultEnvScope[]).map((s) => (
-                    <button
+                    <Button variant="ghost"
                       key={s}
                       type="button"
                       onClick={() => setScope(s)}
@@ -318,7 +319,7 @@ export function VaultPanel({
                       )}
                     >
                       {SCOPE_LABELS[s]}
-                    </button>
+                    </Button>
                   ))}
                 </div>
                 <HarborCheckbox checked={isPublic} onChange={setIsPublic}>
@@ -349,7 +350,7 @@ export function VaultPanel({
             </div>
             <div className="relative w-full sm:w-56">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-slate-400" />
-              <input type="text" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Filter keys…" className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 pl-8 pr-3 text-xs text-slate-900 outline-none focus:border-blue-400 focus:bg-white max-md:min-h-11" />
+              <Input type="text" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Filter keys…" className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 pl-8 pr-3 text-xs text-slate-900 outline-none focus:border-blue-400 focus:bg-white max-md:min-h-11" />
             </div>
           </div>
 
@@ -366,9 +367,9 @@ export function VaultPanel({
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5">
                       <code className="truncate font-mono text-xs font-semibold text-slate-900">{row.name}</code>
-                      <button type="button" onClick={() => void handleCopyName(row.name)} aria-label={`Copy ${row.name}`} className="inline-flex size-7 items-center justify-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-700 max-md:min-h-11 max-md:min-w-11">
+                      <Button variant="ghost" size="icon-xs" type="button" onClick={() => void handleCopyName(row.name)} aria-label={`Copy ${row.name}`} className="inline-flex size-7 items-center justify-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-700 max-md:min-h-11 max-md:min-w-11">
                         {copiedName === row.name ? <Check className="size-3.5 text-emerald-600" /> : <Copy className="size-3.5" />}
-                      </button>
+                      </Button>
                     </div>
                     <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
                       <span className="font-mono tracking-widest text-slate-400">••••••••••••</span>

@@ -45,7 +45,7 @@ export function StagePill({
 
   return (
     <div ref={ref} className="relative shrink-0">
-      <button
+      <Button variant="ghost" size="sm"
         type="button"
         data-testid="builder-stage-pill"
         onClick={() => setOpen((v) => !v)}
@@ -65,7 +65,7 @@ export function StagePill({
           {compact ? meta.shortLabel : stage === 1 ? 'Design Pass · Stage 1' : meta.shortLabel}
         </span>
         <ChevronDown className={cn('size-3 opacity-70 transition-transform', open && 'rotate-180')} />
-      </button>
+      </Button>
 
       {open && (
         <div
@@ -86,7 +86,7 @@ export function StagePill({
               const done = stage > s
               const active = stage === s
               return (
-                <button
+                <Button variant="outline" size="sm"
                   key={s}
                   type="button"
                   disabled={saving || active}
@@ -94,7 +94,7 @@ export function StagePill({
                     onAdvanceStage(s)
                     setOpen(false)
                   }}
-                  className={cn(
+                  className={cn('whitespace-normal', 
                     'flex w-full items-center gap-2.5 rounded-xl border px-3 py-2 text-left text-xs transition-colors max-md:min-h-11',
                     active
                       ? 'border-blue-200 bg-blue-50/70 text-slate-900'
@@ -121,7 +121,7 @@ export function StagePill({
                           : 'Built-in user login & preview-as-user toggle'}
                     </div>
                   </div>
-                </button>
+                </Button>
               )
             })}
           </div>
@@ -149,7 +149,7 @@ export function StagePill({
                   <UserCheck className="size-3.5 text-emerald-600" />
                   Preview as Signed-In User
                 </span>
-                <button
+                <Button variant="ghost"
                   type="button"
                   role="switch"
                   aria-checked={previewAsSignedIn}
@@ -170,7 +170,7 @@ export function StagePill({
                       previewAsSignedIn ? 'translate-x-6' : 'translate-x-1',
                     )}
                   />
-                </button>
+                </Button>
               </div>
               <Button
                 type="button"

@@ -6,6 +6,8 @@ import { useState } from 'react'
 import { ArrowRight, Check, Globe, GraduationCap, MessageSquareText, Play, Sparkles } from 'lucide-react'
 import { cn } from '../../../lib/utils'
 import { HarborEyebrow } from '../shared/harbor-primitives'
+import { Button } from '@/components/ui/button'
+import { Textarea } from '@/components/ui/textarea'
 
 type FocusMode = 'web' | 'discussions' | 'academic' | 'videos'
 type DepthMode = 'standard' | 'deep'
@@ -108,7 +110,7 @@ export function ChatLandingHero() {
           <label htmlFor="free-chat-hero-input" className="sr-only">
             Ask Transovo Free Chat anything
           </label>
-          <textarea
+          <Textarea
             id="free-chat-hero-input"
             rows={2}
             value={query}
@@ -120,7 +122,7 @@ export function ChatLandingHero() {
               }
             }}
             placeholder="Ask anything — compare pricing, check today's news, analyze a PDF or YouTube video…"
-            className="w-full resize-none border-0 bg-transparent px-2 py-1.5 text-base text-[#0b1f33] placeholder:text-slate-400 focus:outline-none sm:text-[1.05rem]"
+            className="w-full resize-none border-0 bg-transparent px-2 py-1.5 text-base text-[#0b1f33] placeholder:text-slate-400 focus:outline-none sm:text-[1.05rem] border-0 bg-transparent shadow-none focus-visible:ring-0"
           />
 
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2.5 border-t border-[#eef3fa] pt-3">
@@ -129,7 +131,7 @@ export function ChatLandingHero() {
                 const Icon = opt.icon
                 const active = focus === opt.id
                 return (
-                  <button
+                  <Button variant="ghost" size="sm"
                     key={opt.id}
                     type="button"
                     onClick={() => setFocus(opt.id)}
@@ -143,7 +145,7 @@ export function ChatLandingHero() {
                   >
                     <Icon className="size-3.5" aria-hidden />
                     {opt.label}
-                  </button>
+                  </Button>
                 )
               })}
             </div>
@@ -155,7 +157,7 @@ export function ChatLandingHero() {
                 aria-label="Research depth"
               >
                 {(['standard', 'deep'] as const).map((mode) => (
-                  <button
+                  <Button variant="ghost" size="sm"
                     key={mode}
                     type="button"
                     onClick={() => setDepth(mode)}
@@ -169,17 +171,17 @@ export function ChatLandingHero() {
                   >
                     {mode === 'deep' ? <Sparkles className="size-3 text-primary" aria-hidden /> : null}
                     {mode}
-                  </button>
+                  </Button>
                 ))}
               </div>
 
-              <button
+              <Button variant="default"
                 type="submit"
                 className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-full bg-primary px-5 text-sm font-medium text-primary-foreground shadow-sm transition-all hover:bg-[#0f3fc4] hover:shadow-md active:translate-y-px"
               >
                 <span>Ask Free</span>
                 <ArrowRight className="size-4" aria-hidden />
-              </button>
+              </Button>
             </div>
           </div>
         </form>

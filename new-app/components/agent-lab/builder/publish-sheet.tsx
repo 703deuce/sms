@@ -24,6 +24,7 @@ import type { SecurityResult } from '@/lib/server/agent-lab-harness'
 import { securitySummary } from './code-mode/security-panel'
 import { formsTotal, type FormApp } from './forms-pane'
 import { HarborConfirmModal, HarborPulseDot } from './harbor-ui'
+import { Input } from '@/components/ui/input'
 
 type OgPreview = {
   title?: string | null
@@ -264,14 +265,14 @@ export function PublishSheet({
         </div>
         {/* On mobile the panel sits inside the bottom sheet, whose header already has the one >=44px close button. */}
         {!inline && (
-          <button
+          <Button variant="ghost" size="icon-sm"
             type="button"
             onClick={onClose}
             aria-label="Close publish panel"
             className="inline-flex size-8 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 max-md:size-11"
           >
             <X className="size-4" />
-          </button>
+          </Button>
         )}
       </div>
 
@@ -281,14 +282,14 @@ export function PublishSheet({
           <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-xs font-medium text-emerald-800">
             <CheckCircle2 className="size-4 shrink-0 text-emerald-600" />
             <span className="truncate">{celebration.url}</span>
-            <button
+            <Button variant="ghost" size="sm"
               type="button"
               onClick={() => void copyLink(celebration.url)}
               className="ml-auto inline-flex h-7 shrink-0 items-center gap-1 rounded-lg bg-white px-2 text-[11px] font-semibold text-emerald-800 ring-1 ring-emerald-200 hover:bg-emerald-50 max-md:h-11 max-md:min-w-11 max-md:px-3"
             >
               {copied ? <Check className="size-3" /> : <Copy className="size-3" />}
               {copied ? 'Copied!' : 'Copy'}
-            </button>
+            </Button>
           </div>
 
           {/* QR Code + OG Social Preview */}
@@ -349,7 +350,7 @@ export function PublishSheet({
           <div>
             <label className="mb-1 block text-xs font-medium text-slate-700">Live web address</label>
             <div className="flex items-center overflow-hidden rounded-xl border border-slate-200 bg-slate-50/70 focus-within:border-blue-400 focus-within:bg-white focus-within:ring-2 focus-within:ring-blue-100">
-              <input
+              <Input
                 type="text"
                 value={slug}
                 onChange={(e) => setSlug(e.target.value.toLowerCase())}
@@ -386,14 +387,14 @@ export function PublishSheet({
                           : ''}
               </span>
               {liveUrl && (
-                <button
+                <Button variant="ghost" size="sm"
                   type="button"
                   onClick={() => void copyLink(liveUrl)}
                   className="-my-2 inline-flex min-h-8 items-center gap-1 rounded-md px-1.5 font-medium text-blue-600 hover:bg-blue-50 hover:underline max-md:min-h-11 max-md:min-w-11 max-md:justify-center"
                 >
                   {copied ? <Check className="size-3 text-emerald-600" /> : <Copy className="size-3" />}
                   {copied ? 'Copied!' : 'Copy link'}
-                </button>
+                </Button>
               )}
             </div>
           </div>
@@ -448,13 +449,13 @@ export function PublishSheet({
                 <AlertTriangle className="size-3.5 text-amber-600" />
                 Resolve security findings before publishing
               </div>
-              <button
+              <Button variant="ghost"
                 type="button"
                 onClick={() => onAsk(secAsk)}
-                className="mt-1.5 font-semibold text-blue-700 hover:underline"
+                className="mt-1.5 font-semibold text-blue-700 hover:underline h-auto"
               >
                 Ask Builder to fix automatically →
-              </button>
+              </Button>
             </div>
           )}
 
@@ -521,10 +522,10 @@ function CheckRow({
   onClick: () => void
 }) {
   return (
-    <button
+    <Button variant="ghost" size="sm"
       type="button"
       onClick={onClick}
-      className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs transition-colors hover:bg-white max-md:min-h-11"
+      className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs transition-colors hover:bg-white max-md:min-h-11 whitespace-normal"
     >
       <span className="flex items-center gap-2 font-medium text-slate-700">
         <Icon className="size-3.5 text-slate-400" />
@@ -542,6 +543,6 @@ function CheckRow({
       >
         {pill}
       </span>
-    </button>
+    </Button>
   )
 }

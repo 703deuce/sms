@@ -5,6 +5,8 @@ import { Check, CheckCircle2, Download, ExternalLink, GitBranch, GitCommit, Lock
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { HarborCheckbox, HarborShimmer } from '../harbor-ui'
+import { Input } from '@/components/ui/input'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 
 type GitHubCommit = {
   sha: string
@@ -300,18 +302,18 @@ export function GitHubExportPanel({
                   <GitBranch className="size-3.5" />
                   Connect GitHub
                 </Button>
-                <button
+                <Button variant="ghost" size="sm"
                   type="button"
                   onClick={() => setPatMode((v) => !v)}
                   className="text-xs font-medium text-blue-600 hover:underline max-md:min-h-11"
                 >
                   {patMode ? 'Hide token option' : 'Use Personal Access Token'}
-                </button>
+                </Button>
               </div>
 
               {patMode && (
                 <div className="flex flex-wrap gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
-                  <input
+                  <Input
                     type="password"
                     value={pat}
                     onChange={(e) => setPat(e.target.value)}
@@ -338,7 +340,7 @@ export function GitHubExportPanel({
                   <Plus className="size-3.5 text-blue-600" />
                   Create New Repository
                 </div>
-                <input
+                <Input
                   type="text"
                   value={newRepoName}
                   onChange={(e) => setNewRepoName(e.target.value)}
@@ -355,18 +357,22 @@ export function GitHubExportPanel({
 
               <div className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50/60 p-3.5">
                 <div className="text-xs font-semibold text-slate-900">Link Existing Repository</div>
-                <select
-                  value={selectedRepo}
-                  onChange={(e) => setSelectedRepo(e.target.value)}
-                  className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-800 outline-none focus:border-blue-400 max-md:h-11"
+                <Select
+                  value={selectedRepo || '__none__'}
+                  onValueChange={(val) => setSelectedRepo(val === '__none__' || !val ? '' : val)}
                 >
-                  <option value="">Choose a repository…</option>
-                  {repos.map((r) => (
-                    <option key={r.fullName} value={r.fullName}>
-                      {r.fullName} {r.private ? '(Private)' : '(Public)'}
-                    </option>
-                  ))}
-                </select>
+                  <SelectTrigger className="h-9 w-full text-xs text-slate-800 max-md:h-11">
+                    <SelectValue placeholder="Choose a repository…">{selectedRepo || 'Choose a repository…'}</SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="__none__">Choose a repository…</SelectItem>
+                    {repos.map((r) => (
+                      <SelectItem key={r.fullName} value={r.fullName}>
+                        {r.fullName} {r.private ? '(Private)' : '(Public)'}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
                 <Button
                   type="button"
                   size="sm"
@@ -403,7 +409,7 @@ export function GitHubExportPanel({
               </div>
 
               <div className="flex flex-wrap gap-2">
-                <input
+                <Input
                   type="text"
                   value={commitMsg}
                   onChange={(e) => setCommitMsg(e.target.value)}

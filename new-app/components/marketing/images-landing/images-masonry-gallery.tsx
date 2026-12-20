@@ -5,6 +5,7 @@ import { useState } from 'react'
 import { ArrowRight } from 'lucide-react'
 import { cn } from '../../../lib/utils'
 import { CHECKERBOARD_STYLE } from '../shared/harbor-primitives'
+import { Button } from '@/components/ui/button'
 
 type GalleryFilter = 'all' | 'png' | 'styles' | 'editorial' | 'stickers'
 
@@ -158,7 +159,7 @@ export function ImagesMasonryGallery() {
 
           <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Filter gallery by category">
             {FILTERS.map((f) => (
-              <button
+              <Button variant="default" size="sm"
                 key={f.id}
                 type="button"
                 role="tab"
@@ -172,7 +173,7 @@ export function ImagesMasonryGallery() {
                 )}
               >
                 {f.label}
-              </button>
+              </Button>
             ))}
           </div>
         </div>

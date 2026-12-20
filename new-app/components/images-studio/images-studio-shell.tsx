@@ -57,6 +57,9 @@ import {
   MasonryShowcaseCard,
 } from '@/components/images-studio/masonry-cards'
 import { ImagesLightbox } from '@/components/images-studio/images-lightbox'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Textarea } from '@/components/ui/textarea'
 
 function CheckerIcon({ className }: { className?: string }) {
   return (
@@ -748,7 +751,7 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
             aria-label="Gallery view"
             className="flex shrink-0 items-center rounded-full border border-slate-200/90 bg-slate-100/80 p-0.5"
           >
-            <button
+            <Button variant="ghost" size="sm"
               type="button"
               onClick={() => setViewMode('explore')}
               className={cn(
@@ -759,8 +762,8 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
               )}
             >
               Explore
-            </button>
-            <button
+            </Button>
+            <Button variant="ghost" size="sm"
               type="button"
               onClick={() => setViewMode('creations')}
               className={cn(
@@ -778,7 +781,7 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
                   {creations.length}
                 </span>
               )}
-            </button>
+            </Button>
           </nav>
 
           {/* Clean right balance on desktop; Upload moved inside composer [+] per IMG-UX-005 */}
@@ -840,20 +843,20 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
                       </div>
                     </div>
                   </div>
-                  <button
+                  <Button variant="ghost" size="icon-sm"
                     type="button"
                     onClick={() => setReferenceImage(null)}
                     aria-label="Remove reference image"
                     className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-slate-500 transition hover:bg-white hover:text-slate-900"
                   >
                     <X className="h-4 w-4" />
-                  </button>
+                  </Button>
                 </div>
 
                 {/* IMG-UX-009: 4 One-Tap Quick-Edit Chips */}
                 <div className="flex flex-wrap items-center gap-1.5" data-testid="quick-edit-chips">
                   {QUICK_EDIT_CHIPS.map((chip) => (
-                    <button
+                    <Button variant="outline"
                       key={chip.label}
                       type="button"
                       onClick={() => {
@@ -864,11 +867,11 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
                         }
                         textareaRef.current?.focus()
                       }}
-                      className="inline-flex items-center gap-1 rounded-full border border-[#1652f0]/20 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 shadow-2xs transition hover:border-[#1652f0]/45 hover:bg-[#f4f8ff] hover:text-[#0f3fc4]"
+                      className="inline-flex items-center gap-1 rounded-full border border-[#1652f0]/20 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 shadow-2xs transition hover:border-[#1652f0]/45 hover:bg-[#f4f8ff] hover:text-[#0f3fc4] h-auto"
                     >
                       <Wand2 className="h-3 w-3 text-[#1652f0]" />
                       <span>{chip.label}</span>
-                    </button>
+                    </Button>
                   ))}
                 </div>
               </div>
@@ -876,7 +879,7 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
 
             {/* Prompt Input Row with inline [+] Upload to Edit, Surprise Me & Create */}
             <div className="flex items-start gap-2">
-              <button
+              <Button variant="ghost"
                 type="button"
                 data-testid="composer-upload-btn"
                 onClick={() => fileInputRef.current?.click()}
@@ -885,10 +888,10 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
                 className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-200/90 bg-slate-50/80 text-[#1652f0] transition hover:border-[#1652f0]/40 hover:bg-[#f4f8ff] sm:h-9 sm:w-9"
               >
                 <ImagePlus className="h-4 w-4" />
-              </button>
+              </Button>
 
               <div className="relative min-w-0 flex-1">
-                <textarea
+                <Textarea
                   ref={textareaRef}
                   value={prompt}
                   onChange={(e) => setPrompt(e.target.value)}
@@ -914,7 +917,7 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
                         : 'Describe any image, product shot, or transparent logo…'
                   }
                   aria-label="Image prompt"
-                  className="max-h-32 min-h-[40px] w-full resize-none bg-transparent py-2 text-[14px] leading-snug text-slate-900 placeholder:text-slate-400 focus:outline-none sm:text-[15px]"
+                  className="max-h-32 min-h-[40px] w-full resize-none bg-transparent py-2 text-[14px] leading-snug text-slate-900 placeholder:text-slate-400 focus:outline-none sm:text-[15px] border-0 bg-transparent shadow-none focus-visible:ring-0"
                 />
                 {/* IMG-UX-009: Ideogram-style TAB ghost autocomplete hint */}
                 {composerFocused && !prompt.trim() && ghostSuggestion && (
@@ -931,7 +934,7 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
               </div>
 
               <div className="flex shrink-0 items-center gap-1.5">
-                <button
+                <Button variant="outline"
                   type="button"
                   data-testid="surprise-me-btn"
                   onClick={handleSurpriseMe}
@@ -940,8 +943,8 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
                   className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-slate-200/90 bg-white text-slate-600 transition hover:border-[#1652f0]/40 hover:bg-[#f4f8ff] hover:text-[#1652f0] sm:h-9 sm:w-9"
                 >
                   <Dices className="h-4 w-4" />
-                </button>
-                <button
+                </Button>
+                <Button variant="ghost" size="sm"
                   type="button"
                   disabled={generating}
                   onClick={() => void handleGenerate()}
@@ -959,7 +962,7 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
                       <span>{referenceImage ? 'Apply Edit' : 'Create'}</span>
                     </>
                   )}
-                </button>
+                </Button>
               </div>
             </div>
 
@@ -980,7 +983,7 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
                   )}
                 </div>
 
-                <button
+                <Button variant="outline"
                   type="button"
                   data-testid="all-styles-toggle"
                   onClick={() => setStyleDrawerOpen((v) => !v)}
@@ -989,31 +992,31 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
                   <SlidersHorizontal className="h-3 w-3" />
                   <span>All Styles ({IMAGE_STYLES.length})</span>
                   {styleDrawerOpen ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
-                </button>
+                </Button>
               </div>
 
               {/* IMG-UX-005: Hide horizontal quick carousel while All Styles (19) drawer is open so zero duplicate cards render */}
               {!styleDrawerOpen ? (
                 <div className="relative">
                   {styleScroll.canLeft && (
-                    <button
+                    <Button variant="outline" size="icon-xs"
                       type="button"
                       onClick={() => scrollStyleStrip(-260)}
                       aria-label="Scroll styles left"
                       className="absolute top-1/2 left-0 z-10 hidden h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full border border-slate-200 bg-white/95 text-slate-700 shadow-sm backdrop-blur-sm transition hover:bg-white sm:flex"
                     >
                       <ChevronLeft className="h-3.5 w-3.5" />
-                    </button>
+                    </Button>
                   )}
                   {styleScroll.canRight && (
-                    <button
+                    <Button variant="outline" size="icon-xs"
                       type="button"
                       onClick={() => scrollStyleStrip(260)}
                       aria-label="Scroll styles right"
                       className="absolute top-1/2 right-0 z-10 hidden h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full border border-slate-200 bg-white/95 text-slate-700 shadow-sm backdrop-blur-sm transition hover:bg-white sm:flex"
                     >
                       <ChevronRight className="h-3.5 w-3.5" />
-                    </button>
+                    </Button>
                   )}
 
                   <div
@@ -1023,12 +1026,12 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
                     className="flex items-center gap-2 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
                   >
                     {/* IMG-UX-002: Auto (No Style) default first chip */}
-                    <button
+                    <Button variant="outline"
                       type="button"
                       data-testid="style-chip-auto"
                       aria-pressed={selectedStyleId === null}
                       onClick={() => handleSelectStyle(null)}
-                      className={cn(
+                      className={cn('h-auto whitespace-normal', 
                         'flex shrink-0 items-center gap-2 rounded-xl border px-2.5 py-1.5 text-left transition',
                         selectedStyleId === null
                           ? 'border-[#1652f0] bg-[#f4f8ff] shadow-[0_0_0_1px_rgba(22,82,240,0.18)]'
@@ -1049,18 +1052,18 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
                         <div className="text-xs font-semibold text-slate-900">Auto</div>
                         <div className="text-[10px] text-slate-500">No style</div>
                       </div>
-                    </button>
+                    </Button>
 
                     {LORA_STYLES.map((style) => {
                       const active = selectedStyleId === style.id
                       return (
-                        <button
+                        <Button variant="outline"
                           key={style.id}
                           type="button"
                           data-signature-style={style.id}
                           aria-pressed={active}
                           onClick={() => handleSelectStyle(style)}
-                          className={cn(
+                          className={cn('whitespace-normal', 
                             'group flex shrink-0 items-center gap-2 rounded-xl border p-1 pr-2.5 text-left transition max-md:min-h-11',
                             active
                               ? 'border-[#1652f0] bg-[#f4f8ff] shadow-[0_0_0_1px_rgba(22,82,240,0.18)]'
@@ -1087,7 +1090,7 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
                               {style.autoTransparent ? 'Cutout PNG' : 'Signature'}
                             </div>
                           </div>
-                        </button>
+                        </Button>
                       )
                     })}
                   </div>
@@ -1098,7 +1101,7 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
                   className="rounded-2xl border border-slate-200/80 bg-slate-50/70 p-2.5 sm:p-3"
                 >
                   <div className="mb-2.5 flex flex-wrap items-center gap-1.5">
-                    <button
+                    <Button variant="outline" size="sm"
                       type="button"
                       onClick={() => {
                         handleSelectStyle(null)
@@ -1113,9 +1116,9 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
                     >
                       <Sparkles className="h-3 w-3" />
                       <span>Auto (No Style)</span>
-                    </button>
+                    </Button>
                     {STYLE_TABS.map((tab) => (
-                      <button
+                      <Button variant="default" size="sm"
                         key={tab.id}
                         type="button"
                         onClick={() => setActiveStyleTab(tab.id)}
@@ -1139,7 +1142,7 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
                             {tab.pill}
                           </span>
                         )}
-                      </button>
+                      </Button>
                     ))}
                   </div>
                   {/* IMG-UX-005: Wrap-friendly 2-line titles — zero mid-word truncation on mobile */}
@@ -1147,14 +1150,14 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
                     {tabStyles.map((style) => {
                       const active = selectedStyleId === style.id
                       return (
-                        <button
+                        <Button variant="outline"
                           key={style.id}
                           type="button"
                           onClick={() => {
                             handleSelectStyle(style)
                             setStyleDrawerOpen(false)
                           }}
-                          className={cn(
+                          className={cn('h-auto whitespace-normal', 
                             'flex items-start gap-2 rounded-xl border p-2 text-left transition',
                             active
                               ? 'border-[#1652f0] bg-[#f4f8ff]'
@@ -1175,7 +1178,7 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
                               {style.shortDesc}
                             </div>
                           </div>
-                        </button>
+                        </Button>
                       )
                     })}
                   </div>
@@ -1189,7 +1192,7 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
                 {ASPECT_RATIOS.map((ar) => {
                   const active = aspectRatio === ar.id
                   return (
-                    <button
+                    <Button variant="default" size="sm"
                       key={ar.id}
                       type="button"
                       onClick={() => setAspectRatio(ar.id)}
@@ -1203,7 +1206,7 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
                     >
                       <RatioGlyph ratio={ar.id} />
                       <span>{ar.label}</span>
-                    </button>
+                    </Button>
                   )
                 })}
               </div>
@@ -1211,7 +1214,7 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
               <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
                 <div className="inline-flex items-center rounded-full border border-slate-200/80 bg-slate-100/70 p-0.5">
                   {([1, 4, 8] as const).map((n) => (
-                    <button
+                    <Button variant="ghost" size="sm"
                       key={n}
                       type="button"
                       onClick={() => setCount(n)}
@@ -1223,11 +1226,11 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
                       )}
                     >
                       {n}×
-                    </button>
+                    </Button>
                   ))}
                 </div>
 
-                <button
+                <Button variant="outline" size="sm"
                   type="button"
                   onClick={() => {
                     transparentManuallyToggledRef.current = true
@@ -1243,7 +1246,7 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
                 >
                   <CheckerIcon className="h-3.5 w-3.5" />
                   <span>Transparent PNG</span>
-                </button>
+                </Button>
               </div>
             </div>
 
@@ -1253,9 +1256,9 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
                 className="mt-2.5 flex items-center justify-between gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700"
               >
                 <span>{errorMsg}</span>
-                <button type="button" onClick={() => setErrorMsg(null)} aria-label="Dismiss error">
+                <Button variant="ghost" className="h-auto" type="button" onClick={() => setErrorMsg(null)} aria-label="Dismiss error">
                   <X className="h-3.5 w-3.5" />
-                </button>
+                </Button>
               </div>
             )}
           </div>
@@ -1300,13 +1303,13 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
                 <h3 className="text-sm font-semibold tracking-[-0.01em] text-slate-900">Just Created</h3>
                 <span className="text-xs text-slate-500">Saved to My Creations</span>
               </div>
-              <button
+              <Button variant="ghost" size="sm"
                 type="button"
                 onClick={() => setViewMode('creations')}
-                className="text-xs font-medium text-[#1652f0] hover:underline"
+                className="text-xs font-medium text-[#1652f0] hover:underline h-auto"
               >
                 View all ({creations.length})
-              </button>
+              </Button>
             </div>
             <div className="columns-2 gap-2.5 md:columns-3 md:gap-3 lg:columns-4 lg:gap-3.5">
               {activeResults.map((item) => (
@@ -1351,7 +1354,7 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                 {EXPLORE_FILTERS.map((f) => (
-                  <button
+                  <Button variant="default" size="sm"
                     key={f.id}
                     type="button"
                     onClick={() => setExploreFilter(f.id)}
@@ -1363,13 +1366,13 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
                     )}
                   >
                     {f.label}
-                  </button>
+                  </Button>
                 ))}
               </div>
 
               <div className="relative w-full sm:w-60">
                 <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-                <input
+                <Input
                   type="search"
                   value={showcaseQuery}
                   onChange={(e) => setShowcaseQuery(e.target.value)}
@@ -1385,16 +1388,16 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
             {filteredShowcase.length === 0 ? (
               <div className="rounded-2xl border border-dashed border-slate-200 bg-white/70 px-6 py-10 text-center">
                 <p className="text-sm font-medium text-slate-700">No showcase pieces match &ldquo;{showcaseQuery}&rdquo;.</p>
-                <button
+                <Button variant="default" size="sm"
                   type="button"
                   onClick={() => {
                     setShowcaseQuery('')
                     setExploreFilter('all')
                   }}
-                  className="mt-3 rounded-full bg-slate-900 px-4 py-1.5 text-xs font-semibold text-white"
+                  className="mt-3 rounded-full bg-slate-900 px-4 py-1.5 text-xs font-semibold text-white h-auto"
                 >
                   Reset filters
-                </button>
+                </Button>
               </div>
             ) : (
               <div
@@ -1445,26 +1448,26 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
                 </h3>
                 {creations.length > 0 && (
                   <div className="inline-flex items-center rounded-full border border-slate-200/80 bg-slate-100/70 p-0.5 text-[11px] font-medium">
-                    <button
+                    <Button variant="ghost"
                       type="button"
                       onClick={() => setCreationsFilter('all')}
-                      className={cn(
+                      className={cn('h-auto', 
                         'rounded-full px-2.5 py-0.5 transition',
                         creationsFilter === 'all' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600',
                       )}
                     >
                       All
-                    </button>
-                    <button
+                    </Button>
+                    <Button variant="ghost"
                       type="button"
                       onClick={() => setCreationsFilter('transparent')}
-                      className={cn(
+                      className={cn('h-auto', 
                         'rounded-full px-2.5 py-0.5 transition',
                         creationsFilter === 'transparent' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600',
                       )}
                     >
                       Transparent PNG
-                    </button>
+                    </Button>
                   </div>
                 )}
               </div>
@@ -1473,7 +1476,7 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
                 <div className="flex flex-wrap items-center gap-2">
                   <div className="relative w-48 sm:w-56">
                     <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-                    <input
+                    <Input
                       type="search"
                       value={creationsQuery}
                       onChange={(e) => setCreationsQuery(e.target.value)}
@@ -1487,30 +1490,30 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
                   {confirmClearOpen ? (
                     <div className="inline-flex items-center gap-1 rounded-full border border-red-200 bg-red-50 p-0.5 pl-2.5 text-[11px]">
                       <span className="font-medium text-red-700">Clear all?</span>
-                      <button
+                      <Button variant="ghost"
                         type="button"
                         onClick={() => void handleClearAllCreations()}
-                        className="rounded-full bg-red-600 px-2.5 py-0.5 font-semibold text-white hover:bg-red-700"
+                        className="rounded-full bg-red-600 px-2.5 py-0.5 font-semibold text-white hover:bg-red-700 h-auto"
                       >
                         Confirm
-                      </button>
-                      <button
+                      </Button>
+                      <Button variant="ghost"
                         type="button"
                         onClick={() => setConfirmClearOpen(false)}
-                        className="rounded-full px-2 py-0.5 font-medium text-slate-600 hover:text-slate-900"
+                        className="rounded-full px-2 py-0.5 font-medium text-slate-600 hover:text-slate-900 h-auto"
                       >
                         Cancel
-                      </button>
+                      </Button>
                     </div>
                   ) : (
-                    <button
+                    <Button variant="destructive" size="sm"
                       type="button"
                       onClick={() => setConfirmClearOpen(true)}
                       className="inline-flex h-8 items-center gap-1 rounded-full border border-slate-200/80 bg-white px-2.5 text-xs font-medium text-slate-600 transition hover:border-red-200 hover:text-red-600"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                       <span>Clear all</span>
-                    </button>
+                    </Button>
                   )}
                 </div>
               )}
@@ -1529,28 +1532,28 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
                 <p className="mt-1 max-w-sm text-xs text-slate-500">
                   Pick a Signature Style or stay in Auto mode above and describe your vision, or remix a piece from Explore.
                 </p>
-                <button
+                <Button variant="default" size="sm"
                   type="button"
                   data-testid="browse-showcase-cta"
                   onClick={() => setViewMode('explore')}
                   className="mt-3.5 inline-flex h-11 items-center justify-center rounded-full bg-slate-900 px-5 text-xs font-semibold text-white transition hover:opacity-90 sm:h-9"
                 >
                   Browse Showcase
-                </button>
+                </Button>
               </div>
             ) : filteredCreations.length === 0 ? (
               <div className="rounded-2xl border border-dashed border-slate-200 bg-white/70 px-6 py-8 text-center">
                 <p className="text-xs font-medium text-slate-600">No creations match your filter.</p>
-                <button
+                <Button variant="default" size="sm"
                   type="button"
                   onClick={() => {
                     setCreationsQuery('')
                     setCreationsFilter('all')
                   }}
-                  className="mt-2.5 rounded-full bg-slate-900 px-4 py-1.5 text-xs font-semibold text-white"
+                  className="mt-2.5 rounded-full bg-slate-900 px-4 py-1.5 text-xs font-semibold text-white h-auto"
                 >
                   Show all creations
-                </button>
+                </Button>
               </div>
             ) : (
               <div
@@ -1607,7 +1610,7 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
         )}
       >
         <div className="flex items-center gap-1.5 rounded-full border border-slate-200/90 bg-white/92 p-1.5 shadow-[0_18px_48px_-16px_rgba(15,23,42,0.28)] backdrop-blur-xl sm:gap-2">
-          <button
+          <Button variant="ghost"
             type="button"
             onClick={() => fileInputRef.current?.click()}
             aria-label="Upload image to edit"
@@ -1615,9 +1618,9 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
             className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-slate-100/90 text-[#1652f0] transition hover:bg-[#f4f8ff] sm:h-9 sm:w-9"
           >
             <ImagePlus className="h-4 w-4" />
-          </button>
+          </Button>
 
-          <input
+          <Input
             ref={dockInputRef}
             type="text"
             value={prompt}
@@ -1630,23 +1633,23 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
             }}
             placeholder="Describe any image to create…"
             aria-label="Floating prompt input"
-            className="min-w-0 flex-1 bg-transparent px-1 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none max-md:min-h-11"
+            className="min-w-0 flex-1 bg-transparent px-1 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none max-md:min-h-11 border-0 bg-transparent shadow-none focus-visible:ring-0"
           />
 
-          <button
+          <Button variant="ghost"
             type="button"
             onClick={() => {
               window.scrollTo({ top: 0, behavior: 'smooth' })
               setStyleDrawerOpen(true)
             }}
-            className="hidden shrink-0 items-center gap-1 rounded-full border border-slate-200/80 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-700 transition hover:border-[#1652f0]/40 hover:text-[#1652f0] sm:inline-flex"
+            className="hidden shrink-0 items-center gap-1 rounded-full border border-slate-200/80 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-700 transition hover:border-[#1652f0]/40 hover:text-[#1652f0] sm:inline-flex h-auto"
           >
             <span className="max-w-[110px] truncate">{selectedStyle ? selectedStyle.name : 'Auto'}</span>
             <span className="text-slate-400">·</span>
             <span>{aspectRatio}</span>
-          </button>
+          </Button>
 
-          <button
+          <Button variant="ghost" size="sm"
             type="button"
             disabled={generating}
             onClick={() => void handleGenerate()}
@@ -1655,7 +1658,7 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
           >
             <span>{generating ? 'Creating…' : 'Create'}</span>
             <ArrowUp className="h-3.5 w-3.5" />
-          </button>
+          </Button>
         </div>
       </div>
 

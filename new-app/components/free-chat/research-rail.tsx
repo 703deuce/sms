@@ -22,6 +22,7 @@ import type { FreeChatVideo } from '@/lib/free-chat-types'
 import { cn } from '@/lib/utils'
 import { domainOfUrl, type SourceEvidenceItem } from '@/lib/source-evidence'
 import { formatYoutubeTimestamp } from '@/lib/citation-binding'
+import { Button } from '@/components/ui/button'
 
 export type ResearchImageItem = {
   url: string
@@ -116,11 +117,11 @@ export function StackedSourceBadge({
   const verifiedCount = sources.filter((s) => Boolean(s.verified && s.highlight)).length
   const shown = sources.slice(0, 3)
   return (
-    <button
+    <Button variant="outline" size="sm"
       type="button"
       onClick={onClick}
       data-testid="desktop-sources-focus-badge"
-      className="hidden lg:inline-flex items-center gap-2 rounded-full border border-[#dce5f0] bg-white px-2.5 py-1 text-xs font-medium text-[#334155] shadow-2xs transition-all hover:border-[#1652f0]/35 hover:bg-[#f4f8ff] hover:text-[#0f3fc4]"
+      className="hidden lg:inline-flex items-center gap-2 rounded-full border border-[#dce5f0] bg-white px-2.5 py-1 text-xs font-medium text-[#334155] shadow-2xs transition-all hover:border-[#1652f0]/35 hover:bg-[#f4f8ff] hover:text-[#0f3fc4] h-auto"
     >
       <span className="flex items-center -space-x-1">
         {shown.map((s, i) => (
@@ -136,7 +137,7 @@ export function StackedSourceBadge({
         {verifiedCount > 0 ? `${verifiedCount} verified` : `${sources.length}`} {sources.length === 1 ? 'source' : 'sources'}
       </span>
       <ChevronRight className="size-3 text-[#64748b]" aria-hidden />
-    </button>
+    </Button>
   )
 }
 
@@ -356,14 +357,14 @@ export function ResearchImageLightbox({
               <span>Open source</span>
               <ExternalLink className="size-3" aria-hidden />
             </a>
-            <button
+            <Button variant="ghost" size="icon-sm"
               type="button"
               onClick={onClose}
               aria-label="Close image viewer"
               className="flex size-8 items-center justify-center rounded-lg text-[#64748b] transition-colors hover:bg-[#e9eef6] hover:text-[#0b1f33]"
             >
               <X className="size-4" aria-hidden />
-            </button>
+            </Button>
           </div>
         </div>
 
@@ -378,22 +379,22 @@ export function ResearchImageLightbox({
           />
           {images.length > 1 && (
             <>
-              <button
+              <Button variant="outline" size="icon"
                 type="button"
                 onClick={() => onIndexChange((index - 1 + images.length) % images.length)}
                 aria-label="Previous image"
                 className="absolute left-3 top-1/2 flex size-9 -translate-y-1/2 items-center justify-center rounded-full border border-[#dce6f2] bg-white/95 text-[#0b1f33] shadow-sm transition-colors hover:bg-[#eaf1ff] hover:text-[#0f3fc4]"
               >
                 <ChevronLeft className="size-4" aria-hidden />
-              </button>
-              <button
+              </Button>
+              <Button variant="outline" size="icon"
                 type="button"
                 onClick={() => onIndexChange((index + 1) % images.length)}
                 aria-label="Next image"
                 className="absolute right-3 top-1/2 flex size-9 -translate-y-1/2 items-center justify-center rounded-full border border-[#dce6f2] bg-white/95 text-[#0b1f33] shadow-sm transition-colors hover:bg-[#eaf1ff] hover:text-[#0f3fc4]"
               >
                 <ChevronRight className="size-4" aria-hidden />
-              </button>
+              </Button>
             </>
           )}
         </div>
@@ -403,7 +404,7 @@ export function ResearchImageLightbox({
           <div className="flex items-center gap-2 overflow-x-auto border-t border-[#edf2f7] bg-white px-4 py-2.5">
             {images.map((img, i) =>
               brokenUrls.has(img.thumbnailUrl) ? null : (
-              <button
+              <Button variant="ghost"
                 key={img.url + i}
                 type="button"
                 onClick={() => onIndexChange(i)}
@@ -420,7 +421,7 @@ export function ResearchImageLightbox({
                   onBroken={onBroken}
                   className="size-full object-cover"
                 />
-              </button>
+              </Button>
               ),
             )}
           </div>
@@ -472,11 +473,11 @@ function CollapsibleSourceCard({
             : 'border-[#e6ecf5] bg-[#fafcff] hover:border-[#cfdcf0] hover:bg-white',
       )}
     >
-      <button
+      <Button variant="ghost"
         type="button"
         onClick={onToggle}
         aria-expanded={expanded}
-        className="flex w-full items-start gap-2.5 px-2.5 py-2.5 text-left"
+        className="flex w-full items-start gap-2.5 px-2.5 py-2.5 text-left h-auto whitespace-normal"
       >
         <span
           className={cn(
@@ -513,7 +514,7 @@ function CollapsibleSourceCard({
           )}
           aria-hidden
         />
-      </button>
+      </Button>
 
       {expanded && (
         <div className="border-t border-[#edf2f7] bg-[#f8fafd]/75 px-3 py-2.5">
@@ -688,12 +689,12 @@ export function DesktopResearchRail({
     return (
       <div className="hidden lg:block">
         <div className="sticky top-[76px]">
-          <button
+          <Button variant="outline" size="sm"
             type="button"
             onClick={() => onCollapsedChange(false)}
             data-rail-toggle="expand"
             aria-label="Open Sources & Images rail"
-            className="inline-flex items-center gap-2 rounded-full border border-[#d6e0ee] bg-white px-3.5 py-2 text-xs font-semibold text-[#0b1f33] shadow-[0_8px_24px_-12px_rgba(11,31,51,0.2)] transition-all hover:border-[#1652f0]/40 hover:bg-[#f4f8ff] hover:text-[#0f3fc4]"
+            className="inline-flex items-center gap-2 rounded-full border border-[#d6e0ee] bg-white px-3.5 py-2 text-xs font-semibold text-[#0b1f33] shadow-[0_8px_24px_-12px_rgba(11,31,51,0.2)] transition-all hover:border-[#1652f0]/40 hover:bg-[#f4f8ff] hover:text-[#0f3fc4] h-auto whitespace-normal"
           >
             <PanelRightOpen className="size-3.5 text-[#1652f0]" aria-hidden />
             <span>Sources</span>
@@ -702,7 +703,7 @@ export function DesktopResearchRail({
                 {sources.length}
               </span>
             )}
-          </button>
+          </Button>
         </div>
       </div>
     )
@@ -732,7 +733,7 @@ export function DesktopResearchRail({
                 </span>
               )}
             </div>
-            <button
+            <Button variant="ghost" size="icon-xs"
               type="button"
               onClick={() => onCollapsedChange(true)}
               data-rail-toggle="collapse"
@@ -741,7 +742,7 @@ export function DesktopResearchRail({
               className="flex size-7 items-center justify-center rounded-lg text-[#64748b] transition-colors hover:bg-[#e9eef6] hover:text-[#0b1f33]"
             >
               <PanelRightClose className="size-3.5" aria-hidden />
-            </button>
+            </Button>
           </div>
 
           {/* Scrollable Body */}
@@ -755,24 +756,24 @@ export function DesktopResearchRail({
                     <span>Images</span>
                   </div>
                   {validImages.length > 4 && (
-                    <button
+                    <Button variant="ghost"
                       type="button"
                       onClick={() => setLightboxIdx(0)}
-                      className="text-[11px] font-medium text-[#1652f0] hover:underline"
+                      className="text-[11px] font-medium text-[#1652f0] hover:underline h-auto"
                     >
                       View all ({validImages.length})
-                    </button>
+                    </Button>
                   )}
                 </div>
                 <div className="grid grid-cols-2 gap-1.5">
                   {visibleImages.map((img, i) => {
                     const isOverlayTile = i === 3 && extraImagesCount > 0
                     return (
-                      <button
+                      <Button variant="ghost"
                         key={img.thumbnailUrl + i}
                         type="button"
                         onClick={() => setLightboxIdx(i)}
-                        className="group relative aspect-[4/3] w-full overflow-hidden rounded-xl border border-[#e3ebf4] bg-[#f1f5f9] text-left focus:outline-none focus:ring-2 focus:ring-[#1652f0]/40"
+                        className="group relative aspect-[4/3] w-full overflow-hidden rounded-xl border border-[#e3ebf4] bg-[#f1f5f9] text-left focus:outline-none focus:ring-2 focus:ring-[#1652f0]/40 h-auto whitespace-normal"
                       >
                         <ResearchThumb
                           src={img.thumbnailUrl}
@@ -790,7 +791,7 @@ export function DesktopResearchRail({
                             <span className="block truncate">{img.domain}</span>
                           </span>
                         )}
-                      </button>
+                      </Button>
                     )
                   })}
                 </div>
@@ -881,13 +882,13 @@ export function DesktopResearchRail({
                 </div>
 
                 {sources.length > 5 && (
-                  <button
+                  <Button variant="ghost" size="sm"
                     type="button"
                     onClick={() => setShowAllSources((v) => !v)}
-                    className="mt-2.5 flex w-full items-center justify-center gap-1 rounded-xl border border-[#dce6f2] bg-[#f8fafd] px-3 py-2 text-xs font-semibold text-[#0f3fc4] transition-colors hover:border-[#1652f0]/35 hover:bg-[#eef4ff]"
+                    className="mt-2.5 flex w-full items-center justify-center gap-1 rounded-xl border border-[#dce6f2] bg-[#f8fafd] px-3 py-2 text-xs font-semibold text-[#0f3fc4] transition-colors hover:border-[#1652f0]/35 hover:bg-[#eef4ff] h-auto whitespace-normal"
                   >
                     {showAllSources ? 'Show fewer sources' : `Show all ${sources.length} sources (+${hiddenSourcesCount})`}
-                  </button>
+                  </Button>
                 )}
               </section>
             )}
@@ -1000,7 +1001,7 @@ export function MobileResearchBar({
         </span>
 
         {validVideos.length > 0 && (
-          <button
+          <Button variant="outline" size="sm"
             type="button"
             data-mobile-videos-trigger="true"
             onClick={() => setActiveSheet('videos')}
@@ -1011,11 +1012,11 @@ export function MobileResearchBar({
             <span className="rounded-full bg-[#eaf1ff] px-1.5 py-0.25 text-[10.5px] font-bold tabular-nums text-[#0f3fc4]">
               {validVideos.length}
             </span>
-          </button>
+          </Button>
         )}
 
         {validImages.length > 0 && (
-          <button
+          <Button variant="outline" size="sm"
             type="button"
             data-mobile-images-trigger="true"
             onClick={() => setActiveSheet('images')}
@@ -1026,7 +1027,7 @@ export function MobileResearchBar({
             <span className="rounded-full bg-[#eaf1ff] px-1.5 py-0.25 text-[10.5px] font-bold tabular-nums text-[#0f3fc4]">
               {validImages.length}
             </span>
-          </button>
+          </Button>
         )}
       </div>
       )}
@@ -1074,14 +1075,14 @@ export function MobileResearchBar({
                         : `Images (${validImages.length})`}
                   </span>
                 </div>
-                <button
+                <Button variant="ghost" size="icon"
                   type="button"
                   onClick={() => setActiveSheet(null)}
                   aria-label="Close sheet"
                   className="flex size-9 items-center justify-center rounded-full bg-[#eef2f8] text-[#475569] max-md:size-11"
                 >
                   <X className="size-4" aria-hidden />
-                </button>
+                </Button>
               </div>
 
               <div className="flex-1 overflow-y-auto px-4 py-3 pb-8">
@@ -1149,14 +1150,14 @@ export function MobileResearchBar({
                 {activeSheet === 'images' && (
                   <div className="grid grid-cols-2 gap-2" data-mobile-images-strip="true">
                     {validImages.slice(0, 8).map((img, i) => (
-                      <button
+                      <Button variant="ghost"
                         key={img.thumbnailUrl + i}
                         type="button"
                         onClick={() => {
                           setActiveSheet(null)
                           setLightboxIdx(i)
                         }}
-                        className="relative aspect-[4/3] w-full overflow-hidden rounded-xl border border-[#dce6f2] bg-[#f1f5f9]"
+                        className="relative aspect-[4/3] w-full overflow-hidden rounded-xl border border-[#dce6f2] bg-[#f1f5f9] h-auto"
                       >
                         <ResearchThumb
                           src={img.thumbnailUrl}
@@ -1165,7 +1166,7 @@ export function MobileResearchBar({
                           onBroken={markBroken}
                           className="size-full object-cover"
                         />
-                      </button>
+                      </Button>
                     ))}
                   </div>
                 )}
@@ -1204,14 +1205,14 @@ export function MobileSourcesCard({ messageId, sources }: { messageId: string; s
     window.dispatchEvent(new CustomEvent<MobileSourcesOpenDetail>(MOBILE_SOURCES_OPEN_EVENT, { detail }))
   }
   return (
-    <button
+    <Button variant="outline"
       type="button"
       onClick={open}
       data-mobile-sources-card="true"
       data-mobile-sources-trigger="true"
       aria-haspopup="dialog"
       aria-label={`${label}. Open sources`}
-      className="mt-3 flex min-h-[60px] w-full max-w-full items-center gap-3 rounded-2xl border border-[#d6e2f2] bg-white px-3.5 py-3 text-left shadow-[0_6px_20px_-14px_rgba(11,31,51,0.25)] transition-colors hover:border-[#1652f0]/35 hover:bg-[#f8fbff] active:bg-[#eef4ff] lg:hidden"
+      className="mt-3 flex min-h-[60px] w-full max-w-full items-center gap-3 rounded-2xl border border-[#d6e2f2] bg-white px-3.5 py-3 text-left shadow-[0_6px_20px_-14px_rgba(11,31,51,0.25)] transition-colors hover:border-[#1652f0]/35 hover:bg-[#f8fbff] active:bg-[#eef4ff] lg:hidden whitespace-normal"
     >
       <span className="flex shrink-0 items-center -space-x-1.5" aria-hidden>
         {shown.map((s, i) => (
@@ -1235,6 +1236,6 @@ export function MobileSourcesCard({ messageId, sources }: { messageId: string; s
         )}
       </span>
       <ChevronRight className="size-4 shrink-0 text-[#64748b]" aria-hidden />
-    </button>
+    </Button>
   )
 }

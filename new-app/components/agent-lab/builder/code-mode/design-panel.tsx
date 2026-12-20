@@ -14,6 +14,8 @@ import { Button } from '@/components/ui/button'
 import { DESIGN_COLOR, FONT_CHOICES, isFontVar } from '@/lib/agent-lab/builder-code'
 import type { SelectedElement, VisualEditPatchPayload } from '@/lib/agent-lab/preview-bridge'
 import { codeAction } from './api'
+import { Input } from '@/components/ui/input'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 
 type ThemeVar = { name: string; value: string; file: string }
 
@@ -191,7 +193,7 @@ export function DesignPanel({
   return (
     <div className="mx-auto max-w-xl space-y-4 p-4 text-sm" data-builder="design">
       <div className="flex items-center gap-1 rounded-lg border border-border bg-muted/40 p-1" role="tablist">
-        <button
+        <Button variant="ghost" size="sm"
           type="button"
           role="tab"
           aria-selected={tab === 'theme'}
@@ -200,8 +202,8 @@ export function DesignPanel({
           data-design-tab="theme"
         >
           <Palette className="size-3.5" /> Theme
-        </button>
-        <button
+        </Button>
+        <Button variant="ghost" size="sm"
           type="button"
           role="tab"
           aria-selected={tab === 'element'}
@@ -210,8 +212,8 @@ export function DesignPanel({
           data-design-tab="element"
         >
           <Sliders className="size-3.5" /> Inspector
-        </button>
-        <button
+        </Button>
+        <Button variant="ghost" size="sm"
           type="button"
           role="tab"
           aria-selected={tab === 'layout'}
@@ -220,7 +222,7 @@ export function DesignPanel({
           data-design-tab="layout"
         >
           <Move className="size-3.5" /> Layout
-        </button>
+        </Button>
       </div>
 
       {tab === 'layout' ? (
@@ -258,11 +260,18 @@ export function DesignPanel({
                           <code className="w-20 text-xs text-muted-foreground">{value}</code>
                         </>
                       ) : isFontVar(v.name) ? (
-                        <select value={value} onChange={(e) => set(v.name, e.target.value)} className="h-8 max-w-56 rounded-md border border-border bg-background px-1 text-xs" aria-label={label}>
-                          {[value, ...FONT_CHOICES.filter((f) => f !== value)].map((f) => <option key={f} value={f}>{f.split(',')[0].replace(/"/g, '')}</option>)}
-                        </select>
+                        <Select value={value} onValueChange={(val) => { if (val !== null) set(v.name, val) }}>
+                          <SelectTrigger size="sm" aria-label={label} className="h-8 max-w-56 px-2 text-xs">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {[value, ...FONT_CHOICES.filter((f) => f !== value)].map((f) => (
+                              <SelectItem key={f} value={f}>{f.split(',')[0].replace(/"/g, '')}</SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
                       ) : (
-                        <input value={value} onChange={(e) => set(v.name, e.target.value)} className="h-8 w-32 rounded-md border border-border bg-background px-2 text-xs" aria-label={label} />
+                        <Input value={value} onChange={(e) => set(v.name, e.target.value)} className="h-8 w-32 rounded-md border border-border bg-background px-2 text-xs" aria-label={label} />
                       )}
                     </li>
                   )
@@ -296,7 +305,7 @@ export function DesignPanel({
           <div className="space-y-2 rounded-lg border border-border p-3" data-inspector="image-swapper">
             <div className="flex items-center gap-1.5 text-xs font-medium"><ImageIcon className="size-3.5 text-primary" /> Swap Image / Live Stock Search</div>
             <div className="flex gap-1.5">
-              <input
+              <Input
                 type="url"
                 value={imgUrl}
                 onChange={(e) => setImgUrl(e.target.value)}
@@ -313,7 +322,7 @@ export function DesignPanel({
             >
               <div className="relative min-w-0 flex-1">
                 <Search className="pointer-events-none absolute left-2 top-2 size-3.5 text-muted-foreground" />
-                <input
+                <Input
                   type="text"
                   value={stockQuery}
                   onChange={(e) => setStockQuery(e.target.value)}
@@ -330,18 +339,18 @@ export function DesignPanel({
             {stockResults.length > 0 ? (
               <div className="grid grid-cols-3 gap-1.5" data-inspector="stock-results">
                 {stockResults.map((s) => (
-                  <button
+                  <Button variant="ghost"
                     key={s.id}
                     type="button"
                     disabled={elBusy || running}
                     onClick={() => { setImgUrl(s.url); void swapImageDirect(s.url, s.title) }}
-                    className="group relative overflow-hidden rounded-md border border-border text-left transition-colors hover:border-primary"
+                    className="group relative overflow-hidden rounded-md border border-border text-left transition-colors hover:border-primary h-auto whitespace-normal"
                     title={`Use "${s.title}" (${s.source})`}
                   >
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img src={s.thumbnail} alt={s.title} loading="lazy" className="h-14 w-full object-cover" />
                     <span className="block truncate px-1 py-0.5 text-[10px] text-muted-foreground group-hover:text-foreground">{s.title}</span>
-                  </button>
+                  </Button>
                 ))}
               </div>
             ) : stockSearched && !stockBusy && !stockErr ? (
@@ -354,7 +363,7 @@ export function DesignPanel({
           {/* P1 #1: Link / Button URL Editor */}
           <div className="space-y-2 rounded-lg border border-border p-3" data-inspector="link-editor">
             <div className="flex items-center gap-1.5 text-xs font-medium"><Link2 className="size-3.5 text-primary" /> Link &amp; Button URL</div>
-            <input
+            <Input
               type="text"
               value={linkHref}
               onChange={(e) => setLinkHref(e.target.value)}
@@ -362,7 +371,7 @@ export function DesignPanel({
               className="h-8 w-full rounded-md border border-border bg-background px-2 text-xs"
             />
             <div className="flex gap-1.5">
-              <input
+              <Input
                 type="text"
                 value={linkLabel}
                 onChange={(e) => setLinkLabel(e.target.value)}
@@ -394,19 +403,24 @@ export function DesignPanel({
               </label>
             </div>
             <div className="flex gap-1.5">
-              <input
+              <Input
                 type="text"
                 value={elPadding}
                 onChange={(e) => setElPadding(e.target.value)}
                 placeholder="Spacing / padding (e.g. 24px 16px)"
                 className="h-8 min-w-0 flex-1 rounded-md border border-border bg-background px-2 text-xs"
               />
-              <select value={elAlign} onChange={(e) => setElAlign(e.target.value as typeof elAlign)} className="h-8 rounded-md border border-border bg-background px-1.5 text-xs" aria-label="Text alignment">
-                <option value="">Align</option>
-                <option value="left">Left</option>
-                <option value="center">Center</option>
-                <option value="right">Right</option>
-              </select>
+              <Select value={elAlign || '__none__'} onValueChange={(val) => setElAlign(val === '__none__' || !val ? '' : (val as typeof elAlign))}>
+                <SelectTrigger size="sm" aria-label="Text alignment" className="h-8 px-2 text-xs">
+                  <SelectValue placeholder="Align">{elAlign ? elAlign[0].toUpperCase() + elAlign.slice(1) : 'Align'}</SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="__none__">Align</SelectItem>
+                  <SelectItem value="left">Left</SelectItem>
+                  <SelectItem value="center">Center</SelectItem>
+                  <SelectItem value="right">Right</SelectItem>
+                </SelectContent>
+              </Select>
             </div>
             <Button
               size="sm"

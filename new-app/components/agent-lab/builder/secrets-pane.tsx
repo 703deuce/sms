@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { KeyRound, Lock, Trash2 } from 'lucide-react'
 import { HarborPulseDot } from './harbor-ui'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 
 type Secret = { name: string; protected: boolean }
 
@@ -102,9 +103,9 @@ export function SecretsPane({ chat, app, running, onData }: { chat: string; app:
         }}
       >
         <label className="text-xs font-medium" htmlFor="al-secret-name">Name</label>
-        <input id="al-secret-name" value={name} onChange={(e) => setName(e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, '_'))} placeholder="SMTP_URL" maxLength={64} autoComplete="off" className="h-9 rounded-md border border-border bg-background px-2 font-mono text-xs" />
+        <Input id="al-secret-name" value={name} onChange={(e) => setName(e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, '_'))} placeholder="SMTP_URL" maxLength={64} autoComplete="off" className="h-9 rounded-md border border-border bg-background px-2 font-mono text-xs" />
         <label className="text-xs font-medium" htmlFor="al-secret-value">Value</label>
-        <input id="al-secret-value" type="password" value={value} onChange={(e) => setValue(e.target.value)} maxLength={4000} autoComplete="new-password" className="h-9 rounded-md border border-border bg-background px-2 font-mono text-xs" />
+        <Input id="al-secret-value" type="password" value={value} onChange={(e) => setValue(e.target.value)} maxLength={4000} autoComplete="new-password" className="h-9 rounded-md border border-border bg-background px-2 font-mono text-xs" />
         <Button type="submit" size="sm" disabled={busy || running || !/^[A-Z][A-Z0-9_]{0,63}$/.test(name.trim()) || !value} className="self-start">
           {busy ? <HarborPulseDot /> : null} Save secret
         </Button>

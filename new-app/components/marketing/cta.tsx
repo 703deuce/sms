@@ -1,9 +1,7 @@
 import Link from 'next/link'
 import type { ReactNode } from 'react'
+import { buttonVariants } from '@/components/ui/button'
 import { cn } from '../../lib/utils'
-
-const base =
-  'group inline-flex items-center justify-center gap-2 rounded-md px-5 text-sm font-medium outline-none transition-all duration-300 ease-[cubic-bezier(0.25,1,0.5,1)] focus-visible:ring-3 focus-visible:ring-ring/50 active:translate-y-px'
 
 export function PrimaryCta({
   href,
@@ -18,8 +16,8 @@ export function PrimaryCta({
     <Link
       href={href}
       className={cn(
-        base,
-        'h-11 bg-primary text-primary-foreground shadow-sm hover:bg-[#0f3fc4] hover:shadow-md',
+        buttonVariants({ variant: 'default', size: 'lg' }),
+        'min-h-[44px] sm:min-h-10 gap-2 px-5 shadow-xs hover:bg-[#0f3fc4]',
         className,
       )}
     >
@@ -41,8 +39,8 @@ export function SecondaryCta({
     <Link
       href={href}
       className={cn(
-        base,
-        'h-11 border border-border bg-card text-foreground shadow-xs hover:border-foreground/20 hover:shadow-sm',
+        buttonVariants({ variant: 'outline', size: 'lg' }),
+        'min-h-[44px] sm:min-h-10 gap-2 px-5 bg-card hover:border-foreground/20',
         className,
       )}
     >
@@ -64,7 +62,8 @@ export function TextCta({
     <Link
       href={href}
       className={cn(
-        'inline-flex items-center gap-1.5 text-sm font-medium text-foreground underline-offset-4 hover:underline outline-none focus-visible:ring-3 focus-visible:ring-ring/50 rounded-sm',
+        buttonVariants({ variant: 'link', size: 'sm' }),
+        'h-auto px-0 text-sm text-foreground',
         className,
       )}
     >

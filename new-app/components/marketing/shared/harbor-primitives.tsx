@@ -4,6 +4,7 @@ import Link from 'next/link'
 import { useEffect, useState, type ReactNode } from 'react'
 import { ArrowRight, Check } from 'lucide-react'
 import { cn } from '../../../lib/utils'
+import { Button } from '@/components/ui/button'
 
 export function HarborEyebrow({
   children,
@@ -176,10 +177,10 @@ export function StickyMobileCta({
           <ArrowRight className="size-4" aria-hidden />
         </Link>
       ) : (
-        <button type="button" onClick={onClick} className={pillClass}>
+        <Button variant="ghost" type="button" onClick={onClick} className={pillClass}>
           <span>{label}</span>
           <ArrowRight className="size-4" aria-hidden />
-        </button>
+        </Button>
       )}
     </div>
   )

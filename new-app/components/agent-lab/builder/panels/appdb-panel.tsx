@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { Database, Layers, Sparkles } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import type { BuildStage } from '@/lib/agent-lab/builder-ux'
+import { Input } from '@/components/ui/input'
 
 /**
  * Built-In Zero-Signup Database UI (BLD-FEAT-003, V1 Locked Scope).
@@ -64,7 +65,7 @@ export function AppDbPanel({
           }}
           className="flex flex-wrap gap-2 rounded-2xl border border-slate-200/90 bg-white p-3 shadow-2xs"
         >
-          <input
+          <Input
             type="text"
             value={tableHint}
             onChange={(e) => setTableHint(e.target.value)}

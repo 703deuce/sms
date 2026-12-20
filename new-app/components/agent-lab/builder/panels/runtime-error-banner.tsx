@@ -46,14 +46,14 @@ export function RuntimeErrorBanner({
         </div>
 
         <div className="flex items-center gap-1.5">
-          <button
+          <Button variant="ghost" size="sm"
             type="button"
             onClick={() => setExpanded((v) => !v)}
             className="inline-flex h-8 items-center gap-1 rounded-lg px-2 text-xs font-medium text-slate-600 hover:bg-slate-100 max-md:h-11"
           >
             <span>{expanded ? 'Hide details' : 'View technical details'}</span>
             {expanded ? <ChevronUp className="size-3.5" /> : <ChevronDown className="size-3.5" />}
-          </button>
+          </Button>
 
           <Button
             type="button"
@@ -66,14 +66,14 @@ export function RuntimeErrorBanner({
             <span>Fix with AI</span>
           </Button>
 
-          <button
+          <Button variant="ghost" size="icon-sm"
             type="button"
             onClick={onDismiss}
             aria-label="Dismiss error banner"
             className="inline-flex size-8 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 max-md:size-11"
           >
             <X className="size-4" />
-          </button>
+          </Button>
         </div>
       </div>
 

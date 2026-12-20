@@ -4,6 +4,7 @@ import Link from 'next/link'
 import { useState } from 'react'
 import { ArrowRight, Check, Lock, Sparkles, X } from 'lucide-react'
 import { hrefs } from '../links'
+import { Button } from '@/components/ui/button'
 
 const TRUST_ROWS = [
   {
@@ -167,13 +168,13 @@ export function ImagesPricingAndTrust() {
               </div>
 
               <div className="mt-7 flex flex-col gap-2 sm:flex-row">
-                <button
+                <Button variant="outline"
                   type="button"
                   onClick={() => setPackModalOpen(true)}
                   className="inline-flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-full border border-[#dce6f4] bg-white px-5 text-sm font-medium text-[#0b1f33] shadow-2xs transition-colors hover:bg-muted"
                 >
                   Preview Style Pack
-                </button>
+                </Button>
                 <Link
                   href="/images?src=lp-pricing-styles"
                   className="inline-flex min-h-[48px] flex-1 items-center justify-center gap-1.5 rounded-full bg-[#0b1f33] px-5 text-sm font-medium text-white transition-colors hover:bg-[#17304d]"
@@ -237,14 +238,14 @@ export function ImagesPricingAndTrust() {
                 </span>
                 <h3 className="mt-2 text-xl font-semibold text-[#0b1f33]">Commercial &amp; Brand Style Pack</h3>
               </div>
-              <button
+              <Button variant="ghost"
                 type="button"
                 onClick={() => setPackModalOpen(false)}
                 aria-label="Close style pack preview"
                 className="flex size-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-[#dce6f4] text-[#4b5f73] hover:bg-muted hover:text-[#0b1f33]"
               >
                 <X className="size-5" aria-hidden />
-              </button>
+              </Button>
             </div>
 
             <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-3">
@@ -263,13 +264,13 @@ export function ImagesPricingAndTrust() {
             </div>
 
             <div className="mt-5 flex flex-col gap-2 border-t border-[#eef3fa] pt-4 sm:flex-row sm:justify-end">
-              <button
+              <Button variant="ghost"
                 type="button"
                 onClick={() => setPackModalOpen(false)}
                 className="inline-flex min-h-[44px] items-center justify-center rounded-full border border-[#dce6f4] px-5 text-sm font-medium text-[#334155] hover:bg-muted"
               >
                 Close
-              </button>
+              </Button>
               <Link
                 href="/images?src=lp-pack-modal"
                 className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full bg-primary px-6 text-sm font-medium text-white hover:bg-[#0f3fc4]"

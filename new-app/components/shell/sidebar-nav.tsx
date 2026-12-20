@@ -9,6 +9,7 @@ import { groupItems, isItemActive } from '@/lib/nav'
 import { useResolvedNavContext } from '@/components/shell/use-resolved-nav-context'
 import { cn } from '@/lib/utils'
 import { Progress } from '@/components/ui/progress'
+import { Button } from '@/components/ui/button'
 
 type SidebarNavProps = {
   compact?: boolean
@@ -105,12 +106,12 @@ export function SidebarNav({ compact = false, onNavigate, onToggle }: SidebarNav
 
       {onToggle && (
         <div className="shrink-0 border-t border-sidebar-border p-1.5">
-          <button
+          <Button variant="ghost" size="sm"
             type="button"
             onClick={onToggle}
             aria-expanded={!compact}
             aria-label={compact ? 'Expand sidebar' : 'Collapse sidebar'}
-            className={cn(
+            className={cn('whitespace-normal', 
               'flex w-full items-center rounded-lg text-sidebar-muted transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:outline-none',
               compact ? 'flex-col gap-0.5 px-1 py-1.5' : 'h-8 gap-3 px-2.5 text-sm',
             )}
@@ -121,7 +122,7 @@ export function SidebarNav({ compact = false, onNavigate, onToggle }: SidebarNav
               <PanelLeftClose className="size-4 shrink-0" aria-hidden />
             )}
             <span className={compact ? 'text-[10px] leading-tight' : undefined}>{compact ? 'Expand' : 'Collapse'}</span>
-          </button>
+          </Button>
         </div>
       )}
     </nav>

@@ -5,6 +5,7 @@ import { useState } from 'react'
 import { ArrowRight, Grid2X2, Layers, Sparkles, Wand2 } from 'lucide-react'
 import { cn } from '../../../lib/utils'
 import { CHECKERBOARD_STYLE } from '../shared/harbor-primitives'
+import { Button } from '@/components/ui/button'
 
 const SIGNATURE_STYLE_CARDS = [
   {
@@ -95,7 +96,7 @@ export function ImagesDifferentiators() {
             <div className="overflow-hidden rounded-3xl border border-[#dce6f4] bg-white shadow-[0_20px_50px_-20px_rgba(11,31,51,0.14)]">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e5edf7] bg-[#f8fbff] px-4 py-3">
                 <div className="flex items-center gap-1.5" role="group" aria-label="Choose transparent PNG sample">
-                  <button
+                  <Button variant="ghost" size="sm"
                     type="button"
                     onClick={() => setCutout('corgi')}
                     aria-pressed={cutout === 'corgi'}
@@ -107,8 +108,8 @@ export function ImagesDifferentiators() {
                     )}
                   >
                     Corgi Sticker
-                  </button>
-                  <button
+                  </Button>
+                  <Button variant="ghost" size="sm"
                     type="button"
                     onClick={() => setCutout('falcon')}
                     aria-pressed={cutout === 'falcon'}
@@ -120,7 +121,7 @@ export function ImagesDifferentiators() {
                     )}
                   >
                     Falcon Logo
-                  </button>
+                  </Button>
                 </div>
 
                 <div className="flex items-center gap-1" role="group" aria-label="Preview background surface">
@@ -131,7 +132,7 @@ export function ImagesDifferentiators() {
                       { id: 'dark', label: 'Dark' },
                     ] as const
                   ).map((mode) => (
-                    <button
+                    <Button variant="default" size="sm"
                       key={mode.id}
                       type="button"
                       onClick={() => setSurface(mode.id)}
@@ -144,7 +145,7 @@ export function ImagesDifferentiators() {
                       )}
                     >
                       {mode.label}
-                    </button>
+                    </Button>
                   ))}
                 </div>
               </div>

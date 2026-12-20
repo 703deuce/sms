@@ -231,14 +231,14 @@ export function PreviewPane({
                   </span>
                 )}
                 {onReload && (
-                  <button
+                  <Button variant="ghost" size="icon-xs"
                     type="button"
                     onClick={onReload}
                     aria-label="Reload preview frame"
                     className="inline-flex size-6 items-center justify-center rounded text-slate-400 hover:bg-slate-200/60 hover:text-slate-700"
                   >
                     <RefreshCw className="size-3" />
-                  </button>
+                  </Button>
                 )}
                 <a
                   href={base}

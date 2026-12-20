@@ -18,6 +18,7 @@ import {
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { MORE_MENU_GROUPS, panelLabel, type WorkspacePanel } from '@/lib/agent-lab/builder-ux'
+import { Button } from '@/components/ui/button'
 
 const PANEL_ICONS: Record<WorkspacePanel, typeof Globe> = {
   preview: Eye,
@@ -68,7 +69,7 @@ export function UnifiedNavPill({
 
   return (
     <div ref={ref} className="relative flex items-center rounded-xl border border-slate-200/90 bg-slate-100/80 p-0.5 shadow-2xs">
-      <button
+      <Button variant="ghost" size="sm"
         type="button"
         data-testid="nav-pill-preview"
         onClick={() => {
@@ -82,9 +83,9 @@ export function UnifiedNavPill({
       >
         <Eye className="size-3.5" />
         <span>Preview</span>
-      </button>
+      </Button>
 
-      <button
+      <Button variant="ghost" size="sm"
         type="button"
         data-testid="nav-pill-code"
         onClick={() => {
@@ -98,9 +99,9 @@ export function UnifiedNavPill({
       >
         <Code2 className="size-3.5" />
         <span>Code</span>
-      </button>
+      </Button>
 
-      <button
+      <Button variant="ghost" size="sm"
         type="button"
         data-testid="nav-pill-more"
         onClick={() => setOpen((v) => !v)}
@@ -114,7 +115,7 @@ export function UnifiedNavPill({
         <span className="max-w-[130px] truncate">{isMoreActive ? panelLabel(active) : 'More'}</span>
         {hasAlert && <span className="size-1.5 rounded-full bg-amber-500" aria-label="Alert badge" />}
         <ChevronDown className={cn('size-3 opacity-70 transition-transform', open && 'rotate-180')} />
-      </button>
+      </Button>
 
       {open && (
         <div
@@ -134,7 +135,7 @@ export function UnifiedNavPill({
                     const badge = badges[item.id]
                     const isActive = active === item.id
                     return (
-                      <button
+                      <Button variant="ghost"
                         key={item.id}
                         type="button"
                         role="menuitem"
@@ -143,7 +144,7 @@ export function UnifiedNavPill({
                           onSelect(item.id)
                           setOpen(false)
                         }}
-                        className={cn(
+                        className={cn('h-auto whitespace-normal', 
                           'flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors',
                           isActive ? 'bg-blue-50 text-blue-900' : 'text-slate-700 hover:bg-slate-50',
                         )}
@@ -182,7 +183,7 @@ export function UnifiedNavPill({
                           </div>
                           <div className="truncate text-[11px] text-slate-500">{item.description}</div>
                         </div>
-                      </button>
+                      </Button>
                     )
                   })}
                 </div>
@@ -239,14 +240,14 @@ export function MobileMoreSheet({
             <h2 className="text-sm font-semibold text-slate-900">Workspace Tools</h2>
             <p className="text-xs text-slate-500">Jump to any Builder tool</p>
           </div>
-          <button
+          <Button variant="ghost"
             type="button"
             onClick={onClose}
             aria-label="Close tools menu"
             className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100"
           >
             <X className="size-5" />
-          </button>
+          </Button>
         </div>
 
         {stageSlot && <div className="mb-4">{stageSlot}</div>}
@@ -256,7 +257,7 @@ export function MobileMoreSheet({
             const Icon = PANEL_ICONS[id]
             const isActive = active === id
             return (
-              <button
+              <Button variant="ghost"
                 key={id}
                 type="button"
                 onClick={() => {
@@ -270,7 +271,7 @@ export function MobileMoreSheet({
               >
                 <Icon className="size-4" />
                 <span>{id === 'preview' ? 'Preview' : 'Code'}</span>
-              </button>
+              </Button>
             )
           })}
         </div>
@@ -287,7 +288,7 @@ export function MobileMoreSheet({
                   const badge = badges[item.id]
                   const isActive = active === item.id
                   return (
-                    <button
+                    <Button variant="outline"
                       key={item.id}
                       type="button"
                       data-testid={`mobile-more-item-${item.id}`}
@@ -295,7 +296,7 @@ export function MobileMoreSheet({
                         onSelect(item.id)
                         onClose()
                       }}
-                      className={cn(
+                      className={cn('whitespace-normal', 
                         'flex min-h-12 w-full items-center gap-3 rounded-xl border px-3 py-2 text-left',
                         isActive
                           ? 'border-blue-200 bg-blue-50/80 text-blue-900'
@@ -316,7 +317,7 @@ export function MobileMoreSheet({
                         </div>
                         <div className="truncate text-xs text-slate-500">{item.description}</div>
                       </div>
-                    </button>
+                    </Button>
                   )
                 })}
               </div>

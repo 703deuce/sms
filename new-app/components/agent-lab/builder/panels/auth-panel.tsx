@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import type { BuildStage } from '@/lib/agent-lab/builder-ux'
 import { HarborConfirmModal } from '../harbor-ui'
+import { Input } from '@/components/ui/input'
 
 type AppUser = { id: string; email: string; role?: string }
 type AuthConfig = { emailPassword: boolean; magicLink: boolean; allowPublicSignup: boolean }
@@ -202,7 +203,7 @@ export function AuthPanel({
               </div>
             </div>
             <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-0.5">
-              <button
+              <Button variant="ghost" size="sm"
                 type="button"
                 onClick={() => onTogglePreviewAsSignedIn(true)}
                 className={cn(
@@ -211,8 +212,8 @@ export function AuthPanel({
                 )}
               >
                 Signed-In Admin
-              </button>
-              <button
+              </Button>
+              <Button variant="ghost" size="sm"
                 type="button"
                 onClick={() => onTogglePreviewAsSignedIn(false)}
                 className={cn(
@@ -221,7 +222,7 @@ export function AuthPanel({
                 )}
               >
                 Logged-Out Visitor
-              </button>
+              </Button>
             </div>
           </div>
         </div>
@@ -242,7 +243,7 @@ export function AuthPanel({
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-xs font-semibold text-slate-900">App Users ({users.length})</h3>
             <form onSubmit={inviteUser} className="flex w-full gap-2 sm:w-auto">
-              <input type="email" value={inviteEmail} onChange={(e) => setInviteEmail(e.target.value)} placeholder="Add user by email…" className="h-9 flex-1 rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs outline-none focus:border-blue-400 focus:bg-white sm:w-56 max-md:min-h-11" />
+              <Input type="email" value={inviteEmail} onChange={(e) => setInviteEmail(e.target.value)} placeholder="Add user by email…" className="h-9 flex-1 rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs outline-none focus:border-blue-400 focus:bg-white sm:w-56 max-md:min-h-11" />
               <Button type="submit" size="sm" disabled={busy || !inviteEmail.trim()} className="gap-1.5 bg-blue-600 text-xs text-white hover:bg-blue-700 max-md:min-h-11">
                 <UserPlus className="size-3.5" /> Invite
               </Button>
@@ -295,7 +296,7 @@ function ProviderRow({ icon: Icon, title, description, checked, onChange }: { ic
           <div className="text-[11px] text-slate-500">{description}</div>
         </div>
       </div>
-      <button
+      <Button variant="ghost"
         type="button"
         role="switch"
         aria-checked={checked}
@@ -310,7 +311,7 @@ function ProviderRow({ icon: Icon, title, description, checked, onChange }: { ic
         <span className={cn('inline-flex size-4 transform items-center justify-center rounded-full bg-white shadow-xs transition-transform', checked ? 'translate-x-6' : 'translate-x-1')}>
           {checked && <Check className="size-2.5 text-blue-600" />}
         </span>
-      </button>
+      </Button>
     </div>
   )
 }

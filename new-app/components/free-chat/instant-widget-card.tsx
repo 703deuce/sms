@@ -17,6 +17,7 @@ import {
 } from 'lucide-react'
 import type { FreeChatWidget } from '@/lib/free-chat-types'
 import { cn } from '@/lib/utils'
+import { Button } from '@/components/ui/button'
 
 function WeatherIcon({ condition, className }: { condition: string; className?: string }) {
   const c = condition.toLowerCase()
@@ -128,14 +129,14 @@ export function InstantWidgetCard({ widget }: { widget: FreeChatWidget }) {
           <div className="mt-1 truncate text-xs text-[#64748b]">{widget.expression} =</div>
           <div className="mt-0.5 text-2xl font-semibold tracking-tight text-[#0b1f33]">{widget.result}</div>
         </div>
-        <button
+        <Button variant="outline" size="sm"
           type="button"
           onClick={copy}
           className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-border bg-white px-2.5 text-xs font-medium text-[#334155] transition-colors hover:bg-muted"
         >
           {copied ? <Check className="size-3.5 text-[#0e8a5f]" /> : <Copy className="size-3.5" />}
           <span>{copied ? 'Copied' : 'Copy'}</span>
-        </button>
+        </Button>
       </div>
     )
   }

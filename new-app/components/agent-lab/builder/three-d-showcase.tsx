@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { ArrowUpRight, Box, Sparkles } from 'lucide-react'
 import { THREE_D_SHOWCASE_CARDS, type ThreeDShowcaseCard } from '@/lib/agent-lab/builder-ux'
 import { cn } from '@/lib/utils'
+import { Button } from '@/components/ui/button'
 
 function Interactive3DCard({
   card,
@@ -44,11 +45,11 @@ function Interactive3DCard({
       className="group relative flex flex-col overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-2xs transition-all duration-300 hover:border-blue-300 hover:shadow-[0_18px_40px_-20px_rgba(37,99,235,0.28)]"
     >
       {/* Interactive 3D Perspective Stage */}
-      <button
+      <Button variant="ghost"
         type="button"
         onClick={() => onSelect(card.prompt)}
         aria-label={`Preview ${card.title} prompt`}
-        className="relative block aspect-[16/9] w-full overflow-hidden border-b border-slate-200/80 bg-gradient-to-br from-slate-50 via-white to-blue-50/70 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 max-md:min-h-[180px]"
+        className="relative block aspect-[16/9] w-full overflow-hidden border-b border-slate-200/80 bg-gradient-to-br from-slate-50 via-white to-blue-50/70 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 max-md:min-h-[180px] whitespace-normal"
         style={{ perspective: '900px' }}
       >
         {/* Dynamic Studio Specular Glow */}
@@ -138,7 +139,7 @@ function Interactive3DCard({
         <div className="pointer-events-none absolute top-2.5 right-2.5 rounded-full bg-blue-600/90 px-2 py-0.5 text-[10px] font-semibold text-white shadow-2xs">
           WebGL 3D
         </div>
-      </button>
+      </Button>
 
       {/* Card Body + Interactive Finish Switcher */}
       <div className="flex flex-1 flex-col justify-between p-4">
@@ -151,7 +152,7 @@ function Interactive3DCard({
           <div className="flex items-center gap-1" role="group" aria-label={`${card.title} finish options`}>
             <span className="mr-1 text-[11px] font-medium text-slate-500">Finish:</span>
             {card.finishes.map((f, idx) => (
-              <button
+              <Button variant="ghost" size="icon-xs"
                 key={f.id}
                 type="button"
                 aria-label={`Switch finish to ${f.label}`}
@@ -168,18 +169,18 @@ function Interactive3DCard({
                   className="size-3.5 rounded-full shadow-2xs"
                   style={{ backgroundColor: f.accent }}
                 />
-              </button>
+              </Button>
             ))}
           </div>
 
-          <button
+          <Button variant="ghost" size="sm"
             type="button"
             onClick={() => onSelect(card.prompt)}
             className="inline-flex h-8 items-center gap-1 rounded-full border border-blue-200 bg-blue-50/70 px-3 text-xs font-semibold text-blue-700 transition-colors hover:bg-blue-100 max-md:min-h-11"
           >
             <span>Try 3D site</span>
             <ArrowUpRight className="size-3.5" />
-          </button>
+          </Button>
         </div>
       </div>
     </div>

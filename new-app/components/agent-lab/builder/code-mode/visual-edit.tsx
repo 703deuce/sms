@@ -255,7 +255,7 @@ export function SelectedChips({ ve }: { ve: ReturnType<typeof useVisualEdits> })
         <span key={`${e.selector}-${i}`} className="inline-flex max-w-[16rem] items-center gap-1 rounded-md border border-blue-300 bg-blue-50 px-2 py-0.5 text-blue-900 dark:border-blue-800 dark:bg-blue-950 dark:text-blue-100" title={e.selector} data-selected-chip={i}>
           <span className="font-mono">{e.tag}</span>
           {e.text ? <span className="truncate">{e.text.slice(0, 40)}</span> : null}
-          <button type="button" aria-label={`Remove ${e.tag}`} onClick={() => ve.unselect(i)}><X className="size-3" /></button>
+          <Button variant="ghost" className="h-auto" type="button" aria-label={`Remove ${e.tag}`} onClick={() => ve.unselect(i)}><X className="size-3" /></Button>
         </span>
       ))}
       {errors ? (

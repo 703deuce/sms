@@ -38,6 +38,8 @@ import {
   setFreeChatThreadPinned,
   type FreeChatThread,
 } from '@/lib/free-chat-threads'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 
 export const AGENT_THREADS_CHANGED_EVENT = 'transovo:agent-threads-changed'
 
@@ -255,7 +257,7 @@ export function SidebarRecentThreads() {
             </SidebarGroupLabel>
             <div className="flex items-center gap-0.5">
               {freeThreads.length > 0 && (
-                <button
+                <Button variant="ghost" size="icon-xs"
                   type="button"
                   onClick={() => {
                     setAllOpen(true)
@@ -267,9 +269,9 @@ export function SidebarRecentThreads() {
                   className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground transition hover:bg-sidebar-accent hover:text-sidebar-foreground max-md:size-11"
                 >
                   <Search className="size-3.5" />
-                </button>
+                </Button>
               )}
-              <button
+              <Button variant="ghost" size="icon-xs"
                 type="button"
                 onClick={() => {
                   requestNewFreeChatThread()
@@ -280,7 +282,7 @@ export function SidebarRecentThreads() {
                 className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground transition hover:bg-sidebar-accent hover:text-sidebar-foreground max-md:size-11"
               >
                 <Plus className="size-3.5" />
-              </button>
+              </Button>
             </div>
           </div>
 
@@ -300,7 +302,7 @@ export function SidebarRecentThreads() {
                       <SidebarMenuItem key={t.id} className="group/row relative">
                         {renamingId === t.id ? (
                           <div className="flex items-center gap-1 px-2 py-1">
-                            <input
+                            <Input
                               type="text"
                               autoFocus
                               value={renameDraft}
@@ -313,7 +315,7 @@ export function SidebarRecentThreads() {
                               aria-label="Rename chat"
                               className="h-7 min-w-0 flex-1 rounded-md border border-[#1652f0]/40 bg-white px-2 text-xs text-[#0b1f33] focus:outline-none max-md:h-11"
                             />
-                            <button
+                            <Button variant="ghost" size="icon-xs"
                               type="button"
                               onMouseDown={(e) => e.preventDefault()}
                               onClick={() => commitRename(t.id)}
@@ -321,7 +323,7 @@ export function SidebarRecentThreads() {
                               className="inline-flex size-6 shrink-0 items-center justify-center rounded-md bg-[#1652f0] text-white max-md:size-11"
                             >
                               <Check className="size-3" />
-                            </button>
+                            </Button>
                           </div>
                         ) : (
                           <div className="flex items-center">
@@ -343,7 +345,7 @@ export function SidebarRecentThreads() {
                                 {formatShortTime(t.updatedAt)}
                               </span>
                             </SidebarMenuButton>
-                            <button
+                            <Button variant="ghost" size="icon-xs"
                               type="button"
                               aria-label="Chat options"
                               data-testid="sidebar-thread-menu-btn"
@@ -354,7 +356,7 @@ export function SidebarRecentThreads() {
                               className="absolute right-1 inline-flex size-6 items-center justify-center rounded-md text-muted-foreground opacity-0 max-md:size-11 transition-opacity hover:bg-sidebar-accent hover:text-sidebar-foreground group-hover/row:opacity-100 focus-visible:opacity-100"
                             >
                               <MoreHorizontal className="size-3.5" />
-                            </button>
+                            </Button>
                           </div>
                         )}
 
@@ -363,33 +365,33 @@ export function SidebarRecentThreads() {
                             onClick={(e) => e.stopPropagation()}
                             className="absolute top-8 right-1 z-40 w-36 max-md:top-11 overflow-hidden rounded-xl border border-[#dce5f0] bg-white p-1 shadow-[0_12px_28px_-10px_rgba(11,31,51,0.22)]"
                           >
-                            <button
+                            <Button variant="ghost" size="sm"
                               type="button"
                               onClick={() => startRename(t)}
-                              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium max-md:min-h-11 text-[#334155] hover:bg-[#f2f6ff] hover:text-[#0f3fc4]"
+                              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium max-md:min-h-11 text-[#334155] hover:bg-[#f2f6ff] hover:text-[#0f3fc4] whitespace-normal"
                             >
                               <Pencil className="size-3.5" />
                               <span>Rename</span>
-                            </button>
-                            <button
+                            </Button>
+                            <Button variant="ghost" size="sm"
                               type="button"
                               onClick={() => {
                                 setFreeChatThreadPinned(t.id, !t.pinned)
                                 setMenuOpenId(null)
                               }}
-                              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium max-md:min-h-11 text-[#334155] hover:bg-[#f2f6ff] hover:text-[#0f3fc4]"
+                              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium max-md:min-h-11 text-[#334155] hover:bg-[#f2f6ff] hover:text-[#0f3fc4] whitespace-normal"
                             >
                               {t.pinned ? <PinOff className="size-3.5" /> : <Pin className="size-3.5" />}
                               <span>{t.pinned ? 'Unpin' : 'Pin to top'}</span>
-                            </button>
-                            <button
+                            </Button>
+                            <Button variant="ghost" size="sm"
                               type="button"
                               onClick={() => handleDeleteWithUndo(t)}
-                              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium max-md:min-h-11 text-[#df1b41] hover:bg-[#fef2f2]"
+                              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium max-md:min-h-11 text-[#df1b41] hover:bg-[#fef2f2] whitespace-normal"
                             >
                               <Trash2 className="size-3.5" />
                               <span>Delete</span>
-                            </button>
+                            </Button>
                           </div>
                         )}
                       </SidebarMenuItem>
@@ -398,17 +400,17 @@ export function SidebarRecentThreads() {
                 </div>
               ))}
               {freeThreads.length > 8 && (
-                <button
+                <Button variant="ghost" size="sm"
                   type="button"
                   onClick={() => {
                     setAllOpen(true)
                     window.setTimeout(() => searchInputRef.current?.focus(), 40)
                   }}
-                  className="flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-xs font-medium text-primary hover:bg-sidebar-accent"
+                  className="flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-xs font-medium text-primary hover:bg-sidebar-accent h-auto"
                 >
                   <span>See all ({freeThreads.length})</span>
                   <ChevronRight className="size-3.5" />
-                </button>
+                </Button>
               )}
             </div>
           )}
@@ -422,14 +424,14 @@ export function SidebarRecentThreads() {
             className="fixed right-4 bottom-4 z-[90] flex items-center gap-3 rounded-xl border border-[#d6e0f0] bg-[#0b1f33] px-3.5 py-2.5 text-xs font-medium text-white shadow-lg"
           >
             <span className="max-w-[200px] truncate">Deleted “{undoThread.title || 'Untitled chat'}”</span>
-            <button
+            <Button variant="ghost" size="sm"
               type="button"
               onClick={handleUndoDelete}
-              className="inline-flex items-center gap-1 rounded-lg bg-[#1652f0] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[#0f3fc4]"
+              className="inline-flex items-center gap-1 rounded-lg bg-[#1652f0] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[#0f3fc4] h-auto"
             >
               <RotateCcw className="size-3" />
               Undo
-            </button>
+            </Button>
           </div>
         )}
 
@@ -448,19 +450,19 @@ export function SidebarRecentThreads() {
             >
               <div className="flex items-center justify-between border-b border-border px-4 py-3">
                 <h2 className="text-sm font-semibold text-foreground">All Recent Chats</h2>
-                <button
+                <Button variant="ghost"
                   type="button"
                   onClick={() => setAllOpen(false)}
                   aria-label="Close all chats"
                   className="rounded-lg p-1 text-muted-foreground hover:bg-muted max-md:inline-flex max-md:size-11 max-md:items-center max-md:justify-center"
                 >
                   <X className="size-4" />
-                </button>
+                </Button>
               </div>
               <div className="border-b border-border/70 px-3.5 py-2.5">
                 <div className="flex items-center gap-2 rounded-xl border border-[#d6e0f0] bg-[#f8fafd] px-3 py-1.5 focus-within:border-[#1652f0]/50 focus-within:bg-white">
                   <Search className="size-3.5 shrink-0 text-[#64748b]" aria-hidden />
-                  <input
+                  <Input
                     ref={searchInputRef}
                     type="text"
                     value={searchQuery}
@@ -471,14 +473,14 @@ export function SidebarRecentThreads() {
                     className="w-full bg-transparent text-xs text-[#0b1f33] placeholder:text-[#64748b] focus:outline-none max-md:min-h-11"
                   />
                   {searchQuery && (
-                    <button
+                    <Button variant="ghost"
                       type="button"
                       onClick={() => setSearchQuery('')}
                       aria-label="Clear filter"
                       className="text-[#64748b] hover:text-[#0b1f33] max-md:inline-flex max-md:size-11 max-md:items-center max-md:justify-center"
                     >
                       <X className="size-3.5" />
-                    </button>
+                    </Button>
                   )}
                 </div>
               </div>
@@ -497,14 +499,14 @@ export function SidebarRecentThreads() {
                             key={t.id}
                             className="group flex items-center gap-2 rounded-xl px-2.5 py-2 hover:bg-[#f4f7fc]"
                           >
-                            <button
+                            <Button variant="ghost"
                               type="button"
                               onClick={() => {
                                 requestSelectFreeChatThread(t.id)
                                 setAllOpen(false)
                                 closePhone()
                               }}
-                              className="min-w-0 flex-1 text-left max-md:min-h-11"
+                              className="min-w-0 flex-1 text-left max-md:min-h-11 whitespace-normal"
                             >
                               <p className="flex items-center gap-1.5 truncate text-sm font-medium text-foreground">
                                 {t.pinned && <Pin className="size-3 shrink-0 text-[#1652f0]" />}
@@ -513,23 +515,23 @@ export function SidebarRecentThreads() {
                               <p className="text-xs text-muted-foreground">
                                 {t.messages.length} message{t.messages.length === 1 ? '' : 's'} · {formatShortTime(t.updatedAt)}
                               </p>
-                            </button>
-                            <button
+                            </Button>
+                            <Button variant="ghost"
                               type="button"
                               onClick={() => setFreeChatThreadPinned(t.id, !t.pinned)}
                               aria-label={t.pinned ? 'Unpin chat' : 'Pin chat'}
                               className="rounded-md p-1.5 text-muted-foreground opacity-70 hover:bg-[#eaf1ff] hover:text-[#0f3fc4] max-md:inline-flex max-md:size-11 max-md:items-center max-md:justify-center"
                             >
                               {t.pinned ? <PinOff className="size-3.5" /> : <Pin className="size-3.5" />}
-                            </button>
-                            <button
+                            </Button>
+                            <Button variant="destructive"
                               type="button"
                               onClick={() => handleDeleteWithUndo(t)}
                               aria-label="Delete chat"
                               className="rounded-md p-1.5 text-muted-foreground opacity-70 hover:bg-destructive/10 hover:text-destructive max-md:inline-flex max-md:size-11 max-md:items-center max-md:justify-center"
                             >
                               <Trash2 className="size-3.5" />
-                            </button>
+                            </Button>
                           </div>
                         ))}
                       </div>
@@ -553,7 +555,7 @@ export function SidebarRecentThreads() {
           <SidebarGroupLabel className="px-0 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
             Recent Threads
           </SidebarGroupLabel>
-          <button
+          <Button variant="ghost" size="icon-xs"
             type="button"
             onClick={() => {
               const sp = new URLSearchParams()
@@ -567,7 +569,7 @@ export function SidebarRecentThreads() {
             className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground transition hover:bg-sidebar-accent hover:text-sidebar-foreground max-md:size-11"
           >
             <Plus className="size-3.5" />
-          </button>
+          </Button>
         </div>
         <SidebarMenu>
           {visibleAgent.length === 0 ? (
@@ -597,14 +599,14 @@ export function SidebarRecentThreads() {
           )}
           {agentThreads.length > 6 ? (
             <SidebarMenuItem>
-              <button
+              <Button variant="ghost" size="sm"
                 type="button"
                 onClick={() => setAllOpen(true)}
-                className="flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-xs font-medium text-primary hover:bg-sidebar-accent"
+                className="flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-xs font-medium text-primary hover:bg-sidebar-accent h-auto"
               >
                 <span>See all ({agentThreads.length})</span>
                 <ChevronRight className="size-3.5" />
-              </button>
+              </Button>
             </SidebarMenuItem>
           ) : null}
         </SidebarMenu>
@@ -615,14 +617,14 @@ export function SidebarRecentThreads() {
           <div className="flex max-h-[80vh] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-border bg-white shadow-2xl">
             <div className="flex items-center justify-between border-b border-border px-4 py-3">
               <h2 className="text-sm font-semibold text-foreground">All Agent Threads</h2>
-              <button
+              <Button variant="ghost"
                 type="button"
                 onClick={() => setAllOpen(false)}
                 aria-label="Close all threads"
                 className="rounded-lg p-1 text-muted-foreground hover:bg-muted max-md:inline-flex max-md:size-11 max-md:items-center max-md:justify-center"
               >
                 <X className="size-4" />
-              </button>
+              </Button>
             </div>
             <div className="flex-1 overflow-y-auto p-2">
               {agentThreads.map((c) => {

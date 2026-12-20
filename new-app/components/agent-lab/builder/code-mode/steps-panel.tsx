@@ -99,11 +99,11 @@ export function StepsPanel({ chat, running, onRestored }: { chat: string; runnin
       <ol className="flex flex-col gap-1.5">
         {runs.slice(0, 8).map((r) => (
           <li key={r.key} className="rounded-lg border border-border bg-background">
-            <button type="button" className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm" onClick={() => setOpen(open === r.key ? null : r.key)} data-steps-run={r.turn}>
+            <Button variant="ghost" type="button" className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm h-auto whitespace-normal" onClick={() => setOpen(open === r.key ? null : r.key)} data-steps-run={r.turn}>
               {open === r.key ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
               <span className="font-medium">Run {r.turn}</span>
               <span className="text-[11px] text-muted-foreground">{apps.size > 1 ? `${r.app} · ` : ''}{r.steps.length} step{r.steps.length === 1 ? '' : 's'} · {new Date(r.at * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</span>
-            </button>
+            </Button>
             {open === r.key ? (
               <ol className="flex flex-col border-t border-border">
                 {r.steps.map((s) => (

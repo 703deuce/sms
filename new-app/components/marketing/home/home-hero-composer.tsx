@@ -5,6 +5,8 @@ import { useRef, useState } from 'react'
 import { ArrowRight, Check, Image as ImageIcon, LayoutPanelLeft, MessageSquareText } from 'lucide-react'
 import { cn } from '../../../lib/utils'
 import { HarborEyebrow, StickyMobileCta } from '../shared/harbor-primitives'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 
 type HeroMode = 'chat' | 'images' | 'builder'
 
@@ -139,7 +141,7 @@ export function HomeHeroComposer() {
                 const Icon = m.icon
                 const selected = mode === m.id
                 return (
-                  <button
+                  <Button variant="ghost" size="sm"
                     key={m.id}
                     type="button"
                     role="tab"
@@ -166,7 +168,7 @@ export function HomeHeroComposer() {
                     >
                       {m.badge}
                     </span>
-                  </button>
+                  </Button>
                 )
               })}
             </div>
@@ -176,29 +178,29 @@ export function HomeHeroComposer() {
               <label htmlFor="home-hero-input" className="sr-only">
                 {active.placeholder}
               </label>
-              <input
+              <Input
                 ref={inputRef}
                 id="home-hero-input"
                 type="text"
                 value={text}
                 onChange={(e) => setText(e.target.value)}
                 placeholder={active.placeholder}
-                className="min-h-[48px] flex-1 rounded-xl border border-transparent bg-transparent px-3 text-base text-[#0b1f33] placeholder:text-slate-400 focus:outline-none"
+                className="min-h-[48px] flex-1 rounded-xl border border-transparent bg-transparent px-3 text-base text-[#0b1f33] placeholder:text-slate-400 focus:outline-none border-0 shadow-none focus-visible:ring-0"
               />
-              <button
+              <Button variant="default"
                 type="submit"
                 className="inline-flex min-h-[46px] shrink-0 items-center justify-center gap-1.5 rounded-full bg-primary px-6 text-sm font-medium text-primary-foreground shadow-sm transition-all hover:bg-[#0f3fc4] hover:shadow-md active:translate-y-px"
               >
                 <span>{active.submitLabel}</span>
                 <ArrowRight className="size-4" aria-hidden />
-              </button>
+              </Button>
             </div>
           </form>
 
           {/* 3 Starter Chips (1 per product) */}
           <div className="mx-auto mt-4 flex max-w-[760px] flex-wrap items-center justify-center gap-2">
             {STARTER_CHIPS.map((chip) => (
-              <button
+              <Button variant="outline" size="sm"
                 key={chip.label}
                 type="button"
                 onClick={() => {
@@ -216,7 +218,7 @@ export function HomeHeroComposer() {
                   className="size-3.5 text-slate-400 transition-transform group-hover:translate-x-0.5 group-hover:text-primary"
                   aria-hidden
                 />
-              </button>
+              </Button>
             ))}
           </div>
 

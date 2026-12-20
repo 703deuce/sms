@@ -21,6 +21,7 @@ import { cn } from '@/lib/utils'
 import { cleanDomainInput, isValidCustomDomain } from '@/lib/agent-lab/builder-ux'
 import type { PreviewEntry } from '@/lib/agent-lab/builder'
 import { HarborCheckbox, HarborConfirmModal, HarborShimmer } from '../harbor-ui'
+import { Input } from '@/components/ui/input'
 
 type DnsRecordCheck = {
   type: 'A' | 'CNAME' | 'TXT'
@@ -327,14 +328,14 @@ export function DomainsHostingPanel({
           <div className="mt-4 flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2">
             <Globe className="size-4 shrink-0 text-slate-400" />
             <code className="min-w-0 flex-1 truncate font-mono text-xs text-slate-900">{liveUrl}</code>
-            <button
+            <Button variant="outline" size="sm"
               type="button"
               onClick={() => void copyValue('live-url', liveUrl)}
               className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50 max-md:h-11"
             >
               {copiedKey === 'live-url' ? <Check className="size-3.5 text-emerald-600" /> : <Copy className="size-3.5" />}
               {copiedKey === 'live-url' ? 'Copied' : 'Copy'}
-            </button>
+            </Button>
             {isLive && (
               <a
                 href={liveUrl}
@@ -418,7 +419,7 @@ export function DomainsHostingPanel({
 
           <form onSubmit={addDomain} className="space-y-2.5">
             <div className="flex flex-wrap gap-2">
-              <input
+              <Input
                 type="text"
                 value={domainInput}
                 onChange={(e) => setDomainInput(e.target.value)}
@@ -525,14 +526,14 @@ export function DomainsHostingPanel({
                                   {rec.value}
                                 </td>
                                 <td className="px-3 py-2 text-right">
-                                  <button
+                                  <Button variant="ghost" size="sm"
                                     type="button"
                                     onClick={() => void copyValue(rk, rec.value)}
                                     className="inline-flex h-7 items-center gap-1 rounded-md border border-slate-200 px-2 text-[11px] font-medium text-slate-600 hover:bg-slate-50 max-md:h-10"
                                   >
                                     {copiedKey === rk ? <Check className="size-3 text-emerald-600" /> : <Copy className="size-3" />}
                                     {copiedKey === rk ? 'Copied' : 'Copy'}
-                                  </button>
+                                  </Button>
                                 </td>
                               </tr>
                             )

@@ -6,6 +6,8 @@ import { useState } from 'react'
 import { ArrowRight, Check, RefreshCw, Sparkles, Zap } from 'lucide-react'
 import { cn } from '../../../lib/utils'
 import { HarborEyebrow } from '../shared/harbor-primitives'
+import { Button } from '@/components/ui/button'
+import { Textarea } from '@/components/ui/textarea'
 
 type ProjectType = 'website' | 'saas' | 'booking' | 'store' | '3d'
 type BuildMode = 'plan' | 'fast'
@@ -190,7 +192,7 @@ export function BuilderLandingHero() {
           aria-label="Choose project type"
         >
           {PROJECT_TYPES.map((t) => (
-            <button
+            <Button variant="outline" size="sm"
               key={t.id}
               type="button"
               role="tab"
@@ -207,7 +209,7 @@ export function BuilderLandingHero() {
               )}
             >
               {t.label}
-            </button>
+            </Button>
           ))}
         </div>
 
@@ -222,7 +224,7 @@ export function BuilderLandingHero() {
           <label htmlFor="builder-hero-prompt" className="sr-only">
             Describe the website or SaaS web app you want to build
           </label>
-          <textarea
+          <Textarea
             id="builder-hero-prompt"
             rows={2}
             value={prompt}
@@ -234,7 +236,7 @@ export function BuilderLandingHero() {
               }
             }}
             placeholder={currentType.placeholder}
-            className="w-full resize-none border-0 bg-transparent px-2 py-1.5 text-base text-[#0b1f33] placeholder:text-slate-400 focus:outline-none sm:text-[1.03rem]"
+            className="w-full resize-none border-0 bg-transparent px-2 py-1.5 text-base text-[#0b1f33] placeholder:text-slate-400 focus:outline-none sm:text-[1.03rem] border-0 bg-transparent shadow-none focus-visible:ring-0"
           />
 
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2.5 border-t border-[#eef3fa] pt-3">
@@ -243,7 +245,7 @@ export function BuilderLandingHero() {
               role="group"
               aria-label="Build mode"
             >
-              <button
+              <Button variant="ghost" size="sm"
                 type="button"
                 onClick={() => setMode('plan')}
                 aria-pressed={mode === 'plan'}
@@ -256,8 +258,8 @@ export function BuilderLandingHero() {
               >
                 <Sparkles className="size-3.5 text-primary" aria-hidden />
                 Plan first
-              </button>
-              <button
+              </Button>
+              <Button variant="ghost" size="sm"
                 type="button"
                 onClick={() => setMode('fast')}
                 aria-pressed={mode === 'fast'}
@@ -270,16 +272,16 @@ export function BuilderLandingHero() {
               >
                 <Zap className="size-3.5 text-amber-500" aria-hidden />
                 Build fast
-              </button>
+              </Button>
             </div>
 
-            <button
+            <Button variant="default"
               type="submit"
               className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-full bg-primary px-6 text-sm font-medium text-primary-foreground shadow-sm transition-all hover:bg-[#0f3fc4] hover:shadow-md sm:w-auto"
             >
               <span>Start building</span>
               <ArrowRight className="size-4" aria-hidden />
-            </button>
+            </Button>
           </div>
         </form>
 
@@ -311,14 +313,14 @@ export function BuilderLandingHero() {
             })}
           </div>
           <div className="mt-2.5 flex justify-end">
-            <button
+            <Button variant="ghost" size="sm"
               type="button"
               onClick={() => setShuffleOffset((v) => (v + 1) % currentType.chips.length)}
               className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-3 text-xs font-medium text-[#4b5f73] transition-colors hover:bg-muted hover:text-[#0b1f33] sm:min-h-[34px]"
             >
               <RefreshCw className="size-3.5" aria-hidden />
               Shuffle ideas
-            </button>
+            </Button>
           </div>
         </div>
 

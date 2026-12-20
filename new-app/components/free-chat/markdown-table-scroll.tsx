@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Check, Copy } from 'lucide-react'
+import { Button } from '@/components/ui/button'
 
 /**
  * Horizontal scroll container for markdown tables in Free Chat answers and report previews.
@@ -59,11 +60,11 @@ export function MarkdownTableScroll({ children }: { children: ReactNode }) {
   return (
     <div className="group/table relative my-3.5 w-full max-w-full min-w-0" data-testid="markdown-table-wrapper">
       {/* Desktop hover Copy table button */}
-      <button
+      <Button variant="outline"
         type="button"
         onClick={handleCopyTable}
         data-testid="copy-table-btn"
-        className="absolute top-2 right-2 z-20 hidden items-center gap-1 rounded-lg border border-[#d6e0f0] bg-white/95 px-2 py-1 text-[11px] font-medium text-[#334155] opacity-0 shadow-xs backdrop-blur-xs transition-all hover:border-[#1652f0]/40 hover:text-[#0f3fc4] group-hover/table:opacity-100 focus-visible:opacity-100 md:inline-flex"
+        className="absolute top-2 right-2 z-20 hidden items-center gap-1 rounded-lg border border-[#d6e0f0] bg-white/95 px-2 py-1 text-[11px] font-medium text-[#334155] opacity-0 shadow-xs backdrop-blur-xs transition-all hover:border-[#1652f0]/40 hover:text-[#0f3fc4] group-hover/table:opacity-100 focus-visible:opacity-100 md:inline-flex h-auto"
         title="Copy table as spreadsheet-ready TSV"
       >
         {copied ? (
@@ -77,7 +78,7 @@ export function MarkdownTableScroll({ children }: { children: ReactNode }) {
             <span>Copy table</span>
           </>
         )}
-      </button>
+      </Button>
 
       {/* Mobile quiet Scroll -> micro-badge when more columns lie to the right */}
       {showRightHint && (

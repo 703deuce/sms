@@ -5,6 +5,7 @@ import { useState } from 'react'
 import { ArrowRight, CheckCircle2, Monitor, MousePointerClick, Smartphone, Sparkles } from 'lucide-react'
 import { cn } from '../../../lib/utils'
 import { HarborBrowserFrame } from '../shared/harbor-primitives'
+import { Button } from '@/components/ui/button'
 
 type ShowcaseCategory = 'all' | 'saas' | 'website' | 'booking' | 'store' | '3d'
 
@@ -240,7 +241,7 @@ export function BuilderProofAndPlayground() {
 
             <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Filter showcase by category">
               {CATEGORIES.map((c) => (
-                <button
+                <Button variant="default" size="sm"
                   key={c.id}
                   type="button"
                   role="tab"
@@ -254,7 +255,7 @@ export function BuilderProofAndPlayground() {
                   )}
                 >
                   {c.label}
-                </button>
+                </Button>
               ))}
             </div>
           </div>
@@ -303,7 +304,7 @@ export function BuilderProofAndPlayground() {
             <div className="flex flex-wrap items-center gap-2">
               <div className="inline-flex rounded-full border border-[#dce6f4] bg-[#f8fbff] p-1" role="tablist">
                 {(Object.keys(PLAYGROUND_PRESETS) as PlaygroundKey[]).map((key) => (
-                  <button
+                  <Button variant="ghost" size="sm"
                     key={key}
                     type="button"
                     role="tab"
@@ -318,12 +319,12 @@ export function BuilderProofAndPlayground() {
                     )}
                   >
                     {PLAYGROUND_PRESETS[key].label}
-                  </button>
+                  </Button>
                 ))}
               </div>
 
               <div className="inline-flex rounded-full border border-[#dce6f4] bg-[#f8fbff] p-1" role="group" aria-label="Viewport size">
-                <button
+                <Button variant="ghost" size="sm"
                   type="button"
                   onClick={() => setViewport('desktop')}
                   aria-pressed={viewport === 'desktop'}
@@ -334,8 +335,8 @@ export function BuilderProofAndPlayground() {
                 >
                   <Monitor className="size-3.5" aria-hidden />
                   Desktop
-                </button>
-                <button
+                </Button>
+                <Button variant="ghost" size="sm"
                   type="button"
                   onClick={() => setViewport('mobile')}
                   aria-pressed={viewport === 'mobile'}
@@ -346,7 +347,7 @@ export function BuilderProofAndPlayground() {
                 >
                   <Smartphone className="size-3.5" aria-hidden />
                   Mobile
-                </button>
+                </Button>
               </div>
             </div>
           </div>
@@ -362,15 +363,15 @@ export function BuilderProofAndPlayground() {
                 url={activePreset.url}
                 actions={
                   <div className="flex items-center gap-1.5">
-                    <button
+                    <Button variant="outline" size="sm"
                       type="button"
                       onClick={() => setAccentIdx((v) => v + 1)}
                       className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[#dce6f4] bg-white px-3 text-xs font-medium text-[#0b1f33] hover:bg-muted sm:min-h-[32px]"
                     >
                       <Sparkles className="size-3 text-primary" aria-hidden />
                       Cycle accent
-                    </button>
-                    <button
+                    </Button>
+                    <Button variant="ghost" size="sm"
                       type="button"
                       onClick={() =>
                         setCustomTitle((prev) =>
@@ -380,7 +381,7 @@ export function BuilderProofAndPlayground() {
                       className="inline-flex min-h-[44px] items-center gap-1 rounded-full bg-[#eef4ff] px-3 text-xs font-semibold text-[#0f3fc4] hover:bg-[#dce8ff] sm:min-h-[32px]"
                     >
                       Try Visual Edit
-                    </button>
+                    </Button>
                   </div>
                 }
               >

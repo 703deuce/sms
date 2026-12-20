@@ -114,6 +114,7 @@ import { AppDbPanel } from './panels/appdb-panel'
 import { AuthPanel } from './panels/auth-panel'
 import { GitHubExportPanel } from './panels/github-export-panel'
 import { DomainsHostingPanel } from './panels/domains-hosting-panel'
+import { Input } from '@/components/ui/input'
 
 const RUNNING = new Set(['running', 'queued', 'starting'])
 
@@ -1026,7 +1027,7 @@ function BuilderWorkspace({ id }: { id: string }) {
             className="flex items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
           >
             {WORKSPACE_QUICK_CHIPS.map((chip) => (
-              <button
+              <Button variant="outline" size="sm"
                 key={chip.id}
                 type="button"
                 onClick={() => void ask(chip.ask)}
@@ -1039,7 +1040,7 @@ function BuilderWorkspace({ id }: { id: string }) {
               >
                 {chip.is3d && <Box className="size-3 text-blue-600" />}
                 <span>{chip.label}</span>
-              </button>
+              </Button>
             ))}
           </div>
         </div>
@@ -1071,9 +1072,9 @@ function BuilderWorkspace({ id }: { id: string }) {
               {files.map((f, i) => (
                 <span key={`${f.name}-${i}`} className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] text-slate-700">
                   {f.name}
-                  <button type="button" aria-label={`Remove ${f.name}`} onClick={() => setFiles((l) => l.filter((_, j) => j !== i))}>
+                  <Button variant="ghost" className="h-auto" type="button" aria-label={`Remove ${f.name}`} onClick={() => setFiles((l) => l.filter((_, j) => j !== i))}>
                     <X className="size-3" />
-                  </button>
+                  </Button>
                 </span>
               ))}
             </div>
@@ -1107,7 +1108,7 @@ function BuilderWorkspace({ id }: { id: string }) {
                   e.target.value = ''
                 }}
               />
-              <button
+              <Button variant="ghost" size="sm"
                 type="button"
                 onClick={() => fileInput.current?.click()}
                 aria-label="Attach file"
@@ -1116,13 +1117,13 @@ function BuilderWorkspace({ id }: { id: string }) {
               >
                 <Paperclip className="size-3.5" />
                 <span className="hidden sm:inline">Attach</span>
-              </button>
+              </Button>
 
               {base && (
                 <SelectToggle ve={visual} disabled={running} />
               )}
 
-              <button
+              <Button variant="ghost" size="sm"
                 type="button"
                 aria-pressed={planNext}
                 aria-label="Plan first"
@@ -1135,7 +1136,7 @@ function BuilderWorkspace({ id }: { id: string }) {
               >
                 <ListChecks className="size-3.5" />
                 <span>Plan first</span>
-              </button>
+              </Button>
 
               <VoiceButton
                 recording={recording}
@@ -1189,7 +1190,7 @@ function BuilderWorkspace({ id }: { id: string }) {
         >
           <div className="flex items-center gap-1">
             {previewExpanded && (
-              <button
+              <Button variant="ghost" size="sm"
                 type="button"
                 data-testid="show-chat-pill"
                 onClick={() => setPreviewExpanded(false)}
@@ -1197,7 +1198,7 @@ function BuilderWorkspace({ id }: { id: string }) {
               >
                 <MessageSquare className="size-3.5" />
                 Show chat
-              </button>
+              </Button>
             )}
             {(
               [
@@ -1206,7 +1207,7 @@ function BuilderWorkspace({ id }: { id: string }) {
                 ['mobile', Smartphone, 'Mobile (390px)'],
               ] as const
             ).map(([d, Icon, label]) => (
-              <button
+              <Button variant="ghost" size="icon-xs"
                 key={d}
                 type="button"
                 aria-label={label}
@@ -1219,13 +1220,13 @@ function BuilderWorkspace({ id }: { id: string }) {
                 )}
               >
                 <Icon className="size-3.5" />
-              </button>
+              </Button>
             ))}
           </div>
 
           <div className="flex items-center gap-1.5">
             {base && (
-              <button
+              <Button variant="outline" size="sm"
                 type="button"
                 data-testid="toggle-design-inspector"
                 onClick={() => setDesignOpen((v) => !v)}
@@ -1238,10 +1239,10 @@ function BuilderWorkspace({ id }: { id: string }) {
               >
                 <Palette className="size-3.5" />
                 <span>Design & Edit</span>
-              </button>
+              </Button>
             )}
 
-            <button
+            <Button variant="ghost" size="icon-xs"
               type="button"
               onClick={() => setFrameKey((k) => k + 1)}
               aria-label="Refresh preview"
@@ -1249,9 +1250,9 @@ function BuilderWorkspace({ id }: { id: string }) {
               className="inline-flex size-7 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-800"
             >
               <RefreshCw className="size-3.5" />
-            </button>
+            </Button>
 
-            <button
+            <Button variant="ghost" size="icon-xs"
               type="button"
               data-testid="toggle-expand-preview"
               onClick={() => setPreviewExpanded((v) => !v)}
@@ -1260,7 +1261,7 @@ function BuilderWorkspace({ id }: { id: string }) {
               className="inline-flex size-7 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-800"
             >
               {previewExpanded ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}
-            </button>
+            </Button>
           </div>
         </div>
 
@@ -1272,23 +1273,23 @@ function BuilderWorkspace({ id }: { id: string }) {
           <span className="min-w-0 flex-1 truncate rounded-lg bg-slate-100 px-2.5 py-1.5 font-mono text-[11px] text-slate-600">
             {base ? base.replace('https://', '').replace('http://', '') : 'Preview'}
           </span>
-          <button
+          <Button variant="ghost"
             type="button"
             onClick={() => setFrameKey((k) => k + 1)}
             aria-label="Refresh preview"
             className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg text-slate-600 active:bg-slate-100"
           >
             <RefreshCw className="size-4" />
-          </button>
+          </Button>
           {base && (
-            <button
+            <Button variant="ghost"
               type="button"
               onClick={() => setDesignOpen(true)}
               aria-label="Design and visual edit"
               className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg text-slate-600 active:bg-slate-100"
             >
               <Palette className="size-4" />
-            </button>
+            </Button>
           )}
           {base && (
             <a
@@ -1384,7 +1385,7 @@ function BuilderWorkspace({ id }: { id: string }) {
                   <span>Design & Inspector</span>
                 </div>
                 <div className="flex items-center gap-1">
-                  <button
+                  <Button variant="ghost" size="icon-xs"
                     type="button"
                     onClick={() => {
                       if (pStatus?.name) {
@@ -1399,14 +1400,14 @@ function BuilderWorkspace({ id }: { id: string }) {
                     className="inline-flex size-7 items-center justify-center rounded-md text-slate-500 hover:bg-slate-200/60"
                   >
                     <RotateCcw className="size-3.5" />
-                  </button>
-                  <button
+                  </Button>
+                  <Button variant="ghost"
                     type="button"
                     onClick={() => setDesignOpen(false)}
-                    className="rounded-md bg-blue-600 px-2 py-1 text-[11px] font-semibold text-white hover:bg-blue-700"
+                    className="rounded-md bg-blue-600 px-2 py-1 text-[11px] font-semibold text-white hover:bg-blue-700 h-auto"
                   >
                     Done
-                  </button>
+                  </Button>
                 </div>
               </div>
               <div className="min-h-0 flex-1 overflow-y-auto">
@@ -1568,7 +1569,7 @@ function BuilderWorkspace({ id }: { id: string }) {
               }}
               className="min-w-0"
             >
-              <input
+              <Input
                 value={titleDraft}
                 onChange={(e) => setTitleDraft(e.target.value)}
                 onBlur={() => void commitTitleRename()}
@@ -1577,20 +1578,20 @@ function BuilderWorkspace({ id }: { id: string }) {
               />
             </form>
           ) : (
-            <button
+            <Button variant="ghost"
               type="button"
               onClick={() => {
                 setTitleDraft(title)
                 setRenamingTitle(true)
               }}
               title="Click to rename project"
-              className="group flex min-w-0 items-center gap-1 rounded-lg px-1.5 py-1 text-left hover:bg-slate-100 max-md:min-h-11"
+              className="group flex min-w-0 items-center gap-1 rounded-lg px-1.5 py-1 text-left hover:bg-slate-100 max-md:min-h-11 whitespace-normal"
             >
               <span data-testid="workspace-project-title" className="max-w-[140px] truncate text-sm font-semibold text-slate-900 sm:max-w-[200px]">
                 {title}
               </span>
               <Pencil className="hidden size-3 shrink-0 text-slate-400 opacity-0 transition-opacity group-hover:opacity-100 md:inline" />
-            </button>
+            </Button>
           )}
 
           <div className="hidden lg:block">
@@ -1621,7 +1622,7 @@ function BuilderWorkspace({ id }: { id: string }) {
         {/* Right: Stage-3 indicator, Cmd+K, SelfCheck, More (Mobile), Publish */}
         <div className="relative flex shrink-0 items-center gap-1.5">
           {stage === 3 && (
-            <button
+            <Button variant="ghost" size="sm"
               type="button"
               onClick={() => {
                 setPreviewAsSignedIn((v) => !v)
@@ -1632,10 +1633,10 @@ function BuilderWorkspace({ id }: { id: string }) {
             >
               <UserCheck className="size-3" />
               <span>{previewAsSignedIn ? 'Viewing as Signed-In' : 'Viewing as Visitor'}</span>
-            </button>
+            </Button>
           )}
 
-          <button
+          <Button variant="ghost" size="sm"
             type="button"
             onClick={() => setCmdOpen(true)}
             aria-label="Open command palette"
@@ -1644,18 +1645,18 @@ function BuilderWorkspace({ id }: { id: string }) {
           >
             <Command className="size-3" />
             <span>K</span>
-          </button>
+          </Button>
 
           <SelfCheckToggle on={selfCheck} set={setSelfCheck} />
 
-          <button
+          <Button variant="ghost"
             type="button"
             onClick={() => setMoreOpen(true)}
             aria-label="Open workspace tools"
             className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 md:hidden"
           >
             <MoreHorizontal className="size-5" />
-          </button>
+          </Button>
 
           <Button
             type="button"
@@ -1739,15 +1740,15 @@ function BuilderWorkspace({ id }: { id: string }) {
       {isMobile && mobileTab === 'preview' && pane === 'preview' && (
         <div className="shrink-0 border-t border-slate-200/80 bg-white px-2.5 py-1.5">
           {!mobileQuickEditOpen ? (
-            <button
+            <Button variant="ghost" size="sm"
               type="button"
               data-testid="mobile-quick-edit-pill"
               onClick={() => setMobileQuickEditOpen(true)}
-              className="flex min-h-11 w-full items-center justify-between gap-2 rounded-full border border-slate-200 bg-slate-50 px-4 text-left text-xs text-slate-500 active:bg-slate-100"
+              className="flex min-h-11 w-full items-center justify-between gap-2 rounded-full border border-slate-200 bg-slate-50 px-4 text-left text-xs text-slate-500 active:bg-slate-100 whitespace-normal"
             >
               <span className="truncate">{running ? 'Building… tap to queue a change' : 'Ask for a change…'}</span>
               <Sparkles className="size-3.5 shrink-0 text-blue-600" />
-            </button>
+            </Button>
           ) : (
             <form
               onSubmit={(e) => {
@@ -1756,7 +1757,7 @@ function BuilderWorkspace({ id }: { id: string }) {
               }}
               className="flex items-center gap-1.5"
             >
-              <input
+              <Input
                 value={draft}
                 onChange={(e) => setDraft(e.target.value)}
                 autoFocus
@@ -1766,14 +1767,14 @@ function BuilderWorkspace({ id }: { id: string }) {
               <Button type="submit" size="icon" disabled={!draft.trim()} aria-label="Send change" className="min-h-11 min-w-11 shrink-0 rounded-full bg-blue-600 text-white">
                 <Send className="size-4" />
               </Button>
-              <button
+              <Button variant="ghost"
                 type="button"
                 onClick={() => setMobileQuickEditOpen(false)}
                 aria-label="Collapse quick edit"
                 className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full text-slate-400 active:bg-slate-100"
               >
                 <X className="size-4" />
-              </button>
+              </Button>
             </form>
           )}
         </div>
@@ -1792,7 +1793,7 @@ function BuilderWorkspace({ id }: { id: string }) {
               ['preview', pane === 'preview' ? 'Preview' : 'Workspace', Monitor],
             ] as const
           ).map(([t, label, Icon]) => (
-            <button
+            <Button variant="ghost" size="sm"
               key={t}
               type="button"
               data-mobile-tab={t}
@@ -1804,7 +1805,7 @@ function BuilderWorkspace({ id }: { id: string }) {
             >
               <Icon className="size-4" />
               <span>{label}</span>
-            </button>
+            </Button>
           ))}
         </nav>
       )}
@@ -1970,7 +1971,7 @@ function QuestionCard({ chat, pending }: { chat: string; pending: QPending }) {
               {q.options.map((opt) => {
                 const picked = answers[q.id] === opt.label
                 return (
-                  <button
+                  <Button variant="outline" size="sm"
                     key={opt.label}
                     type="button"
                     onClick={() => setAnswers((a) => ({ ...a, [q.id]: opt.label }))}
@@ -1980,12 +1981,12 @@ function QuestionCard({ chat, pending }: { chat: string; pending: QPending }) {
                     )}
                   >
                     {opt.label}
-                  </button>
+                  </Button>
                 )
               })}
             </div>
           ) : (
-            <input
+            <Input
               type="text"
               value={answers[q.id] ?? ''}
               onChange={(e) => setAnswers((a) => ({ ...a, [q.id]: e.target.value }))}
@@ -2081,7 +2082,7 @@ function DatabasePane({ id, running, onData }: { id: string; running: boolean; o
             const k = `${d.name}.${t.name}`
             const isCur = k === `${db.name}.${table.name}`
             return (
-              <button
+              <Button variant="ghost" size="sm"
                 key={k}
                 type="button"
                 onClick={() => setSelected(k)}
@@ -2091,7 +2092,7 @@ function DatabasePane({ id, running, onData }: { id: string; running: boolean; o
                 )}
               >
                 {t.name} <span className="opacity-70">({t.count})</span>
-              </button>
+              </Button>
             )
           })}
         </div>
@@ -2104,7 +2105,7 @@ function DatabasePane({ id, running, onData }: { id: string; running: boolean; o
         <div className="border-b border-slate-100 bg-blue-50/40 p-3">
           <div className="grid gap-2 sm:grid-cols-2">
             {table.columns.map((col) => (
-              <input key={col} type="text" value={adding[col] ?? ''} onChange={(e) => setAdding((a) => ({ ...(a ?? {}), [col]: e.target.value }))} placeholder={col} className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs outline-none focus:border-blue-400 max-md:min-h-11" />
+              <Input key={col} type="text" value={adding[col] ?? ''} onChange={(e) => setAdding((a) => ({ ...(a ?? {}), [col]: e.target.value }))} placeholder={col} className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs outline-none focus:border-blue-400 max-md:min-h-11" />
             ))}
           </div>
           <div className="mt-2 flex justify-end gap-1.5">
@@ -2133,7 +2134,7 @@ function DatabasePane({ id, running, onData }: { id: string; running: boolean; o
                     return (
                       <td key={col} className="max-w-[200px] truncate px-3 py-2 font-mono text-slate-700">
                         {isEdit ? (
-                          <input type="text" value={editing.values[col] ?? ''} onChange={(e) => setEditing((ed) => (ed ? { ...ed, values: { ...ed.values, [col]: e.target.value } } : null))} className="h-8 w-full rounded border border-blue-300 bg-white px-2 text-xs" />
+                          <Input type="text" value={editing.values[col] ?? ''} onChange={(e) => setEditing((ed) => (ed ? { ...ed, values: { ...ed.values, [col]: e.target.value } } : null))} className="h-8 w-full rounded border border-blue-300 bg-white px-2 text-xs" />
                         ) : (
                           ct.text
                         )}

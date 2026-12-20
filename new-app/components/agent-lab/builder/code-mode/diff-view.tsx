@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react'
 import { cn } from '@/lib/utils'
 import { hunkSettled, type ChangesState, type FileDiff } from '@/lib/agent-lab/builder-code'
 import { commitDiff, fileDiff } from './api'
+import { Button } from '@/components/ui/button'
 
 /** One file's change (from the harness's real before/after snapshots), with Keep/Undo per hunk when `onHunk` is given. */
 export function DiffView({
@@ -45,12 +46,12 @@ export function DiffView({
               {settled ? <span className="ml-auto">{settled === 'kept' ? 'Kept' : 'Undone'}</span> : null}
               {onHunk && !settled ? (
                 <span className="ml-auto flex gap-1">
-                  <button type="button" disabled={busy} className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-background disabled:opacity-50" onClick={() => onHunk('keep', i)} data-hunk-keep={i}>
+                  <Button variant="ghost" type="button" disabled={busy} className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-background disabled:opacity-50 h-auto" onClick={() => onHunk('keep', i)} data-hunk-keep={i}>
                     <Check className="size-3" /> Keep
-                  </button>
-                  <button type="button" disabled={busy} className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-background disabled:opacity-50" onClick={() => onHunk('undo', i)} data-hunk-undo={i}>
+                  </Button>
+                  <Button variant="ghost" type="button" disabled={busy} className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-background disabled:opacity-50 h-auto" onClick={() => onHunk('undo', i)} data-hunk-undo={i}>
                     <Undo2 className="size-3" /> Undo
-                  </button>
+                  </Button>
                 </span>
               ) : null}
             </div>

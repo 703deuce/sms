@@ -8,6 +8,7 @@ import {
   CHECKERBOARD_STYLE,
   triggerDownload,
 } from '@/components/images-studio/images-studio-types'
+import { Button } from '@/components/ui/button'
 
 export function GenerationSkeletonCard({
   aspectRatio,
@@ -53,14 +54,14 @@ export function GenerationSkeletonCard({
         <div className="flex items-center justify-between gap-2">
           <span className="text-[10px] font-medium text-slate-500">{aspectRatio}</span>
           {index === 0 && (
-            <button
+            <Button variant="outline"
               type="button"
               onClick={onCancel}
-              className="inline-flex items-center gap-1 rounded-full border border-slate-300/80 bg-white/90 px-2.5 py-0.5 text-[10px] font-semibold text-slate-700 transition hover:bg-white hover:text-slate-950"
+              className="inline-flex items-center gap-1 rounded-full border border-slate-300/80 bg-white/90 px-2.5 py-0.5 text-[10px] font-semibold text-slate-700 transition hover:bg-white hover:text-slate-950 h-auto"
             >
               <X className="h-2.5 w-2.5" />
               Cancel
-            </button>
+            </Button>
           )}
         </div>
       </div>
@@ -136,23 +137,23 @@ export function MasonryShowcaseCard({
           </div>
           <p className="mb-2.5 line-clamp-2 text-xs leading-snug text-white/95">{item.prompt}</p>
           <div className="flex flex-wrap items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
-            <button
+            <Button variant="ghost"
               type="button"
               onClick={onUsePrompt}
-              className="inline-flex items-center gap-1 rounded-full bg-white/95 px-2.5 py-1 text-[11px] font-semibold text-slate-900 shadow-xs transition hover:bg-white"
+              className="inline-flex items-center gap-1 rounded-full bg-white/95 px-2.5 py-1 text-[11px] font-semibold text-slate-900 shadow-xs transition hover:bg-white h-auto"
             >
               <Sparkles className="h-3 w-3 text-[#1652f0]" />
               Use prompt
-            </button>
-            <button
+            </Button>
+            <Button variant="ghost"
               type="button"
               onClick={onRemix}
-              className="inline-flex items-center gap-1 rounded-full bg-[#1652f0] px-2.5 py-1 text-[11px] font-semibold text-white shadow-xs transition hover:bg-[#1245cc]"
+              className="inline-flex items-center gap-1 rounded-full bg-[#1652f0] px-2.5 py-1 text-[11px] font-semibold text-white shadow-xs transition hover:bg-[#1245cc] h-auto"
             >
               <RefreshCw className="h-3 w-3" />
               Remix
-            </button>
-            <button
+            </Button>
+            <Button variant="outline"
               type="button"
               onClick={onEdit}
               title="Edit this image"
@@ -160,8 +161,8 @@ export function MasonryShowcaseCard({
               className="inline-flex h-6.5 w-6.5 items-center justify-center rounded-full border border-white/25 bg-white/15 text-white backdrop-blur-md transition hover:bg-white/25"
             >
               <Pencil className="h-3 w-3" />
-            </button>
-            <button
+            </Button>
+            <Button variant="outline"
               type="button"
               onClick={() => triggerDownload(item.imageUrl, getImageDownloadFilename(item.id, item.imageUrl))}
               title="Download"
@@ -169,7 +170,7 @@ export function MasonryShowcaseCard({
               className="inline-flex h-6.5 w-6.5 items-center justify-center rounded-full border border-white/25 bg-white/15 text-white backdrop-blur-md transition hover:bg-white/25"
             >
               <Download className="h-3 w-3" />
-            </button>
+            </Button>
           </div>
         </div>
       </div>
@@ -235,23 +236,23 @@ export function MasonryCreationCard({
           </div>
           <p className="mb-2.5 line-clamp-2 text-xs leading-snug text-white/95">{item.prompt}</p>
           <div className="flex flex-wrap items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
-            <button
+            <Button variant="ghost"
               type="button"
               onClick={onUsePrompt}
-              className="inline-flex items-center gap-1 rounded-full bg-white/95 px-2.5 py-1 text-[11px] font-semibold text-slate-900 shadow-xs transition hover:bg-white"
+              className="inline-flex items-center gap-1 rounded-full bg-white/95 px-2.5 py-1 text-[11px] font-semibold text-slate-900 shadow-xs transition hover:bg-white h-auto"
             >
               <Sparkles className="h-3 w-3 text-[#1652f0]" />
               Use prompt
-            </button>
-            <button
+            </Button>
+            <Button variant="ghost"
               type="button"
               onClick={onRemix}
-              className="inline-flex items-center gap-1 rounded-full bg-[#1652f0] px-2.5 py-1 text-[11px] font-semibold text-white shadow-xs transition hover:bg-[#1245cc]"
+              className="inline-flex items-center gap-1 rounded-full bg-[#1652f0] px-2.5 py-1 text-[11px] font-semibold text-white shadow-xs transition hover:bg-[#1245cc] h-auto"
             >
               <RefreshCw className="h-3 w-3" />
               Remix
-            </button>
-            <button
+            </Button>
+            <Button variant="outline"
               type="button"
               onClick={onEdit}
               title="Edit this image"
@@ -259,8 +260,8 @@ export function MasonryCreationCard({
               className="inline-flex h-6.5 w-6.5 items-center justify-center rounded-full border border-white/25 bg-white/15 text-white backdrop-blur-md transition hover:bg-white/25"
             >
               <Pencil className="h-3 w-3" />
-            </button>
-            <button
+            </Button>
+            <Button variant="outline"
               type="button"
               onClick={() => triggerDownload(item.dataUrl, getImageDownloadFilename(item.id, item.dataUrl))}
               title="Download"
@@ -268,8 +269,8 @@ export function MasonryCreationCard({
               className="inline-flex h-6.5 w-6.5 items-center justify-center rounded-full border border-white/25 bg-white/15 text-white backdrop-blur-md transition hover:bg-white/25"
             >
               <Download className="h-3 w-3" />
-            </button>
-            <button
+            </Button>
+            <Button variant="outline"
               type="button"
               onClick={onDelete}
               title="Delete creation"
@@ -277,7 +278,7 @@ export function MasonryCreationCard({
               className="ml-auto inline-flex h-6.5 w-6.5 items-center justify-center rounded-full border border-white/25 bg-white/15 text-white backdrop-blur-md transition hover:bg-red-500/80"
             >
               <Trash2 className="h-3 w-3" />
-            </button>
+            </Button>
           </div>
         </div>
       </div>

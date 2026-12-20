@@ -98,14 +98,14 @@ export function QuickEditResult({ qe }: { qe: ReturnType<typeof useQuickEdit> })
           {qe.done.undone ? `Undone: ${qe.done.summary}` : qe.done.summary}
           {qe.done.file ? <span className="font-mono opacity-70">{qe.done.file}</span> : null}
           {!qe.done.undone ? (
-            <button type="button" className="inline-flex items-center gap-0.5 underline disabled:opacity-50" disabled={qe.busy} onClick={() => void qe.undo()} data-builder="quick-edit-undo">
+            <Button variant="ghost" type="button" className="inline-flex items-center gap-0.5 underline disabled:opacity-50 h-auto" disabled={qe.busy} onClick={() => void qe.undo()} data-builder="quick-edit-undo">
               <Undo2 className="size-3" /> Undo
-            </button>
+            </Button>
           ) : null}
         </span>
       ) : null}
       {qe.note ? <span className="text-muted-foreground" data-builder="quick-edit-note">{qe.note}</span> : null}
-      <button type="button" className="text-muted-foreground underline" onClick={qe.dismiss}>Dismiss</button>
+      <Button variant="ghost" type="button" className="text-muted-foreground underline h-auto" onClick={qe.dismiss}>Dismiss</Button>
     </div>
   )
 }

@@ -4,6 +4,15 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useState } from 'react'
 import { ArrowRight, Check, Layers, Sparkles } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { cn } from '../../../lib/utils'
 import { CHECKERBOARD_STYLE, HarborEyebrow } from '../shared/harbor-primitives'
 
@@ -125,13 +134,13 @@ export function ImagesLandingHero() {
           <label htmlFor="ai-images-hero-prompt" className="sr-only">
             Describe the image you want to create
           </label>
-          <input
+          <Input
             id="ai-images-hero-prompt"
             type="text"
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
             placeholder="A falcon logo on a clear background"
-            className="min-h-[44px] w-full border-0 bg-transparent px-2 text-base text-[#0b1f33] placeholder:text-slate-400 focus:outline-none"
+            className="min-h-[44px] h-11 w-full border-0 bg-transparent px-2 text-base text-[#0b1f33] shadow-none placeholder:text-slate-400 focus-visible:ring-0"
           />
 
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2.5 border-t border-[#eef3fa] pt-3">
@@ -139,43 +148,54 @@ export function ImagesLandingHero() {
               <label className="sr-only" htmlFor="ai-images-style-select">
                 Choose a Signature Style
               </label>
-              <select
-                id="ai-images-style-select"
-                value={styleId}
-                onChange={(e) => setStyleId(e.target.value)}
-                className="min-h-[44px] rounded-full border border-[#dce6f4] bg-[#f8fbff] px-3.5 text-xs font-medium text-[#0b1f33] outline-none transition-colors hover:border-primary/40 focus-visible:ring-2 focus-visible:ring-primary/30 sm:min-h-[38px]"
+              <Select
+                value={styleId || '__auto__'}
+                onValueChange={(val) => setStyleId(val === '__auto__' || !val ? '' : val)}
               >
-                {HERO_STYLES.map((s) => (
-                  <option key={s.id || 'auto'} value={s.id}>
-                    {s.label}
-                  </option>
-                ))}
-              </select>
+                <SelectTrigger
+                  id="ai-images-style-select"
+                  aria-label="Choose a Signature Style"
+                  size="sm"
+                  className="min-h-[44px] rounded-full border-[#dce6f4] bg-[#f8fbff] px-3.5 text-xs font-medium text-[#0b1f33] hover:border-primary/40 sm:min-h-0 sm:h-9"
+                >
+                  <SelectValue placeholder="Auto style">{HERO_STYLES.find((s) => s.id === styleId)?.label ?? 'Auto style'}</SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  {HERO_STYLES.map((s) => (
+                    <SelectItem key={s.id || 'auto'} value={s.id || '__auto__'}>
+                      {s.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
 
-              <button
+              <Button
                 type="button"
+                variant="outline"
+                size="sm"
                 onClick={() => setTransparent((v) => !v)}
                 aria-pressed={transparent}
                 className={cn(
-                  'inline-flex min-h-[44px] items-center gap-1.5 rounded-full border px-3.5 text-xs font-medium transition-all sm:min-h-[38px]',
+                  'min-h-[44px] rounded-full px-3.5 text-xs sm:min-h-0 sm:h-9',
                   transparent
-                    ? 'border-primary bg-[#eef4ff] text-[#0f3fc4] shadow-2xs'
+                    ? 'border-primary bg-[#eef4ff] text-[#0f3fc4] hover:bg-[#e3edff] hover:text-[#0f3fc4]'
                     : 'border-[#dce6f4] bg-white text-[#4b5f73] hover:bg-muted hover:text-[#0b1f33]',
                 )}
               >
                 {transparent ? <Check className="size-3.5" aria-hidden /> : <Layers className="size-3.5" aria-hidden />}
                 Transparent PNG
-              </button>
+              </Button>
             </div>
 
-            <button
+            <Button
               type="submit"
-              className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-full bg-primary px-6 text-sm font-medium text-primary-foreground shadow-sm transition-all hover:bg-[#0f3fc4] hover:shadow-md sm:w-auto"
+              size="lg"
+              className="min-h-[44px] w-full rounded-full px-5 shadow-xs hover:bg-[#0f3fc4] sm:min-h-0 sm:h-9 sm:w-auto"
             >
               <Sparkles className="size-4" aria-hidden />
               <span>Create Free</span>
               <ArrowRight className="size-4" aria-hidden />
-            </button>
+            </Button>
           </div>
         </form>
 

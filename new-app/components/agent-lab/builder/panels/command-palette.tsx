@@ -24,6 +24,8 @@ import {
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import type { WorkspacePanel } from '@/lib/agent-lab/builder-ux'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 
 type CommandItem = { id: string; label: string; group: string; shortcut?: string; icon: typeof Globe; run: () => void }
 
@@ -116,7 +118,7 @@ export function BuilderCommandPalette({
       <div className="w-full max-w-lg overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
         <div className="flex items-center gap-2.5 border-b border-slate-100 px-4 py-3">
           <Search className="size-4 shrink-0 text-slate-400" />
-          <input
+          <Input
             ref={inputRef}
             type="text"
             value={query}
@@ -134,12 +136,12 @@ export function BuilderCommandPalette({
               const Icon = item.icon
               const active = i === index
               return (
-                <button
+                <Button variant="ghost" size="sm"
                   key={item.id}
                   type="button"
                   onMouseEnter={() => setIndex(i)}
                   onClick={() => { item.run(); onClose() }}
-                  className={cn(
+                  className={cn('whitespace-normal', 
                     'flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs transition-colors max-md:min-h-11',
                     active ? 'bg-blue-50 text-blue-900' : 'text-slate-700 hover:bg-slate-50',
                   )}
@@ -148,7 +150,7 @@ export function BuilderCommandPalette({
                   <span className="flex-1 truncate font-medium">{item.label}</span>
                   <span className="text-[10px] text-slate-400">{item.group}</span>
                   {item.shortcut && <kbd className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-medium text-slate-500">{item.shortcut}</kbd>}
-                </button>
+                </Button>
               )
             })
           )}

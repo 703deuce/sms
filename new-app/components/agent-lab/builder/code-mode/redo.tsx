@@ -1,5 +1,6 @@
 'use client'
 import { HarborPulseDot } from '../harbor-ui'
+import { Button } from '@/components/ui/button'
 
 /**
  * Item 11 (Cursor's review UX): Redo after an Undo or a restore. The page takes each app's current commit right before the action
@@ -52,11 +53,11 @@ export function RedoNote({ r }: { r: ReturnType<typeof useRedo> }) {
       {r.offer ? <span className="min-w-0 flex-1 truncate text-muted-foreground">{r.offer.label}</span> : null}
       {r.err ? <span className="min-w-0 flex-1 text-destructive">{r.err}</span> : null}
       {r.offer ? (
-        <button type="button" disabled={r.busy} className="inline-flex items-center gap-1 rounded px-2 py-0.5 font-medium hover:bg-muted disabled:opacity-50" onClick={() => void r.redo()} data-review="redo">
+        <Button variant="ghost" type="button" disabled={r.busy} className="inline-flex items-center gap-1 rounded px-2 py-0.5 font-medium hover:bg-muted disabled:opacity-50 h-auto" onClick={() => void r.redo()} data-review="redo">
           {r.busy ? <HarborPulseDot /> : <Redo2 className="size-3" />} Redo
-        </button>
+        </Button>
       ) : null}
-      <button type="button" aria-label="Dismiss" className="rounded p-0.5 hover:bg-muted" onClick={r.dismiss}><X className="size-3" /></button>
+      <Button variant="ghost" type="button" aria-label="Dismiss" className="rounded p-0.5 hover:bg-muted h-auto" onClick={r.dismiss}><X className="size-3" /></Button>
     </div>
   )
 }

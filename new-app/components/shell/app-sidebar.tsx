@@ -109,6 +109,7 @@ import {
   SidebarSeparator,
   useSidebar,
 } from '@/components/ui/sidebar'
+import { Button } from '@/components/ui/button'
 
 const HEAVY_NAV_HREF_NO_PREFETCH = new Set([
   '/app/streamer',
@@ -380,14 +381,14 @@ export function AppSidebar({
   const footerBody = (
     <>
       {isFreeChatRoute(pathname ?? '') && (
-        <button
+        <Button variant="ghost"
           type="button"
           onClick={() => {
             requestOpenProModal('builder')
             if (isMobile) setOpenMobile(false)
           }}
           data-testid="sidebar-builder-pro-card"
-          className="group mb-1 flex w-full flex-col rounded-xl border border-[#d6e3fb] bg-gradient-to-br from-[#f2f6ff] via-white to-[#eef8ff] p-2.5 text-left shadow-2xs transition-all hover:border-[#1652f0]/40 hover:shadow-xs group-data-[collapsible=icon]:hidden"
+          className="group mb-1 flex w-full flex-col rounded-xl border border-[#d6e3fb] bg-gradient-to-br from-[#f2f6ff] via-white to-[#eef8ff] p-2.5 text-left shadow-2xs transition-all hover:border-[#1652f0]/40 hover:shadow-xs group-data-[collapsible=icon]:hidden h-auto whitespace-normal"
         >
           <div className="flex items-center justify-between gap-1.5">
             <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0b1f33] group-hover:text-[#0f3fc4]">
@@ -399,7 +400,7 @@ export function AppSidebar({
           <p className="mt-1 text-[11px] leading-snug text-[#52657a]">
             Turn ideas into live websites &amp; apps in minutes.
           </p>
-        </button>
+        </Button>
       )}
       <SidebarMenu data-nav-group="footer">
         {footerSettings && <NavItemRow item={footerSettings} active={activeAgentId === footerSettings.id || activeId === footerSettings.id} />}

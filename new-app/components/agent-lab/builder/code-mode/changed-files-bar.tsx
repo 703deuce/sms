@@ -1,5 +1,6 @@
 'use client'
 import { HarborPulseDot } from '../harbor-ui'
+import { Button } from '@/components/ui/button'
 
 /**
  * Cursor-style changed-files bar (Tony t2404u): the agent's edits are already applied; this bar stays above the chat input across
@@ -92,10 +93,10 @@ export function ChangedFilesBar({ chat, state, running, refresh, onChanged }: { 
     <div ref={box} tabIndex={-1} onKeyDown={onKey} className="border-t border-border bg-muted/30 text-xs outline-none" data-builder="changed-files">
       {files.length ? (
         <div className="flex flex-wrap items-center gap-1 px-2 py-1.5">
-          <button type="button" className="inline-flex items-center gap-1 font-medium" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+          <Button variant="ghost" type="button" className="inline-flex items-center gap-1 font-medium h-auto" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
             {open ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
             {files.length} file{files.length === 1 ? '' : 's'} to review
-          </button>
+          </Button>
           {files[0]?.label ? <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[11px] text-primary" data-review="hand">{files[0].label}</span> : null}
           <span className="text-muted-foreground" data-review="stats" title="Files the last change touched: kept, undone, total">
             · {stats.kept} kept{stats.undone ? ` · ${stats.undone} undone` : ''} · {stats.total} total
@@ -103,13 +104,13 @@ export function ChangedFilesBar({ chat, state, running, refresh, onChanged }: { 
           {busy ? <HarborPulseDot /> : null}
           <span className="ml-auto flex items-center gap-1">
             <span className="inline-flex items-center rounded border border-border bg-background" data-review="stepper">
-              <button type="button" aria-label="Previous file (K)" className="rounded-l px-1 py-0.5 hover:bg-muted" onClick={() => go(-1)}><ChevronLeft className="size-3" /></button>
+              <Button variant="ghost" type="button" aria-label="Previous file (K)" className="rounded-l px-1 py-0.5 hover:bg-muted h-auto" onClick={() => go(-1)}><ChevronLeft className="size-3" /></Button>
               <span className="px-1 tabular-nums">{open && expanded ? at + 1 : 1} of {files.length}</span>
-              <button type="button" aria-label="Next file (J)" className="rounded-r px-1 py-0.5 hover:bg-muted" onClick={() => go(1)}><ChevronRight className="size-3" /></button>
+              <Button variant="ghost" type="button" aria-label="Next file (J)" className="rounded-r px-1 py-0.5 hover:bg-muted h-auto" onClick={() => go(1)}><ChevronRight className="size-3" /></Button>
             </span>
-            <button type="button" disabled={busy} className="rounded px-2 py-0.5 hover:bg-background disabled:opacity-50" onClick={() => go(open && expanded ? 1 : 0)} data-review="next-file">Review next file</button>
-            <button type="button" disabled={busy} className="rounded px-2 py-0.5 hover:bg-background disabled:opacity-50" onClick={() => void keepFiles(files)} data-review="keep-all">Keep all</button>
-            <button
+            <Button variant="ghost" type="button" disabled={busy} className="rounded px-2 py-0.5 hover:bg-background disabled:opacity-50 h-auto" onClick={() => go(open && expanded ? 1 : 0)} data-review="next-file">Review next file</Button>
+            <Button variant="ghost" type="button" disabled={busy} className="rounded px-2 py-0.5 hover:bg-background disabled:opacity-50 h-auto" onClick={() => void keepFiles(files)} data-review="keep-all">Keep all</Button>
+            <Button variant="destructive"
               type="button"
               disabled={busy}
               title={running ? 'The agent is told at its next step' : undefined}
@@ -119,7 +120,7 @@ export function ChangedFilesBar({ chat, state, running, refresh, onChanged }: { 
               data-armed={armed ? '1' : '0'}
             >
               {armed ? `Undo ${files.length} file${files.length === 1 ? '' : 's'}?` : 'Undo all'}
-            </button>
+            </Button>
           </span>
         </div>
       ) : null}
@@ -133,18 +134,18 @@ export function ChangedFilesBar({ chat, state, running, refresh, onChanged }: { 
               return (
                 <li key={k} className="border-b border-border/60 last:border-0" data-review-file={k} data-current={expanded === k ? '1' : '0'}>
                   <div className="flex items-center gap-1.5 px-2 py-1">
-                    <button type="button" className="flex min-w-0 flex-1 items-center gap-1.5 text-left" onClick={() => { setExpanded((e) => (e === k ? null : k)); box.current?.focus() }} title={f.path}>
+                    <Button variant="ghost" type="button" className="flex min-w-0 flex-1 items-center gap-1.5 text-left h-auto whitespace-normal" onClick={() => { setExpanded((e) => (e === k ? null : k)); box.current?.focus() }} title={f.path}>
                       <FileCode className="size-3.5 shrink-0 text-muted-foreground" />
                       <span className="truncate">{name(f)}</span>
                       <span className="shrink-0 text-emerald-600">+{f.added}</span>
                       <span className="shrink-0 text-red-600">−{f.deleted}</span>
-                    </button>
-                    <button type="button" disabled={busy} className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 hover:bg-background disabled:opacity-50" onClick={() => void keepFiles([f])} data-review="keep-file">
+                    </Button>
+                    <Button variant="ghost" type="button" disabled={busy} className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 hover:bg-background disabled:opacity-50 h-auto" onClick={() => void keepFiles([f])} data-review="keep-file">
                       <Check className="size-3" /> Keep
-                    </button>
-                    <button type="button" disabled={busy} title={running ? 'The agent is told at its next step' : undefined} className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 hover:bg-background disabled:opacity-50" onClick={() => void undoFiles([f], `Undid ${name(f)}.`)} data-review="undo-file">
+                    </Button>
+                    <Button variant="ghost" type="button" disabled={busy} title={running ? 'The agent is told at its next step' : undefined} className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 hover:bg-background disabled:opacity-50 h-auto" onClick={() => void undoFiles([f], `Undid ${name(f)}.`)} data-review="undo-file">
                       <Undo2 className="size-3" /> Undo
-                    </button>
+                    </Button>
                   </div>
                   {expanded === k ? (
                     <div className="px-2 pb-2">

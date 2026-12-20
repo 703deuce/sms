@@ -37,6 +37,7 @@ import {
 } from './harbor-ui'
 import { StarterThumbnail } from './starter-thumbnails'
 import { ThreeDShowcaseSection } from './three-d-showcase'
+import { Input } from '@/components/ui/input'
 
 export type BuilderProjectSummary = {
   id: string
@@ -215,14 +216,14 @@ export function BuilderHome({
                   className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-xs text-slate-700"
                 >
                   {f.name}
-                  <button
+                  <Button variant="ghost"
                     type="button"
                     aria-label={`Remove ${f.name}`}
                     onClick={() => setFiles((l) => l.filter((_, j) => j !== i))}
-                    className="text-slate-400 hover:text-slate-700"
+                    className="text-slate-400 hover:text-slate-700 h-auto"
                   >
                     <X className="size-3" />
-                  </button>
+                  </Button>
                 </span>
               ))}
             </div>
@@ -257,7 +258,7 @@ export function BuilderHome({
                   e.target.value = ''
                 }}
               />
-              <button
+              <Button variant="outline" size="sm"
                 type="button"
                 onClick={() => fileInput.current?.click()}
                 aria-label="Attach reference files"
@@ -265,10 +266,10 @@ export function BuilderHome({
               >
                 <Paperclip className="size-3.5" />
                 <span>Attach</span>
-              </button>
+              </Button>
 
               {/* Inline Plan-First Harbor Pill (BLD-UX-001) */}
-              <button
+              <Button variant="outline" size="sm"
                 type="button"
                 aria-pressed={planFirst}
                 aria-label="Plan first"
@@ -284,17 +285,17 @@ export function BuilderHome({
               >
                 <ListChecks className="size-3.5" />
                 <span>Plan first</span>
-              </button>
+              </Button>
 
               {draft.trim().length > 8 && (
-                <button
+                <Button variant="outline" size="sm"
                   type="button"
                   onClick={() => setDraft((d) => improvePromptInPlace(d))}
                   className="inline-flex h-8 items-center gap-1 rounded-full border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-600 hover:bg-blue-50 hover:text-blue-700 max-md:h-11"
                 >
                   <Sparkles className="size-3.5 text-blue-600" />
                   <span>Enhance</span>
-                </button>
+                </Button>
               )}
             </div>
 
@@ -318,7 +319,7 @@ export function BuilderHome({
           className="mt-3 flex flex-wrap items-center justify-center gap-1.5"
         >
           {chips.map((chip) => (
-            <button
+            <Button variant="outline" size="sm"
               key={chip.id}
               type="button"
               onClick={() => fillDraft(chip.prompt)}
@@ -331,9 +332,9 @@ export function BuilderHome({
             >
               {chip.is3d && <Box className="size-3.5 text-blue-600" />}
               <span>{chip.label}</span>
-            </button>
+            </Button>
           ))}
-          <button
+          <Button variant="outline" size="icon-sm"
             type="button"
             aria-label="Shuffle prompt ideas"
             title="Show 4 new ideas"
@@ -341,7 +342,7 @@ export function BuilderHome({
             className="inline-flex size-8 items-center justify-center rounded-full border border-slate-200/90 bg-white/90 text-slate-500 shadow-2xs transition-colors hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 max-md:size-11"
           >
             <RefreshCw className="size-3.5" />
-          </button>
+          </Button>
         </div>
       </section>
 
@@ -363,7 +364,7 @@ export function BuilderHome({
               </span>
             </div>
             {projects.length > 3 && (
-              <button
+              <Button variant="ghost" size="sm"
                 type="button"
                 onClick={() => {
                   setShowAllProjects(true)
@@ -372,7 +373,7 @@ export function BuilderHome({
                 className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:text-blue-800 max-md:min-h-11"
               >
                 View all ({projects.length}) <ArrowRight className="size-3.5" />
-              </button>
+              </Button>
             )}
           </div>
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -403,7 +404,7 @@ export function BuilderHome({
           </div>
           <div className="flex max-w-full items-center gap-1 overflow-x-auto pb-0.5" role="tablist" aria-label="Starter categories">
             {STARTER_CATEGORIES.map((cat) => (
-              <button
+              <Button variant="default" size="sm"
                 key={cat.id}
                 type="button"
                 role="tab"
@@ -417,14 +418,14 @@ export function BuilderHome({
                 )}
               >
                 {cat.label}
-              </button>
+              </Button>
             ))}
           </div>
         </div>
 
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {filteredStarters.map((s) => (
-            <button
+            <Button variant="outline"
               key={s.id}
               type="button"
               onClick={() => {
@@ -433,7 +434,7 @@ export function BuilderHome({
                 window.scrollTo({ top: 0, behavior: 'smooth' })
               }}
               data-starter-card={s.id}
-              className="group flex flex-col overflow-hidden rounded-2xl border border-slate-200/90 bg-white text-left shadow-2xs transition-all hover:-translate-y-0.5 hover:border-blue-300 hover:shadow-md"
+              className="group flex flex-col overflow-hidden rounded-2xl border border-slate-200/90 bg-white text-left shadow-2xs transition-all hover:-translate-y-0.5 hover:border-blue-300 hover:shadow-md h-auto whitespace-normal"
             >
               <StarterThumbnail id={s.id} className="transition-transform duration-300 group-hover:scale-[1.02]" />
               <div className="flex flex-1 flex-col p-3.5">
@@ -445,7 +446,7 @@ export function BuilderHome({
                 </div>
                 <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-slate-500" data-starter-teach={s.id}>{s.teach}</p>
               </div>
-            </button>
+            </Button>
           ))}
         </div>
       </section>
@@ -579,7 +580,7 @@ function ProjectCard({
               }}
               className="flex items-center gap-1.5"
             >
-              <input
+              <Input
                 value={draftTitle}
                 onChange={(e) => setDraftTitle(e.target.value)}
                 onBlur={() => void saveRename()}
@@ -624,7 +625,7 @@ function ProjectCard({
           </div>
 
           <div className="flex items-center gap-0.5">
-            <button
+            <Button variant="ghost" size="icon-sm"
               type="button"
               onClick={() => onDuplicate(p)}
               aria-label={`Duplicate ${p.title}`}
@@ -632,8 +633,8 @@ function ProjectCard({
               className="inline-flex size-8 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 max-md:min-h-11 max-md:min-w-11"
             >
               <Copy className="size-3.5" />
-            </button>
-            <button
+            </Button>
+            <Button variant="ghost" size="icon-sm"
               type="button"
               onClick={() => {
                 setDraftTitle(p.title)
@@ -644,8 +645,8 @@ function ProjectCard({
               className="inline-flex size-8 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 max-md:min-h-11 max-md:min-w-11"
             >
               <Pencil className="size-3.5" />
-            </button>
-            <button
+            </Button>
+            <Button variant="destructive" size="icon-sm"
               type="button"
               onClick={() => setDeleteOpen(true)}
               aria-label={`Delete ${p.title}`}
@@ -653,7 +654,7 @@ function ProjectCard({
               className="inline-flex size-8 items-center justify-center rounded-lg text-slate-400 hover:bg-red-50 hover:text-red-600 max-md:min-h-11 max-md:min-w-11"
             >
               <Trash2 className="size-3.5" />
-            </button>
+            </Button>
           </div>
         </div>
       </div>

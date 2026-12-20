@@ -16,6 +16,7 @@ import {
 } from 'lucide-react'
 import { cn } from '../../../lib/utils'
 import { hrefs } from '../links'
+import { Button } from '@/components/ui/button'
 
 const FOCUS_PREVIEW = {
   web: {
@@ -147,7 +148,7 @@ export function ChatFeatureBentoAndCompare() {
 
               <div className="mt-5 flex flex-wrap gap-1.5" role="tablist" aria-label="Focus mode preview">
                 {(Object.keys(FOCUS_PREVIEW) as PreviewKey[]).map((key) => (
-                  <button
+                  <Button variant="default" size="sm"
                     key={key}
                     type="button"
                     role="tab"
@@ -161,7 +162,7 @@ export function ChatFeatureBentoAndCompare() {
                     )}
                   >
                     {FOCUS_PREVIEW[key].label}
-                  </button>
+                  </Button>
                 ))}
               </div>
 

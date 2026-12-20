@@ -1,5 +1,6 @@
 'use client'
 import { HarborPulseDot } from './harbor-ui'
+import { Textarea } from '@/components/ui/textarea'
 
 /**
  * Builder item 8 (Lovable's message queue on the stock harness queue): messages the customer queued "after this run" wait in the
@@ -42,7 +43,7 @@ export function QueuedStrip({ queued, running, act }: { queued: QueuedMessage[];
         <div key={q.id} className="flex items-start gap-1.5 rounded-md border border-dashed border-border bg-muted/40 px-2 py-1" data-queued={q.id}>
           {editing === q.id ? (
             <>
-              <textarea value={draft} onChange={(e) => setDraft(e.target.value)} className="min-h-[2.5rem] flex-1 resize-y rounded border border-border bg-background p-1 text-xs" data-queued-editor />
+              <Textarea value={draft} onChange={(e) => setDraft(e.target.value)} className="min-h-[2.5rem] flex-1 resize-y rounded border border-border bg-background p-1 text-xs" data-queued-editor />
               <Button type="button" size="icon" variant="ghost" className="size-6" aria-label="Save" disabled={!draft.trim() || busy === q.id} onClick={() => void run(q.id, 'edit', draft)}><Check className="size-3.5" /></Button>
               <Button type="button" size="icon" variant="ghost" className="size-6" aria-label="Cancel" onClick={() => setEditing(null)}><X className="size-3.5" /></Button>
             </>

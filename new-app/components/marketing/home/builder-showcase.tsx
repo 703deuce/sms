@@ -6,6 +6,7 @@ import { ArrowRight, LayoutPanelLeft, Monitor, Smartphone } from 'lucide-react'
 import { cn } from '../../../lib/utils'
 import { hrefs } from '../links'
 import { HarborBrowserFrame, HarborPointList } from '../shared/harbor-primitives'
+import { Button } from '@/components/ui/button'
 
 const BULLETS = [
   'Design-first: clean responsive pages and checked links before backend code',
@@ -93,7 +94,7 @@ export function HomeBuilderShowcase() {
                 role="tablist"
                 aria-label="Preview type"
               >
-                <button
+                <Button variant="ghost" size="sm"
                   type="button"
                   role="tab"
                   aria-selected={tab === 'saas'}
@@ -104,8 +105,8 @@ export function HomeBuilderShowcase() {
                   )}
                 >
                   SaaS App
-                </button>
-                <button
+                </Button>
+                <Button variant="ghost" size="sm"
                   type="button"
                   role="tab"
                   aria-selected={tab === 'website'}
@@ -116,7 +117,7 @@ export function HomeBuilderShowcase() {
                   )}
                 >
                   Website
-                </button>
+                </Button>
               </div>
 
               <div
@@ -124,7 +125,7 @@ export function HomeBuilderShowcase() {
                 role="group"
                 aria-label="Preview viewport"
               >
-                <button
+                <Button variant="ghost" size="sm"
                   type="button"
                   onClick={() => setViewport('desktop')}
                   aria-pressed={viewport === 'desktop'}
@@ -135,8 +136,8 @@ export function HomeBuilderShowcase() {
                 >
                   <Monitor className="size-3.5" aria-hidden />
                   Desktop
-                </button>
-                <button
+                </Button>
+                <Button variant="ghost" size="sm"
                   type="button"
                   onClick={() => setViewport('mobile')}
                   aria-pressed={viewport === 'mobile'}
@@ -147,7 +148,7 @@ export function HomeBuilderShowcase() {
                 >
                   <Smartphone className="size-3.5" aria-hidden />
                   Mobile
-                </button>
+                </Button>
               </div>
             </div>
 

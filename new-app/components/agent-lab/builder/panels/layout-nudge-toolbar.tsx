@@ -41,6 +41,7 @@ import {
 } from '@/lib/agent-lab/preview-bridge'
 import { HarborPulseDot } from '../harbor-ui'
 import { cn } from '@/lib/utils'
+import { Button } from '@/components/ui/button'
 
 type SectionSlot = ReorderSection
 
@@ -291,7 +292,7 @@ export function LayoutNudgeToolbar({
           </div>
         </div>
         <div className="flex items-center gap-1">
-          <button
+          <Button variant="outline" size="icon-sm"
             type="button"
             onClick={undo}
             disabled={(!history.length && !serverHistory.canUndo) || running || saving}
@@ -300,8 +301,8 @@ export function LayoutNudgeToolbar({
             className="inline-flex size-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 disabled:opacity-40 max-md:min-h-11 max-md:min-w-11"
           >
             <Undo2 className="size-3.5" />
-          </button>
-          <button
+          </Button>
+          <Button variant="outline" size="icon-sm"
             type="button"
             onClick={redo}
             disabled={(!redoStack.length && !serverHistory.canRedo) || running || saving}
@@ -310,8 +311,8 @@ export function LayoutNudgeToolbar({
             className="inline-flex size-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 disabled:opacity-40 max-md:min-h-11 max-md:min-w-11"
           >
             <Redo2 className="size-3.5" />
-          </button>
-          <button
+          </Button>
+          <Button variant="outline" size="sm"
             type="button"
             onClick={resetPosition}
             disabled={running}
@@ -320,7 +321,7 @@ export function LayoutNudgeToolbar({
           >
             <RotateCcw className="size-3.5" />
             <span>Reset</span>
-          </button>
+          </Button>
         </div>
       </div>
 
@@ -380,7 +381,7 @@ export function LayoutNudgeToolbar({
                   <span className="truncate font-medium text-slate-800">{slot.label}</span>
                 </div>
                 <div className="flex shrink-0 items-center gap-0.5">
-                  <button
+                  <Button variant="ghost" size="icon-xs"
                     type="button"
                     disabled={(slots.length > 1 && idx === 0) || running || saving}
                     onClick={() => moveSlot(idx, idx - 1, 'up')}
@@ -388,8 +389,8 @@ export function LayoutNudgeToolbar({
                     className="inline-flex size-7 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-30 max-md:min-h-11 max-md:min-w-11"
                   >
                     <ArrowUp className="size-3.5" />
-                  </button>
-                  <button
+                  </Button>
+                  <Button variant="ghost" size="icon-xs"
                     type="button"
                     disabled={(slots.length > 1 && idx === slots.length - 1) || running || saving}
                     onClick={() => moveSlot(idx, idx + 1, 'down')}
@@ -397,7 +398,7 @@ export function LayoutNudgeToolbar({
                     className="inline-flex size-7 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-30 max-md:min-h-11 max-md:min-w-11"
                   >
                     <ArrowDown className="size-3.5" />
-                  </button>
+                  </Button>
                 </div>
               </div>
             </div>
@@ -415,7 +416,7 @@ export function LayoutNudgeToolbar({
               { id: 'right', label: 'Right', Icon: AlignRight },
             ] as const
           ).map(({ id, label, Icon }) => (
-            <button
+            <Button variant="ghost" size="sm"
               key={id}
               type="button"
               aria-pressed={layout.align === id}
@@ -429,7 +430,7 @@ export function LayoutNudgeToolbar({
             >
               <Icon className="size-3.5" />
               <span>{label}</span>
-            </button>
+            </Button>
           ))}
         </div>
       </div>
@@ -459,22 +460,22 @@ export function LayoutNudgeToolbar({
                 </div>
               </div>
               <div className="flex items-center gap-0.5">
-                <button
+                <Button variant="ghost" size="icon-xs"
                   type="button"
                   onClick={() => adjustSpacing(key, -1)}
                   aria-label={'Decrease ' + label}
                   className="inline-flex size-7 items-center justify-center rounded-md border border-slate-200 text-slate-600 hover:bg-slate-100 max-md:min-h-11 max-md:min-w-11"
                 >
                   <Minus className="size-3" />
-                </button>
-                <button
+                </Button>
+                <Button variant="ghost" size="icon-xs"
                   type="button"
                   onClick={() => adjustSpacing(key, 1)}
                   aria-label={'Increase ' + label}
                   className="inline-flex size-7 items-center justify-center rounded-md border border-slate-200 text-slate-600 hover:bg-slate-100 max-md:min-h-11 max-md:min-w-11"
                 >
                   <Plus className="size-3" />
-                </button>
+                </Button>
               </div>
             </div>
           ))}
@@ -495,16 +496,16 @@ export function LayoutNudgeToolbar({
         <div className="flex items-center justify-between gap-3">
           <div className="grid grid-cols-3 gap-1">
             <div />
-            <button
+            <Button variant="outline" size="icon-sm"
               type="button"
               onClick={() => nudge(0, -4)}
               aria-label="Nudge up 4px"
               className="inline-flex size-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 hover:border-blue-300 hover:bg-blue-50 max-md:min-h-11 max-md:min-w-11"
             >
               <ArrowUp className="size-3.5" />
-            </button>
+            </Button>
             <div />
-            <button
+            <Button variant="outline" size="icon-sm"
               type="button"
               disabled={isMobileViewport}
               onClick={() => nudge(-4, 0)}
@@ -512,16 +513,16 @@ export function LayoutNudgeToolbar({
               className="inline-flex size-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 hover:border-blue-300 hover:bg-blue-50 disabled:opacity-35 max-md:min-h-11 max-md:min-w-11"
             >
               <ArrowLeft className="size-3.5" />
-            </button>
-            <button
+            </Button>
+            <Button variant="ghost" size="icon-sm"
               type="button"
               onClick={() => void commitPatch('nudge', { ...layout, nudgeX: 0, nudgeY: 0 }, slots)}
               aria-label="Center nudge offset"
               className="inline-flex size-8 items-center justify-center rounded-lg border border-slate-200 bg-slate-100 font-mono text-[10px] font-semibold text-slate-700 hover:bg-slate-200 max-md:min-h-11 max-md:min-w-11"
             >
               0
-            </button>
-            <button
+            </Button>
+            <Button variant="outline" size="icon-sm"
               type="button"
               disabled={isMobileViewport}
               onClick={() => nudge(4, 0)}
@@ -529,16 +530,16 @@ export function LayoutNudgeToolbar({
               className="inline-flex size-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 hover:border-blue-300 hover:bg-blue-50 disabled:opacity-35 max-md:min-h-11 max-md:min-w-11"
             >
               <ArrowRight className="size-3.5" />
-            </button>
+            </Button>
             <div />
-            <button
+            <Button variant="outline" size="icon-sm"
               type="button"
               onClick={() => nudge(0, 4)}
               aria-label="Nudge down 4px"
               className="inline-flex size-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 hover:border-blue-300 hover:bg-blue-50 max-md:min-h-11 max-md:min-w-11"
             >
               <ArrowDown className="size-3.5" />
-            </button>
+            </Button>
             <div />
           </div>
 

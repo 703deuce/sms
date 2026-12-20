@@ -6,6 +6,8 @@ import { useState } from 'react'
 import { ArrowRight, Sparkles } from 'lucide-react'
 import { hrefs } from '../links'
 import { CHECKERBOARD_STYLE, HarborPointList } from '../shared/harbor-primitives'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 
 const BULLETS = [
   'True Transparent PNGs & logos ready for decks, sites, and merch',
@@ -73,7 +75,7 @@ export function HomeImagesShowcase() {
             <label htmlFor="home-images-mini-prompt" className="sr-only">
               Try an image prompt
             </label>
-            <input
+            <Input
               id="home-images-mini-prompt"
               type="text"
               value={miniPrompt}
@@ -81,12 +83,12 @@ export function HomeImagesShowcase() {
               placeholder="Clear glass app icon"
               className="min-h-[44px] min-w-0 flex-1 rounded-full border border-[#d6e2f0] bg-[#f8fbff] px-4 text-sm text-[#0b1f33] placeholder:text-slate-400 focus:border-primary focus:bg-white focus:outline-none"
             />
-            <button
+            <Button variant="ghost" size="sm"
               type="submit"
               className="inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-full bg-[#0b1f33] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#17304d]"
             >
               Create →
-            </button>
+            </Button>
           </form>
 
           <div className="mt-3 flex flex-wrap gap-1.5">

@@ -1,5 +1,7 @@
 'use client'
 import { HarborPulseDot } from '../harbor-ui'
+import { Input } from '@/components/ui/input'
+import { Textarea } from '@/components/ui/textarea'
 
 /**
  * Builder Code mode (Tony t2392u/t2393u, advanced, off by default): file tree, viewer/editor, the agent's live edits, and per-turn
@@ -192,23 +194,23 @@ export function CodePanel({
       <div className="flex w-60 shrink-0 flex-col border-r border-border bg-background text-xs max-md:w-40">
         <div className="flex items-center justify-between border-b border-border px-2 py-1.5">
           <span className="font-medium text-muted-foreground">Files</span>
-          <button
+          <Button variant="ghost"
             type="button"
             disabled={running}
             onClick={() => { setCreating((v) => !v); setNewPath('') }}
-            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40"
+            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40 h-auto"
             title="New file"
             data-code-new-file
           >
             <FilePlus2 className="size-3.5" /> New
-          </button>
+          </Button>
         </div>
         {creating ? (
           <form
             className="flex flex-col gap-1 border-b border-border bg-muted/30 p-2"
             onSubmit={(e) => { e.preventDefault(); void createFile() }}
           >
-            <input
+            <Input
               value={newPath}
               onChange={(e) => setNewPath(e.target.value)}
               placeholder="e.g. src/notes.ts"
@@ -228,10 +230,10 @@ export function CodePanel({
       </div>
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="flex items-center gap-1 border-b border-border bg-background px-2 py-1 text-xs">
-          <button type="button" className={cn('rounded px-2 py-1', tab === 'file' ? 'bg-muted font-medium' : 'text-muted-foreground')} onClick={() => setTab('file')}>{open ? open.replace(/^out\//, '') : 'File'}</button>
-          <button type="button" className={cn('inline-flex items-center gap-1 rounded px-2 py-1', tab === 'history' ? 'bg-muted font-medium' : 'text-muted-foreground')} onClick={() => setTab('history')} data-code-tab="history">
+          <Button variant="ghost" type="button" className={cn('h-auto', 'rounded px-2 py-1', tab === 'file' ? 'bg-muted font-medium' : 'text-muted-foreground')} onClick={() => setTab('file')}>{open ? open.replace(/^out\//, '') : 'File'}</Button>
+          <Button variant="ghost" type="button" className={cn('h-auto', 'inline-flex items-center gap-1 rounded px-2 py-1', tab === 'history' ? 'bg-muted font-medium' : 'text-muted-foreground')} onClick={() => setTab('history')} data-code-tab="history">
             <History className="size-3" /> Changes by turn
-          </button>
+          </Button>
           {editingPath ? (
             <span className="ml-auto inline-flex items-center gap-1 text-primary" data-builder="agent-editing">
               <HarborPulseDot /> Agent is editing {editingPath.replace(/^out\//, '')}
@@ -270,7 +272,7 @@ export function CodePanel({
         {renaming && open ? (
           <form className="flex items-center gap-1.5 border-b border-border bg-muted/30 px-2.5 py-1.5 text-xs" onSubmit={(e) => { e.preventDefault(); void renameOpenFile() }}>
             <span className="text-muted-foreground">Rename to:</span>
-            <input value={renameTo} onChange={(e) => setRenameTo(e.target.value)} className="h-7 min-w-0 flex-1 rounded border border-border bg-background px-2 text-xs" autoFocus />
+            <Input value={renameTo} onChange={(e) => setRenameTo(e.target.value)} className="h-7 min-w-0 flex-1 rounded border border-border bg-background px-2 text-xs" autoFocus />
             <Button type="submit" size="sm" className="h-7 text-xs" disabled={!renameTo.trim()}>Apply</Button>
             <Button type="button" size="sm" variant="ghost" className="h-7 text-xs" onClick={() => setRenaming(false)}>Cancel</Button>
           </form>
@@ -297,7 +299,7 @@ export function CodePanel({
               </div>
             ) : null}
             {editing ? (
-              <textarea value={text} onChange={(e) => { setText(e.target.value); if (open) drafts.current.set(open, { text: e.target.value, base: orig }) }} spellCheck={false} className="min-h-0 flex-1 resize-none bg-background p-3 font-mono text-xs leading-relaxed outline-none" data-code-editor />
+              <Textarea value={text} onChange={(e) => { setText(e.target.value); if (open) drafts.current.set(open, { text: e.target.value, base: orig }) }} spellCheck={false} className="min-h-0 flex-1 resize-none bg-background p-3 font-mono text-xs leading-relaxed outline-none" data-code-editor />
             ) : (
               <div className="min-h-0 flex-1 overflow-auto bg-background p-3 font-mono text-xs leading-relaxed" data-code-viewer>
                 {open ? <HighlightedCode code={text} filename={open} /> : <span className="text-muted-foreground">Pick a file to read it.</span>}
@@ -321,21 +323,21 @@ function TreeItem({ node, open, hot, onOpen, depth = 0 }: { node: TreeNode; open
   if (node.children) {
     return (
       <div>
-        <button type="button" style={pad} className="flex w-full items-center gap-1 py-1 pr-2 text-left hover:bg-muted" onClick={() => setExpanded((e) => !e)}>
+        <Button variant="ghost" type="button" style={pad} className="flex w-full items-center gap-1 py-1 pr-2 text-left hover:bg-muted h-auto whitespace-normal" onClick={() => setExpanded((e) => !e)}>
           {expanded ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
           {expanded ? <FolderOpen className="size-3.5 text-muted-foreground" /> : <Folder className="size-3.5 text-muted-foreground" />}
           <span className="truncate">{node.name}</span>
-        </button>
+        </Button>
         {expanded ? node.children.map((c) => <TreeItem key={c.path} node={c} open={open} hot={hot} onOpen={onOpen} depth={depth + 1} />) : null}
       </div>
     )
   }
   return (
-    <button type="button" style={pad} onClick={() => onOpen(node.path)} title={node.path} className={cn('flex w-full items-center gap-1.5 py-1 pr-2 text-left hover:bg-muted', open === node.path && 'bg-muted font-medium')} data-file={node.path}>
+    <Button variant="ghost" type="button" style={pad} onClick={() => onOpen(node.path)} title={node.path} className={cn('h-auto whitespace-normal', 'flex w-full items-center gap-1.5 py-1 pr-2 text-left hover:bg-muted', open === node.path && 'bg-muted font-medium')} data-file={node.path}>
       <FileCode className="size-3.5 shrink-0 text-muted-foreground" />
       <span className="truncate">{node.name}</span>
       {hot === node.path ? <span className="ml-auto size-1.5 shrink-0 animate-pulse rounded-full bg-primary" aria-label="Agent is editing" /> : null}
-    </button>
+    </Button>
   )
 }
 
@@ -426,12 +428,12 @@ function TurnHistory({ chat, changes, running, refresh, onRestored }: { chat: st
               const k = `${t.seq}:${i}`
               return (
                 <li key={k}>
-                  <button type="button" className="flex w-full items-center gap-1.5 px-2 py-1 text-left hover:bg-muted" onClick={() => setOpenKey((o) => (o === k ? null : k))}>
+                  <Button variant="ghost" type="button" className="flex w-full items-center gap-1.5 px-2 py-1 text-left hover:bg-muted h-auto whitespace-normal" onClick={() => setOpenKey((o) => (o === k ? null : k))}>
                     {openKey === k ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
                     <span className="truncate">{(f.display || f.path).replace(/^out\//, '')}</span>
                     <span className="text-emerald-600">+{f.added ?? 0}</span>
                     <span className="text-red-600">−{f.deleted ?? 0}</span>
-                  </button>
+                  </Button>
                   {openKey === k ? <div className="px-2 pb-2"><DiffView chat={chat} seq={t.seq} index={i} state={changes} /></div> : null}
                 </li>
               )
@@ -474,12 +476,12 @@ function TurnHistory({ chat, changes, running, refresh, onRestored }: { chat: st
                   const k = `${v.commit}:${f.path}`
                   return (
                     <li key={k}>
-                      <button type="button" className="flex w-full items-center gap-1.5 px-2 py-1 text-left hover:bg-muted" onClick={() => setOpenKey((o) => (o === k ? null : k))}>
+                      <Button variant="ghost" type="button" className="flex w-full items-center gap-1.5 px-2 py-1 text-left hover:bg-muted h-auto whitespace-normal" onClick={() => setOpenKey((o) => (o === k ? null : k))}>
                         {openKey === k ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
                         <span className="truncate">{f.path.replace(/^out\//, '')}</span>
                         <span className="text-emerald-600">+{f.added ?? 0}</span>
                         <span className="text-red-600">−{f.deleted ?? 0}</span>
-                      </button>
+                      </Button>
                       {openKey === k ? <div className="px-2 pb-2"><DiffView chat={chat} commit={{ app: v.app, commit: v.commit, path: f.path }} /></div> : null}
                     </li>
                   )

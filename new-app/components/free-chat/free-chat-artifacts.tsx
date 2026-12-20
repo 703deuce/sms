@@ -21,6 +21,7 @@ import { InlineCitationLink, SourceEvidenceProvider } from '@/components/shared/
 import type { SourceEvidenceItem } from '@/lib/source-evidence'
 import type { CitationMap } from '@/lib/citation-binding'
 import { cn } from '@/lib/utils'
+import { Button } from '@/components/ui/button'
 
 export type MessageSegment =
   | { type: 'markdown'; content: string }
@@ -188,7 +189,7 @@ export function CsvArtifactCard({
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
-          <button
+          <Button variant="outline" size="sm"
             type="button"
             data-testid="csv-preview-toggle"
             onClick={() => setPreviewOpen((v) => !v)}
@@ -196,8 +197,8 @@ export function CsvArtifactCard({
           >
             {previewOpen ? <EyeOff className="size-3.5" aria-hidden /> : <Eye className="size-3.5" aria-hidden />}
             {previewOpen ? 'Hide table' : 'Preview table'}
-          </button>
-          <button
+          </Button>
+          <Button variant="ghost" size="sm"
             type="button"
             data-testid="csv-download-btn"
             onClick={handleDownload}
@@ -205,15 +206,15 @@ export function CsvArtifactCard({
           >
             <Download className="size-3.5" aria-hidden />
             Download .csv
-          </button>
-          <button
+          </Button>
+          <Button variant="outline" size="sm"
             type="button"
             onClick={handleCopy}
             className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-white px-2.5 text-xs font-medium text-[#475569] transition-colors hover:bg-[#f1f5f9] hover:text-[#0b1f33]"
           >
             {copied ? <Check className="size-3.5 text-[#0e8a5f]" aria-hidden /> : <Copy className="size-3.5" aria-hidden />}
             {copied ? 'Copied' : 'Copy'}
-          </button>
+          </Button>
         </div>
       </div>
 
@@ -367,7 +368,7 @@ export function ReportArtifactCard({
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
-            <button
+            <Button variant="ghost" size="sm"
               type="button"
               data-testid="report-preview-btn"
               onClick={() => setModalOpen(true)}
@@ -375,8 +376,8 @@ export function ReportArtifactCard({
             >
               <Eye className="size-3.5" aria-hidden />
               Preview report
-            </button>
-            <button
+            </Button>
+            <Button variant="outline" size="sm"
               type="button"
               data-testid="report-pdf-btn"
               onClick={() => {
@@ -394,15 +395,15 @@ export function ReportArtifactCard({
             >
               <Printer className="size-3.5" aria-hidden />
               Download PDF
-            </button>
-            <button
+            </Button>
+            <Button variant="outline" size="sm"
               type="button"
               onClick={handleCopy}
               className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-white px-2.5 text-xs font-medium text-[#475569] transition-colors hover:bg-[#f1f5f9] hover:text-[#0b1f33]"
             >
               {copied ? <Check className="size-3.5 text-[#0e8a5f]" aria-hidden /> : <Copy className="size-3.5" aria-hidden />}
               {copied ? 'Copied' : 'Copy Markdown'}
-            </button>
+            </Button>
           </div>
         </div>
       </div>
@@ -434,30 +435,30 @@ export function ReportArtifactCard({
                 <h2 className="mt-0.5 truncate text-base font-semibold text-[#0b1f33]">{title}</h2>
               </div>
               <div className="flex shrink-0 items-center gap-2">
-                <button
+                <Button variant="ghost" size="sm"
                   type="button"
                   onClick={() => printReportAsPdf(title, bodyEl, content)}
                   className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#1652f0] px-3 text-xs font-medium text-white transition-colors hover:bg-[#0f3fc4]"
                 >
                   <Printer className="size-3.5" aria-hidden />
                   Download PDF
-                </button>
-                <button
+                </Button>
+                <Button variant="outline" size="sm"
                   type="button"
                   onClick={handleCopy}
                   className="hidden h-8 items-center gap-1.5 rounded-lg border border-border bg-white px-2.5 text-xs font-medium text-[#475569] transition-colors hover:bg-[#f1f5f9] sm:inline-flex"
                 >
                   {copied ? <Check className="size-3.5 text-[#0e8a5f]" aria-hidden /> : <Copy className="size-3.5" aria-hidden />}
                   {copied ? 'Copied' : 'Copy'}
-                </button>
-                <button
+                </Button>
+                <Button variant="ghost" size="icon-sm"
                   type="button"
                   onClick={() => setModalOpen(false)}
                   aria-label="Close report preview"
                   className="flex size-8 items-center justify-center rounded-lg text-[#64748b] transition-colors hover:bg-[#e2e8f0]/70 hover:text-[#0b1f33]"
                 >
                   <X className="size-4" aria-hidden />
-                </button>
+                </Button>
               </div>
             </div>
 

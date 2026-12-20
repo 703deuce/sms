@@ -4,6 +4,7 @@ import Link from 'next/link'
 import { useState } from 'react'
 import { ArrowUpRight, CheckCircle2, Globe, Play, Sparkles } from 'lucide-react'
 import { cn } from '../../../lib/utils'
+import { Button } from '@/components/ui/button'
 
 interface WebCitation {
   id: 1 | 2 | 3
@@ -76,7 +77,7 @@ export function CitationProofDemo({
       <div className="rounded-xl border border-[#dce6f4] bg-[#fbfdff] p-3.5 text-left">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e6eef8] pb-2.5">
           <div className="flex items-center gap-1" role="tablist" aria-label="Citation proof mode">
-            <button
+            <Button variant="default" size="sm"
               type="button"
               role="tab"
               aria-selected={tab === 'web'}
@@ -90,8 +91,8 @@ export function CitationProofDemo({
             >
               <Globe className="size-3.5" aria-hidden />
               Web [1–3]
-            </button>
-            <button
+            </Button>
+            <Button variant="default" size="sm"
               type="button"
               role="tab"
               aria-selected={tab === 'youtube'}
@@ -105,7 +106,7 @@ export function CitationProofDemo({
             >
               <Play className="size-3 fill-current" aria-hidden />
               YouTube 04:18
-            </button>
+            </Button>
           </div>
           <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700">
             <CheckCircle2 className="size-3.5" aria-hidden />
@@ -122,7 +123,7 @@ export function CitationProofDemo({
             </p>
             <div className="flex flex-wrap items-center gap-1.5">
               {WEB_CITATIONS.map((c) => (
-                <button
+                <Button variant="default" size="sm"
                   key={c.id}
                   type="button"
                   onClick={() => setActiveCite(c.id)}
@@ -135,7 +136,7 @@ export function CitationProofDemo({
                   )}
                 >
                   [{c.id}]
-                </button>
+                </Button>
               ))}
             </div>
             <div className="rounded-lg border border-amber-200/80 bg-white p-2.5 shadow-2xs">
@@ -182,7 +183,7 @@ export function CitationProofDemo({
     <div className="overflow-hidden rounded-3xl border border-[#d9e4f2] bg-white shadow-[0_24px_60px_-24px_rgba(11,31,51,0.16)]">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#e5edf7] bg-[#f8fbff] px-4 py-3 sm:px-6">
         <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label="Citation proof tabs">
-          <button
+          <Button variant="default"
             type="button"
             role="tab"
             aria-selected={tab === 'web'}
@@ -196,8 +197,8 @@ export function CitationProofDemo({
           >
             <Globe className="size-4" aria-hidden />
             Web Research
-          </button>
-          <button
+          </Button>
+          <Button variant="default"
             type="button"
             role="tab"
             aria-selected={tab === 'youtube'}
@@ -211,7 +212,7 @@ export function CitationProofDemo({
           >
             <Play className="size-3.5 fill-current" aria-hidden />
             YouTube ▶ 04:18
-          </button>
+          </Button>
         </div>
 
         <Link
@@ -265,7 +266,7 @@ export function CitationProofDemo({
             <div className="mt-5 flex flex-wrap items-center gap-2 border-t border-[#eef3fa] pt-4">
               <span className="text-xs font-medium text-muted-foreground">Inspect claim:</span>
               {WEB_CITATIONS.map((c) => (
-                <button
+                <Button variant="outline" size="sm"
                   key={c.id}
                   type="button"
                   onClick={() => setActiveCite(c.id)}
@@ -279,7 +280,7 @@ export function CitationProofDemo({
                 >
                   <span className="font-semibold">[{c.id}]</span>
                   <span>{c.domain}</span>
-                </button>
+                </Button>
               ))}
             </div>
           </div>
