@@ -22,6 +22,13 @@ export type SourceEvidenceItem = {
   verified?: boolean
   /** Per citing-sentence evidence (keyed by claimKey) for inline citations. */
   claims?: Record<string, ClaimEvidence>
+  /** Optional YouTube transcript citation metadata (UX-005 additive contract). */
+  sourceType?: 'web' | 'youtube_transcript'
+  videoId?: string
+  channel?: string
+  timestampSec?: number
+  timestampLabel?: string
+  thumbnailUrl?: string
 }
 
 export type ClaimEvidence = {

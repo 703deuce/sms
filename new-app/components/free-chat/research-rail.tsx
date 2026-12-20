@@ -14,12 +14,14 @@ import {
   PanelRightOpen,
   Play,
   Quote,
+  Sparkles,
   Video,
   X,
 } from 'lucide-react'
 import type { FreeChatVideo } from '@/lib/free-chat-types'
 import { cn } from '@/lib/utils'
 import { domainOfUrl, type SourceEvidenceItem } from '@/lib/source-evidence'
+import { formatYoutubeTimestamp } from '@/lib/citation-binding'
 
 export type ResearchImageItem = {
   url: string
@@ -62,6 +64,51 @@ function SourceFavicon({ domain }: { domain: string }) {
     >
       {initial}
     </span>
+  )
+}
+
+/** UX-007: pick first source with a verified highlight+excerpt, else first with excerpt, else none (never auto-expand empty boilerplate). */
+function pickDefaultExpandedSource(sources: SourceEvidenceItem[]): Set<number> {
+  const verifiedIdx = sources.findIndex((s) => Boolean(s.verified && s.highlight && s.excerpt))
+  if (verifiedIdx >= 0) return new Set([verifiedIdx + 1])
+  const excerptIdx = sources.findIndex((s) => Boolean(s.excerpt && s.excerpt.trim().length > 0))
+  if (excerptIdx >= 0) return new Set([excerptIdx + 1])
+  return new Set()
+}
+
+/** UX-004: compact stacked favicon badge beside the research pill on desktop when Research rail is open. */
+export function StackedSourceBadge({
+  sources,
+  onClick,
+}: {
+  sources: SourceEvidenceItem[]
+  onClick: () => void
+}) {
+  if (sources.length === 0) return null
+  const verifiedCount = sources.filter((s) => Boolean(s.verified && s.highlight)).length
+  const shown = sources.slice(0, 3)
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      data-testid="desktop-sources-focus-badge"
+      className="hidden lg:inline-flex items-center gap-2 rounded-full border border-[#dce5f0] bg-white px-2.5 py-1 text-xs font-medium text-[#334155] shadow-2xs transition-all hover:border-[#1652f0]/35 hover:bg-[#f4f8ff] hover:text-[#0f3fc4]"
+    >
+      <span className="flex items-center -space-x-1">
+        {shown.map((s, i) => (
+          <span
+            key={s.url + i}
+            className="inline-flex size-4 items-center justify-center rounded-full border border-white bg-[#eaf1ff] ring-1 ring-[#dce5f0]"
+          >
+            <SourceFavicon domain={s.domain || domainOfUrl(s.url)} />
+          </span>
+        ))}
+      </span>
+      <span className="tabular-nums">
+        {verifiedCount > 0 ? `${verifiedCount} verified` : `${sources.length}`} {sources.length === 1 ? 'source' : 'sources'}
+      </span>
+      <ChevronRight className="size-3 text-[#64748b]" aria-hidden />
+    </button>
   )
 }
 
@@ -373,10 +420,13 @@ function CollapsibleSourceCard({
   onToggle: () => void
   cardRef?: (el: HTMLDivElement | null) => void
 }) {
+  const [thumbBroken, setThumbBroken] = useState(false)
   const num = index + 1
   const shown = overrideEvidence ?? source
   const domain = shown.domain || domainOfUrl(shown.url)
   const verified = Boolean(shown.verified && shown.highlight)
+  const isYoutube = shown.sourceType === 'youtube_transcript'
+  const tsLabel = isYoutube ? formatYoutubeTimestamp(shown.timestampSec, shown.timestampLabel) : null
   const openUrl = verified && shown.fragmentUrl ? shown.fragmentUrl : shown.url.split('#')[0]
 
   return (
@@ -384,13 +434,14 @@ function CollapsibleSourceCard({
       ref={cardRef}
       data-rail-source={num}
       data-rail-expanded={expanded ? 'true' : 'false'}
+      data-source-type={isYoutube ? 'youtube_transcript' : 'web'}
       className={cn(
         'overflow-hidden rounded-xl border transition-all duration-200',
         highlighted
           ? 'border-[#1652f0] bg-[#f0f6ff] ring-2 ring-[#1652f0]/30 shadow-[0_6px_18px_-8px_rgba(22,82,240,0.35)]'
           : expanded
-          ? 'border-[#cfdcf0] bg-white shadow-[0_4px_14px_-10px_rgba(11,31,51,0.16)]'
-          : 'border-[#e6ecf5] bg-[#fafcff] hover:border-[#cfdcf0] hover:bg-white',
+            ? 'border-[#cfdcf0] bg-white shadow-[0_4px_14px_-10px_rgba(11,31,51,0.16)]'
+            : 'border-[#e6ecf5] bg-[#fafcff] hover:border-[#cfdcf0] hover:bg-white',
       )}
     >
       <button
@@ -410,9 +461,18 @@ function CollapsibleSourceCard({
           {num}
         </span>
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1.5 text-[11px] font-medium text-[#52657a]">
-            <SourceFavicon domain={domain} />
-            <span className="truncate">{domain}</span>
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-medium text-[#52657a]">
+            {isYoutube ? (
+              <Play className="size-3 shrink-0 fill-[#1652f0] text-[#1652f0]" aria-hidden />
+            ) : (
+              <SourceFavicon domain={domain} />
+            )}
+            <span className="truncate">{isYoutube && shown.channel ? shown.channel : domain}</span>
+            {tsLabel && (
+              <span className="inline-flex items-center gap-0.5 rounded-full bg-[#eaf1ff] px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-[#0f3fc4]">
+                ▶ {tsLabel}
+              </span>
+            )}
           </div>
           <div className="mt-0.5 line-clamp-2 text-[12.5px] font-semibold leading-snug text-[#0b1f33]">
             {shown.title}
@@ -429,18 +489,51 @@ function CollapsibleSourceCard({
 
       {expanded && (
         <div className="border-t border-[#edf2f7] bg-[#f8fafd]/75 px-3 py-2.5">
+          {isYoutube && shown.thumbnailUrl && !thumbBroken && (
+            <a
+              href={openUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="group/yt mb-2.5 flex items-center gap-2.5 rounded-lg border border-[#dce6f2] bg-white p-1.5 transition-colors hover:border-[#1652f0]/35"
+            >
+              <div className="relative h-11 w-16 shrink-0 overflow-hidden rounded-md bg-[#0b1f33]/10">
+                <img
+                  src={shown.thumbnailUrl}
+                  alt={shown.title}
+                  onError={() => setThumbBroken(true)}
+                  className="size-full object-cover"
+                />
+                <span className="absolute inset-0 flex items-center justify-center bg-[#0b1f33]/25">
+                  <Play className="size-3.5 fill-white text-white" aria-hidden />
+                </span>
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-[11px] font-semibold text-[#0b1f33] group-hover/yt:text-[#0f3fc4]">
+                  {shown.channel || domain}
+                </div>
+                {tsLabel && (
+                  <span className="mt-0.5 inline-flex items-center gap-1 rounded-full bg-[#1652f0] px-2 py-0.5 text-[10px] font-semibold tabular-nums text-white">
+                    ▶ {tsLabel}
+                  </span>
+                )}
+              </div>
+            </a>
+          )}
           {verified && shown.excerpt ? (
             <div className="space-y-1.5">
               <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-[#64748b]">
                 <Quote className="size-2.5 text-[#1652f0]" aria-hidden />
-                <span>Source passage</span>
+                <span>{isYoutube ? 'Transcript passage' : 'Source passage'}</span>
               </div>
               <HighlightedQuote excerpt={shown.excerpt} highlight={shown.highlight} />
             </div>
+          ) : shown.excerpt ? (
+            <p className="line-clamp-3 text-[12px] leading-relaxed text-[#475569]">{shown.excerpt}</p>
           ) : (
-            <p className="text-[12px] leading-relaxed text-[#64748b]">
-              Open this source to inspect the full page directly.
-            </p>
+            <div className="flex items-center gap-1.5 text-[11.5px] text-[#52657a]">
+              <SourceFavicon domain={domain} />
+              <span className="truncate font-medium text-[#0b1f33]">{domain}</span>
+            </div>
           )}
           <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-[#edf2f7] pt-2">
             <a
@@ -449,7 +542,7 @@ function CollapsibleSourceCard({
               rel="noopener noreferrer"
               className="inline-flex items-center gap-1 text-[11.5px] font-semibold text-[#1652f0] transition-colors hover:text-[#0f3fc4] hover:underline"
             >
-              <span>Open source</span>
+              <span>{isYoutube && tsLabel ? `Watch at ${tsLabel}` : 'Open source'}</span>
               <ExternalLink className="size-3" aria-hidden />
             </a>
             {verified && (
@@ -492,7 +585,8 @@ export function DesktopResearchRail({
 }) {
   const { brokenUrls, markBroken } = useBrokenUrls()
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null)
-  const [expandedSet, setExpandedSet] = useState<Set<number>>(() => new Set([1]))
+  const [expandedSet, setExpandedSet] = useState<Set<number>>(() => pickDefaultExpandedSource(sources))
+  const userToggledRef = useRef(false)
   const [showAllSources, setShowAllSources] = useState(false)
   const [flashNum, setFlashNum] = useState<number | null>(null)
   const [overridesByNum, setOverridesByNum] = useState<Record<number, SourceEvidenceItem>>({})
@@ -507,13 +601,21 @@ export function DesktopResearchRail({
     [videos, brokenUrls],
   )
 
-  // Reset default open (#1) whenever the active researched message changes
+  // Reset smart default open whenever the active researched message changes
   useEffect(() => {
-    setExpandedSet(new Set([1]))
+    userToggledRef.current = false
+    setExpandedSet(pickDefaultExpandedSource(sources))
     setShowAllSources(false)
     setOverridesByNum({})
     setFlashNum(null)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [messageId])
+
+  // Re-evaluate smart default while sources stream in (unless user has manually toggled)
+  useEffect(() => {
+    if (userToggledRef.current) return
+    setExpandedSet(pickDefaultExpandedSource(sources))
+  }, [sources])
 
   // Interlink with inline [N] citation click: expand card #N, reveal all if N > 5, scroll & flash!
   useEffect(() => {
@@ -542,6 +644,7 @@ export function DesktopResearchRail({
   }, [focusedSourceNumber, focusedOverride, focusTick])
 
   const toggleSource = useCallback((num: number) => {
+    userToggledRef.current = true
     setExpandedSet((prev) => {
       const next = new Set(prev)
       if (next.has(num)) next.delete(num)
@@ -777,8 +880,9 @@ export function DesktopResearchRail({
 }
 
 /**
- * Mobile (< lg) Related Images horizontal swipeable strip + "Sources (N)" drawer button
- * that opens a sleek blurred-backdrop bottom sheet with all numbered collapsible sources.
+ * Mobile (< lg) Answer-First 1-row pill bar (UX-004):
+ * Keeps the answer prose starting immediately near the top of the screen while putting
+ * Sources (N), Videos (K), and Images (M) one tap away in sleek Harbor bottom sheets / lightbox.
  */
 export function MobileResearchBar({
   sources,
@@ -791,8 +895,8 @@ export function MobileResearchBar({
 }) {
   const { brokenUrls, markBroken } = useBrokenUrls()
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null)
-  const [sheetOpen, setSheetOpen] = useState(false)
-  const [expandedSet, setExpandedSet] = useState<Set<number>>(() => new Set([1]))
+  const [activeSheet, setActiveSheet] = useState<'sources' | 'videos' | 'images' | null>(null)
+  const [expandedSet, setExpandedSet] = useState<Set<number>>(() => pickDefaultExpandedSource(sources))
 
   const validImages = useMemo(
     () => images.filter((img) => !isImageBroken(img, brokenUrls)),
@@ -813,113 +917,94 @@ export function MobileResearchBar({
   }, [])
 
   useEffect(() => {
-    if (!sheetOpen) return
+    if (!activeSheet) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setSheetOpen(false)
+      if (e.key === 'Escape') setActiveSheet(null)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [sheetOpen])
+  }, [activeSheet])
 
   if (sources.length === 0 && validImages.length === 0 && validVideos.length === 0) return null
 
   return (
-    <div className="my-2.5 space-y-2.5 lg:hidden">
-      {/* Horizontal swipeable Related Videos strip on mobile */}
-      {validVideos.length > 0 && (
-        <div
-          data-mobile-videos-strip="true"
-          className="flex w-full max-w-full items-stretch gap-2 overflow-x-auto pb-1"
+    <div className="mb-2.5 lg:hidden" data-testid="mobile-answer-tabs">
+      <div className="fc-no-scrollbar flex w-full max-w-full items-center gap-1.5 overflow-x-auto py-0.5">
+        <span
+          aria-current="page"
+          className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-[#0b1f33] px-3 text-xs font-semibold text-white shadow-2xs"
         >
-          {validVideos.slice(0, 4).map((vid, idx) => (
-            <a
-              key={vid.url + idx}
-              href={vid.url}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="group flex w-44 shrink-0 flex-col overflow-hidden rounded-xl border border-[#dce6f2] bg-white shadow-2xs"
-            >
-              <div className="relative aspect-video w-full bg-[#0b1f33]/10">
-                <ResearchThumb
-                  src={vid.thumbnailUrl}
-                  alt={vid.title}
-                  loading="lazy"
-                  onBroken={markBroken}
-                  className="size-full object-cover"
-                />
-                <span className="absolute inset-0 flex items-center justify-center bg-[#0b1f33]/20">
-                  <span className="flex size-7 items-center justify-center rounded-full bg-white/95 text-[#0b1f33] shadow-xs">
-                    <Play className="ml-0.5 size-3.5 fill-current" aria-hidden />
-                  </span>
-                </span>
-                {vid.duration && (
-                  <span className="absolute right-1.5 bottom-1 rounded bg-[#0b1f33]/80 px-1 py-0.5 text-[9.5px] font-semibold text-white">
-                    {vid.duration}
-                  </span>
-                )}
-              </div>
-              <div className="p-2">
-                <div className="line-clamp-2 text-[11px] font-medium leading-snug text-[#0b1f33]">{vid.title}</div>
-                <div className="mt-0.5 truncate text-[10px] text-[#64748b]">{vid.channel || vid.domain}</div>
-              </div>
-            </a>
-          ))}
-        </div>
-      )}
+          <Sparkles className="size-3 text-[#60a5fa]" aria-hidden />
+          <span>Answer</span>
+        </span>
 
-      {/* Horizontal swipeable Related Images strip */}
-      {validImages.length > 0 && (
-        <div
-          data-mobile-images-strip="true"
-          className="flex w-full max-w-full items-center gap-2 overflow-x-auto pb-1"
-        >
-          {validImages.slice(0, 6).map((img, i) => (
-            <button
-              key={img.thumbnailUrl + i}
-              type="button"
-              onClick={() => setLightboxIdx(i)}
-              className="relative h-20 w-28 shrink-0 overflow-hidden rounded-xl border border-[#dce6f2] bg-[#f1f5f9]"
-            >
-              <ResearchThumb
-                src={img.thumbnailUrl}
-                alt={img.title}
-                loading="lazy"
-                onBroken={markBroken}
-                className="size-full object-cover"
-              />
-            </button>
-          ))}
-        </div>
-      )}
+        {sources.length > 0 && (
+          <button
+            type="button"
+            data-mobile-sources-trigger="true"
+            onClick={() => {
+              setExpandedSet(pickDefaultExpandedSource(sources))
+              setActiveSheet('sources')
+            }}
+            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-[#d6e2f2] bg-white px-3 text-xs font-semibold text-[#0b1f33] shadow-2xs transition-colors active:bg-[#eef4ff]"
+          >
+            <BookOpen className="size-3.5 text-[#1652f0]" aria-hidden />
+            <span>Sources</span>
+            <span className="rounded-full bg-[#eaf1ff] px-1.5 py-0.25 text-[10.5px] font-bold tabular-nums text-[#0f3fc4]">
+              {sources.length}
+            </span>
+          </button>
+        )}
 
-      {/* Sources (N) Pill Button */}
-      {sources.length > 0 && (
-        <button
-          type="button"
-          data-mobile-sources-trigger="true"
-          onClick={() => {
-            setExpandedSet(new Set([1]))
-            setSheetOpen(true)
-          }}
-          className="inline-flex items-center gap-2 rounded-full border border-[#d6e2f2] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#0b1f33] shadow-xs transition-colors active:bg-[#eef4ff]"
-        >
-          <BookOpen className="size-3.5 text-[#1652f0]" aria-hidden />
-          <span>Sources ({sources.length})</span>
-          <ChevronRight className="size-3.5 text-[#64748b]" aria-hidden />
-        </button>
-      )}
+        {validVideos.length > 0 && (
+          <button
+            type="button"
+            data-mobile-videos-trigger="true"
+            onClick={() => setActiveSheet('videos')}
+            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-[#d6e2f2] bg-white px-3 text-xs font-semibold text-[#0b1f33] shadow-2xs transition-colors active:bg-[#eef4ff]"
+          >
+            <Video className="size-3.5 text-[#1652f0]" aria-hidden />
+            <span>Videos</span>
+            <span className="rounded-full bg-[#eaf1ff] px-1.5 py-0.25 text-[10.5px] font-bold tabular-nums text-[#0f3fc4]">
+              {validVideos.length}
+            </span>
+          </button>
+        )}
 
-      {/* Mobile All-Sources Bottom Sheet */}
-      {sheetOpen &&
+        {validImages.length > 0 && (
+          <button
+            type="button"
+            data-mobile-images-trigger="true"
+            onClick={() => setActiveSheet('images')}
+            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-[#d6e2f2] bg-white px-3 text-xs font-semibold text-[#0b1f33] shadow-2xs transition-colors active:bg-[#eef4ff]"
+          >
+            <ImageIcon className="size-3.5 text-[#1652f0]" aria-hidden />
+            <span>Images</span>
+            <span className="rounded-full bg-[#eaf1ff] px-1.5 py-0.25 text-[10.5px] font-bold tabular-nums text-[#0f3fc4]">
+              {validImages.length}
+            </span>
+          </button>
+        )}
+      </div>
+
+      {/* Mobile Bottom Sheets (Sources / Videos / Images) */}
+      {activeSheet &&
         typeof document !== 'undefined' &&
         createPortal(
           <div
             role="dialog"
             aria-modal="true"
-            aria-label="All numbered sources"
-            data-mobile-sources-sheet="true"
+            aria-label={
+              activeSheet === 'sources'
+                ? 'All numbered sources'
+                : activeSheet === 'videos'
+                  ? 'Related videos'
+                  : 'Related images'
+            }
+            data-mobile-sources-sheet={activeSheet === 'sources' ? 'true' : undefined}
+            data-mobile-media-sheet={activeSheet}
             className="fixed inset-0 z-[85] flex items-end bg-[#0b1f33]/45 backdrop-blur-[3px] animate-in fade-in duration-150"
-            onClick={() => setSheetOpen(false)}
+            onClick={() => setActiveSheet(null)}
           >
             <div
               className="flex max-h-[82vh] w-full flex-col overflow-hidden rounded-t-3xl border-t border-[#d8e3f0] bg-white shadow-[0_-16px_48px_-12px_rgba(11,31,51,0.3)]"
@@ -930,32 +1015,111 @@ export function MobileResearchBar({
               </div>
               <div className="flex items-center justify-between border-b border-[#edf2f7] px-4 py-2.5">
                 <div className="flex items-center gap-2">
-                  <BookOpen className="size-4 text-[#1652f0]" aria-hidden />
-                  <span className="text-sm font-semibold text-[#0b1f33]">Sources ({sources.length})</span>
+                  {activeSheet === 'sources' ? (
+                    <BookOpen className="size-4 text-[#1652f0]" aria-hidden />
+                  ) : activeSheet === 'videos' ? (
+                    <Video className="size-4 text-[#1652f0]" aria-hidden />
+                  ) : (
+                    <ImageIcon className="size-4 text-[#1652f0]" aria-hidden />
+                  )}
+                  <span className="text-sm font-semibold text-[#0b1f33]">
+                    {activeSheet === 'sources'
+                      ? `Sources (${sources.length})`
+                      : activeSheet === 'videos'
+                        ? `Videos (${validVideos.length})`
+                        : `Images (${validImages.length})`}
+                  </span>
                 </div>
                 <button
                   type="button"
-                  onClick={() => setSheetOpen(false)}
-                  aria-label="Close sources sheet"
+                  onClick={() => setActiveSheet(null)}
+                  aria-label="Close sheet"
                   className="flex size-9 items-center justify-center rounded-full bg-[#eef2f8] text-[#475569]"
                 >
                   <X className="size-4" aria-hidden />
                 </button>
               </div>
-              <div className="flex-1 space-y-2.5 overflow-y-auto px-4 py-3 pb-8">
-                {sources.map((src, idx) => {
-                  const num = idx + 1
-                  return (
-                    <CollapsibleSourceCard
-                      key={src.url + idx}
-                      source={src}
-                      index={idx}
-                      expanded={expandedSet.has(num)}
-                      highlighted={false}
-                      onToggle={() => toggleSource(num)}
-                    />
-                  )
-                })}
+
+              <div className="flex-1 overflow-y-auto px-4 py-3 pb-8">
+                {activeSheet === 'sources' && (
+                  <div className="space-y-2.5">
+                    {sources.map((src, idx) => {
+                      const num = idx + 1
+                      return (
+                        <CollapsibleSourceCard
+                          key={src.url + idx}
+                          source={src}
+                          index={idx}
+                          expanded={expandedSet.has(num)}
+                          highlighted={false}
+                          onToggle={() => toggleSource(num)}
+                        />
+                      )
+                    })}
+                  </div>
+                )}
+
+                {activeSheet === 'videos' && (
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2" data-mobile-videos-strip="true">
+                    {validVideos.slice(0, 6).map((vid, idx) => (
+                      <a
+                        key={vid.url + idx}
+                        href={vid.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="group flex flex-col overflow-hidden rounded-xl border border-[#dce6f2] bg-[#f8fafd] shadow-2xs"
+                      >
+                        <div className="relative aspect-video w-full bg-[#0b1f33]/10">
+                          <ResearchThumb
+                            src={vid.thumbnailUrl}
+                            alt={vid.title}
+                            loading="lazy"
+                            onBroken={markBroken}
+                            className="size-full object-cover"
+                          />
+                          <span className="absolute inset-0 flex items-center justify-center bg-[#0b1f33]/20">
+                            <span className="flex size-9 items-center justify-center rounded-full bg-white/95 text-[#0b1f33] shadow-sm">
+                              <Play className="ml-0.5 size-4 fill-current" aria-hidden />
+                            </span>
+                          </span>
+                          {vid.duration && (
+                            <span className="absolute right-2 bottom-1.5 rounded bg-[#0b1f33]/80 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-white">
+                              {vid.duration}
+                            </span>
+                          )}
+                        </div>
+                        <div className="p-2.5">
+                          <div className="line-clamp-2 text-xs font-semibold leading-snug text-[#0b1f33]">{vid.title}</div>
+                          <div className="mt-1 truncate text-[11px] text-[#64748b]">{vid.channel || vid.domain}</div>
+                        </div>
+                      </a>
+                    ))}
+                  </div>
+                )}
+
+                {activeSheet === 'images' && (
+                  <div className="grid grid-cols-2 gap-2" data-mobile-images-strip="true">
+                    {validImages.slice(0, 8).map((img, i) => (
+                      <button
+                        key={img.thumbnailUrl + i}
+                        type="button"
+                        onClick={() => {
+                          setActiveSheet(null)
+                          setLightboxIdx(i)
+                        }}
+                        className="relative aspect-[4/3] w-full overflow-hidden rounded-xl border border-[#dce6f2] bg-[#f1f5f9]"
+                      >
+                        <ResearchThumb
+                          src={img.thumbnailUrl}
+                          alt={img.title}
+                          loading="lazy"
+                          onBroken={markBroken}
+                          className="size-full object-cover"
+                        />
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
           </div>,

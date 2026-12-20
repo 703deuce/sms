@@ -16,6 +16,15 @@ import { domainOfUrl, type ClaimEvidence, type SourceEvidenceItem } from '@/lib/
 
 export const CITATION_HREF_PREFIX = '#cite-'
 
+export type YouTubeTranscriptMeta = {
+  sourceType?: 'web' | 'youtube_transcript'
+  videoId?: string
+  channel?: string
+  timestampSec?: number
+  timestampLabel?: string
+  thumbnailUrl?: string
+}
+
 export type VerifiedCitation = {
   citationId: string
   sourceIndex: number
@@ -26,7 +35,7 @@ export type VerifiedCitation = {
   excerpt: string
   fragmentUrl: string
   verified: true
-}
+} & YouTubeTranscriptMeta
 
 export type CitationMap = Record<string, VerifiedCitation>
 
@@ -55,6 +64,53 @@ function isShowable(c: { verified?: boolean; highlight?: string } | undefined | 
 function plainUrl(url: string): string {
   const hash = url.indexOf('#')
   return hash >= 0 ? url.slice(0, hash) : url
+}
+
+/** Format timestamp seconds as MM:SS or H:MM:SS (pure arithmetic, no regex). */
+export function formatYoutubeTimestamp(timestampSec?: number, timestampLabel?: string): string | null {
+  if (nonEmpty(timestampLabel)) return timestampLabel.trim()
+  if (typeof timestampSec !== 'number' || !Number.isFinite(timestampSec) || timestampSec < 0) return null
+  const total = Math.floor(timestampSec)
+  const hrs = Math.floor(total / 3600)
+  const mins = Math.floor((total % 3600) / 60)
+  const secs = total % 60
+  const ss = secs < 10 ? `0${secs}` : `${secs}`
+  if (hrs > 0) {
+    const mm = mins < 10 ? `0${mins}` : `${mins}`
+    return `${hrs}:${mm}:${ss}`
+  }
+  const mm = mins < 10 ? `0${mins}` : `${mins}`
+  return `${mm}:${ss}`
+}
+
+function pickYouTubeMeta(primary?: YouTubeTranscriptMeta, fallback?: YouTubeTranscriptMeta): YouTubeTranscriptMeta {
+  const sourceType = primary?.sourceType ?? fallback?.sourceType
+  const videoId = nonEmpty(primary?.videoId) ? primary.videoId : nonEmpty(fallback?.videoId) ? fallback.videoId : undefined
+  const channel = nonEmpty(primary?.channel) ? primary.channel : nonEmpty(fallback?.channel) ? fallback.channel : undefined
+  const timestampSec =
+    typeof primary?.timestampSec === 'number' && Number.isFinite(primary.timestampSec)
+      ? primary.timestampSec
+      : typeof fallback?.timestampSec === 'number' && Number.isFinite(fallback.timestampSec)
+        ? fallback.timestampSec
+        : undefined
+  const timestampLabel = nonEmpty(primary?.timestampLabel)
+    ? primary.timestampLabel
+    : nonEmpty(fallback?.timestampLabel)
+      ? fallback.timestampLabel
+      : undefined
+  const thumbnailUrl = nonEmpty(primary?.thumbnailUrl)
+    ? primary.thumbnailUrl
+    : nonEmpty(fallback?.thumbnailUrl)
+      ? fallback.thumbnailUrl
+      : undefined
+  const out: YouTubeTranscriptMeta = {}
+  if (sourceType) out.sourceType = sourceType
+  if (videoId) out.videoId = videoId
+  if (channel) out.channel = channel
+  if (timestampSec !== undefined) out.timestampSec = timestampSec
+  if (timestampLabel) out.timestampLabel = timestampLabel
+  if (thumbnailUrl) out.thumbnailUrl = thumbnailUrl
+  return out
 }
 
 /**
@@ -89,6 +145,7 @@ export function resolveVerifiedCitation(
       excerpt: nonEmpty(top.excerpt) ? top.excerpt : highlight,
       fragmentUrl: nonEmpty(top.fragmentUrl) ? top.fragmentUrl : plainUrl(url || src?.url || ''),
       verified: true,
+      ...pickYouTubeMeta(top, src),
     }
   }
 
@@ -109,6 +166,7 @@ export function resolveVerifiedCitation(
       excerpt: nonEmpty(claim.excerpt) ? claim.excerpt : highlight,
       fragmentUrl: nonEmpty(claim.fragmentUrl) ? claim.fragmentUrl : plainUrl(src.url),
       verified: true,
+      ...pickYouTubeMeta(claim as unknown as YouTubeTranscriptMeta, src),
     }
   }
 
@@ -128,6 +186,7 @@ export function citationToEvidenceItem(c: VerifiedCitation): SourceEvidenceItem 
     highlight,
     fragmentUrl: c.fragmentUrl,
     verified: true,
+    ...pickYouTubeMeta(c),
   }
 }
 
