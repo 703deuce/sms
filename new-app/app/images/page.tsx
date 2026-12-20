@@ -5,7 +5,7 @@ import { getAuthenticatedUserId } from '@/lib/server/auth/session'
 
 const title = 'Transovo Images Studio — Create Logos, Transparent PNGs & Visuals'
 const description =
-  'Create crisp transparent PNG logos, custom LoRA styles, editorial photography, stickers, and 3D art in seconds on Transovo AI.'
+  'Create crisp transparent PNG logos, signature styles, editorial photography, stickers, and 3D art in seconds on Transovo AI.'
 
 export const metadata: Metadata = {
   title,

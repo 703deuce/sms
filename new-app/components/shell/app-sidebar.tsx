@@ -420,14 +420,35 @@ export function AppSidebar({
           </SidebarMenuItem>
         )}
       </SidebarMenu>
-      {testMode && !isFreeChatRoute(pathname ?? '') && (
-        <div className="rounded-lg border border-warning/30 bg-warning/10 p-3 text-xs group-data-[collapsible=icon]:hidden">
-          <p className="flex items-center gap-1.5 font-medium text-warning">
-            <FlaskConical className="size-3.5" />
-            Test mode
+      {(pathname ?? '').startsWith('/images') ? (
+        <Link
+          href="/app/agent-lab/builder"
+          prefetch={false}
+          data-testid="sidebar-images-discovery-card"
+          className="group block rounded-xl border border-[#1652f0]/20 bg-gradient-to-br from-[#f4f8ff] via-white to-[#eef5ff] p-3 text-xs shadow-2xs transition hover:border-[#1652f0]/40 hover:shadow-xs group-data-[collapsible=icon]:hidden"
+        >
+          <p className="flex items-center gap-1.5 font-semibold text-[#0b1f33]">
+            <Sparkles className="size-3.5 shrink-0 text-[#1652f0]" />
+            <span>Free Unlimited Images</span>
           </p>
-          <p className="mt-0.5 text-muted-foreground">All features unlocked. No billing.</p>
-        </div>
+          <p className="mt-1 leading-relaxed text-[#475569]">
+            Build apps &amp; autonomous agents with Transovo Pro{' '}
+            <span className="inline-block font-semibold text-[#1652f0] transition-transform group-hover:translate-x-0.5">
+              →
+            </span>
+          </p>
+        </Link>
+      ) : (
+        testMode &&
+        !isFreeChatRoute(pathname ?? '') && (
+          <div className="rounded-lg border border-warning/30 bg-warning/10 p-3 text-xs group-data-[collapsible=icon]:hidden">
+            <p className="flex items-center gap-1.5 font-medium text-warning">
+              <FlaskConical className="size-3.5" />
+              Test mode
+            </p>
+            <p className="mt-0.5 text-muted-foreground">All features unlocked. No billing.</p>
+          </div>
+        )
       )}
     </>
   )

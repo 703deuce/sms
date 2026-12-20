@@ -625,6 +625,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
   const [showScrollDown, setShowScrollDown] = useState(false)
   const [imageMode, setImageMode] = useState(false)
   const [imageTransparent, setImageTransparent] = useState(false)
+  const [imageAspectRatio, setImageAspectRatio] = useState<'1:1' | '16:9' | '9:16' | '3:4' | '4:3'>('1:1')
   const [focus, setFocus] = useState<FreeChatFocus>('web')
   const [depth, setDepth] = useState<FreeChatDepth>('balanced')
   const [siteDomain, setSiteDomain] = useState('')
@@ -1009,6 +1010,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
     setInput('')
     setImageMode(false)
     setImageTransparent(false)
+    setImageAspectRatio('1:1')
     setAttachments((prev) => {
       for (const a of prev) if (a.previewUrl) URL.revokeObjectURL(a.previewUrl)
       return prev.length ? [] : prev
@@ -1171,7 +1173,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
             body: JSON.stringify({
               prompt: text,
               count: 1,
-              aspectRatio: '1:1',
+              aspectRatio: imageAspectRatio,
               transparent: imageTransparent,
             }),
             signal: ctrl.signal,
@@ -1442,7 +1444,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
         patchAssistant((m) => (m.streaming ? { ...m, streaming: false } : m))
       }
     },
-    [input, attachments, streaming, webSearch, imageMode, imageTransparent, focus, depth, siteDomain, setServerChatId, userScope, isMobileViewport],
+    [input, attachments, streaming, webSearch, imageMode, imageTransparent, imageAspectRatio, focus, depth, siteDomain, setServerChatId, userScope, isMobileViewport],
   )
 
   /** Regenerate and Retry share one in-place path: replace this assistant response, never append a duplicate turn. */
@@ -1762,23 +1764,33 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
               </button>
             </div>
 
-            <button
-              type="button"
-              role="switch"
-              aria-checked={webSearch}
-              data-testid="live-web-search-toggle"
-              onClick={() => setWebSearch((v) => !v)}
-              title={webSearch ? 'Click to turn off live web search for direct answers' : 'Click to turn on live web search'}
-              className={cn(
-                'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors',
-                webSearch
-                  ? 'bg-[#eaf7f1] text-[#0e6b4a] hover:bg-[#dbf2e7]'
-                  : 'bg-[#f1f5f9] text-[#64748b] hover:bg-[#e2e8f0]',
-              )}
-            >
-              <span className={cn('size-1.5 rounded-full', webSearch ? 'bg-[#0e8a5f]' : 'bg-[#94a3b8]')} />
-              {webSearch ? 'Live web search' : 'Direct answer (web search off)'}
-            </button>
+            {imageMode ? (
+              <Link
+                href={hrefs.images}
+                data-testid="chat-open-images-studio-top"
+                className="inline-flex items-center gap-1 rounded-full border border-[#1652f0]/20 bg-[#eaf1ff] px-2.5 py-1 text-[11px] font-medium text-[#0f3fc4] transition-colors hover:bg-[#dce8ff]"
+              >
+                <span>Open Images Studio ↗</span>
+              </Link>
+            ) : (
+              <button
+                type="button"
+                role="switch"
+                aria-checked={webSearch}
+                data-testid="live-web-search-toggle"
+                onClick={() => setWebSearch((v) => !v)}
+                title={webSearch ? 'Click to turn off live web search for direct answers' : 'Click to turn on live web search'}
+                className={cn(
+                  'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors',
+                  webSearch
+                    ? 'bg-[#eaf7f1] text-[#0e6b4a] hover:bg-[#dbf2e7]'
+                    : 'bg-[#f1f5f9] text-[#64748b] hover:bg-[#e2e8f0]',
+                )}
+              >
+                <span className={cn('size-1.5 rounded-full', webSearch ? 'bg-[#0e8a5f]' : 'bg-[#94a3b8]')} />
+                {webSearch ? 'Live web search' : 'Direct answer (web search off)'}
+              </button>
+            )}
           </div>
         )}
 
@@ -2067,19 +2079,49 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
             </button>
 
             {imageMode && (
-              <button
-                type="button"
-                onClick={() => setImageTransparent((v) => !v)}
-                aria-pressed={imageTransparent}
-                className={cn(
-                  'inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border px-2 text-[11px] font-medium transition-all',
-                  imageTransparent
-                    ? 'border-[#1652f0]/40 bg-[#eaf1ff] text-[#0f3fc4]'
-                    : 'border-border bg-white text-muted-foreground hover:text-foreground',
-                )}
-              >
-                <span>{imageTransparent ? 'Transparent on' : 'Transparent PNG'}</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  data-testid="chat-image-transparent-toggle"
+                  onClick={() => setImageTransparent((v) => !v)}
+                  aria-pressed={imageTransparent}
+                  className={cn(
+                    'inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border px-2 text-[11px] font-medium transition-all max-md:h-11',
+                    imageTransparent
+                      ? 'border-[#1652f0]/40 bg-[#eaf1ff] text-[#0f3fc4]'
+                      : 'border-border bg-white text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  <span>{imageTransparent ? 'Transparent on' : 'Transparent PNG'}</span>
+                </button>
+                <label className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-border bg-white px-2 text-[11px] font-medium text-[#334155] max-md:h-11">
+                  <span className="text-[#64748b]">Ratio</span>
+                  <select
+                    aria-label="Image aspect ratio"
+                    data-testid="chat-image-ratio-select"
+                    value={imageAspectRatio}
+                    onChange={(e) => setImageAspectRatio(e.target.value as '1:1' | '16:9' | '9:16' | '3:4' | '4:3')}
+                    className="bg-transparent font-semibold text-[#0b1f33] focus:outline-none"
+                  >
+                    <option value="1:1">1:1</option>
+                    <option value="16:9">16:9</option>
+                    <option value="9:16">9:16</option>
+                    <option value="3:4">3:4</option>
+                    <option value="4:3">4:3</option>
+                  </select>
+                </label>
+                {/* Images 11/10: reachable on mobile and inside threads, where the desktop welcome mode bar is hidden */}
+                <Link
+                  href={hrefs.images}
+                  data-testid="chat-open-images-studio-toolbar"
+                  className={cn(
+                    'inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-[#1652f0]/20 bg-[#eaf1ff] px-2 text-[11px] font-medium text-[#0f3fc4] transition-colors hover:bg-[#dce8ff] max-md:h-11',
+                    !inThread && 'md:hidden',
+                  )}
+                >
+                  <span>Images Studio ↗</span>
+                </Link>
+              </>
             )}
 
             {/* Compact Live web search toggle inside toolbar (always on mobile, and on desktop when inThread) */}
@@ -2104,9 +2146,20 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
               </button>
             )}
 
-            {!inThread && !compact && !webSearch && (
-              <span className="hidden text-[11px] text-[#64748b] lg:inline">Direct answer (web search off)</span>
-            )}
+            {imageMode
+              ? !compact && (
+                  <span className="hidden text-[11px] text-[#64748b] sm:inline">
+                    Free image creation · Need 19 styles or batch?{' '}
+                    <Link href={hrefs.images} className="font-medium text-[#1652f0] hover:underline">
+                      Open Images Studio ↗
+                    </Link>
+                  </span>
+                )
+              : !inThread &&
+                !compact &&
+                !webSearch && (
+                  <span className="hidden text-[11px] text-[#64748b] lg:inline">Direct answer (web search off)</span>
+                )}
           </div>
 
           {/* Send / Stop button pinned bottom-right (44x44 thumb target on mobile, 36x36 on desktop) */}

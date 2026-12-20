@@ -230,3 +230,25 @@ export async function deleteCreation(
   }
   return loadCreations(scope)
 }
+
+
+export async function clearCreations(userScope?: string | null): Promise<void> {
+  const scope = sanitizeScope(userScope)
+  try {
+    const db = await openDb(scope)
+    await new Promise<void>((resolve) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite')
+      tx.objectStore(STORE_NAME).clear()
+      tx.oncomplete = () => resolve()
+      tx.onerror = () => resolve()
+    })
+    db.close()
+  } catch {
+    /* ignore */
+  }
+  try {
+    localStorage.removeItem(`${FALLBACK_PREFIX}${scope}`)
+  } catch {
+    /* ignore */
+  }
+}
