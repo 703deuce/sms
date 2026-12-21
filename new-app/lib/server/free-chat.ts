@@ -19,6 +19,8 @@ import { fetchRelatedImages, filterValidMedia, type FreeChatImage } from '@/lib/
 import {
   fetchRelatedVideos,
   fetchYoutubeTranscript,
+  formatYoutubeTranscriptForPrompt,
+  searchYoutubeVideoIds,
   type YoutubeTranscriptData,
 } from '@/lib/server/free-chat-videos'
 import {
@@ -419,6 +421,81 @@ export function buildToolStartActivity(
  * UX-006: Transition a live tool activity step to its completed plain-English state
  * (e.g. Searched "<query>", Read <domain>, Verified calculation: <result>).
  */
+function humanizeCalcKey(key: string): string {
+  return key
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/[_-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase()
+}
+
+function formatCalcJsonValue(value: unknown, depth = 0): string {
+  if (value === null || value === undefined) return ''
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? String(value) : ''
+  }
+  if (typeof value === 'boolean') return value ? 'yes' : 'no'
+  if (typeof value === 'string') return value.replace(/\s+/g, ' ').trim()
+  if (depth >= 2) return ''
+  if (Array.isArray(value)) {
+    return value
+      .slice(0, 4)
+      .map((item) => formatCalcJsonValue(item, depth + 1))
+      .filter(Boolean)
+      .join(', ')
+  }
+  if (typeof value === 'object') {
+    const entries = Object.entries(value as Record<string, unknown>)
+    const parts: string[] = []
+    for (const [k, v] of entries) {
+      const formatted = formatCalcJsonValue(v, depth + 1)
+      if (!formatted) continue
+      const label = humanizeCalcKey(k)
+      parts.push(label ? `${label}: ${formatted}` : formatted)
+      if (parts.length >= 4) break
+    }
+    return parts.join(', ')
+  }
+  return ''
+}
+
+/**
+ * Format raw server-side calculate tool output into a clean plain-English summary for SSE activity
+ * steps so raw JSON objects/arrays never leak into "Verified calculation: ..." (BE-CHAT-04).
+ */
+export function formatCalculationActivitySummary(raw: string): string {
+  const cleaned = (raw ?? '').trim()
+  if (!cleaned) return ''
+  // If output contains "printed\n=> result", focus on the final expression result
+  const arrowIdx = cleaned.lastIndexOf('=>')
+  const candidate = (arrowIdx >= 0 ? cleaned.slice(arrowIdx + 2) : cleaned).replace(/\s+/g, ' ').trim()
+  if (!candidate) return ''
+
+  // Parse valid JSON objects / arrays / quoted strings into clean plain English
+  if (candidate.startsWith('{') || candidate.startsWith('[') || (candidate.startsWith('"') && candidate.endsWith('"'))) {
+    try {
+      const parsed = JSON.parse(candidate) as unknown
+      const formatted = formatCalcJsonValue(parsed)
+      if (formatted) return compactActivityText(formatted, 60)
+    } catch {
+      // Truncated or non-standard JSON-like string: strip raw JSON punctuation into readable key: value pairs
+      const pairs: string[] = []
+      const pairRe = /"([^"]+)"\s*:\s*("([^"]*)"|[-+]?\d+(?:\.\d+)?|true|false)/g
+      let m: RegExpExecArray | null
+      while ((m = pairRe.exec(candidate)) !== null && pairs.length < 4) {
+        const label = humanizeCalcKey(m[1])
+        const val = m[3] !== undefined ? m[3].trim() : m[2]
+        if (label && val) pairs.push(`${label}: ${val}`)
+      }
+      if (pairs.length > 0) return compactActivityText(pairs.join(', '), 60)
+      return ''
+    }
+  }
+
+  return compactActivityText(candidate, 60)
+}
+
 export function buildToolDoneActivity(
   prev: FreeChatActivity,
   opts?: {
@@ -433,9 +510,14 @@ export function buildToolDoneActivity(
   if (opts?.isCalc) {
     const raw = (opts.calcRaw ?? '').replace(/\s+/g, ' ').trim()
     const ok = opts.calcOk ?? !raw.startsWith('Calculation error')
+    const summary = formatCalculationActivitySummary(raw)
     return {
       ...prev,
-      label: ok ? `Verified calculation: ${compactActivityText(raw, 60)}` : 'Calculation tool returned an error',
+      label: ok
+        ? summary
+          ? `Verified calculation: ${summary}`
+          : 'Verified calculation'
+        : 'Calculation tool returned an error',
       done: true,
     }
   }
@@ -1586,6 +1668,7 @@ export async function streamFreeChatTurn(opts: {
       if (!domain) continue
       const key = normalizeSourceUrl(item.url)
       addPassage(rawPassagesByUrl, key, item.passage)
+      if (extractYoutubeVideoId(item.url)) warmYoutubeTranscript(item.url)
       // No highlight until the final answer exists: a highlight must be verified against the citing claim.
       enriched.push({ title: normalizeSourceTitle(item.title || domain, item.url, domain), url: item.url, domain })
     }
@@ -1720,8 +1803,83 @@ export async function streamFreeChatTurn(opts: {
           .map((h) => `${h.role === 'user' ? 'User' : 'Assistant'}: ${h.text}`)
           .join('\n')}\n]\n\n`
       : ''
+  // BE-CHAT-02: Pre-fetch real timed YouTube transcripts before :6203 generation whenever the user
+  // selects Videos focus or provides a direct YouTube URL, because :6203 web_fetch receives blocked/thin
+  // YouTube stubs. Injecting verbatim [MM:SS] transcript lines lets the model cite real transcript quotes
+  // that verify into ▶ MM:SS timestamp pills and "Watch at MM:SS" (&t=) deep links.
+  let ytPromptEvidence = ''
+  const directYtId = extractYoutubeVideoId(opts.message)
+  if ((focus === 'videos' || directYtId) && !turnAbort.signal.aborted) {
+    try {
+      let ytIds: string[] = directYtId ? [directYtId] : []
+      if (ytIds.length === 0 && focus === 'videos') {
+        ytIds = await searchYoutubeVideoIds(opts.message, 3, turnAbort.signal)
+      }
+      const targets = ytIds.slice(0, 2)
+      if (targets.length > 0) {
+        const fetchedTranscripts = await Promise.all(
+          targets.map(async (vid) => {
+            const watchUrl = `https://www.youtube.com/watch?v=${vid}`
+            const actId = `yt-pre-${vid}`
+            opts.onActivity({
+              id: actId,
+              kind: 'fetch',
+              label: 'Reading YouTube transcript…',
+              detail: watchUrl,
+              domain: 'youtube.com',
+              done: false,
+            })
+            const tr = await fetchYoutubeTranscript(vid, { signal: turnAbort.signal }).catch(() => null)
+            const found = Boolean(tr && tr.segments.length > 0 && tr.plainText)
+            opts.onActivity({
+              id: actId,
+              kind: 'fetch',
+              label: buildYoutubeTranscriptDoneLabel(found, tr?.title),
+              detail: watchUrl,
+              domain: 'youtube.com',
+              done: true,
+            })
+            return tr && found ? tr : null
+          }),
+        )
+        const validTrs = fetchedTranscripts.filter((t): t is YoutubeTranscriptData => Boolean(t))
+        if (validTrs.length > 0) {
+          const blocks: string[] = []
+          const perVidBudget = Math.floor(14_000 / validTrs.length)
+          for (const tr of validTrs) {
+            youtubeTranscriptsByVideoId.set(tr.videoId, tr)
+            const watchUrl = `https://www.youtube.com/watch?v=${tr.videoId}`
+            const key = normalizeSourceUrl(normalizeEvidenceUrl(watchUrl))
+            addPassage(rawPassagesByUrl, key, tr.plainText)
+            addSources([
+              {
+                title: tr.title,
+                url: watchUrl,
+                domain: 'youtube.com',
+                channel: tr.channel,
+                thumbnailUrl: tr.thumbnailUrl,
+              },
+            ])
+            const formatted = formatYoutubeTranscriptForPrompt(tr, perVidBudget)
+            if (formatted) {
+              blocks.push(
+                `<youtube_transcript title="${tr.title.replace(/"/g, '')}" channel="${(tr.channel || '').replace(/"/g, '')}" url="${watchUrl}">\n${formatted}\n</youtube_transcript>`,
+              )
+            }
+          }
+          if (blocks.length > 0) {
+            ytPromptEvidence =
+              `\n\n<verified_youtube_transcripts>\nThe following real timed YouTube transcripts were already fetched for you. When citing facts, quotes, or timestamps from these videos, cite them inline using bare numbered links like [1](${validTrs[0].watchUrl}) right after the claim and ground each claim in the verbatim transcript wording below (do NOT claim the YouTube pages were blocked/thin stubs when their transcript is provided here):\n${blocks.join('\n\n')}\n</verified_youtube_transcripts>`
+          }
+        }
+      }
+    } catch {
+      // Non-fatal: continue with normal search/fetch flow
+    }
+  }
+
   const modeMetaHeader = `[free-chat-meta:${JSON.stringify({ mode: depth })}]`
-  const basePrompt = `${modeMetaHeader}\n${harnessClock.line}\n[${harnessMathRule}]\n\n${priorContextBlock}${buildFocusedPrompt(opts.message, focus, depth, siteDomain)}`
+  const basePrompt = `${modeMetaHeader}\n${harnessClock.line}\n[${harnessMathRule}]\n\n${priorContextBlock}${buildFocusedPrompt(opts.message, focus, depth, siteDomain)}${ytPromptEvidence}`
   const effectivePrompt = hasUploads
     ? [
         attachmentBlocks.length > 0

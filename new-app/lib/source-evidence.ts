@@ -182,7 +182,7 @@ export function normalizeEvidenceUrl(rawUrl: string): string {
   }
 }
 
-function decodeEntities(s: string): string {
+function decodeEntitiesOnce(s: string): string {
   return s
     .replace(/&nbsp;/gi, ' ')
     .replace(/&amp;/gi, '&')
@@ -192,10 +192,198 @@ function decodeEntities(s: string): string {
     .replace(/&gt;/gi, '>')
     .replace(/&mdash;/gi, '—')
     .replace(/&ndash;/gi, '–')
-    .replace(/&#(\d+);/g, (_, n) => {
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex: string) => {
+      const code = Number.parseInt(hex, 16)
+      return Number.isFinite(code) && code > 31 && code < 0x10ffff ? String.fromCodePoint(code) : ' '
+    })
+    .replace(/&#(\d+);/g, (_, n: string) => {
       const code = Number(n)
       return code > 31 && code < 0x10ffff ? String.fromCodePoint(code) : ' '
     })
+}
+
+function decodeEntities(s: string): string {
+  const once = decodeEntitiesOnce(s)
+  return once.includes('&') ? decodeEntitiesOnce(once) : once
+}
+
+const SKIP_HTML_TAGS = new Set([
+  'script',
+  'style',
+  'noscript',
+  'svg',
+  'template',
+  'iframe',
+  'head',
+  'nav',
+  'header',
+  'footer',
+  'aside',
+  'form',
+])
+
+const BLOCK_HTML_TAGS = new Set([
+  'p',
+  'div',
+  'li',
+  'tr',
+  'td',
+  'th',
+  'h1',
+  'h2',
+  'h3',
+  'h4',
+  'h5',
+  'h6',
+  'br',
+  'section',
+  'article',
+  'blockquote',
+  'dt',
+  'dd',
+  'hr',
+  'pre',
+])
+
+/**
+ * Strip orphaned HTML tag-attribute tails left when an upstream snippet or chunk was sliced
+ * mid-opening-tag (e.g. 'class="x_MsoNormal" style="color: #000;">In June 2024...').
+ * Operates strictly on HTML attribute syntax (name="value" ...>), never on normal prose.
+ */
+function stripOrphanedHtmlTagTails(text: string): string {
+  if (!text.includes('>') || !text.includes('=')) return text
+  // Match one or more HTML attr="val" / attr='val' pairs ending in '>' at start or after separator
+  return text.replace(
+    /(^|[\r\n]|[\s.]{2})(?:[a-z][a-z0-9:_-]*\s*=\s*(?:"[^"]*"|'[^']*')\s*)+\/?>/gi,
+    '$1 ',
+  )
+}
+
+function runHtmlStateMachine(input: string): string {
+  const len = input.length
+  const out: string[] = []
+  let i = 0
+  let skipTag: string | null = null
+
+  while (i < len) {
+    const ch = input[i]
+    if (ch !== '<') {
+      if (!skipTag) out.push(ch)
+      i++
+      continue
+    }
+
+    // HTML comment: <!-- ... -->
+    if (input.startsWith('<!--', i)) {
+      const endComment = input.indexOf('-->', i + 4)
+      i = endComment >= 0 ? endComment + 3 : len
+      continue
+    }
+
+    // CDATA: <![CDATA[ ... ]]>
+    if (input.startsWith('<![CDATA[', i)) {
+      const endCdata = input.indexOf(']]>', i + 9)
+      if (!skipTag) {
+        out.push(endCdata >= 0 ? input.slice(i + 9, endCdata) : input.slice(i + 9))
+      }
+      i = endCdata >= 0 ? endCdata + 3 : len
+      continue
+    }
+
+    // Check whether this '<' actually starts a tag / declaration (<!, </, or <[a-zA-Z])
+    const nextCh = i + 1 < len ? input[i + 1] : ''
+    const isTagStart =
+      nextCh === '!' ||
+      nextCh === '?' ||
+      nextCh === '/' ||
+      (nextCh >= 'a' && nextCh <= 'z') ||
+      (nextCh >= 'A' && nextCh <= 'Z')
+
+    if (!isTagStart) {
+      if (!skipTag) out.push(ch)
+      i++
+      continue
+    }
+
+    // Parse tag name
+    let j = i + 1
+    const isClosing = input[j] === '/'
+    if (isClosing) j++
+    const nameStart = j
+    while (j < len) {
+      const c = input[j]
+      if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c === '-' || c === ':' || c === '_') {
+        j++
+      } else {
+        break
+      }
+    }
+    const tagName = input.slice(nameStart, j).toLowerCase()
+
+    // Scan to closing '>' respecting quoted attribute values
+    let quote: string | null = null
+    let closed = false
+    while (j < len) {
+      const c = input[j]
+      if (quote) {
+        if (c === quote) quote = null
+      } else if (c === '"' || c === "'") {
+        quote = c
+      } else if (c === '>') {
+        closed = true
+        j++
+        break
+      }
+      j++
+    }
+
+    if (!closed) {
+      // Unclosed truncated tag at end of buffer — discard tag fragment
+      i = len
+      break
+    }
+
+    const isSelfClosing = input[j - 2] === '/'
+
+    if (skipTag) {
+      if (isClosing && tagName === skipTag) {
+        skipTag = null
+        out.push(' ')
+      }
+      i = j
+      continue
+    }
+
+    if (!isClosing && !isSelfClosing && SKIP_HTML_TAGS.has(tagName)) {
+      skipTag = tagName
+      i = j
+      continue
+    }
+
+    if (BLOCK_HTML_TAGS.has(tagName)) {
+      out.push('\n')
+    } else {
+      out.push(' ')
+    }
+    i = j
+  }
+
+  return out.join('')
+}
+
+/**
+ * State-machine HTML-to-plain-text extractor (BE-CHAT-03).
+ * Cleanly strips tags, non-content blocks (<script>, <style>, <svg>, <nav>, etc.),
+ * comments, and orphaned mid-tag attribute tails without brittle regex hacks on free text.
+ */
+export function stripHtmlToText(input: string): string {
+  if (!input) return ''
+  let s = stripOrphanedHtmlTagTails(runHtmlStateMachine(input))
+  s = decodeEntities(s)
+  if (/<(?:[a-z!/]|\?)/i.test(s) || (s.includes('=') && s.includes('>'))) {
+    s = stripOrphanedHtmlTagTails(runHtmlStateMachine(s))
+  }
+  return s
 }
 
 /** Visible-name fallback for an empty-label markdown link: the last URL path segment as words. */
@@ -217,10 +405,8 @@ function linkSlugText(href: string): string {
  */
 export function cleanPassageText(raw: string): string {
   if (!raw) return ''
-  let s = decodeEntities(raw)
+  let s = stripHtmlToText(raw)
   s = s
-    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
     .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
     // [label](anything) -> label (absolute, relative, anchors).
     // Empty-label links (e.g. icon/logo links [](/payment-methods/bancontact)) carry their visible
@@ -231,7 +417,6 @@ export function cleanPassageText(raw: string): string {
     // reference-style [label][id] -> label
     .replace(/\[([^\]\n]+)\]\[[^\]\n]*\]/g, '$1')
     .replace(/https?:\/\/\S+/g, ' ')
-    .replace(/<[^>]+>/g, ' ')
     // code fences / inline code ticks
     .replace(/\x60{1,3}/g, '')
     // heading markers anywhere (snippets flatten newlines, so "##" can sit mid-line)
@@ -571,8 +756,12 @@ function segmentClaimBefore(text: string, linkStart: number): string {
       break
     }
     if ((ch === '.' || ch === '!' || ch === '?') && (j + 1 >= text.length || /[\s"'\u201d\u2019)\]]/.test(text[j + 1] ?? ''))) {
-      // don't split decimals
+      // don't split decimals or abbreviations (e.g. Nov. 15, Dec. 5, U.S., St., Dr.)
       if (ch === '.' && /\d/.test(text[j - 1] ?? '') && /\d/.test(text[j + 1] ?? '')) continue
+      if (ch === '.') {
+        const wordBefore = text.slice(Math.max(0, j - 10), j).match(/([a-zA-Z.]+)$/)?.[1]?.toLowerCase() ?? ''
+        if (wordBefore && (ABBREV.has(wordBefore) || (wordBefore.length === 1 && /[a-z]/.test(wordBefore)))) continue
+      }
       // sentence end — but if the citation directly follows it, this terminator closes the citing sentence
       start = j + 1
       break
@@ -1401,6 +1590,8 @@ export type CitationOccurrence = {
   normalizedUrl: string
   label: string
   claim: string
+  /** Optional preceding section/paragraph context strictly for pronoun resolution (never a claim to verify). */
+  context?: string
   claimWithContext: string
   isTableCell: boolean
   tableRowSubject?: string
@@ -1590,6 +1781,11 @@ export function extractCitationOccurrences(answer: string): CitationOccurrence[]
           ? rawParaBefore.slice(Math.max(0, rawParaBefore.length - claim.length - 320), rawParaBefore.length - claim.length).trim()
           : ''
 
+      const contextParts: string[] = []
+      if (heading) contextParts.push(`Section: ${heading}`)
+      if (prevContext) contextParts.push(`Preceding context (pronoun resolution only): ${prevContext}`)
+      const context = contextParts.length > 0 ? contextParts.join(' | ') : undefined
+
       const ctxParts: string[] = []
       if (heading) ctxParts.push(`Section: ${heading}`)
       if (prevContext) ctxParts.push(`Context: ${prevContext}`)
@@ -1601,6 +1797,7 @@ export function extractCitationOccurrences(answer: string): CitationOccurrence[]
         normalizedUrl,
         label: m.label,
         claim,
+        context,
         claimWithContext: ctxParts.join(' | '),
         isTableCell: false,
       })
@@ -1640,6 +1837,29 @@ function isDisqualifiedQuote(quote: string, claimText?: string): boolean {
   if (words.length <= 2) return true
   // Reject question headings when the claim is a declarative statement
   if (q.endsWith('?') && claimText && !claimText.trim().endsWith('?')) return true
+  return false
+}
+
+const DANGLING_END_WORDS = new Set([
+  'a', 'an', 'the', 'and', 'or', 'but', 'nor', 'for', 'so', 'yet',
+  'of', 'to', 'in', 'on', 'at', 'by', 'from', 'with', 'into', 'onto',
+  'about', 'between', 'through', 'during', 'before', 'after', 'without',
+  'that', 'which', 'who', 'whom', 'whose', 'where', 'when', 'while', 'as', 'if',
+])
+
+function isTruncatedAtPassageEnd(highlight: string, origEnd: number, passageLen: number): boolean {
+  const h = highlight.trim()
+  if (!h) return true
+  const endsWithTerminal = /[.!?]["'”’)]]*$/.test(h)
+  if (endsWithTerminal) return false
+  // Check if the highlight hits the hard end of the passage (or within 1 char)
+  const atHardEnd = origEnd >= passageLen - 1
+  const lastWordMatch = h.match(/([a-zA-Z]+)$/)
+  const lastWord = lastWordMatch ? lastWordMatch[1].toLowerCase() : ''
+  // Any quote ending on a dangling function word (e.g. "... between Ray J and") is an incomplete fragment
+  if (lastWord && DANGLING_END_WORDS.has(lastWord) && (atHardEnd || h.length < 120)) {
+    return true
+  }
   return false
 }
 
@@ -1745,6 +1965,9 @@ export function verifyVerbatimQuoteInPassages(
     const origEnd = (map[lastNormIdx] ?? passage.length - 1) + 1
     const highlight = passage.slice(origStart, origEnd).trim()
     if (isDisqualifiedQuote(highlight, claimText)) continue
+    // Reject mid-sentence truncated fragments cut off right at the end of a snippet/passage
+    // (e.g. "After weeks of tension between Ray J and" with no closing punctuation).
+    if (isTruncatedAtPassageEnd(highlight, origEnd, passage.length)) continue
 
     const excerpt = buildSurroundingExcerpt(passage, origStart, origEnd)
     if (!excerpt.includes(highlight)) continue

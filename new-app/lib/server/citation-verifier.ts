@@ -22,6 +22,7 @@ import {
   extractYoutubeVideoId,
   formatYoutubeTimestampLabel,
   normalizeEvidenceUrl,
+  stripHtmlToText,
   verifyVerbatimQuoteInPassages,
   youtubeThumbnailUrl,
   type StrictCitationSource,
@@ -55,6 +56,7 @@ export type VerifierPromptClaim = {
   id: number
   sourceKey: string
   claim: string
+  context?: string
 }
 
 export type VerifierBatchInput = {
@@ -87,23 +89,8 @@ function isPublicHttpUrl(rawUrl: string): boolean {
   }
 }
 
-function htmlToCleanText(html: string): string {
-  let s = html.slice(0, 150_000)
-    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, ' ')
-    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, ' ')
-    .replace(/<noscript\b[^>]*>[\s\S]*?<\/noscript>/gi, ' ')
-    .replace(/<svg\b[^>]*>[\s\S]*?<\/svg>/gi, ' ')
-    .replace(/<nav\b[^>]*>[\s\S]*?<\/nav>/gi, ' ')
-    .replace(/<header\b[^>]*>[\s\S]*?<\/header>/gi, ' ')
-    .replace(/<footer\b[^>]*>[\s\S]*?<\/footer>/gi, ' ')
-    .replace(/<aside\b[^>]*>[\s\S]*?<\/aside>/gi, ' ')
-    .replace(/<form\b[^>]*>[\s\S]*?<\/form>/gi, ' ')
-    .replace(/<iframe\b[^>]*>[\s\S]*?<\/iframe>/gi, ' ')
-    .replace(/<!--[\s\S]*?-->/g, ' ')
-    .replace(/<\/?(?:p|div|li|tr|td|th|h[1-6]|br|section|article|blockquote)[^>]*>/gi, '\n')
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/\n{2,}/g, '\n')
-  s = cleanPassageText(s)
+export function htmlToCleanText(html: string): string {
+  const s = cleanPassageText(stripHtmlToText(html.slice(0, BACKFILL_MAX_BYTES)))
   return s.slice(0, 40_000)
 }
 
@@ -222,16 +209,19 @@ export function selectVerifierPassage(
   const combined = cleaned.join('\n\n')
   if (combined.length <= maxChars) return combined
 
-  const tokens = new Set<string>()
-  for (const c of claimsForUrl) {
+  const perClaimTokens: Array<Set<string>> = claimsForUrl.map((c) => {
+    const set = new Set<string>()
     for (const t of c.toLowerCase().match(/[a-z0-9][a-z0-9.%$-]{1,}/g) ?? []) {
-      if (t.length >= 3 || /\d/.test(t)) tokens.add(t)
+      if (t.length >= 3 || /\d/.test(t)) set.add(t)
     }
-  }
+    return set
+  })
+  const allTokens = new Set<string>()
+  for (const set of perClaimTokens) for (const t of set) allTokens.add(t)
 
   const winSize = 950
   const step = 750
-  const windows: Array<{ start: number; text: string; score: number }> = []
+  const windows: Array<{ idx: number; start: number; text: string; lower: string; globalScore: number }> = []
   for (let start = 0; start < combined.length; start += step) {
     let end = Math.min(combined.length, start + winSize)
     if (end < combined.length) {
@@ -246,22 +236,56 @@ export function selectVerifierPassage(
     const text = combined.slice(s, end).trim()
     if (!text) continue
     const lower = text.toLowerCase()
-    let score = start === 0 ? 1.5 : 0
-    for (const tok of tokens) {
-      if (lower.includes(tok)) score += /\d/.test(tok) ? 3 : 1
+    let globalScore = start === 0 ? 1.5 : 0
+    for (const tok of allTokens) {
+      if (lower.includes(tok)) globalScore += /\d/.test(tok) ? 3 : 1
     }
-    windows.push({ start: s, text, score })
+    windows.push({ idx: windows.length, start: s, text, lower, globalScore })
   }
 
-  const ranked = [...windows].sort((a, b) => b.score - a.score)
   const picked: typeof windows = []
+  const pickedIdx = new Set<number>()
   let budget = maxChars
-  for (const w of ranked) {
-    if (w.text.length + 6 > budget && picked.length > 0) continue
+
+  const tryPick = (w: (typeof windows)[number]): boolean => {
+    if (pickedIdx.has(w.idx)) return false
+    if (w.text.length + 6 > budget && picked.length > 0) return false
     picked.push(w)
+    pickedIdx.add(w.idx)
     budget -= w.text.length + 6
-    if (budget < 300) break
+    return true
   }
+
+  // Round-robin per-claim window selection so multi-citation sources (e.g. [3] cited for 3 distinct claims)
+  // always get passage coverage for EVERY individual claim rather than one numeric-heavy claim crowding out others.
+  if (perClaimTokens.length > 1) {
+    const rankedPerClaim = perClaimTokens.map((toks) =>
+      [...windows]
+        .map((w) => {
+          let sc = 0
+          for (const tok of toks) {
+            if (w.lower.includes(tok)) sc += /\d/.test(tok) ? 3 : 1
+          }
+          return { w, sc }
+        })
+        .sort((a, b) => b.sc - a.sc),
+    )
+    const maxRounds = Math.min(3, windows.length)
+    for (let round = 0; round < maxRounds && budget >= 300; round++) {
+      for (const ranked of rankedPerClaim) {
+        if (budget < 300) break
+        const candidate = ranked.find((r) => r.sc > 0 && !pickedIdx.has(r.w.idx))
+        if (candidate) tryPick(candidate.w)
+      }
+    }
+  }
+
+  const rankedGlobal = [...windows].sort((a, b) => b.globalScore - a.globalScore)
+  for (const w of rankedGlobal) {
+    if (budget < 300) break
+    tryPick(w)
+  }
+
   picked.sort((a, b) => a.start - b.start)
   return picked.map((w) => w.text).join('\n...\n')
 }
@@ -270,19 +294,20 @@ const VERIFIER_SYSTEM_PROMPT = [
   'You are a strict, zero-drift factual citation verifier.',
   'You receive a JSON object containing:',
   '- "sources": map of sourceKey -> { title, url, passage } (exact text fetched from that URL)',
-  '- "claims": array of { id, sourceKey, claim } (each claim includes its full subject entity, table row/column context, or paragraph context)',
+  '- "claims": array of { id, sourceKey, claim, context? } where "claim" is the EXACT sentence or table-cell fact being verified and optional "context" is ONLY for resolving pronouns (e.g. "he", "it", "the team") or identifying the subject.',
   '',
-  'For EVERY claim in "claims", decide whether sources[sourceKey].passage GENUINELY PROVES that exact claim for that exact subject entity.',
+  'For EVERY item in "claims", decide whether sources[sourceKey].passage GENUINELY PROVES that exact "claim" for that exact subject entity.',
   '',
   'Return strictly valid JSON in this exact shape:',
   '{"results":[{"id":0,"verified":true,"verbatimQuote":"exact contiguous substring from passage"},{"id":1,"verified":false,"verbatimQuote":""}]}',
   '',
   'STRICT RULES:',
-  '1. verified MUST be true ONLY when sources[sourceKey].passage explicitly states the specific fact/claim (entity name, product/model, year, number/metric, attribute, direction) for the EXACT SAME subject entity.',
-  '2. NEVER verify a claim for Entity A using a sentence about Entity B (e.g. Kia Sorento MPG for a Hyundai Santa Fe row, or Fidelity praise for a Vanguard drawback).',
-  '3. NEVER verify a claim using a generic page title, date header, vague meta-description/snippet that does not state the specific claim, FAQ question heading ending in "?", bare product name ("Roborock Q10 S5+"), or UI/CTA button ("$369 Read the full test").',
-  '4. When verified is true, verbatimQuote MUST be copied CHARACTER-FOR-CHARACTER as a single contiguous substring from sources[sourceKey].passage (1 complete readable sentence or fact clause — never paraphrased, never stitched from non-adjacent parts).',
-  '5. When in doubt, or if the passage does not directly prove the claim, set verified: false and verbatimQuote: "".',
+  '1. VERIFY ONLY "claim" — NEVER verify a fact from "context". If "context" mentions Fact A (e.g. 31 transfers) and "claim" states Fact B (e.g. a judge paused a ban on Nov 15), you MUST verify Fact B ONLY. If the passage only proves Fact A and not Fact B, set verified: false.',
+  '2. MULTI-CITATION INDEPENDENCE: When multiple claim IDs cite the same sourceKey for different claims, verify EACH claim ID independently against its OWN specific fact. NEVER reuse a quote that proves one claim to verify a different claim from the same source unless that exact quote explicitly states the second claim too.',
+  '3. ENTITY & FACT MATCH: verified MUST be true ONLY when sources[sourceKey].passage explicitly states the specific fact/claim (entity name, product/model, date/year, number/metric, event, outcome, direction) for the EXACT SAME subject entity. NEVER verify Entity A using a sentence about Entity B.',
+  '4. COMPLETE NON-TRUNCATED QUOTE: When verified is true, verbatimQuote MUST be copied CHARACTER-FOR-CHARACTER as a single contiguous substring from sources[sourceKey].passage forming a COMPLETE readable sentence or self-contained factual clause that proves "claim". NEVER return a truncated snippet fragment cut off mid-sentence (e.g. "After weeks of tension between Ray J and") — if the passage cuts off before completing the core fact, set verified: false and verbatimQuote: "".',
+  '5. NO BOILERPLATE / HEADINGS: NEVER verify a claim using a generic page title, date header, vague meta-description that omits the specific claim, FAQ question heading ending in "?", bare product name, or UI/CTA button.',
+  '6. FAIL CLOSED: When in doubt, or if the passage does not directly and completely prove "claim", set verified: false and verbatimQuote: "".',
 ].join('\n')
 
 type ParsedVerifierJson = {
@@ -619,7 +644,7 @@ export async function verifyFreeChatCitations<T extends StrictCitationSource>(op
   const claimsByUrlKey = new Map<string, string[]>()
   for (const occ of occurrences) {
     const list = claimsByUrlKey.get(occ.normalizedUrl) ?? []
-    list.push(occ.claimWithContext)
+    list.push(occ.isTableCell ? occ.claimWithContext : occ.claim)
     claimsByUrlKey.set(occ.normalizedUrl, list)
   }
 
@@ -658,7 +683,8 @@ export async function verifyFreeChatCitations<T extends StrictCitationSource>(op
     promptClaims.push({
       id: occ.occurrenceIndex,
       sourceKey: sKey,
-      claim: occ.claimWithContext,
+      claim: occ.isTableCell ? occ.claimWithContext : occ.claim,
+      ...(!occ.isTableCell && occ.context ? { context: occ.context } : {}),
     })
   }
 

@@ -171,7 +171,7 @@ export async function fetchRelatedVideos(opts: {
 // UX-005: YouTube Timed Transcript Extraction & Verbatim Timestamp Matching
 // ---------------------------------------------------------------------------
 
-const TRANSCRIPT_FETCH_TIMEOUT_MS = 3_500
+const TRANSCRIPT_FETCH_TIMEOUT_MS = 8_500
 const TRANSCRIPT_MAX_SEGMENTS = 2_000
 const TRANSCRIPT_MAX_PLAIN_CHARS = 60_000
 const RAW_YOUTUBE_ID_RE = /^[A-Za-z0-9_-]{11}$/
@@ -192,7 +192,7 @@ export type YoutubeTranscriptData = {
   /** Verbatim joined transcript text for Strict Citation Rule verification. */
   plainText: string
   /** Which caption path served the transcript (diagnostics). */
-  captionSource?: 'innertube_ios' | 'watch_page'
+  captionSource?: 'innertube_ios' | 'watch_page' | 'scrapingdog'
 }
 
 export type YoutubeCaptionTrack = {
@@ -209,7 +209,7 @@ export type YoutubeTranscriptSpan = {
   text: string
 }
 
-function decodeTranscriptEntities(raw: string): string {
+function decodeTranscriptEntitiesOnce(raw: string): string {
   return raw
     .replace(/&amp;/g, '&')
     .replace(/&quot;/g, '"')
@@ -225,6 +225,11 @@ function decodeTranscriptEntities(raw: string): string {
       const code = Number.parseInt(dec, 10)
       return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : ' '
     })
+}
+
+function decodeTranscriptEntities(raw: string): string {
+  const once = decodeTranscriptEntitiesOnce(raw)
+  return once.includes('&') ? decodeTranscriptEntitiesOnce(once) : once
 }
 
 function cleanSegmentText(raw: string): string {
@@ -658,6 +663,184 @@ async function loadCaptionsViaWatchPage(
  * Fallback: watch-page ytInitialPlayerResponse caption tracks (used only if InnerTube yields nothing).
  * Fail-safe: returns null when captions are unavailable, private, or the bounded timeout elapses.
  */
+/** Free YouTube oEmbed metadata lookup (title + channel) — never bot-blocked on datacenter IPs. */
+export async function fetchYoutubeOembedMeta(
+  videoId: string,
+  signal?: AbortSignal,
+): Promise<{ title?: string; channel?: string }> {
+  if (!RAW_YOUTUBE_ID_RE.test(videoId)) return {}
+  try {
+    const res = await fetch(
+      'https://www.youtube.com/oembed?url=' +
+        encodeURIComponent(`https://www.youtube.com/watch?v=${videoId}`) +
+        '&format=json',
+      { method: 'GET', signal, headers: { Accept: 'application/json' } },
+    )
+    if (!res.ok) return {}
+    const data = (await res.json()) as { title?: unknown; author_name?: unknown }
+    return {
+      title: typeof data.title === 'string' ? data.title.trim() || undefined : undefined,
+      channel: typeof data.author_name === 'string' ? data.author_name.trim() || undefined : undefined,
+    }
+  } catch {
+    return {}
+  }
+}
+
+/** Parse Scrapingdog /youtube/transcripts JSON payload into ordered timestamped segments. */
+export function parseScrapingdogYoutubeTranscript(payload: unknown): YoutubeTranscriptSegment[] {
+  if (!payload || typeof payload !== 'object') return []
+  const rows = (payload as { transcripts?: unknown }).transcripts
+  if (!Array.isArray(rows)) return []
+  const segments: YoutubeTranscriptSegment[] = []
+  for (const row of rows) {
+    if (segments.length >= TRANSCRIPT_MAX_SEGMENTS) break
+    if (!row || typeof row !== 'object') continue
+    const rec = row as { text?: unknown; start?: unknown; duration?: unknown }
+    if (typeof rec.text !== 'string') continue
+    const text = cleanSegmentText(rec.text)
+    if (!text) continue
+    const startSec = typeof rec.start === 'number' && Number.isFinite(rec.start) ? Math.max(0, rec.start) : 0
+    const durationSec = typeof rec.duration === 'number' && Number.isFinite(rec.duration) ? Math.max(0, rec.duration) : 0
+    segments.push({ startSec, durationSec, text })
+  }
+  segments.sort((a, b) => a.startSec - b.startSec)
+  return segments
+}
+
+/**
+ * Backup caption path via Scrapingdog /youtube/transcripts (used ONLY when free InnerTube iOS
+ * and watch-page fetches return 0 segments — e.g. YouTube LOGIN_REQUIRED on datacenter IPs).
+ */
+async function loadCaptionsViaScrapingdog(
+  videoId: string,
+  signal: AbortSignal,
+): Promise<YoutubePlayerCaptionInfo & { segments: YoutubeTranscriptSegment[] }> {
+  const apiKey = process.env.SCRAPINGDOG_API_KEY?.trim()
+  if (!apiKey) return { tracks: [], playable: false, segments: [] }
+  try {
+    const [trRes, meta] = await Promise.all([
+      fetch(
+        `https://api.scrapingdog.com/youtube/transcripts?v=${encodeURIComponent(videoId)}&api_key=${encodeURIComponent(apiKey)}`,
+        { method: 'GET', signal, headers: { Accept: 'application/json' } },
+      ),
+      fetchYoutubeOembedMeta(videoId, signal),
+    ])
+    if (!trRes.ok) return { ...meta, tracks: [], playable: false, segments: [] }
+    const segments = parseScrapingdogYoutubeTranscript(await trRes.json())
+    return { ...meta, tracks: [], playable: segments.length > 0, segments }
+  } catch {
+    return { tracks: [], playable: false, segments: [] }
+  }
+}
+
+/**
+ * Free YouTube search via youtube.com/results?search_query=... (no paid API, works from VPS 4).
+ * Returns up to maxResults non-Shorts 11-char video IDs in relevance order.
+ */
+export async function searchYoutubeVideoIds(
+  query: string,
+  maxResults = 3,
+  signal?: AbortSignal,
+): Promise<string[]> {
+  const q = sanitizeQuery(query)
+  if (!q || q.length < 3) return []
+  const ctrl = new AbortController()
+  const onAbort = () => ctrl.abort()
+  signal?.addEventListener('abort', onAbort, { once: true })
+  const timer = setTimeout(() => ctrl.abort(), 3_500)
+  try {
+    const res = await fetch(
+      'https://www.youtube.com/results?search_query=' + encodeURIComponent(q),
+      {
+        method: 'GET',
+        signal: ctrl.signal,
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+          'Accept-Language': 'en-US,en;q=0.9',
+        },
+      },
+    )
+    if (!res.ok) return []
+    const html = await res.text()
+    const ids: string[] = []
+    const seen = new Set<string>()
+    const re = /"videoRenderer":\{"videoId":"([A-Za-z0-9_-]{11})"/g
+    let m: RegExpExecArray | null
+    while ((m = re.exec(html)) !== null) {
+      const id = m[1]
+      if (!seen.has(id)) {
+        seen.add(id)
+        ids.push(id)
+        if (ids.length >= maxResults) break
+      }
+    }
+    return ids
+  } catch {
+    return []
+  } finally {
+    clearTimeout(timer)
+    signal?.removeEventListener('abort', onAbort)
+  }
+}
+
+/**
+ * Format a timed YouTube transcript into compact [MM:SS] verbatim lines for LLM prompt grounding.
+ * Samples evenly across the full video timeline when a long keynote exceeds maxChars so the
+ * model sees key segments from beginning, middle, and end with exact timestamps.
+ */
+export function formatYoutubeTranscriptForPrompt(
+  tr: YoutubeTranscriptData,
+  maxChars = 10_000,
+): string {
+  if (!tr.segments.length) return ''
+  // Group adjacent short cues (~25-35s windows) into readable verbatim lines
+  const lines: string[] = []
+  let curStart = tr.segments[0].startSec
+  let curParts: string[] = []
+  const flush = () => {
+    const joined = curParts.join(' ').replace(/\s+/g, ' ').trim()
+    if (joined) {
+      lines.push(`[${formatYoutubeTimestampLabel(Math.floor(curStart))}] ${joined}`)
+    }
+    curParts = []
+  }
+  for (const seg of tr.segments) {
+    if (curParts.length > 0 && (seg.startSec - curStart >= 25 || curParts.join(' ').length >= 260)) {
+      flush()
+      curStart = seg.startSec
+    }
+    if (curParts.length === 0) curStart = seg.startSec
+    curParts.push(seg.text)
+  }
+  flush()
+
+  const full = lines.join('\n')
+  if (full.length <= maxChars) return full
+
+  // Evenly sample lines across the full timeline so intro, middle, and ending are all covered
+  const avgLineLen = Math.max(40, Math.ceil(full.length / Math.max(1, lines.length)))
+  const targetLines = Math.max(12, Math.floor(maxChars / avgLineLen))
+  const step = Math.max(1, lines.length / targetLines)
+  const sampled: string[] = []
+  let total = 0
+  for (let i = 0; i < lines.length; i += step) {
+    const line = lines[Math.min(lines.length - 1, Math.floor(i))]
+    if (total + line.length + 1 > maxChars && sampled.length > 0) break
+    sampled.push(line)
+    total += line.length + 1
+  }
+  return sampled.join('\n')
+}
+
+/**
+ * Fetch timed YouTube transcript captions for a video ID or YouTube watch URL.
+ * Primary: InnerTube /youtubei/v1/player with the iOS client context (free).
+ * Fallback 1: watch-page ytInitialPlayerResponse caption tracks (free).
+ * Fallback 2: Scrapingdog /youtube/transcripts (when datacenter IP hits LOGIN_REQUIRED).
+ * Fail-safe: returns null when captions are unavailable, private, or the bounded timeout elapses.
+ */
 export async function fetchYoutubeTranscript(
   videoIdOrUrl: string,
   opts?: { signal?: AbortSignal; timeoutMs?: number },
@@ -673,7 +856,7 @@ export async function fetchYoutubeTranscript(
 
   try {
     let loaded = await loadCaptionsViaInnerTubeIos(videoId, ctrl.signal)
-    let source: 'innertube_ios' | 'watch_page' = 'innertube_ios'
+    let source: 'innertube_ios' | 'watch_page' | 'scrapingdog' = 'innertube_ios'
     if (loaded.segments.length === 0 && !ctrl.signal.aborted) {
       const fallback = await loadCaptionsViaWatchPage(videoId, ctrl.signal)
       if (fallback.segments.length > 0 || !loaded.title) {
@@ -685,9 +868,26 @@ export async function fetchYoutubeTranscript(
         source = 'watch_page'
       }
     }
+    if (loaded.segments.length === 0 && !ctrl.signal.aborted) {
+      const sd = await loadCaptionsViaScrapingdog(videoId, ctrl.signal)
+      if (sd.segments.length > 0) {
+        loaded = {
+          ...sd,
+          title: loaded.title ?? sd.title,
+          channel: loaded.channel ?? sd.channel,
+        }
+        source = 'scrapingdog'
+      }
+    }
     if (loaded.segments.length === 0) return null
     const { plainText } = buildYoutubeTranscriptPlainText(loaded.segments)
     if (!plainText) return null
+
+    if (!loaded.title && !ctrl.signal.aborted) {
+      const meta = await fetchYoutubeOembedMeta(videoId, ctrl.signal)
+      if (meta.title) loaded.title = meta.title
+      if (meta.channel && !loaded.channel) loaded.channel = meta.channel
+    }
 
     return {
       videoId,
