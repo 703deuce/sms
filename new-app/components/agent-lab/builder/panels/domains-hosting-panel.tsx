@@ -77,6 +77,22 @@ export function DomainsHostingPanel({
   onRolledBack: () => void
 }) {
   const [domains, setDomains] = useState<CustomDomainItem[] | null>(null)
+  const [bundleBytes, setBundleBytes] = useState<number | null>(null)
+
+  useEffect(() => {
+    let live = true
+    fetch(`/api/agent-lab/builder/files?chat=${encodeURIComponent(chat)}`, { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { files?: { size?: number }[] } | null) => {
+        if (!live || !d || !Array.isArray(d.files)) return
+        const total = d.files.reduce((sum, f) => sum + (typeof f.size === 'number' && Number.isFinite(f.size) ? f.size : 0), 0)
+        setBundleBytes(total)
+      })
+      .catch(() => null)
+    return () => {
+      live = false
+    }
+  }, [chat])
   const [domainInput, setDomainInput] = useState('')
   const [includeWww, setIncludeWww] = useState(true)
   const [copiedKey, setCopiedKey] = useState<string | null>(null)
@@ -348,16 +364,27 @@ export function DomainsHostingPanel({
             )}
           </div>
 
-          {/* Hosting guardrails meter */}
-          <div className="mt-4 rounded-xl border border-slate-100 bg-slate-50/60 p-3">
+          {/* Hosting guardrails meter (real project file storage) */}
+          <div className="mt-4 rounded-xl border border-slate-100 bg-slate-50/60 p-3" data-testid="bundle-storage-meter">
             <div className="flex items-center justify-between text-xs">
               <span className="flex items-center gap-1.5 font-medium text-slate-700">
-                <HardDrive className="size-3.5 text-blue-600" /> Static Bundle Storage
+                <HardDrive className="size-3.5 text-blue-600" /> Project Bundle Storage
               </span>
-              <span className="text-slate-500 tabular-nums">2.4 MB / 500 MB included</span>
+              <span className="text-slate-500 tabular-nums">
+                {bundleBytes === null
+                  ? 'Measuring… / 500 MB included'
+                  : bundleBytes >= 1024 * 1024
+                    ? `${(bundleBytes / (1024 * 1024)).toFixed(2)} MB / 500 MB included`
+                    : `${Math.max(1, Math.round(bundleBytes / 1024))} KB / 500 MB included`}
+              </span>
             </div>
             <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
-              <div className="h-full w-[3%] rounded-full bg-blue-600" />
+              <div
+                className="h-full rounded-full bg-blue-600 transition-all"
+                style={{
+                  width: `${Math.min(100, Math.max(bundleBytes ? 1 : 0, ((bundleBytes ?? 0) / (500 * 1024 * 1024)) * 100))}%`,
+                }}
+              />
             </div>
           </div>
 

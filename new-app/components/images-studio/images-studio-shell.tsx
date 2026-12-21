@@ -45,6 +45,11 @@ import {
 import { CustomerSafeImageError, toCustomerSafeImageError } from '@/lib/image-error-copy'
 import { cn } from '@/lib/utils'
 import {
+  buildImageGeneratePayload,
+  mergeStreamedImageBatch,
+  resolveStudioUrlParams,
+} from '@/lib/images-studio-protocol'
+import {
   EXPLORE_FILTERS,
   inferAspectRatio,
   type ExploreFilter,
@@ -237,28 +242,18 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
   // Consume URL query params (?prompt=&style=&ratio=&transparent=&autorun=1&src=) OR studio handoff
   useEffect(() => {
     if (typeof window !== 'undefined') {
-      const sp = new URLSearchParams(window.location.search)
-      const qPrompt = sp.get('prompt')?.trim().slice(0, 1200) ?? ''
-      const qStyle = sp.get('style')
-      const qRatio = sp.get('ratio') as AspectRatioId | null
-      const qTrans = sp.get('transparent')
-      const qAutorun = sp.get('autorun') === '1'
-      const hasUrlParams = Boolean(qPrompt || qStyle || qRatio || qTrans || qAutorun || sp.get('src') || sp.get('mode'))
-
-      if (hasUrlParams) {
-        const validStyle = qStyle && getStyleById(qStyle) ? qStyle : null
-        const validRatio = qRatio && ASPECT_RATIOS.some((a) => a.id === qRatio) ? qRatio : undefined
-        const validTrans = qTrans === '1' || qTrans === 'true' ? true : undefined
-        if (qPrompt) setPrompt(qPrompt)
-        if (validStyle) setSelectedStyleId(validStyle)
-        if (validRatio) setAspectRatio(validRatio)
-        if (validTrans) setTransparent(true)
-        if (qAutorun && qPrompt) {
+      const parsed = resolveStudioUrlParams(window.location.search, getStyleById, ASPECT_RATIOS)
+      if (parsed.hasUrlParams) {
+        if (parsed.prompt) setPrompt(parsed.prompt)
+        if (parsed.styleId) setSelectedStyleId(parsed.styleId)
+        if (parsed.aspectRatio) setAspectRatio(parsed.aspectRatio)
+        if (parsed.transparent) setTransparent(true)
+        if (parsed.autorun && parsed.prompt) {
           pendingAutorunRef.current = {
-            prompt: qPrompt,
-            styleId: validStyle,
-            aspectRatio: validRatio,
-            transparent: validTrans,
+            prompt: parsed.prompt,
+            styleId: parsed.styleId,
+            aspectRatio: parsed.aspectRatio,
+            transparent: parsed.transparent,
           }
         }
         window.history.replaceState(null, '', '/images')
@@ -447,17 +442,17 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
         const res = await fetch('/api/images/generate?stream=1', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
-          body: JSON.stringify({
-            prompt: effectivePrompt,
-            styleId: targetStyle?.id ?? null,
-            lora: targetStyle?.lora ?? null,
-            loraScale: targetStyle?.loraScale ?? null,
-            aspectRatio: targetAspect,
-            count: targetCount,
-            transparent: targetTransparent,
-            referenceImage: targetRef ?? null,
-            seed: overrides?.seed,
-          }),
+          body: JSON.stringify(
+            buildImageGeneratePayload({
+              prompt: effectivePrompt,
+              style: targetStyle,
+              aspectRatio: targetAspect,
+              count: targetCount,
+              transparent: targetTransparent,
+              referenceImage: targetRef,
+              seed: overrides?.seed,
+            }),
+          ),
           signal: controller.signal,
         })
 
@@ -510,9 +505,22 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
             if (eventName === 'progress') {
               if (typeof payload.progress === 'number') setProgressPct(payload.progress)
               if (typeof payload.message === 'string') setProgressText(payload.message)
+            } else if (eventName === 'partialImages') {
+              const batch = Array.isArray(payload.images) ? (payload.images as StoredCreation[]) : []
+              if (batch.length > 0) {
+                const merged = mergeStreamedImageBatch(receivedImages, batch, true)
+                receivedImages = merged.all
+                if (merged.added.length > 0) {
+                  setActiveResults((prev) => [...merged.added, ...prev].slice(0, 12))
+                }
+              }
             } else if (eventName === 'done') {
               const images = Array.isArray(payload.images) ? (payload.images as StoredCreation[]) : []
-              receivedImages = images
+              const merged = mergeStreamedImageBatch(receivedImages, images, Boolean(payload.incremental))
+              receivedImages = merged.all
+              if (merged.added.length > 0) {
+                setActiveResults((prev) => [...merged.added, ...prev].slice(0, 12))
+              }
               setProgressPct(100)
             } else if (eventName === 'error') {
               throw new CustomerSafeImageError(
@@ -528,7 +536,6 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
           throw new CustomerSafeImageError('No images were returned. Please try again.')
         }
 
-        setActiveResults((prev) => [...receivedImages, ...prev].slice(0, 12))
         const updated = await saveCreations(receivedImages, userScope)
         setCreations(updated)
       } catch (err) {

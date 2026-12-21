@@ -483,6 +483,11 @@ export function InlineCitationLink({
         data-citation-link={isCitationPill ? 'true' : undefined}
         data-citation-id={citationId ?? undefined}
         data-source-type={isYoutube ? 'youtube_transcript' : undefined}
+        aria-label={
+          showNumberPill
+            ? 'Source ' + sourceNumber + (shown.domain ? ' (' + shown.domain + ')' : '')
+            : undefined
+        }
         onMouseEnter={(e) => {
           if (typeof window !== 'undefined' && window.innerWidth >= 640) {
             scheduleHoverOpen(e.currentTarget)

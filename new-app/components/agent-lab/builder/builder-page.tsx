@@ -35,6 +35,7 @@ import {
   Sparkles,
   Square,
   Tablet,
+  Type,
   Trash2,
   UserCheck,
   X,
@@ -581,13 +582,15 @@ function BuilderWorkspace({ id }: { id: string }) {
   }
 
   // BLD-FEAT-001: 3-Stage Build Workflow (persisted via BE route + localStorage fallback)
-  const [stage, setStage] = useState<BuildStage>(() => {
+  const [stage, setStage] = useState<BuildStage>(1)
+  useEffect(() => {
     try {
-      return normalizeBuildStage(localStorage.getItem(`builder-stage-${id}`))
+      const saved = localStorage.getItem(`builder-stage-${id}`)
+      if (saved) setStage(normalizeBuildStage(saved))
     } catch {
-      return 1
+      // optional
     }
-  })
+  }, [id])
   const [stageSaving, setStageSaving] = useState(false)
   const [previewAsSignedIn, setPreviewAsSignedIn] = useState(true)
 
@@ -656,7 +659,7 @@ function BuilderWorkspace({ id }: { id: string }) {
     vaultCount: number | null
   }>({ forms: null, security: null, dbTables: null, seo: null, vaultCount: null })
 
-  const [localRec, setLocalRec] = useState<PublishRecord | null>(() => readPublishRecord(id))
+  const [localRec, setLocalRec] = useState<PublishRecord | null>(null)
   useEffect(() => setLocalRec(readPublishRecord(id)), [id])
 
   const lastAskAt = useMemo(() => {
@@ -800,7 +803,7 @@ function BuilderWorkspace({ id }: { id: string }) {
   const changes = useChanges(id, running, pane === 'code')
   const live = useMemo(() => liveEdits(items), [items])
 
-  const [planNext, setPlanNextState] = useState(() => readPlanFirst(id))
+  const [planNext, setPlanNextState] = useState(false)
   useEffect(() => setPlanNextState(readPlanFirst(id)), [id])
   const setPlanNext = useCallback(
     (v: boolean | ((o: boolean) => boolean)) => {
@@ -813,10 +816,10 @@ function BuilderWorkspace({ id }: { id: string }) {
     [id],
   )
 
-  const [approved, setApproved] = useState<ApprovedPlan | null>(() => readApprovedPlan(id))
+  const [approved, setApproved] = useState<ApprovedPlan | null>(null)
   useEffect(() => {
-    if (!running) setApproved(null)
-  }, [running])
+    setApproved(running ? readApprovedPlan(id) : null)
+  }, [id, running])
 
   const [formsSignal, setFormsSignal] = useState(0)
   useEffect(() => {
@@ -1226,20 +1229,47 @@ function BuilderWorkspace({ id }: { id: string }) {
 
           <div className="flex items-center gap-1.5">
             {base && (
-              <Button variant="outline" size="sm"
-                type="button"
-                data-testid="toggle-design-inspector"
-                onClick={() => setDesignOpen((v) => !v)}
-                className={cn(
-                  'inline-flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors',
-                  designOpen
-                    ? 'border-blue-300 bg-blue-50 text-blue-800'
-                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50',
-                )}
-              >
-                <Palette className="size-3.5" />
-                <span>Design & Edit</span>
-              </Button>
+              <>
+                <Button variant="outline" size="sm"
+                  type="button"
+                  data-testid="toggle-edit-text"
+                  aria-label="Edit text in the preview"
+                  aria-pressed={visual.editing}
+                  disabled={running || !visual.supported}
+                  onClick={() => {
+                    const next = !visual.editing
+                    if (next) setDesignOpen(false)
+                    visual.setEditing(next)
+                  }}
+                  className={cn(
+                    'inline-flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors',
+                    visual.editing
+                      ? 'border-blue-300 bg-blue-50 text-blue-800'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50',
+                  )}
+                >
+                  <Type className="size-3.5" />
+                  <span>Edit text</span>
+                </Button>
+                <Button variant="outline" size="sm"
+                  type="button"
+                  data-testid="toggle-design-inspector"
+                  onClick={() => {
+                    const next = !designOpen
+                    if (next && visual.editing) visual.setEditing(false)
+                    setDesignOpen(next)
+                  }}
+                  className={cn(
+                    'inline-flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors',
+                    designOpen
+                      ? 'border-blue-300 bg-blue-50 text-blue-800'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50',
+                  )}
+                >
+                  <Palette className="size-3.5" />
+                  <span>Design & Edit</span>
+                </Button>
+              </>
             )}
 
             <Button variant="ghost" size="icon-xs"
@@ -1282,14 +1312,37 @@ function BuilderWorkspace({ id }: { id: string }) {
             <RefreshCw className="size-4" />
           </Button>
           {base && (
-            <Button variant="ghost"
-              type="button"
-              onClick={() => setDesignOpen(true)}
-              aria-label="Design and visual edit"
-              className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg text-slate-600 active:bg-slate-100"
-            >
-              <Palette className="size-4" />
-            </Button>
+            <>
+              <Button variant="ghost"
+                type="button"
+                data-testid="mobile-toggle-edit-text"
+                aria-pressed={visual.editing}
+                disabled={running || !visual.supported}
+                onClick={() => {
+                  const next = !visual.editing
+                  if (next) setDesignOpen(false)
+                  visual.setEditing(next)
+                }}
+                aria-label="Edit text in the preview"
+                className={cn(
+                  'inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg active:bg-slate-100',
+                  visual.editing ? 'bg-blue-50 text-blue-700' : 'text-slate-600',
+                )}
+              >
+                <Type className="size-4" />
+              </Button>
+              <Button variant="ghost"
+                type="button"
+                onClick={() => {
+                  if (visual.editing) visual.setEditing(false)
+                  setDesignOpen(true)
+                }}
+                aria-label="Design and visual edit"
+                className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg text-slate-600 active:bg-slate-100"
+              >
+                <Palette className="size-4" />
+              </Button>
+            </>
           )}
           {base && (
             <a
@@ -1903,9 +1956,19 @@ function BuilderWorkspace({ id }: { id: string }) {
           setMobileTab('preview')
         }}
         onSetDevice={setDevice}
+        onToggleEditText={() => {
+          setPane('preview')
+          setMobileTab('preview')
+          const next = !visual.editing
+          if (next) setDesignOpen(false)
+          visual.setEditing(next)
+        }}
         onToggleVisualEdit={() => {
           setPane('preview')
-          setDesignOpen((v) => !v)
+          setMobileTab('preview')
+          const next = !designOpen
+          if (next && visual.editing) visual.setEditing(false)
+          setDesignOpen(next)
         }}
         onToggleExpandPreview={() => setPreviewExpanded((v) => !v)}
         onOpenPublish={() => setPublishOpen(true)}

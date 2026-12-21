@@ -169,9 +169,10 @@ export function HomeImagesShowcase() {
                 />
                 <Link
                   href="/images?prompt=Die-cut+corgi+puppy+sticker+wearing+sunglasses&style=die-cut-stickers&transparent=1&src=home-images"
-                  className="sr-only focus:not-sr-only focus:absolute focus:bottom-2 focus:rounded-full focus:bg-white focus:px-3 focus:py-1 focus:text-xs"
+                  aria-label="Remix Transparent PNG in Studio"
+                  className="absolute right-2.5 bottom-2.5 inline-flex min-h-[44px] items-center rounded-full border border-[#dce6f4] bg-white/95 px-3 text-xs font-medium text-[#0b1f33] shadow-sm backdrop-blur transition-colors hover:bg-[#eef4ff] hover:text-[#0f3fc4] sm:min-h-[34px]"
                 >
-                  Remix Transparent PNG in Studio
+                  Remix →
                 </Link>
               </div>
 

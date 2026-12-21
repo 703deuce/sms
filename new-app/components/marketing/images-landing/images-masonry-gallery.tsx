@@ -210,7 +210,7 @@ export function ImagesMasonryGallery() {
                 </div>
 
                 {/* Clean hover/focus overlay — zero permanent dark badges stamped on artwork */}
-                <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#0b1f33]/90 via-[#0b1f33]/55 to-transparent p-3 pt-10 opacity-0 transition-opacity duration-200 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100">
+                <div className="pointer-events-auto absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#0b1f33]/90 via-[#0b1f33]/55 to-transparent p-3 pt-10 opacity-100 transition-opacity duration-200 md:pointer-events-none md:opacity-0 md:group-hover:pointer-events-auto md:group-hover:opacity-100 md:group-focus-within:pointer-events-auto md:group-focus-within:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100">
                   <p className="line-clamp-2 text-xs leading-snug text-white/95">{tile.title}</p>
                   <Link
                     href={remixHref}

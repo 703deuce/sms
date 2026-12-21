@@ -20,6 +20,7 @@ import {
   Shield,
   Smartphone,
   Tablet,
+  Type,
   Users,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
@@ -34,6 +35,7 @@ export function BuilderCommandPalette({
   onClose,
   onSelectPanel,
   onSetDevice,
+  onToggleEditText,
   onToggleVisualEdit,
   onToggleExpandPreview,
   onOpenPublish,
@@ -44,6 +46,7 @@ export function BuilderCommandPalette({
   onClose: () => void
   onSelectPanel: (p: WorkspacePanel) => void
   onSetDevice: (d: 'desktop' | 'tablet' | 'mobile') => void
+  onToggleEditText?: () => void
   onToggleVisualEdit: () => void
   onToggleExpandPreview: () => void
   onOpenPublish: () => void
@@ -59,7 +62,8 @@ export function BuilderCommandPalette({
       { id: 'device-desktop', label: 'Desktop preview (100%)', group: 'Preview', shortcut: 'D', icon: Monitor, run: () => { onSelectPanel('preview'); onSetDevice('desktop') } },
       { id: 'device-tablet', label: 'Tablet preview (768px)', group: 'Preview', shortcut: 'T', icon: Tablet, run: () => { onSelectPanel('preview'); onSetDevice('tablet') } },
       { id: 'device-mobile', label: 'Mobile preview (390px)', group: 'Preview', shortcut: 'M', icon: Smartphone, run: () => { onSelectPanel('preview'); onSetDevice('mobile') } },
-      { id: 'visual-edit', label: 'Toggle Edit Text & Design Inspector', group: 'Actions', icon: Palette, run: onToggleVisualEdit },
+      { id: 'edit-text', label: 'Toggle Edit Text in Preview', group: 'Actions', icon: Type, run: () => onToggleEditText?.() },
+      { id: 'visual-edit', label: 'Toggle Design Inspector', group: 'Actions', icon: Palette, run: onToggleVisualEdit },
       { id: 'expand-preview', label: 'Toggle Expand Preview (Hide Chat)', group: 'Actions', icon: Maximize2, run: onToggleExpandPreview },
       { id: 'open-publish', label: 'Open Publish & Share', group: 'Actions', icon: Rocket, run: onOpenPublish },
       { id: 'refresh-preview', label: 'Refresh Live Preview', group: 'Actions', icon: RefreshCw, run: onRefreshPreview },
@@ -76,7 +80,7 @@ export function BuilderCommandPalette({
       { id: 'panel-history', label: 'Open Versions & Rollback', group: 'Workspace Panels', icon: History, run: () => onSelectPanel('history') },
       { id: 'panel-security', label: 'Open Security Check', group: 'Workspace Panels', icon: Shield, run: () => onSelectPanel('security') },
     ],
-    [onSelectPanel, onSetDevice, onToggleVisualEdit, onToggleExpandPreview, onOpenPublish, onRefreshPreview, onNewProject],
+    [onSelectPanel, onSetDevice, onToggleEditText, onToggleVisualEdit, onToggleExpandPreview, onOpenPublish, onRefreshPreview, onNewProject],
   )
 
   const filtered = useMemo(() => {

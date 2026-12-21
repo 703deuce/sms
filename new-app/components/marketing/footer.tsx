@@ -21,12 +21,19 @@ const cols = [
       { href: hrefs.app, label: 'Log in' },
     ],
   },
+  {
+    title: 'Legal',
+    links: [
+      { href: hrefs.terms, label: 'Terms of Service' },
+      { href: hrefs.privacy, label: 'Privacy Policy' },
+    ],
+  },
 ] as const
 
 export function MarketingFooter() {
   return (
     <footer id="site-footer" className="border-t border-border bg-muted/80">
-      <div className="mx-auto grid max-w-6xl gap-10 px-5 py-14 sm:px-8 md:grid-cols-[1.3fr_1fr_1fr]">
+      <div className="mx-auto grid max-w-6xl gap-10 px-5 py-14 sm:px-8 md:grid-cols-[1.3fr_1fr_1fr_0.9fr]">
         <div>
           <MarketingLogo />
           <p className="mt-4 max-w-xs text-sm leading-relaxed text-muted-foreground">

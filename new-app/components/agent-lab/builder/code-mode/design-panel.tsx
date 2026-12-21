@@ -68,8 +68,7 @@ export function DesignPanel({
     setStockErr(null)
     setStockSearched(true)
     try {
-      let r = await fetch(`/api/agent-lab/builder/media-search?q=${encodeURIComponent(clean)}`, { cache: 'no-store' })
-      if (!r.ok) r = await fetch(`/api/agent-lab/builder/stock-photos?q=${encodeURIComponent(clean)}`, { cache: 'no-store' })
+      const r = await fetch(`/api/agent-lab/builder/stock-photos?q=${encodeURIComponent(clean)}`, { cache: 'no-store' })
       const d = (await r.json().catch(() => null)) as { photos?: StockPhoto[]; error?: string } | null
       if (!r.ok) {
         setStockErr(d?.error || 'Could not search stock photos right now.')

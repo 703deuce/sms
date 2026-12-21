@@ -141,7 +141,7 @@ export function BuilderBentoAndPricing() {
 
             <div className="flex items-center justify-center">
               <span className="inline-flex items-center gap-1.5 rounded-full bg-primary px-4 py-2 text-xs font-semibold text-white shadow-sm">
-                1-Click Handoff
+                Built-In Full Stack
                 <ArrowRight className="size-3.5" aria-hidden />
               </span>
             </div>
@@ -150,9 +150,9 @@ export function BuilderBentoAndPricing() {
               <span className="inline-flex rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700">
                 Step 2 · Built-In DB, APIs &amp; Agent
               </span>
-              <h3 className="mt-3 text-xl font-semibold text-[#0b1f33]">Power it up with Transovo Agent</h3>
+              <h3 className="mt-3 text-xl font-semibold text-[#0b1f33]">Built-in Postgres, Auth & API Vault</h3>
               <p className="mt-2 text-sm leading-relaxed text-[#4b5f73]">
-                Hand your approved project to Transovo Agent — running inside its own isolated computer — to wire
+                Scale from landing page to full-stack SaaS right inside Builder — with managed Postgres, user auth, encrypted API Vault, and
                 built-in databases, forms, APIs, user login, and background automations.
               </p>
             </div>
@@ -229,7 +229,7 @@ export function BuilderBentoAndPricing() {
                   {[
                     'Unlimited design iterations without token-burn penalties',
                     'Custom domains with automatic TLS',
-                    '1-click handoff to Transovo Agent for DB, APIs & auth',
+                    'Built-in Postgres database, Auth & encrypted API Vault',
                     'Priority live previews & clean code export',
                   ].map((f) => (
                     <li key={f} className="flex items-start gap-2">

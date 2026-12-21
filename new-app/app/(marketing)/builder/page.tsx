@@ -42,7 +42,7 @@ const FAQ_ITEMS: FaqItem[] = [
       'It eliminates credit-burning debug loops. You approve real visual craft, responsive layouts, and verified links in minutes, then wire built-in databases, APIs, and login when the UI is locked.',
   },
   {
-    question: 'How does the 1-click handoff to Transovo Agent work?',
+    question: 'How do built-in Postgres, Auth, API Vault, and publishing work?',
     answer:
       'When your design is ready, Builder hands your full project context and files to Transovo Agent inside its isolated computer to wire real forms, databases, APIs, and automations.',
   },

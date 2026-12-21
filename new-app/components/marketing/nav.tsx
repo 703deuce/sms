@@ -9,7 +9,7 @@ import { PrimaryCta } from './cta'
 import { cn } from '../../lib/utils'
 import { Button } from '@/components/ui/button'
 
-export type MarketingPageKey = 'home' | 'free-chat' | 'ai-images' | 'builder' | 'ai-clipper' | 'video-editor'
+export type MarketingPageKey = 'home' | 'free-chat' | 'ai-images' | 'builder' | 'pricing' | 'terms' | 'privacy' | 'ai-clipper' | 'video-editor'
 
 const productLinks: { key: MarketingPageKey; href: string; label: string }[] = [
   { key: 'free-chat', href: hrefs.freeChat, label: 'Free Chat' },
@@ -30,8 +30,8 @@ function primaryCtaFor(current?: MarketingPageKey): { href: string; label: strin
 export function MarketingNav({ current }: { current?: MarketingPageKey }) {
   const [mobileOpen, setMobileOpen] = useState(false)
   const cta = primaryCtaFor(current)
-  const pricingHref = current === 'ai-images' || current === 'builder' ? '#pricing' : hrefs.pricing
-  const showPricing = current === 'home' || current === 'ai-images' || current === 'builder' || !current
+  const pricingHref = hrefs.pricing
+  const showPricing = true
 
   useEffect(() => {
     if (!mobileOpen) return

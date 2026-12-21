@@ -148,25 +148,9 @@ export function BuilderHome({
     }
   }
 
-  const handleDuplicate = async (p: BuilderProjectSummary) => {
-    try {
-      const r = await fetch(`/api/agent-lab/builder/projects/${encodeURIComponent(p.id)}/clone`, {
-        method: 'POST',
-      })
-      if (r.ok) {
-        const d = (await r.json().catch(() => ({}))) as { id?: string; project?: { id: string } }
-        const newId = d.id || d.project?.id
-        if (newId) {
-          router.push(`/app/agent-lab/builder?p=${encodeURIComponent(newId)}`)
-          return
-        }
-      }
-      // Graceful fallback when clone BE route is not yet live: prefill composer to create a copy
-      fillDraft(`Create a fresh copy inspired by "${p.title}" with the same structure and polished Harbor light craft.`)
-      window.scrollTo({ top: 0, behavior: 'smooth' })
-    } catch {
-      fillDraft(`Create a fresh copy inspired by "${p.title}" with the same structure and polished Harbor light craft.`)
-    }
+  const handleDuplicate = (p: BuilderProjectSummary) => {
+    fillDraft(`Create a fresh copy inspired by "${p.title}" with the same structure and polished Harbor light craft.`)
+    if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
   return (

@@ -141,7 +141,11 @@ export function useVisualEdits({ chat, base, status, frameRef, onSaved, onAskAge
     bridge.post({ type: 'clear-selection' })
   }, [bridge])
 
-  const frameQuery = origin && typeof window !== 'undefined' ? bridgeQuery(window.location.origin, bridge.session) : ''
+  const [clientOrigin, setClientOrigin] = useState('')
+  useEffect(() => {
+    setClientOrigin(window.location.origin)
+  }, [])
+  const frameQuery = origin && clientOrigin ? bridgeQuery(clientOrigin, bridge.session) : ''
 
   const save = useCallback(async () => {
     if (!status || !pending.length) return

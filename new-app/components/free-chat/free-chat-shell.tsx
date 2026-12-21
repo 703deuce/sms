@@ -94,6 +94,7 @@ import { cn } from '@/lib/utils'
 import { SHOW_PHASE2_NAV_SURFACES } from '@/lib/sidebar-nav'
 import { useDialogDismiss } from '@/components/free-chat/use-dialog-dismiss'
 import { Button } from '@/components/ui/button'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -698,6 +699,20 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
         const isImage = file.type.startsWith('image/') || /\.(png|jpe?g|webp|gif)$/i.test(file.name)
         const isVideo = !isImage && (file.type.startsWith('video/') || /\.(mp4|webm|mov|m4v|mpeg|mpg|avi)$/i.test(file.name))
         const isAudio = !isImage && !isVideo && (file.type.startsWith('audio/') || /\.(wav|mp3|m4a|ogg|flac|aac)$/i.test(file.name))
+        const isDocOrText =
+          !isImage &&
+          !isVideo &&
+          !isAudio &&
+          (file.type === 'application/pdf' ||
+            file.type === 'application/json' ||
+            file.type === 'application/xml' ||
+            file.type === 'text/xml' ||
+            file.type.startsWith('text/') ||
+            /\.(pdf|txt|md|csv|tsv|json|xml|yaml|yml|html|css|js|ts|tsx|jsx|py|sql|log)$/i.test(file.name))
+        if (!isImage && !isVideo && !isAudio && !isDocOrText) {
+          setUploadError(`"${file.name}" isn't a supported file type. Attach images, video, audio, PDFs, or text/CSV/code files.`)
+          continue
+        }
         const kind: PendingAttachment['kind'] = isImage ? 'image' : isVideo ? 'video' : isAudio ? 'audio' : 'file'
         const maxBytes = isImage ? 5 * 1024 * 1024 : isVideo ? 20 * 1024 * 1024 : isAudio ? 15 * 1024 * 1024 : 10 * 1024 * 1024
         if (file.size > maxBytes) {
@@ -1642,17 +1657,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [proModal, focusMenuOpen, editingMsgId, isMobileViewport, streaming, handleNewChat, handleStop, collapseMobileComposer])
 
-    // Close Focus menu on outside click
-  useEffect(() => {
-    if (!focusMenuOpen) return
-    const onDown = (e: MouseEvent) => {
-      if (focusMenuRef.current && !focusMenuRef.current.contains(e.target as Node)) {
-        setFocusMenuOpen(false)
-      }
-    }
-    document.addEventListener('mousedown', onDown)
-    return () => document.removeEventListener('mousedown', onDown)
-  }, [focusMenuOpen])
+  // Focus menu outside-click & Escape dismissal are handled natively by shadcn Popover
 
   // Restore the active thread after a reload (DEF-010). Runs in an effect so SSR markup is untouched.
   // Skipped when /chat?q=... auto-runs a new question, which starts its own conversation.
@@ -1976,40 +1981,50 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
             </Button>
             {!imageMode && (
               <>
-                {/* Quiet Focus selector */}
+                {/* Quiet Focus selector (portaled Popover so it never clips behind textarea) */}
                 <div className="relative shrink-0" ref={focusMenuRef}>
-                  <Button variant="ghost" size="sm"
-                    type="button"
-                    data-testid="focus-selector-btn"
-                    onClick={() => setFocusMenuOpen((v) => !v)}
-                    aria-haspopup="listbox"
-                    aria-expanded={focusMenuOpen}
-                    className={cn(
-                      'inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-all max-md:h-11',
-                      focus !== 'web'
-                        ? 'border-[#1652f0]/40 bg-[#eaf1ff] text-[#0f3fc4]'
-                        : 'border-border bg-[#f8fafc] text-[#334155] hover:border-[#1652f0]/35 hover:text-[#0f3fc4]',
-                    )}
-                  >
-                    {(() => {
-                      const ActiveIcon = FOCUS_OPTIONS.find((o) => o.id === focus)?.icon ?? Globe
-                      return <ActiveIcon className="size-3.5 shrink-0" aria-hidden />
-                    })()}
-                    <span>{FOCUS_OPTIONS.find((o) => o.id === focus)?.shortLabel ?? 'Web'}</span>
-                    <ChevronDown className={cn('size-3 transition-transform', focusMenuOpen && 'rotate-180')} aria-hidden />
-                  </Button>
-                  {focusMenuOpen && (
-                    <div
+                  <Popover open={focusMenuOpen} onOpenChange={setFocusMenuOpen}>
+                    <PopoverTrigger
+                      render={
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          type="button"
+                          data-testid="focus-selector-btn"
+                          aria-haspopup="listbox"
+                          aria-expanded={focusMenuOpen}
+                          className={cn(
+                            'inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-all max-md:h-11',
+                            focus !== 'web'
+                              ? 'border-[#1652f0]/40 bg-[#eaf1ff] text-[#0f3fc4]'
+                              : 'border-border bg-[#f8fafc] text-[#334155] hover:border-[#1652f0]/35 hover:text-[#0f3fc4]',
+                          )}
+                        />
+                      }
+                    >
+                      {(() => {
+                        const ActiveIcon = FOCUS_OPTIONS.find((o) => o.id === focus)?.icon ?? Globe
+                        return <ActiveIcon className="size-3.5 shrink-0" aria-hidden />
+                      })()}
+                      <span>{FOCUS_OPTIONS.find((o) => o.id === focus)?.shortLabel ?? 'Web'}</span>
+                      <ChevronDown className={cn('size-3 transition-transform', focusMenuOpen && 'rotate-180')} aria-hidden />
+                    </PopoverTrigger>
+                    <PopoverContent
+                      side="top"
+                      align="start"
+                      sideOffset={8}
                       role="listbox"
                       aria-label="Search focus"
                       data-testid="focus-selector-menu"
-                      className="fixed z-50 mt-1 w-48 overflow-hidden rounded-xl border border-[#dce5f0] bg-white p-1 shadow-[0_12px_32px_-12px_rgba(11,31,51,0.22)] sm:absolute sm:bottom-full sm:left-0 sm:mt-0 sm:mb-1.5"
+                      className="z-50 w-52 gap-0.5 rounded-xl border border-[#dce5f0] bg-white p-1 shadow-[0_12px_32px_-12px_rgba(11,31,51,0.22)] ring-0"
                     >
                       {FOCUS_OPTIONS.map((opt) => {
                         const Icon = opt.icon
                         const active = focus === opt.id
                         return (
-                          <Button variant="ghost" size="sm"
+                          <Button
+                            variant="ghost"
+                            size="sm"
                             key={opt.id}
                             type="button"
                             role="option"
@@ -2018,21 +2033,21 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
                               setFocus(opt.id)
                               setFocusMenuOpen(false)
                             }}
-                            className={cn('whitespace-normal', 
-                              'flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium transition-colors max-md:min-h-11',
+                            className={cn(
+                              'flex w-full justify-start gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium whitespace-normal transition-colors max-md:min-h-11',
                               active
-                                ? 'bg-[#eaf1ff] text-[#0f3fc4]'
+                                ? 'bg-[#eaf1ff] text-[#0f3fc4] hover:bg-[#eaf1ff] hover:text-[#0f3fc4]'
                                 : 'text-[#334155] hover:bg-[#f4f7fb] hover:text-[#0b1f33]',
                             )}
                           >
                             <Icon className="size-3.5 shrink-0" aria-hidden />
                             <span className="flex-1">{opt.label}</span>
-                            {active && <Check className="size-3.5 text-[#1652f0]" aria-hidden />}
+                            {active && <Check className="size-3.5 shrink-0 text-[#1652f0]" aria-hidden />}
                           </Button>
                         )
                       })}
-                    </div>
-                  )}
+                    </PopoverContent>
+                  </Popover>
                 </div>
 
                 {focus === 'site' && (
@@ -2262,8 +2277,8 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
         </div>
       </header>
 
-      {/* Main Content */}
-      <main id="main" className="relative flex flex-1 flex-col">
+      {/* Main Content (AppMain provides the single <main id="main"> landmark) */}
+      <div className="relative flex flex-1 flex-col">
         {!hasMessages && <FreeChatRibbon />}
 
         {!hasMessages ? (
@@ -2318,7 +2333,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
               }}
               className={cn(
                 'mx-auto w-full flex-1 px-4 pt-5 sm:px-6 sm:pt-7 lg:px-8',
-                activeResearchMsg ? 'max-w-[1240px] lg:flex lg:items-start lg:gap-7' : 'max-w-[920px]',
+                activeResearchMsg ? 'max-w-[1240px] lg:flex lg:items-stretch lg:gap-7' : 'max-w-[920px]',
               )}
             >
               <div className="min-w-0 flex-1 space-y-7">
@@ -2754,7 +2769,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
                       data-testid="scroll-to-bottom-fab"
                       aria-label="Scroll to bottom"
                       onClick={() => endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })}
-                      className="absolute -top-12 left-1/2 z-40 inline-flex size-9 -translate-x-1/2 items-center justify-center rounded-full max-md:size-11 border border-[#d6e0f0] bg-white/95 text-[#0b1f33] shadow-[0_6px_20px_-6px_rgba(11,31,51,0.28)] backdrop-blur transition-all hover:border-[#1652f0]/40 hover:bg-[#f4f8ff] hover:text-[#1652f0] whitespace-normal"
+                      className="absolute -top-5 right-3 z-40 inline-flex size-9 items-center justify-center rounded-full max-md:size-11 border border-[#d6e0f0] bg-white/95 text-[#0b1f33] shadow-[0_6px_20px_-6px_rgba(11,31,51,0.28)] backdrop-blur transition-all hover:border-[#1652f0]/40 hover:bg-[#f4f8ff] hover:text-[#1652f0] whitespace-normal"
                     >
                       <ArrowDown className="size-4" aria-hidden />
                     </Button>
@@ -2766,7 +2781,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
             </div>
           </>
         )}
-      </main>
+      </div>
 
       {proModal && <ProModeModal mode={proModal} onClose={() => setProModal(null)} />}
     </div>

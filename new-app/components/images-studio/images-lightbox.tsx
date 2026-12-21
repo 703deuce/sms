@@ -256,16 +256,16 @@ export function ImagesLightbox({
                   { id: 'dark', label: 'Dark' },
                 ] as const
               ).map((bg) => (
-                <Button variant="default"
+                <Button variant="ghost"
                   key={bg.id}
                   type="button"
                   onClick={() => setBackdrop(bg.id)}
                   aria-pressed={backdrop === bg.id}
                   className={cn(
-                    'rounded-full px-2.5 py-1 text-[11px] font-medium transition max-md:min-h-11 max-md:min-w-11',
+                    'h-auto rounded-full px-2.5 py-1 text-[11px] font-medium transition max-md:min-h-11 max-md:min-w-11',
                     backdrop === bg.id
-                      ? 'bg-slate-900 text-white'
-                      : 'text-slate-600 hover:text-slate-900',
+                      ? 'bg-slate-900 text-white hover:bg-slate-900 hover:text-white'
+                      : 'bg-transparent text-slate-700 hover:bg-slate-100 hover:text-slate-950',
                   )}
                 >
                   {bg.label}

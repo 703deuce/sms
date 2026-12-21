@@ -5,6 +5,7 @@ import { useState } from 'react'
 import { ArrowRight, Check, Lock, Sparkles, X } from 'lucide-react'
 import { hrefs } from '../links'
 import { Button } from '@/components/ui/button'
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 
 const TRUST_ROWS = [
   {
@@ -218,70 +219,67 @@ export function ImagesPricingAndTrust() {
         </div>
       </section>
 
-      {/* Specialty Style Pack Preview Modal (IMG-LP-011) */}
-      {packModalOpen ? (
-        <div
-          role="dialog"
-          aria-modal="true"
+      {/* Specialty Style Pack Preview Modal (IMG-LP-011 — shadcn Dialog with Escape + focus trap) */}
+      <Dialog open={packModalOpen} onOpenChange={setPackModalOpen}>
+        <DialogContent
+          showCloseButton={false}
           aria-label="Specialty Style Pack Preview"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#0b1f33]/60 p-4 backdrop-blur-xs"
-          onClick={() => setPackModalOpen(false)}
+          className="max-h-[90dvh] w-full max-w-2xl overflow-y-auto rounded-3xl border border-[#dce6f4] bg-white p-5 shadow-2xl ring-0 sm:max-w-2xl sm:p-6"
         >
-          <div
-            className="max-h-[90dvh] w-full max-w-2xl overflow-y-auto rounded-3xl border border-[#dce6f4] bg-white p-5 shadow-2xl sm:p-6"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <span className="rounded-full bg-[#eef4ff] px-2.5 py-1 text-[11px] font-semibold text-[#0f3fc4]">
-                  Coming Soon · Placeholder ($9/pack)
-                </span>
-                <h3 className="mt-2 text-xl font-semibold text-[#0b1f33]">Commercial &amp; Brand Style Pack</h3>
+          <DialogHeader className="flex flex-row items-start justify-between gap-3">
+            <div>
+              <span className="rounded-full bg-[#eef4ff] px-2.5 py-1 text-[11px] font-semibold text-[#0f3fc4]">
+                Coming Soon · Placeholder ($9/pack)
+              </span>
+              <DialogTitle className="mt-2 text-xl font-semibold text-[#0b1f33]">
+                Commercial &amp; Brand Style Pack
+              </DialogTitle>
+            </div>
+            <Button
+              variant="ghost"
+              type="button"
+              onClick={() => setPackModalOpen(false)}
+              aria-label="Close style pack preview"
+              className="flex size-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-[#dce6f4] text-[#4b5f73] hover:bg-muted hover:text-[#0b1f33]"
+            >
+              <X className="size-5" aria-hidden />
+            </Button>
+          </DialogHeader>
+
+          <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+            {PACK_PREVIEWS.map((item) => (
+              <div key={item.title} className="overflow-hidden rounded-xl border border-[#dce6f4] bg-muted">
+                <img
+                  src={item.src}
+                  alt={item.title}
+                  width={320}
+                  height={240}
+                  className="aspect-[4/3] w-full object-cover"
+                />
+                <p className="bg-white px-2.5 py-1.5 text-xs font-medium text-[#0b1f33]">{item.title}</p>
               </div>
-              <Button variant="ghost"
-                type="button"
-                onClick={() => setPackModalOpen(false)}
-                aria-label="Close style pack preview"
-                className="flex size-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-[#dce6f4] text-[#4b5f73] hover:bg-muted hover:text-[#0b1f33]"
-              >
-                <X className="size-5" aria-hidden />
-              </Button>
-            </div>
-
-            <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-3">
-              {PACK_PREVIEWS.map((item) => (
-                <div key={item.title} className="overflow-hidden rounded-xl border border-[#dce6f4] bg-muted">
-                  <img
-                    src={item.src}
-                    alt={item.title}
-                    width={320}
-                    height={240}
-                    className="aspect-[4/3] w-full object-cover"
-                  />
-                  <p className="bg-white px-2.5 py-1.5 text-xs font-medium text-[#0b1f33]">{item.title}</p>
-                </div>
-              ))}
-            </div>
-
-            <div className="mt-5 flex flex-col gap-2 border-t border-[#eef3fa] pt-4 sm:flex-row sm:justify-end">
-              <Button variant="ghost"
-                type="button"
-                onClick={() => setPackModalOpen(false)}
-                className="inline-flex min-h-[44px] items-center justify-center rounded-full border border-[#dce6f4] px-5 text-sm font-medium text-[#334155] hover:bg-muted"
-              >
-                Close
-              </Button>
-              <Link
-                href="/images?src=lp-pack-modal"
-                className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full bg-primary px-6 text-sm font-medium text-white hover:bg-[#0f3fc4]"
-              >
-                Try Free Styles Now
-                <ArrowRight className="size-4" aria-hidden />
-              </Link>
-            </div>
+            ))}
           </div>
-        </div>
-      ) : null}
+
+          <div className="mt-5 flex flex-col gap-2 border-t border-[#eef3fa] pt-4 sm:flex-row sm:justify-end">
+            <Button
+              variant="ghost"
+              type="button"
+              onClick={() => setPackModalOpen(false)}
+              className="inline-flex min-h-[44px] items-center justify-center rounded-full border border-[#dce6f4] px-5 text-sm font-medium text-[#334155] hover:bg-muted"
+            >
+              Close
+            </Button>
+            <Link
+              href="/images?src=lp-pack-modal"
+              className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full bg-primary px-6 text-sm font-medium text-white hover:bg-[#0f3fc4]"
+            >
+              Try Free Styles Now
+              <ArrowRight className="size-4" aria-hidden />
+            </Link>
+          </div>
+        </DialogContent>
+      </Dialog>
     </>
   )
 }

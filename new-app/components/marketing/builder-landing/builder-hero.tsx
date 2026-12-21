@@ -2,9 +2,10 @@
 
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { ArrowRight, Check, RefreshCw, Sparkles, Zap } from 'lucide-react'
 import { cn } from '../../../lib/utils'
+import { sendFunnelEvent } from '@/lib/marketing-funnel'
 import { HarborEyebrow } from '../shared/harbor-primitives'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
@@ -147,6 +148,10 @@ export function BuilderLandingHero() {
   const [prompt, setPrompt] = useState('')
   const [shuffleOffset, setShuffleOffset] = useState(0)
 
+  useEffect(() => {
+    sendFunnelEvent({ event: 'builder_lp_view', page: '/builder', src: 'builder-hero' })
+  }, [])
+
   const currentType = PROJECT_TYPES.find((t) => t.id === projectType) ?? PROJECT_TYPES[0]
   const orderedChips = currentType.chips.map((_, i, arr) => arr[(i + shuffleOffset) % arr.length])
 
@@ -158,6 +163,7 @@ export function BuilderLandingHero() {
       src: 'lp-builder-hero',
     })
     if (text) params.set('prompt', text)
+    sendFunnelEvent({ event: 'builder_lp_prompt_submit', page: '/builder', src: 'builder-hero', mode: mode === 'plan' ? 'plan' : 'fast' })
     router.push('/app/agent-lab/builder?' + params.toString())
   }
 
@@ -329,7 +335,7 @@ export function BuilderLandingHero() {
           {[
             'No login required to try',
             'Instant *.sites.transovo.ai preview',
-            '1-click handoff to Transovo Agent',
+            '1-click live publish & clean ZIP export',
           ].map((item) => (
             <li key={item} className="inline-flex items-center gap-1.5">
               <Check className="size-4 text-emerald-600" aria-hidden />

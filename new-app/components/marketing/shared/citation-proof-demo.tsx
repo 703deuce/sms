@@ -239,26 +239,68 @@ export function CitationProofDemo({
               <p>
                 <strong>Stripe</strong> keeps pricing flat and predictable for startups and SMBs at{' '}
                 <strong>2.9% + $0.30 per domestic card charge</strong> with zero monthly platform fee{' '}
-                <span className="inline-flex items-center rounded-full bg-[#e8f0ff] px-2 py-0.5 text-xs font-semibold text-[#0f3fc4]">
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  type="button"
+                  onClick={() => setActiveCite(1)}
+                  aria-pressed={activeCite === 1}
+                  aria-label="Inspect source 1"
+                  data-testid="demo-inline-cite-1"
+                  className={cn(
+                    'mx-0.5 inline-flex h-auto min-h-6 items-center rounded-full px-2 py-0.5 text-xs font-semibold transition-all',
+                    activeCite === 1
+                      ? 'bg-primary text-white ring-2 ring-primary/25 hover:bg-primary hover:text-white'
+                      : 'bg-[#e8f0ff] text-[#0f3fc4] hover:bg-[#d8e6ff] hover:text-[#0f3fc4]',
+                  )}
+                >
                   [1]
-                </span>
+                </Button>
                 .
               </p>
               <p>
                 <strong>Adyen</strong> uses an <strong>Interchange++</strong> structure —{' '}
                 <strong>$0.13 processing fee + card network interchange</strong> — which typically beats flat-rate
                 pricing once monthly volume scales{' '}
-                <span className="inline-flex items-center rounded-full bg-[#e8f0ff] px-2 py-0.5 text-xs font-semibold text-[#0f3fc4]">
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  type="button"
+                  onClick={() => setActiveCite(2)}
+                  aria-pressed={activeCite === 2}
+                  aria-label="Inspect source 2"
+                  data-testid="demo-inline-cite-2"
+                  className={cn(
+                    'mx-0.5 inline-flex h-auto min-h-6 items-center rounded-full px-2 py-0.5 text-xs font-semibold transition-all',
+                    activeCite === 2
+                      ? 'bg-primary text-white ring-2 ring-primary/25 hover:bg-primary hover:text-white'
+                      : 'bg-[#e8f0ff] text-[#0f3fc4] hover:bg-[#d8e6ff] hover:text-[#0f3fc4]',
+                  )}
+                >
                   [2]
-                </span>
+                </Button>
                 .
               </p>
               <p>
                 For cross-border checkout, factor in Stripe&rsquo;s <strong>+1.5% international card fee</strong> plus{' '}
                 <strong>+1% when currency conversion is needed</strong>{' '}
-                <span className="inline-flex items-center rounded-full bg-[#e8f0ff] px-2 py-0.5 text-xs font-semibold text-[#0f3fc4]">
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  type="button"
+                  onClick={() => setActiveCite(3)}
+                  aria-pressed={activeCite === 3}
+                  aria-label="Inspect source 3"
+                  data-testid="demo-inline-cite-3"
+                  className={cn(
+                    'mx-0.5 inline-flex h-auto min-h-6 items-center rounded-full px-2 py-0.5 text-xs font-semibold transition-all',
+                    activeCite === 3
+                      ? 'bg-primary text-white ring-2 ring-primary/25 hover:bg-primary hover:text-white'
+                      : 'bg-[#e8f0ff] text-[#0f3fc4] hover:bg-[#d8e6ff] hover:text-[#0f3fc4]',
+                  )}
+                >
                   [3]
-                </span>
+                </Button>
                 .
               </p>
             </div>

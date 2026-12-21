@@ -9,7 +9,7 @@ import { ChatFeatureBentoAndCompare } from '../../../components/marketing/chat-l
 import { CitationProofDemo } from '../../../components/marketing/shared/citation-proof-demo'
 import { StickyMobileCta } from '../../../components/marketing/shared/harbor-primitives'
 
-const title = 'Free AI Chat with Verified Live Citations — No Sign-Up | Transovo AI'
+const title = 'Free AI Chat with Verified Live Citations — No Sign-Up'
 const description =
   'Ask anything and verify every claim with highlighted source passages, YouTube transcript citations, file uploads, and exact math. 100% free and unlimited on Transovo AI.'
 
