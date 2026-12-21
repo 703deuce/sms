@@ -46,7 +46,7 @@ import { useSidebar } from '@/components/ui/sidebar'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { ProgressDock } from '@/components/agent-lab/agent-lab-progress'
 import { deriveProgress } from '@/lib/agent-lab/progress'
-import { previewBase } from '@/components/agent-lab/agent-lab-preview-card'
+import { BuilderPreviewStatusContext, previewBase, type BuilderPreviewStatusMap } from '@/components/agent-lab/agent-lab-preview-card'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { cn } from '@/lib/utils'
@@ -680,6 +680,28 @@ function BuilderWorkspace({ id }: { id: string }) {
   const displayVersion = previewVersion(pv, current) ?? versions.length
   const pubState = publishState(curEntry, localRec, displayVersion)
   const base = current ? previewBase(current) : null
+  // Preview kind/name/status for the pane and the chat preview cards, derived from the preview registry (loaded once via
+  // GET /api/agent-lab/builder/previews and kept current by `builder` frames on the live SSE stream). This replaces the
+  // separate preview readiness requests that used to land seconds after load.
+  const paneStatus = useMemo<PreviewStatus | null>(() => {
+    if (!current) return null
+    if (curEntry?.status === 'missing' || curEntry?.status === 'expired') return null
+    return {
+      name: curEntry?.name || current,
+      kind: curEntry?.kind || 'static',
+      ...(typeof curEntry?.version === 'number' ? { version: curEntry.version } : {}),
+    }
+  }, [current, curEntry])
+  const cardStatuses = useMemo<BuilderPreviewStatusMap>(() => {
+    const map: BuilderPreviewStatusMap = {}
+    for (const p of pv.previews) {
+      map[p.key] = {
+        ...(p.kind ? { kind: p.kind } : {}),
+        ...(p.status ? { status: p.status } : {}),
+      }
+    }
+    return map
+  }, [pv.previews])
 
   const [mobileTab, setMobileTab] = useState<'chat' | 'preview'>('chat')
   const [moreOpen, setMoreOpen] = useState(false)
@@ -1015,7 +1037,9 @@ function BuilderWorkspace({ id }: { id: string }) {
             </div>
           </div>
         ) : (
-          <CustomerThread items={items as never} live={running} />
+          <BuilderPreviewStatusContext.Provider value={cardStatuses}>
+            <CustomerThread items={items as never} live={running} />
+          </BuilderPreviewStatusContext.Provider>
         )}
         <QuestionCards id={id} open={questions} />
         <SelfCheckShots chat={id} running={running} since={lastAskAt} />
@@ -1421,6 +1445,7 @@ function BuilderWorkspace({ id }: { id: string }) {
             mobileFullscreen={isMobile}
             query={visual.frameQuery}
             onStatus={setPStatus}
+            previewStatus={paneStatus}
           />
 
           {/* Transparent pointer-event overlay during split-pane drag so iframe never steals mousemove (BLD-UX-003) */}

@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { createContext, useContext, useEffect, useMemo, useState } from 'react'
 import { ExternalLink, Play, Smartphone, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
@@ -14,6 +14,15 @@ export const SITES_DOMAIN = 'sites.transovo.ai'
 export const previewBase = (key: string) => (/^p[a-z2-7]{20}$/.test(key) ? `/api/agent-lab/preview/${key}` : `https://${key}.${SITES_DOMAIN}`)
 
 type Status = { title?: string; kind?: string; status?: string; phone?: string; expo_go?: string }
+
+/**
+ * Builder workspace (zero polling / zero redundant requests): the Builder page already knows every preview's kind and
+ * status from GET /api/agent-lab/builder/previews and the live-stream `builder` frames, so it provides them here and the
+ * cards render from that instead of each firing its own GET /api/agent-lab/preview-status. `null` = not inside the Builder,
+ * so cards (Agent Lab chat replies) check readiness once on mount through the same-origin proxy as before.
+ */
+export type BuilderPreviewStatusMap = Record<string, Status>
+export const BuilderPreviewStatusContext = createContext<BuilderPreviewStatusMap | null>(null)
 
 const KIND: Record<string, string> = { server: 'Live app', expo: 'Phone app', static: 'Live site', viewer: 'Viewer' }
 
@@ -40,9 +49,12 @@ export function PreviewCards({ text }: { text: string }) {
 
 function PreviewCard({ id }: { id: string }) {
   const base = previewBase(id)
-  const [st, setSt] = useState<Status | null>(null)
+  const [fetched, setSt] = useState<Status | null>(null)
   const [open, setOpen] = useState(false)
+  const known = useContext(BuilderPreviewStatusContext)
+  const st = known ? (known[id] ?? { status: 'live' }) : fetched
   useEffect(() => {
+    if (known) return
     let live = true
     // Slug previews live on another origin (*.sites.transovo.ai): check readiness through our same-origin API so the
     // browser never makes a cross-origin request that fails CORS. Preview-id bases are already same-origin.
@@ -54,7 +66,7 @@ function PreviewCard({ id }: { id: string }) {
       .then((j) => { if (live) setSt(j ?? { status: 'missing' }) })
       .catch(() => { if (live) setSt({ status: 'missing' }) })
     return () => { live = false }
-  }, [base])
+  }, [base, known])
   const phone = st?.kind === 'expo'
   const frameSrc = phone ? `${base}/__preview/phone` : `${base}/`
   const asleep = st?.status === 'sleeping' || st?.status === 'crashed'

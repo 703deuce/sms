@@ -26,12 +26,15 @@ describe('Builder preview iframe carries the visual-edit bridge query (BLD-FEAT-
   it('derives the preview slug for the same-origin status proxy', () => {
     expect(previewSlugFromBase(base)).toBe('meridian-dental-ops-8r45')
   })
-  it('workspace passes frameQuery and onStatus into PreviewPane, and PreviewPane uses the same-origin status proxy', () => {
+  it('workspace passes frameQuery and onStatus into PreviewPane, and PreviewPane reads status from the registry without preview-status requests', () => {
     const page = readFileSync('components/agent-lab/builder/builder-page.tsx', 'utf8')
     expect(page).toContain('query={visual.frameQuery}')
     expect(page).toContain('onStatus={setPStatus}')
     const pane = readFileSync('components/agent-lab/builder/preview-pane.tsx', 'utf8')
-    expect(pane).toContain('/api/agent-lab/preview-status?slug=')
+    expect(pane).not.toContain('/api/agent-lab/preview-status')
+    expect(pane).not.toContain('fetch(')
+    expect(page).toContain('previewStatus={paneStatus}')
+    expect(page).toContain('<BuilderPreviewStatusContext.Provider value={cardStatuses}>')
     expect(pane).not.toContain('`${base}/__preview/status`')
   })
 })

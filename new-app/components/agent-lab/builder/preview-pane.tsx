@@ -37,6 +37,7 @@ export function PreviewPane({
   mobileFullscreen = false,
   query = '',
   onStatus,
+  previewStatus = null,
 }: {
   base: string | null
   route?: string
@@ -63,46 +64,31 @@ export function PreviewPane({
   mobileFullscreen?: boolean
   /** Visual-edit bridge query from useVisualEdits (`?al-edit=<builder origin>&al-s=<session>`), merged after the cache-busting `r`. */
   query?: string
-  /** Preview kind/name from the same-origin status proxy; drives visual-edit `supported`. */
+  /** Reports the preview kind/name (from the Builder preview registry, kept current by the live stream); drives visual-edit `supported`. */
   onStatus?: (s: PreviewStatus | null) => void
+  /** Kind/name/version of the preview at `base`, from the Builder preview registry. No extra network request. */
+  previewStatus?: PreviewStatus | null
 }) {
   const src = base ? buildPreviewFrameSrc(base, route, frameKey, query, stage === 3 && previewAsSignedIn) : null
   const [loaded, setLoaded] = useState(false)
 
   const cleanRoute = route.startsWith('/') ? route : `/${route}`
 
+  // Zero redundant requests: kind/name come from the preview registry the Builder already loads (GET
+  // /api/agent-lab/builder/previews) and keeps current through `builder` frames on the live SSE stream, instead of a
+  // separate preview readiness request on every mount and every iframe reload.
+  const statusName = previewStatus?.name ?? null
+  const statusKind = previewStatus?.kind ?? null
+  const statusVersion = previewStatus?.version
   useEffect(() => {
     if (!onStatus) return
-    if (!base) {
+    if (!base || !statusKind) {
       onStatus(null)
       return
     }
-    let live = true
     const slug = previewSlugFromBase(base)
-    if (!slug) {
-      onStatus(null)
-      return
-    }
-    // Same-origin proxy: fetching <slug>.sites.transovo.ai/__preview/status from the browser fails CORS.
-    fetch(`/api/agent-lab/preview-status?slug=${encodeURIComponent(slug)}`, { cache: 'no-store' })
-      .then(async (r) => (r.ok ? ((await r.json().catch(() => null)) as Record<string, unknown> | null) : null))
-      .then((j) => {
-        if (!live) return
-        if (!j || j.status === 'missing') {
-          onStatus(null)
-          return
-        }
-        const kind = typeof j.kind === 'string' ? j.kind : 'static'
-        const name = typeof j.name === 'string' && j.name ? j.name : slug
-        onStatus({ name, kind, ...(typeof j.version === 'number' ? { version: j.version } : {}) })
-      })
-      .catch(() => {
-        if (live) onStatus(null)
-      })
-    return () => {
-      live = false
-    }
-  }, [base, frameKey, onStatus])
+    onStatus({ name: statusName || slug || statusKind, kind: statusKind, ...(typeof statusVersion === 'number' ? { version: statusVersion } : {}) })
+  }, [base, onStatus, statusName, statusKind, statusVersion])
 
   useEffect(() => {
     setLoaded(false)
