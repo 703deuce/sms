@@ -93,35 +93,54 @@ export function LayoutNudgeToolbar({
       extra?: { fromIndex?: number; toIndex?: number; direction?: 'up' | 'down' },
       pushUndo = true,
     ) => {
-      if (pushUndo) {
-        setHistory((h) => [...h.slice(-24), { layout, slots, steps: 1 }])
-        setRedoStack([])
+      const patch = buildVisualEditPatch(activeEl, action, { ...nextLayout, ...extra })
+      // A patch with no source file, element id or tagged location can never be written back (the backend
+      // answers 400 "file is required"). Refuse honestly instead of posting a save that cannot succeed.
+      if (!patch.file && !patch.elementId && !patch.dataTransovoLoc) {
+        setStatusMsg('Select a section in the preview first — layout changes save against the selected section’s source.')
+        return
       }
+      const prevLayout = layout
+      const prevSlots = slots
       setLayout(nextLayout)
       setSlots(nextSlots)
-
-      const patch = buildVisualEditPatch(activeEl, action, { ...nextLayout, ...extra })
       onApplyLive?.(patch)
 
       setSaving(true)
       setStatusMsg(null)
+      // On any failure the preview and the local state go back to the last saved layout: what the customer
+      // sees must never claim a state the source does not have.
+      const rollback = () => {
+        setLayout(prevLayout)
+        setSlots(prevSlots)
+        onApplyLive?.(buildVisualEditPatch(activeEl, action, { ...prevLayout, ...extra }))
+      }
       try {
         const res = await fetch(endpoint, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify(toVisualEditRequest(patch, viewport, app)),
         })
-        const data = (await res.json().catch(() => null)) as { ok?: boolean; canUndo?: boolean; canRedo?: boolean } | null
-        if (res.ok && data?.ok !== false) {
-          setServerHistory({ canUndo: data?.canUndo ?? true, canRedo: data?.canRedo ?? false })
+        const data = (await res.json().catch(() => null)) as { ok?: boolean; error?: string; canUndo?: boolean; canRedo?: boolean } | null
+        if (res.ok && data && data.ok !== false && !data.error) {
+          // Only a confirmed write earns an undo step, so the local history and the server's history stay in
+          // step (before, a failed save still stacked local history and Undo/Redo diverged from the source).
+          if (pushUndo) {
+            setHistory((h) => [...h.slice(-24), { layout: prevLayout, slots: prevSlots, steps: 1 }])
+            setRedoStack([])
+          }
+          setServerHistory({ canUndo: data.canUndo ?? true, canRedo: data.canRedo ?? false })
           setStatusMsg('Saved to your site')
           onSaved?.()
         } else if (res.status === 401 || res.status === 403) {
+          rollback()
           setStatusMsg('Shown in preview only — sign in again to save layout changes to your site.')
         } else {
-          setStatusMsg('Shown in preview only — we could not save this layout change to your site. Try again.')
+          rollback()
+          setStatusMsg(data?.error ? `Shown in preview only — ${data.error}` : 'Shown in preview only — we could not save this layout change to your site. Try again.')
         }
       } catch {
+        rollback()
         setStatusMsg('Shown in preview only — we could not save this layout change to your site. Try again.')
       } finally {
         setSaving(false)
@@ -136,43 +155,50 @@ export function LayoutNudgeToolbar({
       if (running || saving) return
       // A multi-position drag is several adjacent swaps on the server, so undo/redo replays the same number of steps.
       const repeats = Math.max(1, (action === 'undo' ? history[history.length - 1]?.steps : redoStack[redoStack.length - 1]?.steps) ?? 1)
-      if (action === 'undo' && history.length) {
-        const prev = history[history.length - 1]
-        setHistory((h) => h.slice(0, -1))
-        setRedoStack((r) => [...r, { layout, slots, steps: prev.steps }])
-        setLayout(prev.layout)
-        setSlots(prev.slots)
-        onApplyLive?.(buildVisualEditPatch(activeEl, 'spacing', prev.layout))
-      } else if (action === 'redo' && redoStack.length) {
-        const next = redoStack[redoStack.length - 1]
-        setRedoStack((r) => r.slice(0, -1))
-        setHistory((h) => [...h, { layout, slots, steps: next.steps }])
-        setLayout(next.layout)
-        setSlots(next.slots)
-        onApplyLive?.(buildVisualEditPatch(activeEl, 'spacing', next.layout))
-      } else if (!(action === 'undo' ? serverHistory.canUndo : serverHistory.canRedo)) {
+      const localEntry = action === 'undo' ? history[history.length - 1] : redoStack[redoStack.length - 1]
+      if (!localEntry && !(action === 'undo' ? serverHistory.canUndo : serverHistory.canRedo)) {
         return
       }
       setSaving(true)
       setStatusMsg(null)
       try {
         let res: Response | null = null
-        let data: { ok?: boolean; canUndo?: boolean; canRedo?: boolean } | null = null
+        let data: { ok?: boolean; error?: string; canUndo?: boolean; canRedo?: boolean } | null = null
         for (let i = 0; i < repeats; i++) {
           res = await fetch(endpoint, {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
             body: JSON.stringify({ action, ...(app ? { app } : {}), viewport: viewport === 'mobile' ? 'mobile' : 'desktop', rebuild: i === repeats - 1 }),
           })
-          data = (await res.json().catch(() => null)) as { ok?: boolean; canUndo?: boolean; canRedo?: boolean } | null
-          if (!res.ok || data?.ok === false) break
+          data = (await res.json().catch(() => null)) as { ok?: boolean; error?: string; canUndo?: boolean; canRedo?: boolean } | null
+          if (!res.ok || !data || data.ok === false || data.error) break
         }
-        if (res && res.ok && data?.ok !== false) {
-          setServerHistory({ canUndo: data?.canUndo ?? false, canRedo: data?.canRedo ?? false })
+        if (res && res.ok && data && data.ok !== false && !data.error) {
+          // The server confirmed: only now move the local state, so a failed undo/redo never leaves the
+          // preview showing a state the source does not have.
+          if (action === 'undo' && localEntry) {
+            setHistory((h) => h.slice(0, -1))
+            setRedoStack((r) => [...r, { layout, slots, steps: localEntry.steps }])
+            setLayout(localEntry.layout)
+            setSlots(localEntry.slots)
+            onApplyLive?.(buildVisualEditPatch(activeEl, 'spacing', localEntry.layout))
+          } else if (action === 'redo' && localEntry) {
+            setRedoStack((r) => r.slice(0, -1))
+            setHistory((h) => [...h, { layout, slots, steps: localEntry.steps }])
+            setLayout(localEntry.layout)
+            setSlots(localEntry.slots)
+            onApplyLive?.(buildVisualEditPatch(activeEl, 'spacing', localEntry.layout))
+          }
+          // A successful undo always creates a redoable step (and a redo an undoable one): when the server
+          // does not report the flags, keep the action's own consequence instead of forcing Redo disabled.
+          setServerHistory({
+            canUndo: data.canUndo ?? (action === 'redo' ? true : serverHistory.canUndo),
+            canRedo: data.canRedo ?? (action === 'undo' ? true : serverHistory.canRedo),
+          })
           setStatusMsg(action === 'undo' ? 'Undid the last layout change' : 'Redid the layout change')
           onSaved?.()
         } else {
-          setStatusMsg(action === 'undo' ? 'We could not undo that layout change. Try again.' : 'We could not redo that layout change. Try again.')
+          setStatusMsg(data?.error ?? (action === 'undo' ? 'We could not undo that layout change. Try again.' : 'We could not redo that layout change. Try again.'))
         }
       } catch {
         setStatusMsg(action === 'undo' ? 'We could not undo that layout change. Try again.' : 'We could not redo that layout change. Try again.')
@@ -250,20 +276,30 @@ export function LayoutNudgeToolbar({
       return
     }
     const nextSlots = single ? slots : reorderSections(slots, fromIndex, toIndex)
+    const prevSlots = slots
+    const prevLayout = layout
     setHistory((h) => [...h.slice(-24), { layout, slots, steps: bodies.length }])
     setRedoStack([])
     setSlots(nextSlots)
     onApplyLive?.(buildVisualEditPatch(activeEl, 'reorder', { ...layout, fromIndex, toIndex, direction: toIndex < fromIndex ? 'up' : 'down' }))
     setSaving(true)
     setStatusMsg(null)
+    // A failed save restores the previous order everywhere (list, preview, undo stack): the reorder only
+    // counts once the source write has actually landed.
+    const rollback = () => {
+      setHistory((h) => h.slice(0, -1))
+      setSlots(prevSlots)
+      onApplyLive?.(buildVisualEditPatch(activeEl, 'reorder', { ...prevLayout, fromIndex: toIndex, toIndex: fromIndex, direction: toIndex < fromIndex ? 'down' : 'up' }))
+    }
     try {
-      type StepResult = { ok?: boolean; canUndo?: boolean; canRedo?: boolean }
+      type StepResult = { ok?: boolean; error?: string; canUndo?: boolean; canRedo?: boolean }
       let last: StepResult | null = null
       for (const body of bodies) {
         const res = await fetch(endpoint, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
         last = (await res.json().catch(() => null)) as StepResult | null
-        if (!res.ok || last?.ok === false) {
-          setStatusMsg('Shown in preview only — we could not save this new section order to your site. Try again.')
+        if (!res.ok || !last || last.ok === false || last.error) {
+          rollback()
+          setStatusMsg(last?.error ? `Shown in preview only — ${last.error}` : 'Shown in preview only — we could not save this new section order to your site. Try again.')
           return
         }
       }
@@ -271,6 +307,7 @@ export function LayoutNudgeToolbar({
       setStatusMsg('Saved to your site')
       onSaved?.()
     } catch {
+      rollback()
       setStatusMsg('Shown in preview only — we could not save this new section order to your site. Try again.')
     } finally {
       setSaving(false)

@@ -81,9 +81,10 @@ import {
   type WorkspacePanel,
 } from '@/lib/agent-lab/builder-ux'
 import type { SecurityResult } from '@/lib/server/agent-lab-harness'
-import { liveEdits } from '@/lib/agent-lab/builder-code'
+import { liveEdits, pendingFiles, type ChangesState } from '@/lib/agent-lab/builder-code'
 import { cellText, changedValues, insertValues, rowKey, type CellText } from '@/lib/agent-lab/builder-data'
 import { codeAction, useChanges } from './code-mode/api'
+import { useRedo } from './code-mode/redo'
 import { ChangedFilesBar } from './code-mode/changed-files-bar'
 import { CodePanel, type CodeFile } from './code-mode/code-panel'
 import { DesignPanel } from './code-mode/design-panel'
@@ -915,6 +916,43 @@ function BuilderWorkspace({ id }: { id: string }) {
     onAskAgent: useCallback((t: string) => setDraft(t), []),
     running,
   })
+  // Undo/redo for the visual-edit bar and the Design inspector, over the same edit history the save paths
+  // produce (the changes/review state): Undo reverse-applies the newest unsettled change set through op 'undo'
+  // with its {seq, index, hunk} refs, wrapped in useRedo.track so Redo re-applies exactly what was undone via
+  // op 'redo' ({since: heads, keys}). (The old wiring posted {app} to both ops — a payload neither contract
+  // accepts — and swallowed every error, so the buttons were inert and silent.)
+  const veRedo = useRedo(id, () => {
+    onCodeChanged()
+    setFrameKey((k) => k + 1)
+  })
+  const visualSetError = visual.setError
+  useEffect(() => {
+    if (veRedo.err) visualSetError(veRedo.err)
+  }, [veRedo.err, visualSetError])
+  const undoLastChange = async () => {
+    try {
+      const r = await fetch(`/api/agent-lab/builder/changes?chat=${encodeURIComponent(id)}`, { cache: 'no-store' })
+      const st = (await r.json().catch(() => null)) as (ChangesState & { error?: string }) | null
+      if (!r.ok || !st) throw new Error(st?.error || `Request failed (${r.status})`)
+      const files = pendingFiles(st)
+      if (!files.length) {
+        visualSetError('Nothing to undo — the last change is already settled.')
+        return
+      }
+      await veRedo.track(
+        `Undid ${files.length} file${files.length === 1 ? '' : 's'}.`,
+        files.flatMap((f) => f.refs.map((x) => ({ seq: x.seq, index: x.index, hunk: null }))),
+        async () => {
+          for (const f of files) for (const x of f.refs) await codeAction(id, 'undo', { seq: x.seq, index: x.index, hunk: null })
+        },
+        files.map((f) => (f.display.startsWith('out/') ? f.display : `out/${f.display}`)),
+      )
+      onCodeChanged()
+      setFrameKey((k) => k + 1)
+    } catch (e) {
+      visualSetError(e instanceof Error ? e.message : String(e))
+    }
+  }
   // While Design & Edit is open the preview overlay is in select mode, so clicking any element in the preview selects it
   // for the Inspector and Layout & Nudge. Closing the panel (or turning on text editing) hands the mode back.
   const visualSelecting = visual.selecting
@@ -1385,22 +1423,8 @@ function BuilderWorkspace({ id }: { id: string }) {
           ve={visual}
           running={running}
           onDiscard={() => visual.setPending([])}
-          onUndo={() => {
-            if (pStatus?.name) {
-              void codeAction(id, 'undo', { app: pStatus.name }).then(() => {
-                onCodeChanged()
-                setFrameKey((k) => k + 1)
-              }).catch(() => null)
-            }
-          }}
-          onRedo={() => {
-            if (pStatus?.name) {
-              void codeAction(id, 'redo', { app: pStatus.name }).then(() => {
-                onCodeChanged()
-                setFrameKey((k) => k + 1)
-              }).catch(() => null)
-            }
-          }}
+          onUndo={() => void undoLastChange()}
+          onRedo={veRedo.offer ? () => void veRedo.redo() : undefined}
         />
 
         <div className="relative flex min-h-0 flex-1 flex-col">
@@ -1465,14 +1489,7 @@ function BuilderWorkspace({ id }: { id: string }) {
                 <div className="flex items-center gap-1">
                   <Button variant="ghost" size="icon-xs"
                     type="button"
-                    onClick={() => {
-                      if (pStatus?.name) {
-                        void codeAction(id, 'undo', { app: pStatus.name }).then(() => {
-                          onCodeChanged()
-                          setFrameKey((k) => k + 1)
-                        }).catch(() => null)
-                      }
-                    }}
+                    onClick={() => void undoLastChange()}
                     aria-label="Undo style edit"
                     title="Undo"
                     className="inline-flex size-7 items-center justify-center rounded-md text-slate-500 hover:bg-slate-200/60"
@@ -1495,10 +1512,14 @@ function BuilderWorkspace({ id }: { id: string }) {
                   running={running}
                   selected={visual.selected}
                   viewport={device}
-                  onLive={(name, value) => postToPreview(frameRef.current, base ? new URL(base).origin : null, { type: 'css-var', name, value })}
-                  onDirectImageSwap={(selector, url, alt) => postToPreview(frameRef.current, base ? new URL(base).origin : null, { type: 'swap-image', selector, url, alt })}
-                  onVisualLayoutEdit={(patch) => postToPreview(frameRef.current, base ? new URL(base).origin : null, { type: 'visual-layout-edit', patch })}
+                  onLive={(name, value) => postToPreview(frameRef.current, base ? new URL(base).origin : null, { type: 'css-var', name, value }, visual.bridge)}
+                  onDirectImageSwap={(selector, url, alt) => postToPreview(frameRef.current, base ? new URL(base).origin : null, { type: 'swap-image', selector, url, alt }, visual.bridge)}
+                  onVisualLayoutEdit={(patch) => postToPreview(frameRef.current, base ? new URL(base).origin : null, { type: 'visual-layout-edit', patch }, visual.bridge)}
                   onAskAgent={(prompt) => void ask(prompt)}
+                  onEditText={() => {
+                    setDesignOpen(false)
+                    visual.setEditing(true)
+                  }}
                   onSaved={() => {
                     onCodeChanged()
                     setFrameKey((k) => k + 1)
@@ -1961,10 +1982,14 @@ function BuilderWorkspace({ id }: { id: string }) {
                   running={running}
                   selected={visual.selected}
                   viewport={device}
-                  onLive={(name, value) => postToPreview(frameRef.current, base ? new URL(base).origin : null, { type: 'css-var', name, value })}
-                  onDirectImageSwap={(selector, url, alt) => postToPreview(frameRef.current, base ? new URL(base).origin : null, { type: 'swap-image', selector, url, alt })}
-                  onVisualLayoutEdit={(patch) => postToPreview(frameRef.current, base ? new URL(base).origin : null, { type: 'visual-layout-edit', patch })}
+                  onLive={(name, value) => postToPreview(frameRef.current, base ? new URL(base).origin : null, { type: 'css-var', name, value }, visual.bridge)}
+                  onDirectImageSwap={(selector, url, alt) => postToPreview(frameRef.current, base ? new URL(base).origin : null, { type: 'swap-image', selector, url, alt }, visual.bridge)}
+                  onVisualLayoutEdit={(patch) => postToPreview(frameRef.current, base ? new URL(base).origin : null, { type: 'visual-layout-edit', patch }, visual.bridge)}
                   onAskAgent={(prompt) => void ask(prompt)}
+                  onEditText={() => {
+                    setDesignOpen(false)
+                    visual.setEditing(true)
+                  }}
                   onSaved={() => {
                     onCodeChanged()
                     setFrameKey((k) => k + 1)

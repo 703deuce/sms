@@ -217,12 +217,25 @@ export function BuilderProofAndPlayground() {
   const [preset, setPreset] = useState<PlaygroundKey>('saas')
   const [viewport, setViewport] = useState<'desktop' | 'mobile'>('desktop')
   const [customTitle, setCustomTitle] = useState<string | null>(null)
+  const [editingTitle, setEditingTitle] = useState(false)
+  const [titleDraft, setTitleDraft] = useState('')
   const [accentIdx, setAccentIdx] = useState(0)
   const [comparePct, setComparePct] = useState(54)
 
   const ACCENTS = ['#1652f0', '#0d9488', '#4f46e5']
   const currentAccent = ACCENTS[accentIdx % ACCENTS.length]
   const activePreset = PLAYGROUND_PRESETS[preset]
+  // "Try Visual Edit" is a real in-place edit of the playground headline (the section's own promise: "click to
+  // edit live — before you even open the workspace"), not a canned text swap.
+  const startTitleEdit = () => {
+    setTitleDraft(customTitle ?? activePreset.defaultHeading)
+    setEditingTitle(true)
+  }
+  const commitTitleEdit = () => {
+    const t = titleDraft.trim()
+    setCustomTitle(t && t !== activePreset.defaultHeading ? t : null)
+    setEditingTitle(false)
+  }
   const visibleApps =
     category === 'all' ? SHOWCASE_APPS : SHOWCASE_APPS.filter((a) => a.category === category)
 
@@ -312,6 +325,7 @@ export function BuilderProofAndPlayground() {
                     onClick={() => {
                       setPreset(key)
                       setCustomTitle(null)
+                      setEditingTitle(false)
                     }}
                     className={cn(
                       'inline-flex min-h-[44px] items-center rounded-full px-3 text-xs font-medium transition-all sm:min-h-[34px]',
@@ -373,14 +387,11 @@ export function BuilderProofAndPlayground() {
                     </Button>
                     <Button variant="ghost" size="sm"
                       type="button"
-                      onClick={() =>
-                        setCustomTitle((prev) =>
-                          prev ? null : 'Edited live in 1 click — ready to publish',
-                        )
-                      }
+                      aria-pressed={editingTitle}
+                      onClick={() => (editingTitle ? commitTitleEdit() : startTitleEdit())}
                       className="inline-flex min-h-[44px] items-center gap-1 rounded-full bg-[#eef4ff] px-3 text-xs font-semibold text-[#0f3fc4] hover:bg-[#dce8ff] sm:min-h-[32px]"
                     >
-                      Try Visual Edit
+                      {editingTitle ? 'Done editing' : 'Try Visual Edit'}
                     </Button>
                   </div>
                 }
@@ -414,9 +425,26 @@ export function BuilderProofAndPlayground() {
                     >
                       {activePreset.label}
                     </span>
-                    <h3 className="mt-3 text-xl font-semibold text-[#0b1f33] sm:text-2xl">
-                      {customTitle ?? activePreset.defaultHeading}
-                    </h3>
+                    {editingTitle ? (
+                      <input
+                        type="text"
+                        value={titleDraft}
+                        autoFocus
+                        onFocus={(e) => e.target.select()}
+                        onChange={(e) => setTitleDraft(e.target.value)}
+                        onBlur={commitTitleEdit}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') commitTitleEdit()
+                          if (e.key === 'Escape') setEditingTitle(false)
+                        }}
+                        aria-label="Edit the headline"
+                        className="mt-3 w-full rounded-md bg-[#eef4ff]/60 px-1 text-xl font-semibold text-[#0b1f33] outline-none ring-2 ring-[#1652f0]/50 sm:text-2xl"
+                      />
+                    ) : (
+                      <h3 className="mt-3 text-xl font-semibold text-[#0b1f33] sm:text-2xl">
+                        {customTitle ?? activePreset.defaultHeading}
+                      </h3>
+                    )}
                     <p className="mt-1.5 text-sm text-[#4b5f73]">{activePreset.sub}</p>
 
                     <div className="mt-5 grid gap-3 sm:grid-cols-3">

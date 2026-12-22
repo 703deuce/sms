@@ -6,7 +6,7 @@
  * - Direct Visual Editor (P1 #1): Image / Pixabay stock photo swapper & Link / Button URL editor
  * - Per-Element Style & Section Inspector (P1 #2): spacing, text/bg color, alignment, section move up/down, hide & delete
  */
-import { ArrowDown, ArrowUp, EyeOff, Image as ImageIcon, Link2, Move, Palette, Save, Search, Sliders, Trash2 } from 'lucide-react'
+import { ArrowDown, ArrowUp, EyeOff, Image as ImageIcon, Link2, Move, Palette, Save, Search, Sliders, Trash2, Type } from 'lucide-react'
 import { HarborPulseDot, HarborShimmer } from '../harbor-ui'
 import { LayoutNudgeToolbar } from '../panels/layout-nudge-toolbar'
 import { useEffect, useRef, useState } from 'react'
@@ -14,12 +14,28 @@ import { Button } from '@/components/ui/button'
 import { DESIGN_COLOR, FONT_CHOICES, isFontVar } from '@/lib/agent-lab/builder-code'
 import type { SelectedElement, VisualEditPatchPayload } from '@/lib/agent-lab/preview-bridge'
 import { codeAction } from './api'
+import { quickOutcome, type QuickEditAnswer } from './quick-edit'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 
 type ThemeVar = { name: string; value: string; file: string }
 
 type StockPhoto = { id: string; title: string; url: string; thumbnail: string; creator: string; source: string }
+
+/**
+ * One quick-edit call that keeps the HTTP status + body (codeAction throws both away). The quick-edit contract
+ * (quick-edit.tsx, tested): 200 + {ok, id} = applied; 200 + {ok:false, fallback} = NOT applied — the model chose
+ * the agent; 423/busy = the agent is working. Callers must read the outcome with quickOutcome and may only claim
+ * a save on 'applied'.
+ */
+async function quickEditCall(chat: string, body: Record<string, unknown>): Promise<{ status: number; body: QuickEditAnswer }> {
+  const res = await fetch('/api/agent-lab/builder/changes', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ chat, op: 'quick-edit', ...body }),
+  })
+  return { status: res.status, body: (await res.json().catch(() => ({}))) as QuickEditAnswer }
+}
 
 export function DesignPanel({
   chat,
@@ -33,6 +49,7 @@ export function DesignPanel({
   onVisualLayoutEdit,
   onSaved,
   onAskAgent,
+  onEditText,
 }: {
   chat: string
   app: string | null
@@ -45,6 +62,8 @@ export function DesignPanel({
   onVisualLayoutEdit?: (patch: VisualEditPatchPayload) => void
   onSaved: () => void
   onAskAgent?: (prompt: string) => void
+  /** Switch the preview into click-to-edit text mode (the same mode the "Edit text" toolbar toggle enters). */
+  onEditText?: () => void
 }) {
   const [tab, setTab] = useState<'theme' | 'element' | 'layout'>(selected.length > 0 ? 'element' : 'theme')
   const [vars, setVars] = useState<ThemeVar[] | null>(null)
@@ -89,19 +108,34 @@ export function DesignPanel({
     const cleanUrl = url.trim()
     setElBusy(true)
     setElMsg(null)
-    // 1. Instant live preview swap via bridge
+    // 1. Instant live preview swap via bridge (preview only — not a save)
     onDirectImageSwap?.(activeEl?.selector ?? null, cleanUrl, alt)
-    // 2. Direct source patch via quick-edit (no full LLM chat turn)
+    // 2. Direct source patch via quick-edit (no full LLM chat turn). The full element goes with the call — a bare
+    // selector cannot be resolved to a source location — and the message follows the real outcome.
+    if (!activeEl) {
+      setElMsg('Preview updated — select the image in the preview to save the change to source')
+      setElBusy(false)
+      return
+    }
+    const instruction = `Directly update the image src attribute to "${cleanUrl}"${alt ? ` and alt attribute to "${alt}"` : ''} without changing layout.`
     try {
-      await codeAction(chat, 'quick-edit', {
-        app,
-        selector: activeEl?.selector ?? 'img',
-        instruction: `Directly update the image src attribute to "${cleanUrl}"${alt ? ` and alt attribute to "${alt}"` : ''} without changing layout.`,
-      })
-      setElMsg('Image updated directly in source')
-      onSaved()
+      const r = await quickEditCall(chat, { app, element: activeEl, instruction })
+      const outcome = quickOutcome(r.status, r.body)
+      if (outcome.kind === 'applied') {
+        setElMsg('Image updated directly in source')
+        onSaved()
+      } else if (outcome.kind === 'agent') {
+        if (onAskAgent) {
+          onAskAgent(`Update the image (${activeEl.selector}) src to "${cleanUrl}"${alt ? ` and alt to "${alt}"` : ''}`)
+          setElMsg('Preview updated — the source change was sent to the Builder agent')
+        } else {
+          setElMsg('Preview updated — ask the Builder agent to save this image change to source')
+        }
+      } else {
+        setElMsg(outcome.message)
+      }
     } catch {
-      setElMsg('Preview updated — select an image element in the preview to save directly to source')
+      setElMsg('Preview updated — the source save did not go through. Try again.')
     } finally {
       setElBusy(false)
     }
@@ -142,25 +176,38 @@ export function DesignPanel({
 
   const applyElementChange = async (instruction: string) => {
     if (!app || running) return
+    // No element selected: there is nothing to write the change against. Say so instead of posting a change
+    // against 'body' and claiming it saved.
+    if (!activeEl) {
+      setElMsg('Select an element in the preview first — then this change can be saved to source.')
+      return
+    }
     setElBusy(true)
     setElMsg(null)
-    const targetDesc = activeEl ? `${activeEl.tag} (${activeEl.selector})${activeEl.text ? ` "${activeEl.text.slice(0, 40)}"` : ''}` : 'the active section'
+    const targetDesc = `${activeEl.tag} (${activeEl.selector})${activeEl.text ? ` "${activeEl.text.slice(0, 40)}"` : ''}`
     try {
-      await codeAction(chat, 'quick-edit', {
-        app,
-        selector: activeEl?.selector ?? 'body',
-        instruction: `On ${targetDesc}: ${instruction}`,
-      })
-      setElMsg('Saved to source')
-      onSaved()
-    } catch {
-      // Fallback gracefully to direct agent turn if quick-edit endpoint declines complex structural change
-      if (onAskAgent) {
-        onAskAgent(`Update ${targetDesc}: ${instruction}`)
-        setElMsg('Sent change to Builder')
+      // Same payload as the composer's quick edit: the full element (its source location rides along). The old
+      // bare `selector` string could not be resolved to a file, so the launcher declined — and the panel still
+      // printed "Saved to source", because a decline is HTTP 200 + {ok:false, fallback}, not an error.
+      const r = await quickEditCall(chat, { app, element: activeEl, instruction: `On ${targetDesc}: ${instruction}` })
+      const outcome = quickOutcome(r.status, r.body)
+      if (outcome.kind === 'applied') {
+        setElMsg('Saved to source')
+        onSaved()
+      } else if (outcome.kind === 'agent') {
+        // The quick edit declined (or the agent is working): the same instruction goes to the agent as a real
+        // chat turn, and the message says that — it does not claim a save that did not happen.
+        if (onAskAgent) {
+          onAskAgent(`Update ${targetDesc}: ${instruction}`)
+          setElMsg('That change needs the Builder agent — sent to the chat')
+        } else {
+          setElMsg('That change needs the Builder agent — ask in the chat')
+        }
       } else {
-        setElMsg('Select an element in the preview first')
+        setElMsg(outcome.message)
       }
+    } catch {
+      setElMsg('Could not reach the editor service — nothing was saved. Try again.')
     } finally {
       setElBusy(false)
     }
@@ -223,6 +270,17 @@ export function DesignPanel({
           <Move className="size-3.5" /> Layout
         </Button>
       </div>
+
+      {onEditText ? (
+        <Button variant="outline" size="sm"
+          type="button"
+          onClick={onEditText}
+          className="flex w-full items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium max-md:min-h-11"
+          data-design-edit-text
+        >
+          <Type className="size-3.5" /> Edit text in the preview
+        </Button>
+      ) : null}
 
       {tab === 'layout' ? (
         <LayoutNudgeToolbar
