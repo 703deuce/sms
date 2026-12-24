@@ -45,9 +45,17 @@ describe('Free Chat citation fixes (Perplexity-style)', () => {
     ])
   })
 
+  it('buildVerifierPassageParts labels backfilled page splits as document-order, not embedding rank', () => {
+    const page = 'Intro paragraph about policy.\n\nSecond paragraph with unique claim text.\n\nThird closing paragraph.'
+    const built = buildVerifierPassageParts([page], { embeddingRankOrder: false })
+    expect(built.isEmbeddingRankOrder).toBe(false)
+    expect(built.passage).toContain('document-order segment')
+    expect(built.passage).not.toContain('embedding rank')
+  })
+
   it('buildVerifierPassageParts never drops embedding-ranked chunks', () => {
     const ranked = Array.from({ length: 8 }, (_, i) => `Ranked chunk ${i + 1} unique token ${i}.`)
-    const built = buildVerifierPassageParts(ranked)
+    const built = buildVerifierPassageParts(ranked, { embeddingRankOrder: true })
     expect(built.isEmbeddingRankOrder).toBe(true)
     expect(built.chunkCount).toBe(8)
     for (let i = 1; i <= 8; i++) {
@@ -63,7 +71,7 @@ describe('Free Chat citation fixes (Perplexity-style)', () => {
       'Chunk rank 2: metro population was 14.27 million on Oct 1, 2025.',
       'Chunk rank 3: wards held 9.95 million residents.',
     ]
-    const selected = selectVerifierPassage(ranked, ['9.95 million in wards'])
+    const selected = selectVerifierPassage(ranked, ['9.95 million in wards'], true)
     expect(selected).toContain('embedding rank 1')
     expect(selected).toContain('embedding rank 3')
     expect(selected).toContain('14.27 million')

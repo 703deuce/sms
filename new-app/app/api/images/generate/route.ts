@@ -428,7 +428,7 @@ export async function POST(req: NextRequest) {
 
       ticker = setInterval(() => {
         const result = progressCtrl.tick()
-        if (result === 'keepalive') {
+        if (result === 'idle') {
           sendKeepalive()
         }
       }, 6500)

@@ -1372,7 +1372,6 @@ async function runMuseEmberMultimodalTurn(opts: {
         headers: relayHeaders,
         body: JSON.stringify({
           model: 'muse-ember-1.1',
-          reasoning_effort: 'low',
           max_tokens: 16384,
           tools: [{ type: 'function', function: { name: 'calculate', description: CALCULATE_TOOL_DESCRIPTION, parameters: codeParam } }],
           ...(allowTools ? {} : { tool_choice: 'none' }),
@@ -1571,7 +1570,9 @@ export async function streamFreeChatTurn(opts: {
       data: img.data,
     })),
   ]
+  const textAttachmentsOnly = (opts.attachments?.length ?? 0) > 0 && allMedia.length === 0
   if (
+    textAttachmentsOnly ||
     (allMedia.length > 0 && (process.env.MUSE_EMBER_API_KEY?.trim() || allMedia.some((m) => m.kind !== 'image'))) ||
     (opts.webSearch === false && Boolean(process.env.MUSE_EMBER_API_KEY?.trim()))
   ) {
@@ -1682,6 +1683,7 @@ export async function streamFreeChatTurn(opts: {
   const harnessCalcCalls = new Map<string, string>()
   // Every captured passage per URL (search snippet AND fetched body), never mixed across URLs.
   const rawPassagesByUrl = new Map<string, string[]>()
+  const passageEmbeddingRankKeys = new Set<string>()
   const toolCallUrls = new Map<string, string>()
   let lastSnapshot = ''
   const maxSources = maxSourcesForDepth(depth)
@@ -1735,6 +1737,7 @@ export async function streamFreeChatTurn(opts: {
       const key = normalizeSourceUrl(item.url)
       const chunks = splitEmbeddingRankedPageChunks(item.passage)
       if (chunks.length > 1) {
+        passageEmbeddingRankKeys.add(normalizeEvidenceUrl(key))
         for (const ch of chunks) addPassage(rawPassagesByUrl, key, ch)
       } else {
         addPassage(rawPassagesByUrl, key, item.passage)
@@ -1881,7 +1884,17 @@ export async function streamFreeChatTurn(opts: {
   const requestId = `fc-${crypto.randomUUID()}`
   const attachmentBlocks = buildAttachedFilePromptBlocks(opts.attachments ?? [])
   const priorSessionState = await c.remote.session.state({ sessionId: activeSessionId }).catch(() => null)
-  let skipPriorTurnEnd = Boolean(priorSessionState?.ok && priorSessionState.value.running)
+  const harnessWasRunning = Boolean(priorSessionState?.ok && priorSessionState.value.running)
+  if (harnessWasRunning) {
+    if (isFreeChatHarnessCancelPending(opts.chatId)) {
+      await c.remote.session.cancel({ sessionId: activeSessionId }).catch(() => {})
+      pendingHarnessCancelChatIds.delete(opts.chatId)
+    } else {
+      await c.remote.session.cancel({ sessionId: activeSessionId }).catch(() => {})
+    }
+    await new Promise((r) => setTimeout(r, 250))
+  }
+  let skipPriorTurnEnd = false
   const hasUploads = attachmentBlocks.length > 0 || (opts.images?.length ?? 0) > 0
   const harnessClock = buildClockLine(opts.timezone)
   const harnessMathRule =
@@ -1968,10 +1981,20 @@ export async function streamFreeChatTurn(opts: {
   }
 
   const modeMetaHeader = `[free-chat-meta:${JSON.stringify({ mode: depth })}]`
-  const basePrompt = `${modeMetaHeader}\n${harnessClock.line}\n[${harnessMathRule}]\n\n${priorContextBlock}${buildFocusedPrompt(opts.message, focus, depth, siteDomain)}${ytPromptEvidence}`
+  const attachmentPrimary = attachmentBlocks.length > 0
+  const attachedUserMessage = attachmentPrimary
+    ? [
+        `The user attached ${attachmentBlocks.length} file(s). Use the file contents below as the primary source of truth to answer accurately. Do not run web_search unless the user explicitly asks for open-web research or the attachments cannot answer the question.`,
+        attachmentBlocks.join('\n\n'),
+        opts.message,
+      ].join('\n\n')
+    : opts.message
+  const basePrompt = attachmentPrimary
+    ? `${modeMetaHeader}\n${harnessClock.line}\n[${harnessMathRule}]\n\n${priorContextBlock}${attachedUserMessage}${ytPromptEvidence}`
+    : `${modeMetaHeader}\n${harnessClock.line}\n[${harnessMathRule}]\n\n${priorContextBlock}${buildFocusedPrompt(opts.message, focus, depth, siteDomain)}${ytPromptEvidence}`
   const effectivePrompt = hasUploads
     ? [
-        attachmentBlocks.length > 0
+        attachmentBlocks.length > 0 && !attachmentPrimary
           ? `The user attached ${attachmentBlocks.length} file(s). Use the file contents below to answer accurately:\n\n${attachmentBlocks.join('\n\n')}`
           : '',
         (opts.images?.length ?? 0) > 0
@@ -2007,6 +2030,7 @@ export async function streamFreeChatTurn(opts: {
     toolCallUrls.clear()
     sourcesByUrl.clear()
     rawPassagesByUrl.clear()
+    passageEmbeddingRankKeys.clear()
     lastSnapshot = ''
     deltaGate.startStep()
     opts.onSources([])
@@ -2296,6 +2320,7 @@ export async function streamFreeChatTurn(opts: {
     answer,
     candidateSources,
     rawPassagesByUrl,
+    passageEmbeddingRankKeys,
     maxSources,
     signal: opts.signal,
     youtubeTranscriptsByVideoId,
@@ -2344,7 +2369,7 @@ export async function streamFreeChatTurn(opts: {
     })
   }
 
-  await Promise.race([widgetPromise, new Promise((r) => setTimeout(r, 250))])
+  await Promise.race([widgetPromise, new Promise((r) => setTimeout(r, 3_200))])
   if (imageSearchPromise && relatedImages.length === 0) {
     await Promise.race([imageSearchPromise, new Promise((r) => setTimeout(r, 450))])
   }
@@ -2520,10 +2545,14 @@ async function followRecoverHarnessTurn(opts: {
   return stripStrayPreamble((finalText || redactSecrets(streamDraft)).trim())
 }
 
-async function buildPassagesFromHarnessSessionLog(chatId: string): Promise<Map<string, string[]>> {
-  const map = new Map<string, string[]>()
+async function buildPassagesFromHarnessSessionLog(chatId: string): Promise<{
+  passagesByUrl: Map<string, string[]>
+  embeddingRankKeys: Set<string>
+}> {
+  const passagesByUrl = new Map<string, string[]>()
+  const embeddingRankKeys = new Set<string>()
   const log = await sessionLog(chatId, HISTORY_TYPES, { stripStream: true, limit: 240 })
-  if (!log?.events?.length) return map
+  if (!log?.events?.length) return { passagesByUrl, embeddingRankKeys }
   for (const e of log.events) {
     if (e?.type !== 'tool/result') continue
     const raw = contentBlocksText((e.data as { message?: { content?: unknown } })?.message?.content)
@@ -2533,13 +2562,14 @@ async function buildPassagesFromHarnessSessionLog(chatId: string): Promise<Map<s
       const key = normalizeEvidenceUrl(item.url)
       const chunks = splitEmbeddingRankedPageChunks(item.passage)
       if (chunks.length > 1) {
-        for (const ch of chunks) addPassage(map, key, ch)
+        embeddingRankKeys.add(key)
+        for (const ch of chunks) addPassage(passagesByUrl, key, ch)
       } else {
-        addPassage(map, key, item.passage)
+        addPassage(passagesByUrl, key, item.passage)
       }
     }
   }
-  return map
+  return { passagesByUrl, embeddingRankKeys }
 }
 
 async function verifyRecoveredFreeChatAnswer(opts: {
@@ -2552,7 +2582,8 @@ async function verifyRecoveredFreeChatAnswer(opts: {
   if (!raw || !extractCitationOccurrences(raw).length) {
     return { text: raw, sources: [], citations: {} }
   }
-  const rawPassagesByUrl = await buildPassagesFromHarnessSessionLog(opts.chatId)
+  const { passagesByUrl: rawPassagesByUrl, embeddingRankKeys: passageEmbeddingRankKeys } =
+    await buildPassagesFromHarnessSessionLog(opts.chatId)
   const candidateSources: FreeChatSource[] = []
   const seen = new Set<string>()
   for (const m of findMarkdownWebLinks(raw)) {
@@ -2579,6 +2610,7 @@ async function verifyRecoveredFreeChatAnswer(opts: {
     answer: raw,
     candidateSources,
     rawPassagesByUrl,
+    passageEmbeddingRankKeys,
     maxSources: opts.maxSources ?? 12,
     signal: opts.signal,
     skipBackfill: false,

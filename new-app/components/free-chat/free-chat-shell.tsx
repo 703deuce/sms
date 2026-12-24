@@ -756,18 +756,24 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
     const storedThread = getFreeChatThread(threadId)
     const firstUser = messages.find((m) => m.role === 'user')?.text?.trim() || 'New chat'
     const autoTitle = firstUser.length > 64 ? firstUser.slice(0, 64) + '…' : firstUser
-    const title = storedThread?.titleCustom && storedThread.title ? storedThread.title : autoTitle
+    const freshThread = getFreeChatThread(threadId)
+    const title =
+      freshThread?.titleCustom && freshThread.title
+        ? freshThread.title
+        : storedThread?.titleCustom && storedThread.title
+          ? storedThread.title
+          : autoTitle
     saveFreeChatThread({
       id: threadId,
       title,
-      titleCustom: storedThread?.titleCustom,
+      titleCustom: freshThread?.titleCustom ?? storedThread?.titleCustom,
       updatedAt: new Date().toISOString(),
       messages: messages.map((m) => ({
         id: m.id,
         role: m.role,
         text: m.text,
         attachments: m.attachments?.map(({ name, kind, sizeLabel }) => ({ name, kind, sizeLabel })),
-        answerPending: Boolean(m.streaming || (m.answerPending && !m.text?.trim())),
+        answerPending: Boolean(m.answerPending || m.streaming),
         activities: m.activities,
         sources: m.sources,
         citations: m.citations,
@@ -1301,7 +1307,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
     (restored: ChatMessage[], harnessChatId: string | undefined) => {
       if (!harnessChatId) return
       const last = restored[restored.length - 1]
-      if (last?.role !== 'assistant' || last.text?.trim() || !last.answerPending) return
+      if (last?.role !== 'assistant' || !last.answerPending) return
       void recoverAssistantAnswer(last.id, harnessChatId)
     },
     [recoverAssistantAnswer],

@@ -87,7 +87,7 @@ export function HistoryPane({
     setError(null)
     try {
       if (restoreTarget.commit) {
-        await codeAction(id, 'restore-saved', {
+        await codeAction(id, 'restore-commit', {
           app: restoreTarget.commit.app,
           commit: restoreTarget.commit.commit,
         })
@@ -115,13 +115,13 @@ export function HistoryPane({
 
   const timeline =
     commits && commits.length > 0
-      ? commits.map((c, idx) => ({
+      ? [...commits].reverse().map((c, idx, ordered) => ({
           key: c.commit,
-          version: commits.length - idx,
-          summary: c.message || `Saved snapshot ${commits.length - idx}`,
+          version: ordered.length - idx,
+          summary: c.message || `Saved snapshot ${ordered.length - idx}`,
           at: formatLocalTime(c.at),
           isCurrent: idx === 0,
-          isLive: publishedVersion === commits.length - idx,
+          isDeployed: publishedVersion === ordered.length - idx,
           commit: c,
           fallback: undefined as AppVersion | undefined,
         }))
@@ -131,7 +131,7 @@ export function HistoryPane({
           summary: v.request || `Version ${v.n}`,
           at: formatLocalTime(v.ts),
           isCurrent: idx === 0,
-          isLive: publishedVersion === v.n,
+          isDeployed: publishedVersion === v.n,
           commit: undefined as SavedCommit | undefined,
           fallback: v,
         }))
@@ -187,7 +187,7 @@ export function HistoryPane({
                 <span
                   className={cn(
                     'absolute -left-[18px] top-5 size-3 rounded-full border-2 border-white shadow-xs',
-                    item.isCurrent ? 'bg-blue-600' : item.isLive ? 'bg-emerald-500' : 'bg-slate-300',
+                    item.isCurrent ? 'bg-blue-600' : item.isDeployed ? 'bg-emerald-500' : 'bg-slate-300',
                   )}
                   aria-hidden
                 />
@@ -198,7 +198,7 @@ export function HistoryPane({
                         Version {item.version}
                         {item.isCurrent ? ' · Current' : ''}
                       </span>
-                      {item.isLive && (
+                      {item.isDeployed && (
                         <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
                           <CheckCircle2 className="size-3" /> Live
                         </span>
@@ -257,7 +257,11 @@ export function HistoryPane({
       <HarborConfirmModal
         open={Boolean(restoreTarget)}
         title={`Restore Version ${restoreTarget?.version}?`}
-        description="This creates a fresh checkpoint with Version's files so you can always switch back to your latest work."
+        description={
+          restoreTarget
+            ? `This creates a fresh checkpoint with Version ${restoreTarget.version}'s files so you can always switch back to your latest work.`
+            : 'This creates a fresh checkpoint so you can always switch back to your latest work.'
+        }
         confirmLabel={`Restore Version ${restoreTarget?.version}`}
         busy={busy}
         onConfirm={() => void confirmRestore()}

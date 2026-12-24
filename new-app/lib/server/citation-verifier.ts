@@ -42,7 +42,6 @@ const VERIFIER_TIMEOUT_MS = 25_000
 /** Max claims per Muse Ember 1.1 verifier call so the JSON response stays well under max_tokens: 4096. */
 export const VERIFIER_BATCH_SIZE = 12
 const BACKFILL_TIMEOUT_MS = 3_500
-const BACKFILL_MAX_URLS = 6
 const BACKFILL_SNIPPET_THRESHOLD = 600
 const BACKFILL_MAX_BYTES = 250_000
 /** Neighboring chars around each chunk so the model can place it in the page. */
@@ -182,7 +181,6 @@ export async function backfillSnippetOnlyPassages(
     const longest = passages.reduce((m, p) => Math.max(m, p.length), 0)
     if (longest < BACKFILL_SNIPPET_THRESHOLD && isPublicHttpUrl(url)) {
       needsFetch.push({ key, url })
-      if (needsFetch.length >= BACKFILL_MAX_URLS) break
     }
   }
   if (!needsFetch.length || signal?.aborted) return 0
@@ -192,10 +190,7 @@ export async function backfillSnippetOnlyPassages(
     needsFetch.map(async ({ key, url }) => {
       const text = await fetchPageText(url, signal)
       if (text) {
-        for (const ch of splitEmbeddingRankedPageChunks(text)) {
-          addPassage(rawPassagesByUrl, key, ch)
-        }
-        if (!rawPassagesByUrl.get(key)?.length) addPassage(rawPassagesByUrl, key, text)
+        addPassage(rawPassagesByUrl, key, text)
         fetched++
       }
     }),
@@ -271,7 +266,10 @@ function chunkHeader(
 }
 
 /** All chunks for one cited URL with neighbor context — never truncated for token budget. */
-export function buildVerifierPassageParts(passages: string[]): VerifierPassageBuild {
+export function buildVerifierPassageParts(
+  passages: string[],
+  opts?: { embeddingRankOrder?: boolean },
+): VerifierPassageBuild {
   const cleaned = [...passages]
     .map((p) => stripSearchToolTrailerFromPassage(cleanPassageText(p)))
     .filter((p) => p.length >= 16)
@@ -280,16 +278,17 @@ export function buildVerifierPassageParts(passages: string[]): VerifierPassageBu
     return { passage: '', passageSlices: [], chunkCount: 0, isEmbeddingRankOrder: false }
   }
 
+  const harnessEmbeddingRank = Boolean(opts?.embeddingRankOrder)
   let rankedChunks: string[] = []
   let isEmbeddingRankOrder = false
   if (cleaned.length > 1) {
     rankedChunks = cleaned
-    isEmbeddingRankOrder = true
+    isEmbeddingRankOrder = harnessEmbeddingRank
   } else {
     const split = splitEmbeddingRankedPageChunks(cleaned[0]!)
     if (split.length > 1) {
       rankedChunks = split
-      isEmbeddingRankOrder = true
+      isEmbeddingRankOrder = harnessEmbeddingRank
     } else {
       rankedChunks = sequentialDocumentChunks(cleaned[0]!)
       isEmbeddingRankOrder = false
@@ -339,8 +338,12 @@ export function splitVerifierPassageSlices(passage: string, maxSliceChars = VERI
   return slices.length ? slices : [passage]
 }
 
-export function selectVerifierPassage(passages: string[], _claimsForUrl: string[] = []): string {
-  return buildVerifierPassageParts(passages).passage
+export function selectVerifierPassage(
+  passages: string[],
+  _claimsForUrl: string[] = [],
+  embeddingRankOrder?: boolean,
+): string {
+  return buildVerifierPassageParts(passages, { embeddingRankOrder }).passage
 }
 
 function mergeVerifierDecisions(
@@ -617,6 +620,8 @@ export async function verifyFreeChatCitations<T extends StrictCitationSource>(op
   signal?: AbortSignal
   verifierFn?: CitationVerifierFn
   skipBackfill?: boolean
+  /** URLs whose passage list order is harness embedding rank (not multi-fetch / backfill page order). */
+  passageEmbeddingRankKeys?: ReadonlySet<string>
   youtubeTranscriptsByVideoId?: Map<string, YoutubeTranscriptData>
   fetchYoutubeTranscriptFn?: (videoId: string, signal?: AbortSignal) => Promise<YoutubeTranscriptData | null>
   onYoutubeTranscriptFetch?: YoutubeTranscriptFetchCallback
@@ -656,9 +661,8 @@ export async function verifyFreeChatCitations<T extends StrictCitationSource>(op
     const ytFetcher =
       opts.fetchYoutubeTranscriptFn ??
       ((videoId: string, signal?: AbortSignal) => fetchYoutubeTranscript(videoId, { signal }))
-    const toFetch = [...ytUrlKeysByVideoId.entries()].slice(0, BACKFILL_MAX_URLS)
     await Promise.all(
-      toFetch.map(async ([videoId, info]) => {
+      [...ytUrlKeysByVideoId.entries()].map(async ([videoId, info]) => {
         let tr = youtubeTranscripts.get(videoId) ?? null
         if (!tr && shouldFetchYt && !opts.signal?.aborted) {
           opts.onYoutubeTranscriptFetch?.({ videoId, url: info.url, stage: 'start' })
@@ -726,7 +730,9 @@ export async function verifyFreeChatCitations<T extends StrictCitationSource>(op
     const src = sourceByKey.get(urlKey)
     const passages = opts.rawPassagesByUrl.get(urlKey) ?? []
     if (!src || !passages.length) continue
-    const built = buildVerifierPassageParts(passages)
+    const built = buildVerifierPassageParts(passages, {
+      embeddingRankOrder: opts.passageEmbeddingRankKeys?.has(urlKey) ?? false,
+    })
     if (!built.passage) continue
     const sKey = `s${++sourceSeq}`
     sourceKeyMap.set(urlKey, sKey)

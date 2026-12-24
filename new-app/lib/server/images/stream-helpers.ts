@@ -12,7 +12,7 @@ export interface ProgressStep {
 export interface MonotonicProgressController {
   emit: (stage: string, progress: number, message: string) => boolean
   setSteps: (steps: ProgressStep[]) => void
-  tick: () => 'progress' | 'keepalive'
+  tick: () => 'progress' | 'idle'
   currentProgress: () => number
 }
 
@@ -124,7 +124,7 @@ export function buildBatchProgressSteps(params: {
  * Strictly monotonic progress controller:
  * - Never emits a lower progress value than previously emitted.
  * - Never emits duplicate (progress, message) frames.
- * - Returns 'keepalive' on tick() once the current batch step list is exhausted.
+ * - Returns 'idle' on tick() once the current batch step list is exhausted.
  */
 export function createMonotonicProgressController(
   onEmit: (payload: ProgressEventPayload) => void,
@@ -153,14 +153,22 @@ export function createMonotonicProgressController(
     }
   }
 
-  const tick = (): 'progress' | 'keepalive' => {
+  const tick = (): 'progress' | 'idle' => {
     if (stepIdx + 1 < steps.length) {
       stepIdx += 1
       const s = steps[stepIdx]
       const emitted = emit('working', s.progress, s.message)
-      return emitted ? 'progress' : 'keepalive'
+      return emitted ? 'progress' : 'idle'
     }
-    return 'keepalive'
+    if (lastProgress < 98) {
+      const waiting =
+        lastMessage.includes('Polishing') || lastMessage.includes('Finishing') || lastMessage.includes('Almost ready')
+          ? 'Still rendering your image…'
+          : lastMessage
+      emit('working', lastProgress + 1, waiting)
+      return 'progress'
+    }
+    return 'idle'
   }
 
   return {

@@ -218,7 +218,12 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
       if (creationsFilter === 'transparent' && !item.transparent) return false
       if (!q) return true
       const styleName = getStyleById(item.styleId)?.name.toLowerCase() ?? ''
-      return item.prompt.toLowerCase().includes(q) || styleName.includes(q)
+      const styleLabel = item.styleLabel?.toLowerCase() ?? ''
+      return (
+        item.prompt.toLowerCase().includes(q) ||
+        styleName.includes(q) ||
+        styleLabel.includes(q)
+      )
     })
   }, [creations, creationsFilter, creationsQuery])
 

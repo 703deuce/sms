@@ -39,9 +39,10 @@ export async function POST(req: Request) {
     if (!body || typeof body.chat !== 'string') return Response.json({ error: 'Unknown project' }, { status: 400 })
     const auth = await requireBuilderAccess(req, body.chat)
     if (!auth.ok) return auth.response
-    if (!BUILDER_CODE_OPS.includes(body.op as BuilderCodeOp)) return Response.json({ error: 'Unknown action' }, { status: 400 })
-    const { chat, op, ...rest } = body
-    return Response.json(await harnessBuilderCode(chat, op as BuilderCodeOp, rest))
+    const opRaw = body.op === 'restore-saved' ? 'restore-commit' : body.op
+    if (!BUILDER_CODE_OPS.includes(opRaw as BuilderCodeOp)) return Response.json({ error: 'Unknown action' }, { status: 400 })
+    const { chat, op: _ignored, ...rest } = body
+    return Response.json(await harnessBuilderCode(chat, opRaw as BuilderCodeOp, rest))
   } catch (err) {
     return agentLabErrorResponse(err)
   }

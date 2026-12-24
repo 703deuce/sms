@@ -51,7 +51,20 @@ export function SecurityPanel({ chat, running, signal, onAsk }: { chat: string; 
     if (!running) void load()
   }, [load, running, signal])
   if (err) return <p className="px-3 pt-3 text-xs text-destructive">{err}</p>
-  if (!apps?.length) return null
+  if (apps === null) {
+    return (
+      <section className="px-3 pt-3 text-xs text-muted-foreground" data-builder="security">
+        Loading security check…
+      </section>
+    )
+  }
+  if (!apps.length) {
+    return (
+      <section className="px-3 pt-3 text-xs text-muted-foreground" data-builder="security">
+        No apps in this project yet. Security results appear after the first build.
+      </section>
+    )
+  }
   return (
     <section className="flex flex-col gap-1.5 px-3 pt-3" data-builder="security">
       <h3 className="text-xs font-medium text-muted-foreground">Security check</h3>

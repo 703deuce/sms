@@ -120,6 +120,10 @@ export function PublishSheet({
     }
   }, [chat, app])
 
+  useEffect(() => {
+    if (currentSlug) setSlug(currentSlug)
+  }, [currentSlug])
+
   // Debounced availability check (single on-input check, zero polling!)
   useEffect(() => {
     const s = slug.trim().toLowerCase()
@@ -460,6 +464,24 @@ export function PublishSheet({
           )}
 
           {publishErr && <p className="text-xs font-medium text-red-600">{publishErr}</p>}
+
+          {(pubState.state === 'published' || pubState.state === 'stale') &&
+          (entry?.published?.slug || currentSlug) ? (
+            <div className="flex flex-wrap items-center gap-2 rounded-xl border border-emerald-200/80 bg-emerald-50/60 px-3 py-2 text-xs">
+              <span className="font-medium text-emerald-800">Public URL</span>
+              <code className="min-w-0 flex-1 truncate font-mono text-emerald-900">
+                {`https://${entry?.published?.slug ?? currentSlug}.${SITES_DOMAIN}/`}
+              </code>
+              <a
+                href={`https://${entry?.published?.slug ?? currentSlug}.${SITES_DOMAIN}/`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex h-8 items-center gap-1 rounded-lg border border-emerald-200 bg-white px-2.5 font-semibold text-blue-600 hover:bg-blue-50"
+              >
+                Open <ExternalLink className="size-3" />
+              </a>
+            </div>
+          ) : null}
 
           <div className="flex items-center gap-2">
             <Button

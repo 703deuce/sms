@@ -132,11 +132,14 @@ describe('DEF-09: createMonotonicProgressController (8x & 1x)', () => {
         transparent: false,
       }),
     )
-    // Simulate a long batch 1 (10 ticks — exceeds batch 1 step count)
+    // Simulate a long batch 1 (10 ticks — exceeds batch 1 step count; should creep past 46%)
     const tickResults1: string[] = []
     for (let i = 0; i < 10; i++) tickResults1.push(ctrl.tick())
-    expect(tickResults1).toContain('keepalive')
-    expect(ctrl.currentProgress()).toBeLessThanOrEqual(46)
+    expect(tickResults1.every((r) => r === 'progress' || r === 'idle')).toBe(true)
+    expect(ctrl.currentProgress()).toBeGreaterThan(46)
+    let tail: 'progress' | 'idle' = 'progress'
+    for (let i = 0; i < 60 && tail === 'progress'; i++) tail = ctrl.tick()
+    expect(tail).toBe('idle')
 
     // Batch 1 complete
     ctrl.emit('batch1-done', 50, 'First 4 ready — composing 4 more concepts…')
@@ -152,7 +155,8 @@ describe('DEF-09: createMonotonicProgressController (8x & 1x)', () => {
       }),
     )
     for (let i = 0; i < 8; i++) ctrl.tick()
-    expect(ctrl.currentProgress()).toBeLessThanOrEqual(92)
+    expect(ctrl.currentProgress()).toBeGreaterThanOrEqual(92)
+    expect(ctrl.currentProgress()).toBeLessThanOrEqual(98)
 
     ctrl.emit('saving', 98, 'Saving to your gallery…')
 

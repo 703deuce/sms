@@ -269,9 +269,16 @@ type QItem = { id: string; question: string; header?: string; options?: QOption[
 type QPending = { key: string; questions: QItem[]; createdAt: string }
 
 function useBuilderChat(id: string) {
+  const titleCacheKey = `builder-project-title-${id}`
   const [items, setItems] = useState<BuilderItem[]>([])
   const [status, setStatus] = useState('loading')
-  const [title, setTitle] = useState('New project')
+  const [title, setTitle] = useState(() => {
+    try {
+      return sessionStorage.getItem(titleCacheKey) || 'New project'
+    } catch {
+      return 'New project'
+    }
+  })
   const projectTitleRef = useRef<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const lastTs = useRef<string | null>(null)
@@ -307,8 +314,21 @@ function useBuilderChat(id: string) {
     lastTs.current = d.lastTs
     if (d.queued) setQueued(d.queued.map((q) => ({ id: q.id, text: q.text, at: Date.now() })))
     setStatus(d.status)
-    if (projectTitleRef.current) setTitle(projectTitleRef.current)
-    else if (d.title && d.title !== 'New conversation') setTitle(d.title)
+    if (projectTitleRef.current) {
+      setTitle(projectTitleRef.current)
+      try {
+        sessionStorage.setItem(titleCacheKey, projectTitleRef.current)
+      } catch {
+        // optional
+      }
+    } else if (d.title && d.title !== 'New conversation') {
+      setTitle(d.title)
+      try {
+        sessionStorage.setItem(titleCacheKey, d.title)
+      } catch {
+        // optional
+      }
+    }
     setItems((prev) => mergeBuilderItems(prev, d.items))
     return d.status
   }, [id])
@@ -678,7 +698,7 @@ function BuilderWorkspace({ id }: { id: string }) {
   const current = picked && previews.includes(picked) ? picked : previews[previews.length - 1] ?? null
   const curEntry = (current && pv.previews.find((p) => p.key === current)) || null
   const currentApp = curEntry?.name || null
-  const displayVersion = previewVersion(pv, current) ?? versions.length
+  const displayVersion = previewSaved(pv, current) ?? previewVersion(pv, current) ?? versions.length
   const pubState = publishState(curEntry, localRec, displayVersion)
   const base = current ? previewBase(current) : null
   // Preview kind/name/status for the pane and the chat preview cards, derived from the preview registry (loaded once via
@@ -1456,7 +1476,7 @@ function BuilderWorkspace({ id }: { id: string }) {
             }}
             onRestorePreviewVersion={() => {
               if (previewingVersion?.commit && previewingVersion.app) {
-                void codeAction(id, 'restore-saved', { app: previewingVersion.app, commit: previewingVersion.commit })
+                void codeAction(id, 'restore-commit', { app: previewingVersion.app, commit: previewingVersion.commit })
                   .then(() => {
                     setPreviewingVersion(null)
                     onCodeChanged()
@@ -1629,8 +1649,8 @@ function BuilderWorkspace({ id }: { id: string }) {
           <SecurityPanel
             chat={id}
             running={running}
-            event={builderEv}
-            onFix={(text) => {
+            signal={builderEv}
+            onAsk={(text) => {
               setPane('preview')
               void ask(text)
             }}

@@ -220,7 +220,11 @@ describe('Chat Citations Zero-Drift (RC-1..RC-6 + deterministic citationId contr
     const needle =
       'The 2026 Hyundai Santa Fe Hybrid achieves an EPA-estimated 34 MPG combined with front-wheel drive.'
     const rankedChunks = [filler, needle, filler]
-    const selected = selectVerifierPassage(rankedChunks, ['Subject: 2026 Hyundai Santa Fe Hybrid | Claim: 34 MPG combined'])
+    const selected = selectVerifierPassage(
+      rankedChunks,
+      ['Subject: 2026 Hyundai Santa Fe Hybrid | Claim: 34 MPG combined'],
+      true,
+    )
     expect(selected).toContain('34 MPG combined')
     expect(selected).toContain('embedding rank 1')
     expect(selected).toContain('embedding rank 2')
