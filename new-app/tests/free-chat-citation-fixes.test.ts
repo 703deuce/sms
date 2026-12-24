@@ -81,7 +81,7 @@ describe('Free Chat citation fixes (Perplexity-style)', () => {
     )
     const answer =
       'The 23 wards held about 9.95 million residents [1](https://tokyo.example/bureau).'
-    const sources: StrictCitationSource[] = [{ title: 'Tokyo Bureau', url, domain: 'tokyo.example' }]
+    const sources: StrictCitationSource[] = [{ title: 'Tokyo Bureau', url }]
     const out = await verifyFreeChatCitations({
       answer,
       candidateSources: sources,
@@ -108,7 +108,7 @@ describe('Free Chat citation fixes (Perplexity-style)', () => {
     const url = 'https://tokyo.example/bureau'
     const answer =
       'Tokyo-to has 14.27 million residents [1](https://tokyo.example/bureau). The 23 wards count 9.95 million [1](https://tokyo.example/bureau).'
-    const sources: StrictCitationSource[] = [{ title: 'Bureau', url, domain: 'tokyo.example' }]
+    const sources: StrictCitationSource[] = [{ title: 'Bureau', url }]
     const verified = new Map<number, VerbatimVerificationResult>([
       [
         0,
@@ -152,7 +152,7 @@ describe('Free Chat citation fixes (Perplexity-style)', () => {
     expect(occs[0]!.url).toContain('history.example')
     const applied = applyVerifiedCitations(
       answer,
-      [{ title: 'History', url: occs[0]!.url, domain: 'history.example' }],
+      [{ title: 'History', url: occs[0]!.url }],
       new Map([
         [
           0,
