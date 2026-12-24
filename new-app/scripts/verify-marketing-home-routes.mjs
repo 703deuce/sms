@@ -117,6 +117,8 @@ const ALLOWED_NEW = {
   '/free-chat': { file: 'new-app/app/(marketing)/free-chat/page.tsx', redirectTo: null },
   '/ai-images': { file: 'new-app/app/(marketing)/ai-images/page.tsx', redirectTo: null },
   '/builder': { file: 'new-app/app/(marketing)/builder/page.tsx', redirectTo: null },
+  '/images': { file: 'new-app/app/images/(studio)/page.tsx', redirectTo: null },
+  '/images/s/[id]': { file: 'new-app/app/images/s/[id]/page.tsx', redirectTo: null },
 }
 
 
