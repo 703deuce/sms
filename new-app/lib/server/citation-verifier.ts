@@ -38,9 +38,14 @@ import {
 } from '@/lib/server/free-chat-videos'
 
 const VERIFIER_MODEL = 'muse-ember-1.1'
-const VERIFIER_TIMEOUT_MS = 25_000
-/** Max claims per Muse Ember 1.1 verifier call so the JSON response stays well under max_tokens: 4096. */
+const VERIFIER_TIMEOUT_MS = 45_000
+/** Max claims per Muse Ember 1.1 verifier call (parallel batches when exceeded). */
 export const VERIFIER_BATCH_SIZE = 12
+/**
+ * Muse Ember 1.1 bills reasoning tokens against max_tokens. A 4096 cap can yield finish_reason=length
+ * with zero message content (all budget spent on reasoning). Citation accuracy > speed — use a large cap.
+ */
+export const VERIFIER_MAX_COMPLETION_TOKENS = 32_768
 const BACKFILL_TIMEOUT_MS = 3_500
 const BACKFILL_SNIPPET_THRESHOLD = 600
 const BACKFILL_MAX_BYTES = 250_000
@@ -469,19 +474,24 @@ type VerifierTransport = {
   headers: Record<string, string>
 }
 
-async function callMuseEmberVerifierBatch(
+type VerifierHttpOutcome = {
+  decisions: Map<number, VerifierBatchDecision>
+  finishReason: string | null
+  contentChars: number
+  parseError: string | null
+  truncated: boolean
+}
+
+async function postMuseEmberVerifierJson(
   input: VerifierBatchInput,
   transport: VerifierTransport,
-  batchIndex: number,
-  batchCount: number,
+  tag: string,
   signal?: AbortSignal,
-): Promise<Map<number, VerifierBatchDecision>> {
-  const tag = `[free-chat] citation-verifier batch ${batchIndex + 1}/${batchCount} (${input.claims.length} claims)`
+): Promise<VerifierHttpOutcome> {
   const ctrl = new AbortController()
   const onParent = () => ctrl.abort()
   signal?.addEventListener('abort', onParent, { once: true })
   const timer = setTimeout(() => ctrl.abort(), VERIFIER_TIMEOUT_MS)
-
   try {
     const res = await fetch(transport.url, {
       method: 'POST',
@@ -490,7 +500,7 @@ async function callMuseEmberVerifierBatch(
       body: JSON.stringify({
         model: VERIFIER_MODEL,
         temperature: 0,
-        max_tokens: 4096,
+        max_tokens: VERIFIER_MAX_COMPLETION_TOKENS,
         response_format: { type: 'json_object' },
         messages: [
           { role: 'system', content: VERIFIER_SYSTEM_PROMPT },
@@ -500,7 +510,13 @@ async function callMuseEmberVerifierBatch(
     })
     if (!res.ok) {
       console.warn(`${tag} HTTP ${res.status}`)
-      return new Map()
+      return {
+        decisions: new Map(),
+        finishReason: null,
+        contentChars: 0,
+        parseError: `HTTP ${res.status}`,
+        truncated: false,
+      }
     }
     const data = (await res.json()) as {
       choices?: Array<{ finish_reason?: string | null; message?: { content?: string | null } }>
@@ -508,10 +524,11 @@ async function callMuseEmberVerifierBatch(
     const choice = data.choices?.[0]
     const finishReason = choice?.finish_reason ?? null
     const content = choice?.message?.content ?? ''
-    if (finishReason === 'length') {
+    const truncated = finishReason === 'length'
+    if (truncated) {
       console.warn(
         `${tag} response truncated by max_tokens`,
-        JSON.stringify({ finishReason, contentChars: content.length }),
+        JSON.stringify({ finishReason, contentChars: content.length, maxTokens: VERIFIER_MAX_COMPLETION_TOKENS }),
       )
     }
     const parsed = parseVerifierJson(content)
@@ -523,7 +540,13 @@ async function callMuseEmberVerifierBatch(
     } else if (finishReason && finishReason !== 'stop' && finishReason !== 'length') {
       console.warn(`${tag} unexpected finish_reason`, JSON.stringify({ finishReason }))
     }
-    return parsed.decisions
+    return {
+      decisions: parsed.decisions,
+      finishReason,
+      contentChars: content.length,
+      parseError: parsed.parseError,
+      truncated,
+    }
   } catch (err) {
     if (!signal?.aborted) {
       const timedOut = ctrl.signal.aborted
@@ -532,11 +555,73 @@ async function callMuseEmberVerifierBatch(
         err instanceof Error ? err.message : String(err),
       )
     }
-    return new Map()
+    return {
+      decisions: new Map(),
+      finishReason: null,
+      contentChars: 0,
+      parseError: 'transport_error',
+      truncated: false,
+    }
   } finally {
     clearTimeout(timer)
     signal?.removeEventListener('abort', onParent)
   }
+}
+
+function verifierBatchNeedsRecovery(outcome: VerifierHttpOutcome): boolean {
+  return outcome.truncated && (outcome.contentChars === 0 || outcome.parseError != null)
+}
+
+async function callMuseEmberVerifierBatch(
+  input: VerifierBatchInput,
+  transport: VerifierTransport,
+  batchIndex: number,
+  batchCount: number,
+  signal?: AbortSignal,
+): Promise<Map<number, VerifierBatchDecision>> {
+  const tag = `[free-chat] citation-verifier batch ${batchIndex + 1}/${batchCount} (${input.claims.length} claims)`
+  const outcome = await postMuseEmberVerifierJson(input, transport, tag, signal)
+  if (
+    !verifierBatchNeedsRecovery(outcome) ||
+    input.claims.length <= 1 ||
+    signal?.aborted
+  ) {
+    return outcome.decisions
+  }
+  const mid = Math.ceil(input.claims.length / 2)
+  const leftClaims = input.claims.slice(0, mid)
+  const rightClaims = input.claims.slice(mid)
+  const subsetSources = (claims: VerifierPromptClaim[]) => {
+    const sources: Record<string, VerifierPromptSource> = {}
+    for (const c of claims) {
+      const src = input.sources[c.sourceKey]
+      if (src) sources[c.sourceKey] = src
+    }
+    return sources
+  }
+  console.warn(
+    `${tag} recovering from truncated empty verifier output by splitting ${input.claims.length} claims -> ${leftClaims.length}+${rightClaims.length}`,
+  )
+  const [left, right] = await Promise.all([
+    callMuseEmberVerifierBatch(
+      { sources: subsetSources(leftClaims), claims: leftClaims },
+      transport,
+      batchIndex,
+      batchCount,
+      signal,
+    ),
+    callMuseEmberVerifierBatch(
+      { sources: subsetSources(rightClaims), claims: rightClaims },
+      transport,
+      batchIndex,
+      batchCount,
+      signal,
+    ),
+  ])
+  const merged = new Map<number, VerifierBatchDecision>()
+  mergeVerifierDecisions(merged, left)
+  mergeVerifierDecisions(merged, right)
+  return merged
 }
 
 export async function callMuseEmberCitationVerifier(

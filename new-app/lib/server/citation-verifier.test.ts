@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { addPassage, normalizeEvidenceUrl, type StrictCitationSource } from '@/lib/source-evidence'
 import {
   VERIFIER_BATCH_SIZE,
+  VERIFIER_MAX_COMPLETION_TOKENS,
   callMuseEmberCitationVerifier,
   splitVerifierBatches,
   verifyFreeChatCitations,
@@ -69,8 +70,9 @@ afterEach(() => {
 })
 
 describe('citation verifier chunking (P0 large Deep turn, 42 occurrences)', () => {
-  it('uses a batch size of 12 and a 25s timeout constant', () => {
+  it('uses a batch size of 12 and a large Muse completion token cap', () => {
     expect(VERIFIER_BATCH_SIZE).toBe(12)
+    expect(VERIFIER_MAX_COMPLETION_TOKENS).toBeGreaterThanOrEqual(16_384)
   })
 
   it('splitVerifierBatches splits 42 claims into batches of <=12, each with only its referenced sources', () => {
@@ -111,7 +113,7 @@ describe('citation verifier chunking (P0 large Deep turn, 42 occurrences)', () =
     expect(maxInFlight).toBe(4)
     for (const c of captured) {
       expect(c.model).toBe('muse-ember-1.1')
-      expect(c.max_tokens).toBe(4096)
+      expect(c.max_tokens).toBe(VERIFIER_MAX_COMPLETION_TOKENS)
       expect(c.input.claims.length).toBeLessThanOrEqual(12)
       const referenced = new Set(c.input.claims.map((cl) => cl.sourceKey))
       expect(new Set(Object.keys(c.input.sources))).toEqual(referenced)
@@ -139,7 +141,7 @@ describe('citation verifier chunking (P0 large Deep turn, 42 occurrences)', () =
     globalThis.fetch = vi.fn(async (_url: unknown, init?: RequestInit) => {
       const body = JSON.parse(String(init?.body)) as { messages: Array<{ content: string }> }
       const batch = JSON.parse(body.messages[1].content) as VerifierBatchInput
-      if (batch.claims.some((c) => c.id === 12)) {
+      if (batch.claims.length > 1 && batch.claims.some((c) => c.id === 12)) {
         // Simulate the live Turn 3 failure: output cut off at max_tokens mid-array.
         const full = verifiedResultsFor(batch)
         return completion(full.slice(0, Math.floor(full.length * 0.6)), 'length')
@@ -154,12 +156,32 @@ describe('citation verifier chunking (P0 large Deep turn, 42 occurrences)', () =
     expect(warnings.some((w) => w.includes('truncated by max_tokens'))).toBe(true)
     expect(warnings.some((w) => w.includes('JSON parse failed'))).toBe(true)
 
-    // Batch 2 (ids 12..23) is dropped fail-closed; the other 30 claims survive.
-    expect(out.size).toBe(30)
-    for (let i = 0; i < 42; i++) {
-      if (i >= 12 && i <= 23) expect(out.has(i)).toBe(false)
-      else expect(out.get(i)?.verified).toBe(true)
-    }
+    // Batch 2 (ids 12..23) splits into two halves after truncated JSON; all claims should verify.
+    expect(out.size).toBe(42)
+    for (let i = 0; i < 42; i++) expect(out.get(i)?.verified).toBe(true)
+    expect(warnings.some((w) => w.includes('recovering from truncated'))).toBe(true)
+  })
+
+  it('recovers when finish_reason=length returns zero content (reasoning-only completion)', async () => {
+    const input = buildInput(12, 4)
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    let calls = 0
+    globalThis.fetch = vi.fn(async (_url: unknown, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as { messages: Array<{ content: string }> }
+      const batch = JSON.parse(body.messages[1].content) as VerifierBatchInput
+      calls++
+      if (batch.claims.length > 1) {
+        return completion('', 'length')
+      }
+      return completion(verifiedResultsFor(batch))
+    }) as unknown as typeof fetch
+
+    const out = await callMuseEmberCitationVerifier(input)
+    expect(calls).toBeGreaterThan(1)
+    expect(out.size).toBe(12)
+    for (let i = 0; i < 12; i++) expect(out.get(i)?.verified).toBe(true)
+    const warnings = warn.mock.calls.map((args) => args.map(String).join(' '))
+    expect(warnings.some((w) => w.includes('contentChars: 0') || w.includes('empty content'))).toBe(true)
   })
 
   it('preserves other batches when one batch gets HTTP 500 or throws', async () => {
