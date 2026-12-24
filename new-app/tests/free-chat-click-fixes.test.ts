@@ -1,8 +1,10 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import {
   PARTIAL_PRESERVE_MIN_CHARS,
+  assistantTextAfterLastUserMessage,
   buildAttachmentUserPromptPrefix,
   resolveFreeChatFollowTurnEnd,
+  sessionTurnStillAwaitingAssistant,
   shouldRunSilentAnswerFallback,
 } from '@/lib/free-chat-turn-policy'
 import { renameFreeChatThread, saveFreeChatThread, listFreeChatThreads } from '@/lib/free-chat-threads'
@@ -29,6 +31,23 @@ describe('Chat click-test fixes', () => {
     expect(resolveFreeChatFollowTurnEnd(true, true)).toBe('consume_prior')
     expect(resolveFreeChatFollowTurnEnd(false, true)).toBe('complete')
     expect(resolveFreeChatFollowTurnEnd(false, false)).toBe('ignore')
+  })
+
+  it('recovery uses assistant text only for the latest customer user turn', () => {
+    const events = [
+      { type: 'user/message', seq: 1 },
+      { type: 'assistant/message', seq: 2, assistantText: '17 times 23 is 391.' },
+      { type: 'user/message', seq: 3 },
+    ]
+    expect(assistantTextAfterLastUserMessage(events)).toBeNull()
+    expect(sessionTurnStillAwaitingAssistant(events, true)).toBe(true)
+    expect(sessionTurnStillAwaitingAssistant(events, false)).toBe(false)
+    const done = [
+      ...events,
+      { type: 'assistant/message', seq: 4, assistantText: '212°F and 100°C.' },
+    ]
+    expect(assistantTextAfterLastUserMessage(done)).toBe('212°F and 100°C.')
+    expect(sessionTurnStillAwaitingAssistant(done, true)).toBe(false)
   })
 
   describe('titleCustom survives autosave-shaped updates', () => {

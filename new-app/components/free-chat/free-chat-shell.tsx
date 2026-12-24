@@ -1052,8 +1052,24 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
     abortRef.current = null
     setStreaming(false)
     setMessages((prev) =>
-      prev.map((m) => (m.streaming ? { ...m, streaming: false, answerPending: false } : m)),
+      prev.map((m) =>
+        m.streaming
+          ? {
+              ...m,
+              streaming: false,
+              answerPending: false,
+              activities: undefined,
+              sources: undefined,
+              citations: undefined,
+              images: undefined,
+              videos: undefined,
+            }
+          : m,
+      ),
     )
+    setSelectedResearchMsgId(null)
+    setFocusedSourceNumber(null)
+    setFocusedOverride(null)
   }, [])
 
   /** Single composer reset shared by every New chat path and active-thread deletion. */
@@ -1144,14 +1160,27 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
             setMessages((prev) =>
               prev.map((m) => (m.id === assistantId ? { ...m, text: payload.text! } : m)),
             )
-          } else if (eventName === 'done' && typeof payload.text === 'string' && payload.text) {
-            setMessages((prev) =>
-              prev.map((m) =>
-                m.id === assistantId
-                  ? { ...m, text: payload.text!, streaming: false, answerPending: false }
-                  : m,
-              ),
-            )
+          } else if (eventName === 'done') {
+            const stillRunning = Boolean((payload as { stillRunning?: boolean }).stillRunning)
+            if (stillRunning) {
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m.id === assistantId
+                    ? { ...m, streaming: true, answerPending: true }
+                    : m,
+                ),
+              )
+              return
+            }
+            if (typeof payload.text === 'string' && payload.text) {
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m.id === assistantId
+                    ? { ...m, text: payload.text!, streaming: false, answerPending: false, activities: undefined }
+                    : m,
+                ),
+              )
+            }
           } else if (eventName === 'error') {
             throw new Error(payload.message || 'recover failed')
           }
@@ -1236,7 +1265,12 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
       const historyEnd = regenerateUser ? snapshot.findIndex((m) => m.id === regenerateUser!.id) : snapshot.length
       const history = buildBoundedHistory(snapshot, historyEnd)
       const requestThreadId = threadIdRef.current
-      const requestChatId = serverChatIdRef.current
+      let requestChatId = serverChatIdRef.current
+      if (!requestChatId) {
+        requestChatId = crypto.randomUUID()
+        setServerChatId(requestChatId)
+        setFreeChatThreadServerChatId(requestThreadId, requestChatId)
+      }
 
       // UX-009: Preserve previous assistant drafts so users can step 1/N across regenerations.
       const priorVersions: ChatMessage[] = (() => {

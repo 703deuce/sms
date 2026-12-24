@@ -44,8 +44,11 @@ import {
   PARTIAL_PRESERVE_MIN_CHARS as TURN_PARTIAL_PRESERVE_MIN_CHARS,
   buildAttachmentUserPromptPrefix,
   buildAttachedFilePromptBlocks,
+  assistantTextAfterLastUserMessage,
   resolveFreeChatFollowTurnEnd,
+  sessionTurnStillAwaitingAssistant,
   shouldRunSilentAnswerFallback,
+  type FreeChatSessionLogEvent,
   type FreeChatTextAttachment,
 } from '@/lib/free-chat-turn-policy'
 
@@ -68,9 +71,12 @@ export const SSE_KEEPALIVE_INTERVAL_MS = 10_000
 
 export type { FreeChatTextAttachment }
 export {
+  assistantTextAfterLastUserMessage,
   buildAttachedFilePromptBlocks,
   buildAttachmentUserPromptPrefix,
+  lastCustomerUserMessageSeq,
   resolveFreeChatFollowTurnEnd,
+  sessionTurnStillAwaitingAssistant,
   shouldRunSilentAnswerFallback,
 } from '@/lib/free-chat-turn-policy'
 
@@ -2316,19 +2322,27 @@ export async function cancelFreeChatHarnessTurn(chatId: string): Promise<void> {
   await c.remote.session.cancel({ sessionId: c.sessionId }).catch(() => {})
 }
 
-/** Read the latest completed assistant answer from the harness session log (after reload disconnected SSE). */
+function mapSessionLogEventsForRecovery(events: { type: string; seq: number; data?: { message?: { content?: unknown } } }[]): FreeChatSessionLogEvent[] {
+  return events.map((e) => {
+    if (e.type !== 'assistant/message') return { type: e.type, seq: e.seq }
+    const blocks = Array.isArray(e.data?.message?.content) ? e.data.message.content : []
+    const calls = blocks.filter((b: { type?: string }) => b?.type === 'tool-call')
+    if (calls.length > 0) return { type: e.type, seq: e.seq, assistantText: null }
+    const text = contentBlocksText(blocks).trim()
+    return {
+      type: e.type,
+      seq: e.seq,
+      assistantText: text ? stripStrayPreamble(redactSecrets(text)) : null,
+    }
+  })
+}
+
+/** Assistant answer for the newest customer user message only (reload recovery). */
 export async function readLatestFreeChatAssistantFromLog(chatId: string): Promise<string | null> {
   const log = await sessionLog(chatId, HISTORY_TYPES, { customerOnly: true, stripStream: true, limit: 120 })
   if (!log?.events?.length) return null
-  for (const e of [...log.events].reverse()) {
-    if (e.type !== 'assistant/message') continue
-    const blocks = Array.isArray(e.data?.message?.content) ? e.data.message.content : []
-    const calls = blocks.filter((b: { type?: string }) => b?.type === 'tool-call')
-    if (calls.length > 0) continue
-    const text = contentBlocksText(blocks).trim()
-    if (text) return stripStrayPreamble(redactSecrets(text))
-  }
-  return null
+  const mapped = mapSessionLogEventsForRecovery(log.events)
+  return assistantTextAfterLastUserMessage(mapped)
 }
 
 /** Push-based recovery: follow an in-flight harness turn after the browser reconnected. */
@@ -2339,11 +2353,17 @@ export async function streamFreeChatRecover(opts: {
   onDelta: (fullText: string) => void
 }): Promise<{ text: string; stillRunning: boolean }> {
   const c = await harness(opts.chatId, { customer: FREE_CHAT_CUSTOMER, main: false })
-  const log = await sessionLog(opts.chatId, HISTORY_TYPES, { customerOnly: true, stripStream: true, limit: 5 })
-  if (!log?.open) {
-    const text = await readLatestFreeChatAssistantFromLog(opts.chatId)
-    if (text) opts.onDelta(text)
-    return { text: text ?? '', stillRunning: false }
+  const log = await sessionLog(opts.chatId, HISTORY_TYPES, { customerOnly: true, stripStream: true, limit: 120 })
+  const mapped = log?.events?.length ? mapSessionLogEventsForRecovery(log.events) : []
+  const logOpen = Boolean(log?.open)
+  const answerForLastUser = mapped.length ? assistantTextAfterLastUserMessage(mapped) : null
+  const awaitingAssistant = mapped.length
+    ? sessionTurnStillAwaitingAssistant(mapped, logOpen)
+    : logOpen
+
+  if (!awaitingAssistant) {
+    if (answerForLastUser) opts.onDelta(answerForLastUser)
+    return { text: answerForLastUser ?? '', stillRunning: false }
   }
 
   const turnAbort = new AbortController()
@@ -2398,6 +2418,14 @@ export async function streamFreeChatRecover(opts: {
     if (fromLog) {
       opts.onDelta(fromLog)
       return { text: fromLog, stillRunning: false }
+    }
+    const logAfter = await sessionLog(opts.chatId, HISTORY_TYPES, { customerOnly: true, stripStream: true, limit: 120 })
+    const mappedAfter = logAfter?.events?.length ? mapSessionLogEventsForRecovery(logAfter.events) : []
+    const stillOpen = mappedAfter.length
+      ? sessionTurnStillAwaitingAssistant(mappedAfter, Boolean(logAfter?.open))
+      : Boolean(logAfter?.open)
+    if (stillOpen) {
+      return { text: '', stillRunning: true }
     }
   }
   return { text: merged, stillRunning: false }

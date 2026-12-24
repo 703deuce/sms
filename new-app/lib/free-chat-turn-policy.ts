@@ -40,3 +40,35 @@ export function resolveFreeChatFollowTurnEnd(
   if (hasTurnContent) return 'complete'
   return 'ignore'
 }
+
+/** Minimal session-log row for recovery: only customer-visible user/assistant message events. */
+export type FreeChatSessionLogEvent = { type: string; seq: number; assistantText?: string | null }
+
+export function lastCustomerUserMessageSeq(events: FreeChatSessionLogEvent[]): number {
+  let lastUserSeq = -1
+  for (const e of events) {
+    if (e.type === 'user/message') lastUserSeq = e.seq
+  }
+  return lastUserSeq
+}
+
+/** Assistant text for the newest customer user turn only — never an earlier completed turn. */
+export function assistantTextAfterLastUserMessage(events: FreeChatSessionLogEvent[]): string | null {
+  const lastUserSeq = lastCustomerUserMessageSeq(events)
+  if (lastUserSeq < 0) return null
+  let answer: string | null = null
+  for (const e of events) {
+    if (e.seq <= lastUserSeq) continue
+    if (e.type !== 'assistant/message') continue
+    const text = e.assistantText?.trim()
+    if (text) answer = text
+  }
+  return answer
+}
+
+export function sessionTurnStillAwaitingAssistant(events: FreeChatSessionLogEvent[], logOpen: boolean): boolean {
+  if (!logOpen) return false
+  const lastUserSeq = lastCustomerUserMessageSeq(events)
+  if (lastUserSeq < 0) return false
+  return !assistantTextAfterLastUserMessage(events)
+}

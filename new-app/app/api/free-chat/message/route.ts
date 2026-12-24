@@ -1,4 +1,5 @@
 import type { NextRequest } from 'next/server'
+import crypto from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -209,10 +210,9 @@ export async function POST(request: NextRequest) {
   const timezone = typeof body.timezone === 'string' ? body.timezone.trim().slice(0, 64) : ''
   const { session: updatedSession } = recordTurnUsage(session, ip)
   const clientChatId = isValidUuid(body.chatId) ? body.chatId.trim().toLowerCase() : null
-  const effectiveClientChatId = clientChatId ?? updatedSession.chatId
-  const scopedHarnessChatId = clientChatId
-    ? deriveScopedChatId(updatedSession.vid, clientChatId)
-    : updatedSession.chatId
+  // Each sidebar thread gets its own harness session — never reuse the visitor cookie chat id for turns.
+  const effectiveClientChatId = clientChatId ?? crypto.randomUUID()
+  const scopedHarnessChatId = deriveScopedChatId(updatedSession.vid, effectiveClientChatId)
   const boundedHistory = sanitizeHistory(body.history)
 
   const streamAbort = new AbortController()
