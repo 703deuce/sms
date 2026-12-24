@@ -122,8 +122,11 @@ export const NAV_GROUP_LABELS: Partial<Record<SidebarNavGroup, string>> = {
  */
 export const SHOW_PHASE2_NAV_SURFACES = false
 
-/** Nav ids that belong to Phase 2 and stay hidden while SHOW_PHASE2_NAV_SURFACES is false. */
-export const PHASE2_NAV_IDS: ReadonlySet<string> = new Set(['agent', 'world'])
+/** Nav ids that belong to Phase 2 and stay hidden while SHOW_PHASE2_NAV_SURFACES is false. World stays hidden. Agents is shown again (John, Dec 24 2026). */
+export const PHASE2_NAV_IDS: ReadonlySet<string> = new Set(['world'])
+
+/** Hidden from the main side menu only. Pages stay reachable by URL (John, Dec 24 2026). */
+export const MAIN_MENU_HIDDEN_IDS: ReadonlySet<string> = new Set(['free-chat', 'images'])
 
 /** True when a Phase 2 surface (Agents / World) may appear in navigation and mode bars. */
 export function isPhase2NavVisible(): boolean {
@@ -157,7 +160,8 @@ export function visibleSidebarNav(f: SidebarNavFlags): SidebarNavItem[] {
   const base = buildSidebarNav(f).filter(
     (i) => i.id !== 'agent-lab' && i.id !== 'learn' && !(VIDEO_NAV_HIDDEN && VIDEO_NAV_IDS.has(i.id)),
   )
-  const top = SHOW_PHASE2_NAV_SURFACES ? AGENT_NAV : AGENT_NAV.filter((i) => !PHASE2_NAV_IDS.has(i.id))
+  const top = (SHOW_PHASE2_NAV_SURFACES ? AGENT_NAV : AGENT_NAV.filter((i) => !PHASE2_NAV_IDS.has(i.id)))
+    .filter((i) => !MAIN_MENU_HIDDEN_IDS.has(i.id))
   return [...top, ...base]
 }
 
