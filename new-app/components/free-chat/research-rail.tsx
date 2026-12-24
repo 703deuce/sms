@@ -453,7 +453,12 @@ function CollapsibleSourceCard({
   const num = index + 1
   const shown = overrideEvidence ?? source
   const domain = shown.domain || domainOfUrl(shown.url)
-  const verified = Boolean(shown.verified && shown.highlight)
+  const claimQuotes = source.claims
+    ? Object.values(source.claims).filter((c) => c.verified && c.excerpt && c.highlight)
+    : []
+  const verified = Boolean(
+    (shown.verified && shown.highlight) || (overrideEvidence?.verified && overrideEvidence.highlight),
+  )
   const isYoutube = shown.sourceType === 'youtube_transcript'
   const tsLabel = isYoutube ? formatYoutubeTimestamp(shown.timestampSec, shown.timestampLabel) : null
   const openUrl = verified && shown.fragmentUrl ? shown.fragmentUrl : shown.url.split('#')[0]
@@ -548,7 +553,31 @@ function CollapsibleSourceCard({
               </div>
             </a>
           )}
-          {verified && shown.excerpt ? (
+          {overrideEvidence && verified && overrideEvidence.excerpt ? (
+            <div className="space-y-1.5">
+              <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-[#64748b]">
+                <Quote className="size-2.5 text-[#1652f0]" aria-hidden />
+                <span>{isYoutube ? 'Transcript passage' : 'Source passage'}</span>
+              </div>
+              <HighlightedQuote excerpt={overrideEvidence.excerpt} highlight={overrideEvidence.highlight} />
+            </div>
+          ) : claimQuotes.length > 0 ? (
+            <div className="space-y-3">
+              <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-[#64748b]">
+                <Quote className="size-2.5 text-[#1652f0]" aria-hidden />
+                <span>
+                  {claimQuotes.length === 1
+                    ? isYoutube
+                      ? 'Transcript passage'
+                      : 'Source passage'
+                    : `${claimQuotes.length} verified passages`}
+                </span>
+              </div>
+              {claimQuotes.map((cq, qi) => (
+                <HighlightedQuote key={qi} excerpt={cq.excerpt!} highlight={cq.highlight} />
+              ))}
+            </div>
+          ) : verified && shown.excerpt ? (
             <div className="space-y-1.5">
               <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-[#64748b]">
                 <Quote className="size-2.5 text-[#1652f0]" aria-hidden />

@@ -39,7 +39,7 @@ describe('Pre-Launch Chat Back-End Fixes (BE-CHAT-01..04)', () => {
       expect(occs[2].claim).not.toContain('Nov. 15, 2024')
     })
 
-    it('allocates round-robin passage windows per claim in selectVerifierPassage for multi-citation sources', () => {
+    it('selectVerifierPassage includes document-order / embedding-ranked chunks for multi-citation sources', () => {
       const filler = 'Background context sentence about Fairfax County high school athletics and schedule details. '.repeat(45)
       const longDoc = [
         'The complaint stemmed from 14 transfers from Freedom and 17 other players totaling 31 new student-athletes.',

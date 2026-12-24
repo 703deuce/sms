@@ -22,7 +22,9 @@ import {
   extractYoutubeVideoId,
   formatYoutubeTimestampLabel,
   normalizeEvidenceUrl,
+  splitEmbeddingRankedPageChunks,
   stripHtmlToText,
+  stripSearchToolTrailerFromPassage,
   verifyVerbatimQuoteInPassages,
   youtubeThumbnailUrl,
   type StrictCitationSource,
@@ -45,6 +47,11 @@ const BACKFILL_SNIPPET_THRESHOLD = 600
 const BACKFILL_MAX_BYTES = 250_000
 const VERIFIER_MAX_PASSAGE_CHARS = 6_000
 const VERIFIER_MAX_TOTAL_SOURCE_CHARS = 52_000
+/** Neighboring chars around each ranked chunk so the model can place it in the page. */
+const VERIFIER_CHUNK_CONTEXT_PAD = 280
+/** Fallback window size when a URL has no embedding-delimited chunks (document-order only). */
+const VERIFIER_FALLBACK_CHUNK_CHARS = 1_200
+const VERIFIER_FALLBACK_CHUNK_STEP = 1_000
 
 export type VerifierPromptSource = {
   title: string
@@ -183,7 +190,10 @@ export async function backfillSnippetOnlyPassages(
     needsFetch.map(async ({ key, url }) => {
       const text = await fetchPageText(url, signal)
       if (text) {
-        addPassage(rawPassagesByUrl, key, text)
+        for (const ch of splitEmbeddingRankedPageChunks(text)) {
+          addPassage(rawPassagesByUrl, key, ch)
+        }
+        if (!rawPassagesByUrl.get(key)?.length) addPassage(rawPassagesByUrl, key, text)
         fetched++
       }
     }),
@@ -191,103 +201,105 @@ export async function backfillSnippetOnlyPassages(
   return fetched
 }
 
+function sequentialDocumentChunks(combined: string): string[] {
+  const out: string[] = []
+  for (let start = 0; start < combined.length; start += VERIFIER_FALLBACK_CHUNK_STEP) {
+    const slice = combined.slice(start, Math.min(combined.length, start + VERIFIER_FALLBACK_CHUNK_CHARS)).trim()
+    if (slice.length >= 16) out.push(slice)
+  }
+  return out.length ? out : combined.trim() ? [combined.trim()] : []
+}
+
+function locateChunkInCombined(combined: string, chunk: string, searchFrom: number): number {
+  const exact = combined.indexOf(chunk, searchFrom)
+  if (exact >= 0) return exact
+  const head = chunk.slice(0, Math.min(80, chunk.length))
+  if (head.length >= 20) {
+    const approx = combined.indexOf(head, searchFrom)
+    if (approx >= 0) return approx
+  }
+  return searchFrom
+}
+
+function expandChunkWithNeighborContext(
+  combined: string,
+  coreStart: number,
+  coreEnd: number,
+): { start: number; end: number; text: string } {
+  let padStart = Math.max(0, coreStart - VERIFIER_CHUNK_CONTEXT_PAD)
+  let padEnd = Math.min(combined.length, coreEnd + VERIFIER_CHUNK_CONTEXT_PAD)
+  if (padStart > 0) {
+    const sp = combined.lastIndexOf(' ', padStart)
+    if (sp >= 0 && coreStart - sp < VERIFIER_CHUNK_CONTEXT_PAD + 48) padStart = sp + 1
+  }
+  if (padEnd < combined.length) {
+    const sp = combined.indexOf(' ', padEnd)
+    if (sp >= 0 && sp - coreEnd < VERIFIER_CHUNK_CONTEXT_PAD + 48) padEnd = sp
+  }
+  return { start: padStart, end: padEnd, text: combined.slice(padStart, padEnd).trim() }
+}
+
 /**
- * Select the most relevant verbatim contiguous windows of a source's passage(s) for the verifier
- * prompt so long 40KB+ pages stay fast and within token budget without breaking verbatim sentences.
+ * Build the verifier prompt passage for one URL: embedding-ranked chunks (harness /rank_chunks order)
+ * with neighbor context. No keyword overlap — chunks are included in rank order until maxChars.
  */
 export function selectVerifierPassage(
   passages: string[],
-  claimsForUrl: string[],
+  _claimsForUrl: string[],
   maxChars = VERIFIER_MAX_PASSAGE_CHARS,
 ): string {
   const cleaned = [...passages]
-    .map((p) => cleanPassageText(p))
+    .map((p) => stripSearchToolTrailerFromPassage(cleanPassageText(p)))
     .filter((p) => p.length >= 16)
-    .sort((a, b) => b.length - a.length)
 
   if (!cleaned.length) return ''
-  const combined = cleaned.join('\n\n')
-  if (combined.length <= maxChars) return combined
 
-  const perClaimTokens: Array<Set<string>> = claimsForUrl.map((c) => {
-    const set = new Set<string>()
-    for (const t of c.toLowerCase().match(/[a-z0-9][a-z0-9.%$-]{1,}/g) ?? []) {
-      if (t.length >= 3 || /\d/.test(t)) set.add(t)
-    }
-    return set
-  })
-  const allTokens = new Set<string>()
-  for (const set of perClaimTokens) for (const t of set) allTokens.add(t)
-
-  const winSize = 950
-  const step = 750
-  const windows: Array<{ idx: number; start: number; text: string; lower: string; globalScore: number }> = []
-  for (let start = 0; start < combined.length; start += step) {
-    let end = Math.min(combined.length, start + winSize)
-    if (end < combined.length) {
-      const sp = combined.indexOf(' ', end)
-      if (sp >= 0 && sp - end < 80) end = sp
-    }
-    let s = start
-    if (s > 0) {
-      const sp = combined.lastIndexOf(' ', s)
-      if (sp >= 0 && s - sp < 80) s = sp + 1
-    }
-    const text = combined.slice(s, end).trim()
-    if (!text) continue
-    const lower = text.toLowerCase()
-    let globalScore = start === 0 ? 1.5 : 0
-    for (const tok of allTokens) {
-      if (lower.includes(tok)) globalScore += /\d/.test(tok) ? 3 : 1
-    }
-    windows.push({ idx: windows.length, start: s, text, lower, globalScore })
+  let rankedChunks: string[] = []
+  if (cleaned.length > 1) {
+    rankedChunks = cleaned
+  } else {
+    const split = splitEmbeddingRankedPageChunks(cleaned[0]!)
+    rankedChunks = split.length > 1 ? split : sequentialDocumentChunks(cleaned[0]!)
   }
 
-  const picked: typeof windows = []
-  const pickedIdx = new Set<number>()
+  const fullCombined = cleaned.join('\n\n')
+
+  if (fullCombined.length <= maxChars) {
+    return `[Passage chunk 1/1 | embedding rank 1 | character offset 0-${fullCombined.length} of ${fullCombined.length} in this source]\n${fullCombined}`
+  }
+
+  const parts: string[] = []
   let budget = maxChars
+  let searchFrom = 0
+  const total = rankedChunks.length
 
-  const tryPick = (w: (typeof windows)[number]): boolean => {
-    if (pickedIdx.has(w.idx)) return false
-    if (w.text.length + 6 > budget && picked.length > 0) return false
-    picked.push(w)
-    pickedIdx.add(w.idx)
-    budget -= w.text.length + 6
-    return true
-  }
-
-  // Round-robin per-claim window selection so multi-citation sources (e.g. [3] cited for 3 distinct claims)
-  // always get passage coverage for EVERY individual claim rather than one numeric-heavy claim crowding out others.
-  if (perClaimTokens.length > 1) {
-    const rankedPerClaim = perClaimTokens.map((toks) =>
-      [...windows]
-        .map((w) => {
-          let sc = 0
-          for (const tok of toks) {
-            if (w.lower.includes(tok)) sc += /\d/.test(tok) ? 3 : 1
-          }
-          return { w, sc }
-        })
-        .sort((a, b) => b.sc - a.sc),
-    )
-    const maxRounds = Math.min(3, windows.length)
-    for (let round = 0; round < maxRounds && budget >= 300; round++) {
-      for (const ranked of rankedPerClaim) {
-        if (budget < 300) break
-        const candidate = ranked.find((r) => r.sc > 0 && !pickedIdx.has(r.w.idx))
-        if (candidate) tryPick(candidate.w)
-      }
+  for (let i = 0; i < rankedChunks.length; i++) {
+    const chunk = rankedChunks[i]!
+    const coreStart = locateChunkInCombined(fullCombined, chunk, searchFrom)
+    const coreEnd = Math.min(fullCombined.length, coreStart + chunk.length)
+    searchFrom = coreEnd
+    const expanded = expandChunkWithNeighborContext(fullCombined, coreStart, coreEnd)
+    const header = `[Passage chunk ${i + 1}/${total} | embedding rank ${i + 1} | character offset ${expanded.start}-${expanded.end} of ${fullCombined.length} in this source]`
+    const block = `${header}\n${expanded.text}`
+    const reserve = 110
+    if (block.length + reserve > budget && parts.length > 0) break
+    if (block.length > budget && parts.length === 0) {
+      parts.push(`${header}\n${expanded.text.slice(0, Math.max(200, budget - header.length - 2))}`)
+      break
     }
+    parts.push(block)
+    budget -= block.length + 8
   }
 
-  const rankedGlobal = [...windows].sort((a, b) => b.globalScore - a.globalScore)
-  for (const w of rankedGlobal) {
-    if (budget < 300) break
-    tryPick(w)
+  if (!parts.length && rankedChunks[0]) {
+    const chunk = rankedChunks[0]
+    const expanded = expandChunkWithNeighborContext(fullCombined, 0, Math.min(fullCombined.length, chunk.length))
+    parts.push(
+      `[Passage chunk 1/${total} | embedding rank 1 | character offset ${expanded.start}-${expanded.end} of ${fullCombined.length} in this source]\n${expanded.text.slice(0, maxChars - 120)}`,
+    )
   }
 
-  picked.sort((a, b) => a.start - b.start)
-  return picked.map((w) => w.text).join('\n...\n')
+  return parts.join('\n\n---\n\n')
 }
 
 const VERIFIER_SYSTEM_PROMPT = [
@@ -302,6 +314,7 @@ const VERIFIER_SYSTEM_PROMPT = [
   '{"results":[{"id":0,"verified":true,"verbatimQuote":"exact contiguous substring from passage"},{"id":1,"verified":false,"verbatimQuote":""}]}',
   '',
   'STRICT RULES:',
+  '0. PASSAGE CHUNKS: sources[sourceKey].passage may contain several labeled chunks from the SAME URL (headers like "[Passage chunk 2/5 | embedding rank 2 | character offset …]"). Chunks are in embedding relevance order. Every chunk belongs to that source only. Use offsets and neighboring context to judge where a fact appears; pick verbatimQuote from the matching chunk.',
   '1. VERIFY ONLY "claim" — NEVER verify a fact from "context". If "context" mentions Fact A (e.g. 31 transfers) and "claim" states Fact B (e.g. a judge paused a ban on Nov 15), you MUST verify Fact B ONLY. If the passage only proves Fact A and not Fact B, set verified: false.',
   '2. MULTI-CITATION INDEPENDENCE: When multiple claim IDs cite the same sourceKey for different claims, verify EACH claim ID independently against its OWN specific fact. NEVER reuse a quote that proves one claim to verify a different claim from the same source unless that exact quote explicitly states the second claim too.',
   '3. ENTITY & FACT MATCH: verified MUST be true ONLY when sources[sourceKey].passage explicitly states the specific fact/claim (entity name, product/model, date/year, number/metric, event, outcome, direction) for the EXACT SAME subject entity. NEVER verify Entity A using a sentence about Entity B.',
@@ -338,17 +351,11 @@ function parseVerifierJson(raw: string): ParsedVerifierJson {
       out.set(id, { verified: verified && verbatimQuote.length > 0, verbatimQuote })
     }
   } catch (err) {
-    // Fail-closed on malformed / truncated JSON, but never silently.
     return { decisions: out, parseError: err instanceof Error ? err.message : String(err) }
   }
   return { decisions: out, parseError: null }
 }
 
-/**
- * Split a verifier input into parallel batches of at most VERIFIER_BATCH_SIZE claims.
- * Each batch carries ONLY the sources referenced by its own claims, so every prompt and
- * every JSON response stays small (well under max_tokens: 4096) and fast.
- */
 export function splitVerifierBatches(
   input: VerifierBatchInput,
   batchSize = VERIFIER_BATCH_SIZE,
@@ -372,11 +379,6 @@ type VerifierTransport = {
   headers: Record<string, string>
 }
 
-/**
- * One structured JSON verification call to Muse Ember 1.1 for a single (<= 12 claim) batch.
- * Fail-closed per batch: on HTTP error, timeout, truncation or malformed JSON it logs a warning
- * and returns an empty map for THIS batch only; other batches keep their verified results.
- */
 async function callMuseEmberVerifierBatch(
   input: VerifierBatchInput,
   transport: VerifierTransport,
@@ -397,7 +399,6 @@ async function callMuseEmberVerifierBatch(
       signal: ctrl.signal,
       body: JSON.stringify({
         model: VERIFIER_MODEL,
-        reasoning_effort: 'low',
         temperature: 0,
         max_tokens: 4096,
         response_format: { type: 'json_object' },
@@ -411,18 +412,11 @@ async function callMuseEmberVerifierBatch(
       console.warn(`${tag} HTTP ${res.status}`)
       return new Map()
     }
-    const data = (await res.json()) as {
-      choices?: Array<{ finish_reason?: string | null; message?: { content?: string | null } }>
+    const body = (await res.json()) as {
+      choices?: Array<{ finish_reason?: string; message?: { content?: string } }>
     }
-    const choice = data.choices?.[0]
-    const finishReason = choice?.finish_reason ?? null
-    const content = choice?.message?.content ?? ''
-    if (finishReason === 'length') {
-      console.warn(
-        `${tag} response truncated by max_tokens`,
-        JSON.stringify({ finishReason, contentChars: content.length }),
-      )
-    }
+    const content = body?.choices?.[0]?.message?.content ?? ''
+    const finishReason = body?.choices?.[0]?.finish_reason
     const parsed = parseVerifierJson(content)
     if (parsed.parseError) {
       console.warn(
@@ -448,15 +442,6 @@ async function callMuseEmberVerifierBatch(
   }
 }
 
-/**
- * Batched structured JSON verification via Muse Ember 1.1.
- *
- * Claims are split into parallel batches of VERIFIER_BATCH_SIZE (12), each sent with only the
- * sources its claims reference, and the per-batch decisions are merged by claim id. A batch that
- * errors, times out, or returns truncated JSON drops only its own claims; verified claims from
- * every other batch are preserved. Fail-closed per batch: if the API key is missing, or a batch
- * fails, that batch contributes nothing, so zero unverified citations can ever slip through.
- */
 export async function callMuseEmberCitationVerifier(
   input: VerifierBatchInput,
   signal?: AbortSignal,
@@ -492,7 +477,6 @@ export async function callMuseEmberCitationVerifier(
     }
     const allowed = new Set(batches[i].claims.map((c) => c.id))
     for (const [id, decision] of result.value) {
-      // Only accept ids that belong to this batch so a stray id can never overwrite another batch.
       if (allowed.has(id)) merged.set(id, decision)
     }
   })
@@ -507,19 +491,11 @@ export type YoutubeTranscriptFetchCallback = (event: {
   found?: boolean
 }) => void
 
-/**
- * Attach verified YouTube timestamp metadata & ?v=<id>&t=<sec>s deep-link URL to an
- * already-verified verbatim highlight (Strict Citation Rule: only called after
- * verifyVerbatimQuoteInPassages succeeds).
- */
 export function attachYoutubeTranscriptMetadata(
   checked: VerbatimVerificationResult,
   transcript: YoutubeTranscriptData,
 ): VerbatimVerificationResult {
   const matched = matchQuoteToYoutubeTimestamp(checked.highlight, transcript.segments)
-  // Only a highlight that is actually located in a real transcript cue may be presented as a
-  // timestamped transcript citation. A quote verified against snippet/page text stays a web citation
-  // (never a fabricated 00:00 / &t=0s timestamp).
   if (!matched) return checked
   const timestampSec = matched.startSec
   const timestampLabel = matched.timestampLabel
@@ -567,7 +543,6 @@ export async function verifyFreeChatCitations<T extends StrictCitationSource>(op
     if (!sourceByKey.has(k)) sourceByKey.set(k, s)
   }
 
-  // UX-005: resolve timed YouTube transcripts for any cited YouTube video URLs
   const youtubeTranscripts = new Map<string, YoutubeTranscriptData>(opts.youtubeTranscriptsByVideoId ?? [])
   const ytUrlKeysByVideoId = new Map<string, { url: string; keys: Set<string> }>()
   for (const occ of occurrences) {
@@ -631,8 +606,6 @@ export async function verifyFreeChatCitations<T extends StrictCitationSource>(op
     )
   }
 
-  // UX-006: report the real outcome of every cited YouTube transcript lookup (cached warm fetch or
-  // on-demand fetch); "found" is true only when timestamped cues were actually obtained.
   if (opts.onYoutubeTranscriptFetch) {
     for (const [videoId, info] of ytUrlKeysByVideoId) {
       const tr = youtubeTranscripts.get(videoId)
@@ -660,13 +633,23 @@ export async function verifyFreeChatCitations<T extends StrictCitationSource>(op
     Math.min(VERIFIER_MAX_PASSAGE_CHARS, Math.floor(VERIFIER_MAX_TOTAL_SOURCE_CHARS / Math.max(1, uniqueKeys.length))),
   )
 
+  let keysLeft = uniqueKeys.length
   for (const urlKey of uniqueKeys) {
+    keysLeft -= 1
     const src = sourceByKey.get(urlKey)
     const passages = opts.rawPassagesByUrl.get(urlKey) ?? []
     if (!src || !passages.length) continue
-    const passage = selectVerifierPassage(passages, claimsByUrlKey.get(urlKey) ?? [], perSourceBudget)
+    const budgetLeft = VERIFIER_MAX_TOTAL_SOURCE_CHARS - totalSourceChars
+    const sourcesRemaining = keysLeft + 1
+    const thisBudget = Math.max(
+      900,
+      Math.min(perSourceBudget, Math.floor(budgetLeft / Math.max(1, sourcesRemaining))),
+    )
+    let passage = selectVerifierPassage(passages, claimsByUrlKey.get(urlKey) ?? [], thisBudget)
     if (!passage) continue
-    if (totalSourceChars + passage.length > VERIFIER_MAX_TOTAL_SOURCE_CHARS && sourceSeq > 0) continue
+    if (passage.length > budgetLeft && budgetLeft > 400) {
+      passage = passage.slice(0, budgetLeft)
+    }
     const sKey = `s${++sourceSeq}`
     sourceKeyMap.set(urlKey, sKey)
     promptSources[sKey] = {

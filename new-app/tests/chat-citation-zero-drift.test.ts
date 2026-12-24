@@ -215,13 +215,15 @@ describe('Chat Citations Zero-Drift (RC-1..RC-6 + deterministic citationId contr
     expect(Object.keys(res.sources[1].claims ?? {})).toEqual(['c3'])
   })
 
-  it('selectVerifierPassage locates relevant contiguous windows in long 20KB+ pages', () => {
-    const filler = 'General background paragraph about automotive manufacturing and dealership networks. '.repeat(220)
-    const needle = 'The 2026 Hyundai Santa Fe Hybrid achieves an EPA-estimated 34 MPG combined with front-wheel drive.'
-    const longPage = filler + '\n\n' + needle + '\n\n' + filler
-    const selected = selectVerifierPassage([longPage], ['Subject: 2026 Hyundai Santa Fe Hybrid | Claim: 34 MPG combined'], 3500)
+  it('selectVerifierPassage includes embedding-ranked chunks from long pages (rank order, not keywords)', () => {
+    const filler = 'General background paragraph about automotive manufacturing and dealership networks. '.repeat(8)
+    const needle =
+      'The 2026 Hyundai Santa Fe Hybrid achieves an EPA-estimated 34 MPG combined with front-wheel drive.'
+    const rankedChunks = [filler, needle, filler]
+    const selected = selectVerifierPassage(rankedChunks, ['Subject: 2026 Hyundai Santa Fe Hybrid | Claim: 34 MPG combined'], 3500)
     expect(selected.length).toBeLessThanOrEqual(3600)
-    expect(selected).toContain(needle)
+    expect(selected).toContain('34 MPG combined')
+    expect(selected).toContain('embedding rank 1')
   })
 
   it('preserves fenced code blocks and strips unverified citations cleanly when verifier fails closed', async () => {

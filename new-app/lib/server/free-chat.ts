@@ -7,7 +7,10 @@ import { sessionLog } from '@/lib/server/agent-lab-read'
 import { redactSecrets } from '@/lib/server/agent-lab'
 import {
   addPassage,
+  extractCitationOccurrences,
   extractSourcesWithSnippets,
+  isSyntheticToolControlText,
+  splitEmbeddingRankedPageChunks,
   extractYoutubeVideoId,
   stripStreamingCitationLinks,
   findMarkdownWebLinks,
@@ -1730,7 +1733,12 @@ export async function streamFreeChatTurn(opts: {
       const domain = domainOf(item.url)
       if (!domain) continue
       const key = normalizeSourceUrl(item.url)
-      addPassage(rawPassagesByUrl, key, item.passage)
+      const chunks = splitEmbeddingRankedPageChunks(item.passage)
+      if (chunks.length > 1) {
+        for (const ch of chunks) addPassage(rawPassagesByUrl, key, ch)
+      } else {
+        addPassage(rawPassagesByUrl, key, item.passage)
+      }
       if (extractYoutubeVideoId(item.url)) warmYoutubeTranscript(item.url)
       // No highlight until the final answer exists: a highlight must be verified against the citing claim.
       enriched.push({ title: normalizeSourceTitle(item.title || domain, item.url, domain), url: item.url, domain })
@@ -2512,13 +2520,85 @@ async function followRecoverHarnessTurn(opts: {
   return stripStrayPreamble((finalText || redactSecrets(streamDraft)).trim())
 }
 
+async function buildPassagesFromHarnessSessionLog(chatId: string): Promise<Map<string, string[]>> {
+  const map = new Map<string, string[]>()
+  const log = await sessionLog(chatId, HISTORY_TYPES, { stripStream: true, limit: 240 })
+  if (!log?.events?.length) return map
+  for (const e of log.events) {
+    if (e?.type !== 'tool/result') continue
+    const raw = contentBlocksText((e.data as { message?: { content?: unknown } })?.message?.content)
+    if (!raw || isSyntheticToolControlText(raw)) continue
+    for (const item of extractSourcesWithSnippets(raw)) {
+      if (!item.passage?.trim()) continue
+      const key = normalizeEvidenceUrl(item.url)
+      const chunks = splitEmbeddingRankedPageChunks(item.passage)
+      if (chunks.length > 1) {
+        for (const ch of chunks) addPassage(map, key, ch)
+      } else {
+        addPassage(map, key, item.passage)
+      }
+    }
+  }
+  return map
+}
+
+async function verifyRecoveredFreeChatAnswer(opts: {
+  chatId: string
+  answer: string
+  signal?: AbortSignal
+  maxSources?: number
+}): Promise<{ text: string; sources: FreeChatSource[]; citations: Record<string, VerifiedCitation> }> {
+  const raw = opts.answer.trim()
+  if (!raw || !extractCitationOccurrences(raw).length) {
+    return { text: raw, sources: [], citations: {} }
+  }
+  const rawPassagesByUrl = await buildPassagesFromHarnessSessionLog(opts.chatId)
+  const candidateSources: FreeChatSource[] = []
+  const seen = new Set<string>()
+  for (const m of findMarkdownWebLinks(raw)) {
+    if (m.image) continue
+    const url = m.url.replace(/[),.;\]]+$/, '')
+    const key = normalizeSourceUrl(url)
+    if (seen.has(key)) continue
+    const domain = domainOf(url)
+    if (!domain || domain === '127.0.0.1' || domain === 'localhost') continue
+    seen.add(key)
+    candidateSources.push({
+      title: normalizeSourceTitle(domain, url, domain),
+      url,
+      domain,
+    })
+  }
+  if (!candidateSources.length) {
+    return { text: raw, sources: [], citations: {} }
+  }
+  if (rawPassagesByUrl.size === 0) {
+    return { text: raw, sources: [], citations: {} }
+  }
+  const strict = await verifyFreeChatCitations({
+    answer: raw,
+    candidateSources,
+    rawPassagesByUrl,
+    maxSources: opts.maxSources ?? 12,
+    signal: opts.signal,
+    skipBackfill: false,
+  })
+  return { text: strict.text, sources: strict.sources, citations: strict.citations }
+}
+
 /** Push-based recovery: follow an in-flight harness turn after the browser reconnected. */
 export async function streamFreeChatRecover(opts: {
   chatId: string
   signal: AbortSignal
   onActivity: (a: FreeChatActivity) => void
   onDelta: (fullText: string) => void
-}): Promise<{ text: string; stillRunning: boolean }> {
+  onSources?: (sources: FreeChatSource[], citations: Record<string, VerifiedCitation>) => void
+}): Promise<{
+  text: string
+  stillRunning: boolean
+  sources?: FreeChatSource[]
+  citations?: Record<string, VerifiedCitation>
+}> {
   const c = await harness(opts.chatId, { customer: FREE_CHAT_CUSTOMER, main: false })
   const sessionId = c.sessionId
   const deadline = Date.now() + FREE_CHAT_RECOVER_WAIT_MS
@@ -2529,8 +2609,19 @@ export async function streamFreeChatRecover(opts: {
     }
     const { log, mapped, answerForLastUser } = await loadRecoverLogSnapshot(opts.chatId)
     if (answerForLastUser) {
-      opts.onDelta(answerForLastUser)
-      return { text: answerForLastUser, stillRunning: false }
+      const verified = await verifyRecoveredFreeChatAnswer({
+        chatId: opts.chatId,
+        answer: answerForLastUser,
+        signal: opts.signal,
+      })
+      opts.onDelta(verified.text)
+      if (verified.sources.length) opts.onSources?.(verified.sources, verified.citations)
+      return {
+        text: verified.text,
+        stillRunning: false,
+        sources: verified.sources,
+        citations: verified.citations,
+      }
     }
     const logOpen = Boolean(log?.open)
     const harnessRunning = await readHarnessSessionRunning(c, sessionId)
@@ -2551,12 +2642,35 @@ export async function streamFreeChatRecover(opts: {
         onDelta: opts.onDelta,
       })
       if (merged) {
-        return { text: merged, stillRunning: false }
+        const verified = await verifyRecoveredFreeChatAnswer({
+          chatId: opts.chatId,
+          answer: merged,
+          signal: opts.signal,
+        })
+        opts.onDelta(verified.text)
+        if (verified.sources.length) opts.onSources?.(verified.sources, verified.citations)
+        return {
+          text: verified.text,
+          stillRunning: false,
+          sources: verified.sources,
+          citations: verified.citations,
+        }
       }
       const after = await loadRecoverLogSnapshot(opts.chatId)
       if (after.answerForLastUser) {
-        opts.onDelta(after.answerForLastUser)
-        return { text: after.answerForLastUser, stillRunning: false }
+        const verified = await verifyRecoveredFreeChatAnswer({
+          chatId: opts.chatId,
+          answer: after.answerForLastUser,
+          signal: opts.signal,
+        })
+        opts.onDelta(verified.text)
+        if (verified.sources.length) opts.onSources?.(verified.sources, verified.citations)
+        return {
+          text: verified.text,
+          stillRunning: false,
+          sources: verified.sources,
+          citations: verified.citations,
+        }
       }
       const stillOpen = Boolean(after.log?.open) || (await readHarnessSessionRunning(c, sessionId))
       if (stillOpen && !isFreeChatHarnessCancelPending(opts.chatId)) {

@@ -1164,13 +1164,27 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
             else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim())
           }
           if (!dataLines.length) return
-          let payload: { text?: string; message?: string; stillRunning?: boolean }
+          let payload: {
+            text?: string
+            message?: string
+            stillRunning?: boolean
+            sources?: SourceItem[]
+            citations?: Record<string, import('@/lib/source-evidence').VerifiedCitation>
+          }
           try {
             payload = JSON.parse(dataLines.join('\n'))
           } catch {
             return
           }
-          if (eventName === 'delta' && typeof payload.text === 'string') {
+          if (eventName === 'sources' || eventName === 'source') {
+            const list: SourceItem[] = Array.isArray(payload.sources) ? payload.sources : []
+            const citations = payload.citations
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === assistantId ? { ...m, sources: list, citations: citations ?? m.citations } : m,
+              ),
+            )
+          } else if (eventName === 'delta' && typeof payload.text === 'string') {
             setMessages((prev) =>
               prev.map((m) => (m.id === assistantId ? { ...m, text: payload.text! } : m)),
             )
@@ -1210,6 +1224,8 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
                         answerPending: false,
                         activities: undefined,
                         error: undefined,
+                        sources: Array.isArray(payload.sources) ? payload.sources : m.sources,
+                        citations: payload.citations ?? m.citations,
                       }
                     : m,
                 ),
