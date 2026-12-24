@@ -399,6 +399,7 @@ async function callMuseEmberVerifierBatch(
       signal: ctrl.signal,
       body: JSON.stringify({
         model: VERIFIER_MODEL,
+        reasoning_effort: 'low',
         temperature: 0,
         max_tokens: 4096,
         response_format: { type: 'json_object' },
@@ -412,11 +413,18 @@ async function callMuseEmberVerifierBatch(
       console.warn(`${tag} HTTP ${res.status}`)
       return new Map()
     }
-    const body = (await res.json()) as {
-      choices?: Array<{ finish_reason?: string; message?: { content?: string } }>
+    const data = (await res.json()) as {
+      choices?: Array<{ finish_reason?: string | null; message?: { content?: string | null } }>
     }
-    const content = body?.choices?.[0]?.message?.content ?? ''
-    const finishReason = body?.choices?.[0]?.finish_reason
+    const choice = data.choices?.[0]
+    const finishReason = choice?.finish_reason ?? null
+    const content = choice?.message?.content ?? ''
+    if (finishReason === 'length') {
+      console.warn(
+        `${tag} response truncated by max_tokens`,
+        JSON.stringify({ finishReason, contentChars: content.length }),
+      )
+    }
     const parsed = parseVerifierJson(content)
     if (parsed.parseError) {
       console.warn(

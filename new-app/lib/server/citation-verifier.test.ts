@@ -228,8 +228,7 @@ describe('citation verifier chunking (P0 large Deep turn, 42 occurrences)', () =
       return completion(
         JSON.stringify({
           results: batch.claims.map((c) => {
-            const claimOnly = c.claim.slice(c.claim.lastIndexOf('Claim:'))
-            const m = /model (\d+) weighs (\d+) pounds/.exec(claimOnly)
+            const m = /model (\d+) weighs (\d+) pounds/.exec(c.claim)
             const idx = m ? Number(m[1]) : -1
             return {
               id: c.id,
@@ -243,7 +242,7 @@ describe('citation verifier chunking (P0 large Deep turn, 42 occurrences)', () =
     vi.spyOn(console, 'info').mockImplementation(() => {})
 
     const res = await verifyFreeChatCitations({
-      answer: lines.join(' '),
+      answer: lines.join('\n\n'),
       candidateSources: sources,
       rawPassagesByUrl: passages,
       maxSources: 50,
