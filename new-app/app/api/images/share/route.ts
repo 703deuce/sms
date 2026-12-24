@@ -124,17 +124,18 @@ export async function POST(req: NextRequest) {
     const resolvedMs = Date.now() - shareStarted
     const { record, created } = await createOrGetImageShare({ input, image, ownerUserId: userId })
     const persistMs = Date.now() - shareStarted - resolvedMs
-    if (resolvedMs + persistMs > 2_000) {
-      console.info(
-        '[images/share] timing',
-        JSON.stringify({
-          resolvedMs,
-          persistMs,
-          byteSize: image.bytes.length,
-          created,
-        }),
-      )
-    }
+    console.info(
+      '[images/share] timing',
+      JSON.stringify({
+        resolvedMs,
+        persistMs,
+        byteSize: image.bytes.length,
+        clientWidth: input.width,
+        clientHeight: input.height,
+        sharpSkipped: input.width > 0 && input.height > 0 && typeof body.imageUrl === 'string' && body.imageUrl.trim().startsWith('data:'),
+        created,
+      }),
+    )
     return NextResponse.json(
       { ...shareToJson(record, siteOrigin), created },
       { status: created ? 201 : 200, headers: NO_STORE },

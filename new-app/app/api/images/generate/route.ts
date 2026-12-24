@@ -458,11 +458,7 @@ export async function POST(req: NextRequest) {
 
           const batchStarted = Date.now()
           const lastStepProgress = progressCtrl.currentProgress()
-          progressCtrl.emit(
-            'studio-queue',
-            lastStepProgress,
-            'Sending your prompt to the GPU studio (this step blocks until RunPod returns PNGs)…',
-          )
+          progressCtrl.emit('studio-queue', lastStepProgress, 'Sending your prompt to the GPU studio…')
 
           // Blocking POST to RunPod /generate (steps:12) — progress sits here until JSON returns; not a client abort issue.
           const batchRes = await callMingBatch({
@@ -479,13 +475,20 @@ export async function POST(req: NextRequest) {
             seed: baseSeed + b * 17,
           })
 
+          const wallMs = Date.now() - batchStarted
           console.info(
             '[api/images/generate] runpod batch complete',
             JSON.stringify({
               count: batches[b],
+              requestedCount,
               transparent,
+              isEdit,
+              activeLora,
+              width,
+              height,
               elapsedMs: batchRes.elapsedMs,
-              queueMs: batchStarted ? Date.now() - batchStarted - batchRes.elapsedMs : null,
+              wallMs,
+              queueMs: Math.max(0, wallMs - batchRes.elapsedMs),
             }),
           )
 

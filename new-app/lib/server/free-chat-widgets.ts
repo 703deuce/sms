@@ -458,25 +458,7 @@ async function classifyQuotationIntent(query: string, signal?: AbortSignal): Pro
   }
 }
 
-function looksLikeMarketQuoteRequest(query: string): boolean {
-  const lower = query.toLowerCase()
-  return (
-    /\$[A-Z]{1,5}\b/.test(query) ||
-    /\b(stock|ticker|share price|market cap|crypto price|coin price)\b/.test(lower) ||
-    /\b(price of|quote for)\s+[A-Z]{1,5}\b/.test(query)
-  )
-}
-
-function looksLikeQuotationRequest(query: string): boolean {
-  if (looksLikeMarketQuoteRequest(query)) return false
-  const lower = query.toLowerCase()
-  return (
-    /\b(quotation|inspirational quote|famous quote|give me a quote|share a quote|quote from)\b/.test(lower) ||
-    /\bquote\b/.test(lower)
-  )
-}
-
-function authorSlug(name: string): string {
+function authorSlugFromClassifier(name: string): string {
   return name
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
@@ -484,39 +466,203 @@ function authorSlug(name: string): string {
     .slice(0, 80)
 }
 
-async function fetchZenQuotation(author: string | null, signal?: AbortSignal): Promise<{ text: string; author: string } | null> {
-  const path = author
-    ? `https://zenquotes.io/api/quotes/author/${encodeURIComponent(authorSlug(author))}/0`
-    : 'https://zenquotes.io/api/random'
-  const rows = await fetchJson<Array<{ q?: string; a?: string }>>(path, signal)
-  const row = Array.isArray(rows) ? rows[0] : null
+type QuotationCandidate = { text: string; author: string }
+
+function zenRowToCandidate(row: { q?: string; a?: string } | undefined): QuotationCandidate | null {
   const text = row?.q?.trim()
-  const who = row?.a?.trim()
-  if (!text || !who) return null
-  return { text, author: who }
+  const author = row?.a?.trim()
+  if (!text || !author || text.toLowerCase().includes('unauthorized api request')) return null
+  return { text, author }
+}
+
+async function fetchQuotationCandidates(author: string | null, signal?: AbortSignal): Promise<QuotationCandidate[]> {
+  const out: QuotationCandidate[] = []
+  const seen = new Set<string>()
+  const addRows = (rows: Array<{ q?: string; a?: string }> | null) => {
+    if (!Array.isArray(rows)) return
+    for (const row of rows) {
+      const c = zenRowToCandidate(row)
+      if (!c) continue
+      const key = `${c.author}\0${c.text}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      out.push(c)
+    }
+  }
+
+  if (author) {
+    const slug = authorSlugFromClassifier(author)
+    for (let page = 0; page < 3 && out.length < 12; page++) {
+      const rows = await fetchJson<Array<{ q?: string; a?: string }>>(
+        `https://zenquotes.io/api/quotes/author/${encodeURIComponent(slug)}/${page}`,
+        signal,
+      )
+      addRows(rows)
+    }
+  } else {
+    const pulls = await Promise.all(
+      Array.from({ length: 5 }, () =>
+        fetchJson<Array<{ q?: string; a?: string }>>('https://zenquotes.io/api/random', signal),
+      ),
+    )
+    for (const rows of pulls) addRows(rows)
+  }
+  return out.slice(0, 12)
+}
+
+async function musePickMatchingQuotation(opts: {
+  userQuery: string
+  topic: string | null
+  author: string | null
+  candidates: QuotationCandidate[]
+  signal?: AbortSignal
+}): Promise<QuotationCandidate | null> {
+  const apiKey = process.env.MUSE_EMBER_API_KEY?.trim()
+  if (!apiKey || opts.candidates.length === 0) return null
+
+  const agentLabUrl = process.env.AGENT_LAB_URL?.trim()
+  const relayBase = agentLabUrl ? `http://${new URL(agentLabUrl).hostname}:6295` : 'https://api.meta.ai'
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Authorization: `Bearer ${apiKey}`,
+  }
+  const relayToken = process.env.AGENT_LAB_TOKEN?.trim()
+  if (relayToken && relayBase.includes(':6295')) headers['X-Relay-Token'] = relayToken
+
+  const numbered = opts.candidates.map((c, i) => `${i}: "${c.text}" — ${c.author}`).join('\n')
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), 6_000)
+  const onParentAbort = () => ctrl.abort()
+  opts.signal?.addEventListener('abort', onParentAbort, { once: true })
+  try {
+    const res = await fetch(`${relayBase}/v1/chat/completions`, {
+      method: 'POST',
+      headers,
+      signal: ctrl.signal,
+      body: JSON.stringify({
+        model: 'muse-ember-1.1',
+        messages: [
+          {
+            role: 'system',
+            content:
+              'Pick ONE quotation from the numbered list that matches the user request and topic. If the user named an author, only pick quotes attributed to that person. If nothing in the list fits the request or topic, respond {"index":null}. Never pick an unrelated quote. Respond ONLY with JSON: {"index":number|null}.',
+          },
+          {
+            role: 'user',
+            content: `User request: ${opts.userQuery.slice(0, 600)}\nTopic: ${opts.topic ?? '(none)'}\nExpected author: ${opts.author ?? '(any)'}\n\nCandidates:\n${numbered}`,
+          },
+        ],
+        response_format: { type: 'json_object' },
+        max_tokens: 80,
+      }),
+    })
+    if (!res.ok) return null
+    const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> }
+    const raw = data.choices?.[0]?.message?.content?.trim()
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as { index?: number | null }
+    const idx = parsed.index
+    if (idx === null || idx === undefined) return null
+    if (!Number.isInteger(idx) || idx < 0 || idx >= opts.candidates.length) return null
+    return opts.candidates[idx] ?? null
+  } catch {
+    return null
+  } finally {
+    clearTimeout(timer)
+    opts.signal?.removeEventListener('abort', onParentAbort)
+  }
+}
+
+async function museResolveKnownQuotation(opts: {
+  userQuery: string
+  topic: string | null
+  author: string | null
+  signal?: AbortSignal
+}): Promise<QuotationCandidate | null> {
+  const apiKey = process.env.MUSE_EMBER_API_KEY?.trim()
+  if (!apiKey) return null
+  const agentLabUrl = process.env.AGENT_LAB_URL?.trim()
+  const relayBase = agentLabUrl ? `http://${new URL(agentLabUrl).hostname}:6295` : 'https://api.meta.ai'
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Authorization: `Bearer ${apiKey}`,
+  }
+  const relayToken = process.env.AGENT_LAB_TOKEN?.trim()
+  if (relayToken && relayBase.includes(':6295')) headers['X-Relay-Token'] = relayToken
+
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), 6_500)
+  const onParentAbort = () => ctrl.abort()
+  opts.signal?.addEventListener('abort', onParentAbort, { once: true })
+  try {
+    const res = await fetch(`${relayBase}/v1/chat/completions`, {
+      method: 'POST',
+      headers,
+      signal: ctrl.signal,
+      body: JSON.stringify({
+        model: 'muse-ember-1.1',
+        messages: [
+          {
+            role: 'system',
+            content:
+              'Return a famous quotation that matches the user request and topic, with correct attribution. If you cannot name a real quote that clearly matches (including a specific quote they asked for), set ok to false. Do not invent or misattribute. Respond ONLY with JSON: {"ok":boolean,"text":string,"author":string}.',
+          },
+          {
+            role: 'user',
+            content: `Request: ${opts.userQuery.slice(0, 700)}\nTopic: ${opts.topic ?? '(none)'}\nAuthor: ${opts.author ?? '(any)'}`,
+          },
+        ],
+        response_format: { type: 'json_object' },
+        max_tokens: 220,
+      }),
+    })
+    if (!res.ok) return null
+    const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> }
+    const raw = data.choices?.[0]?.message?.content?.trim()
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as { ok?: boolean; text?: string; author?: string }
+    if (!parsed.ok) return null
+    const text = typeof parsed.text === 'string' ? parsed.text.trim() : ''
+    const author = typeof parsed.author === 'string' ? parsed.author.trim() : ''
+    if (!text || !author) return null
+    return { text, author }
+  } catch {
+    return null
+  } finally {
+    clearTimeout(timer)
+    opts.signal?.removeEventListener('abort', onParentAbort)
+  }
 }
 
 async function tryQuotationWidget(query: string, signal?: AbortSignal): Promise<QuotationWidgetData | null> {
   const classified = await classifyQuotationIntent(query, signal)
-  const wants =
-    classified?.wantsQuotation === true ||
-    (classified == null && looksLikeQuotationRequest(query))
-  if (!wants || classified?.wantsQuotation === false) return null
+  if (!classified?.wantsQuotation) return null
 
-  const authorHint =
-    classified?.author ??
-    query.match(/\bquote\s+from\s+([A-Za-z][A-Za-z\s.'-]{2,60})/i)?.[1]?.trim() ??
-    query.match(/\bby\s+([A-Za-z][A-Za-z\s.'-]{2,60})\s*$/i)?.[1]?.trim() ??
-    null
-
-  const picked = await fetchZenQuotation(authorHint, signal)
+  const candidates = await fetchQuotationCandidates(classified.author, signal)
+  let picked: QuotationCandidate | null = null
+  if (candidates.length > 0) {
+    picked = await musePickMatchingQuotation({
+      userQuery: query,
+      topic: classified.topic,
+      author: classified.author,
+      candidates,
+      signal,
+    })
+  } else {
+    picked = await museResolveKnownQuotation({
+      userQuery: query,
+      topic: classified.topic,
+      author: classified.author,
+      signal,
+    })
+  }
   if (!picked) return null
 
   return {
     kind: 'quotation',
     text: picked.text,
     author: picked.author,
-    source: 'ZenQuotes',
+    source: candidates.length > 0 ? 'ZenQuotes' : 'Muse Ember 1.1',
   }
 }
 
@@ -599,39 +745,34 @@ const CRYPTO_MAP: Record<string, { id: string; symbol: string; name: string }> =
 
 async function tryQuoteWidget(query: string, signal?: AbortSignal): Promise<QuoteWidgetData | null> {
   const classified = await classifyMarketQuoteIntent(query, signal)
-  if (classified && !classified.wantsMarketQuote) return null
+  if (!classified?.wantsMarketQuote) return null
 
-  const lower = query.toLowerCase()
-  const words = lower.replace(/[^a-z0-9\s$]/g, ' ').split(/\s+/).filter(Boolean)
-  const seedSymbol = classified?.symbol ?? null
+  const symbol = classified.symbol?.toUpperCase() ?? null
+  if (!symbol) return null
 
-  // Check known crypto (classifier symbol or message tokens)
-  const cryptoTokens = seedSymbol ? [seedSymbol.toLowerCase()] : words.map((w) => w.replace(/^\$/, ''))
-  for (const clean of cryptoTokens) {
-    const crypto = CRYPTO_MAP[clean]
-    if (crypto) {
-      const data = await fetchJson<Record<string, { usd?: number; usd_24h_change?: number }>>(
-        `https://api.coingecko.com/api/v3/simple/price?ids=${crypto.id}&vs_currencies=usd&include_24hr_change=true`,
-        signal,
-      )
-      const entry = data?.[crypto.id]
-      if (typeof entry?.usd === 'number') {
-        return {
-          kind: 'quote',
-          symbol: crypto.symbol,
-          name: crypto.name,
-          assetType: 'crypto',
-          price: entry.usd,
-          currency: 'USD',
-          changePercent: typeof entry.usd_24h_change === 'number' ? entry.usd_24h_change : undefined,
-          source: 'CoinGecko',
-        }
+  const crypto = CRYPTO_MAP[symbol.toLowerCase()]
+  if (crypto) {
+    const data = await fetchJson<Record<string, { usd?: number; usd_24h_change?: number }>>(
+      `https://api.coingecko.com/api/v3/simple/price?ids=${crypto.id}&vs_currencies=usd&include_24hr_change=true`,
+      signal,
+    )
+    const entry = data?.[crypto.id]
+    if (typeof entry?.usd === 'number') {
+      return {
+        kind: 'quote',
+        symbol: crypto.symbol,
+        name: crypto.name,
+        assetType: 'crypto',
+        price: entry.usd,
+        currency: 'USD',
+        changePercent: typeof entry.usd_24h_change === 'number' ? entry.usd_24h_change : undefined,
+        source: 'CoinGecko',
       }
     }
+    return null
   }
 
-  const symbol = seedSymbol ?? query.match(/\$([A-Z]{1,5})\b/)?.[1] ?? null
-  if (!symbol || ['USD', 'THE', 'FOR', 'NOW', 'HOW', 'WHAT'].includes(symbol)) return null
+  if (['USD', 'THE', 'FOR', 'NOW', 'HOW', 'WHAT'].includes(symbol)) return null
 
   const yh = await fetchJson<{
     chart?: {
