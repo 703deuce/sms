@@ -328,7 +328,7 @@ export async function findImageShareBySourceId(sourceId: string): Promise<ImageS
   return rows[0] ? rowToRecord(rows[0]) : null
 }
 
-const SHARE_COMPRESS_MIN_BYTES = 280_000
+const SHARE_COMPRESS_MIN_BYTES = 96_000
 
 /** Smaller DB writes on first share (remote Postgres on small hosts). */
 export async function compressShareImageForPersist(image: ResolvedShareImage): Promise<ResolvedShareImage> {

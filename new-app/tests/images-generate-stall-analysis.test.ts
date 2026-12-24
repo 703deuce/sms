@@ -22,8 +22,9 @@ describe('images generate stall at ~92%', () => {
   it('keeps SSE comment frames and wait narration during blocking RunPod fetch', () => {
     const src = readFileSync('app/api/images/generate/route.ts', 'utf8')
     expect(src).toContain('batchInFlight')
-    expect(src).toContain('studio-rendering')
+    expect(src).not.toContain('pingRunpodStudio')
     expect(src).toContain(': ping')
+    expect(src).toContain('ImageGenerationCancelledError')
     expect(src).not.toMatch(/clearInterval\(ticker\)[\s\S]{0,120}await callMingBatch/s)
     expect(src).toContain('await callMingBatch')
   })

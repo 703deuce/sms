@@ -5,6 +5,7 @@ import { normalizeShareInput } from '@/lib/server/images/share-store'
 describe('images share first-share payload', () => {
   it('lightbox POST includes width and height from LightboxItem', () => {
     const src = readFileSync('components/images-studio/images-lightbox.tsx', 'utf8')
+    expect(src).toContain('shrinkDataUrlForShare')
     expect(src).toContain('width: item.width')
     expect(src).toContain('height: item.height')
     const types = readFileSync('components/images-studio/images-studio-types.ts', 'utf8')

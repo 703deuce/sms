@@ -21,6 +21,7 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { getImageDownloadFilename } from '@/lib/image-gallery-db'
+import { shrinkDataUrlForShare } from '@/lib/images-share-client'
 import { cn } from '@/lib/utils'
 import {
   CHECKERBOARD_STYLE,
@@ -119,12 +120,14 @@ export function ImagesLightbox({
       // (/images?prompt=&style=&ratio=), which pre-fills the studio composer.
       let shareUrl: string | null = null
       try {
+        const imageUrl =
+          item.imageUrl.startsWith('data:') ? await shrinkDataUrlForShare(item.imageUrl) : item.imageUrl
         const res = await fetch('/api/images/share', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             id: item.id,
-            imageUrl: item.imageUrl,
+            imageUrl,
             prompt: item.prompt,
             styleId: item.styleId ?? undefined,
             styleLabel: item.styleLabel,

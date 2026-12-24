@@ -16,10 +16,18 @@ export interface MonotonicProgressController {
   currentProgress: () => number
 }
 
+export class ImageGenerationCancelledError extends Error {
+  constructor() {
+    super('Generation cancelled.')
+    this.name = 'ImageGenerationCancelledError'
+  }
+}
+
 const SAFE_CUSTOMER_MESSAGES = [
   'Our creative studio is warming up',
   'We ran into a hiccup creating your image',
   'No images were returned for this prompt',
+  'Generation cancelled.',
   'This creation took a little too long while the studio was busy',
   'Please send a valid image request',
   'Please describe the image you want to create',
@@ -37,9 +45,12 @@ const SAFE_CUSTOMER_MESSAGES = [
  * "ECONNRESET", "terminated", stack traces, etc.) never leak to the client UI.
  */
 export function sanitizeImageError(err: unknown): string {
+  if (err instanceof ImageGenerationCancelledError) {
+    return err.message
+  }
   if (err instanceof Error) {
     if (err.name === 'AbortError') {
-      return 'This creation took a little too long while the studio was busy. Please try again.'
+      return 'Generation cancelled.'
     }
     const msg = err.message.trim()
     if (SAFE_CUSTOMER_MESSAGES.some((prefix) => msg.startsWith(prefix))) {

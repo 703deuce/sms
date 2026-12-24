@@ -155,6 +155,7 @@ type ChatMessage = {
   versions?: ChatMessage[]
   activeVersion?: number
   error?: string
+  stopped?: boolean
   imageProgress?: string
   generatedImage?: {
     id: string
@@ -1061,20 +1062,33 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
     abortRef.current = null
     setStreaming(false)
     setMessages((prev) =>
-      prev.map((m) =>
-        m.streaming
-          ? {
-              ...m,
-              streaming: false,
-              answerPending: false,
-              activities: undefined,
-              sources: undefined,
-              citations: undefined,
-              images: undefined,
-              videos: undefined,
-            }
-          : m,
-      ),
+      prev.flatMap((m) => {
+        if (!m.streaming && !m.answerPending) return [m]
+        const cleared = {
+          ...m,
+          streaming: false,
+          answerPending: false,
+          text: '',
+          activities: undefined,
+          sources: undefined,
+          citations: undefined,
+          images: undefined,
+          videos: undefined,
+          widget: undefined,
+          followUps: undefined,
+          imageProgress: undefined,
+          generatedImage: undefined,
+          error: undefined,
+          stopped: true as const,
+        }
+        const hasContent =
+          Boolean(cleared.text?.trim()) ||
+          Boolean(cleared.widget) ||
+          Boolean(cleared.generatedImage) ||
+          Boolean(cleared.error)
+        if (!hasContent) return []
+        return [cleared]
+      }),
     )
     setSelectedResearchMsgId(null)
     setFocusedSourceNumber(null)

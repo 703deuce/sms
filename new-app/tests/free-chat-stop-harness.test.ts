@@ -37,6 +37,13 @@ describe('free chat stop / harness cancel wiring', () => {
     expect(src).toContain('cancelFreeChatHarnessTurn')
   })
 
+  it('handleStop clears streaming assistant draft before the next send', () => {
+    const src = readFileSync('components/free-chat/free-chat-shell.tsx', 'utf8')
+    expect(src).toContain("/api/free-chat/stop")
+    expect(src).toMatch(/handleStop[\s\S]{0,1200}text: ''/)
+    expect(src).toMatch(/handleStop[\s\S]{0,1200}widget: undefined/)
+  })
+
   it('cancelFreeChatHarnessTurn marks cancel and calls harness session.cancel', () => {
     const src = readFileSync('lib/server/free-chat.ts', 'utf8')
     expect(src).toContain('markFreeChatHarnessCancel(chatId)')
