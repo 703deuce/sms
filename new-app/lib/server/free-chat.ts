@@ -1578,8 +1578,9 @@ export async function streamFreeChatTurn(opts: {
   try {
     setMaxListeners(32, turnAbort.signal)
   } catch {}
+  // Passive disconnect (reload, tab close, navigation) aborts the SSE response only — the harness turn keeps
+  // running so /api/free-chat/recover can read the finished answer. Explicit Stop calls /api/free-chat/stop.
   const onParentAbort = () => {
-    void c.remote.session.cancel({ sessionId: activeSessionId }).catch(() => {})
     turnAbort.abort()
   }
   opts.signal.addEventListener('abort', onParentAbort, { once: true })
@@ -2307,6 +2308,12 @@ export async function streamFreeChatTurn(opts: {
     searchCount,
     fetchCount,
   }
+}
+
+/** Explicit Stop/Escape: cancel the harness session's active turn. Queued inbox prompts are unchanged. */
+export async function cancelFreeChatHarnessTurn(chatId: string): Promise<void> {
+  const c = await harness(chatId, { customer: FREE_CHAT_CUSTOMER, main: false })
+  await c.remote.session.cancel({ sessionId: c.sessionId }).catch(() => {})
 }
 
 /** Read the latest completed assistant answer from the harness session log (after reload disconnected SSE). */

@@ -1040,6 +1040,14 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
   }, [autoResize, input])
 
   const handleStop = useCallback(() => {
+    const harnessChatId = serverChatIdRef.current
+    if (harnessChatId) {
+      void fetch('/api/free-chat/stop', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ chatId: harnessChatId }),
+      }).catch(() => {})
+    }
     abortRef.current?.abort()
     abortRef.current = null
     setStreaming(false)
