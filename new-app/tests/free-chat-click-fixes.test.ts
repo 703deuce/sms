@@ -7,7 +7,12 @@ import {
   sessionTurnStillAwaitingAssistant,
   shouldRunSilentAnswerFallback,
 } from '@/lib/free-chat-turn-policy'
-import { renameFreeChatThread, saveFreeChatThread, listFreeChatThreads } from '@/lib/free-chat-threads'
+import {
+  countThreadsWithServerChatId,
+  renameFreeChatThread,
+  saveFreeChatThread,
+  listFreeChatThreads,
+} from '@/lib/free-chat-threads'
 
 describe('Chat click-test fixes', () => {
   it('does not run silent fallback for short completed harness answers', () => {
@@ -67,6 +72,26 @@ describe('Chat click-test fixes', () => {
         },
         dispatchEvent: vi.fn(),
       })
+    })
+
+    it('detects legacy shared serverChatId across threads', () => {
+      const shared = '11111111-1111-4111-8111-111111111111'
+      saveFreeChatThread({
+        id: 't1',
+        title: 'A',
+        updatedAt: new Date().toISOString(),
+        messages: [],
+        serverChatId: shared,
+      })
+      saveFreeChatThread({
+        id: 't2',
+        title: 'B',
+        updatedAt: new Date().toISOString(),
+        messages: [],
+        serverChatId: shared,
+      })
+      expect(countThreadsWithServerChatId(shared)).toBe(2)
+      expect(countThreadsWithServerChatId('22222222-2222-4222-8222-222222222222')).toBe(0)
     })
 
     it('keeps renamed title when save passes a first-message title', () => {

@@ -51,6 +51,7 @@ import {
   FREE_CHAT_PRO_MODAL_EVENT,
   FREE_CHAT_SELECT_EVENT,
   getActiveFreeChatThreadId,
+  countThreadsWithServerChatId,
   getFreeChatThread,
   listFreeChatThreads,
   requestOpenFreeChatSearch,
@@ -1104,14 +1105,8 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
     setFocusedOverride(null)
     setRailCollapsed(false)
     resetComposerState()
-    void fetch('/api/free-chat/reset', { method: 'POST' })
-      .then(async (res) => {
-        const data = (await res.json().catch(() => null)) as { chatId?: unknown } | null
-        if (data && typeof data.chatId === 'string' && data.chatId && threadIdRef.current === freshThreadId) {
-          setServerChatId(data.chatId)
-        }
-      })
-      .catch(() => {})
+    // Rotate visitor session cookie only; per-thread harness ids are allocated on first send.
+    void fetch('/api/free-chat/reset', { method: 'POST' }).catch(() => {})
   }, [handleStop, resetComposerState, setServerChatId])
 
   const handleNewChat = useCallback(async () => {
@@ -1129,7 +1124,23 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
           m.id === assistantId ? { ...m, streaming: true, answerPending: true, error: undefined } : m,
         ),
       )
-      try {
+
+      const finalizeRecoveredAssistant = () => {
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === assistantId
+              ? {
+                  ...m,
+                  streaming: false,
+                  answerPending: false,
+                  error: m.text?.trim() ? undefined : 'Answer was interrupted before it finished. Try again.',
+                }
+              : m,
+          ),
+        )
+      }
+
+      const readRecoverPushStream = async (): Promise<'still_running' | 'finished'> => {
         const res = await fetch('/api/free-chat/recover', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -1142,6 +1153,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
         const reader = res.body.getReader()
         const decoder = new TextDecoder()
         let buffer = ''
+        let stillRunning = false
         const processFrame = (block: string) => {
           let eventName = 'message'
           const dataLines: string[] = []
@@ -1150,7 +1162,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
             else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim())
           }
           if (!dataLines.length) return
-          let payload: { text?: string; message?: string }
+          let payload: { text?: string; message?: string; stillRunning?: boolean }
           try {
             payload = JSON.parse(dataLines.join('\n'))
           } catch {
@@ -1161,12 +1173,12 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
               prev.map((m) => (m.id === assistantId ? { ...m, text: payload.text! } : m)),
             )
           } else if (eventName === 'done') {
-            const stillRunning = Boolean((payload as { stillRunning?: boolean }).stillRunning)
-            if (stillRunning) {
+            if (payload.stillRunning) {
+              stillRunning = true
               setMessages((prev) =>
                 prev.map((m) =>
                   m.id === assistantId
-                    ? { ...m, streaming: true, answerPending: true }
+                    ? { ...m, streaming: true, answerPending: true, error: undefined }
                     : m,
                 ),
               )
@@ -1176,7 +1188,14 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
               setMessages((prev) =>
                 prev.map((m) =>
                   m.id === assistantId
-                    ? { ...m, text: payload.text!, streaming: false, answerPending: false, activities: undefined }
+                    ? {
+                        ...m,
+                        text: payload.text!,
+                        streaming: false,
+                        answerPending: false,
+                        activities: undefined,
+                        error: undefined,
+                      }
                     : m,
                 ),
               )
@@ -1196,19 +1215,30 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
           }
         }
         if (buffer.trim()) processFrame(buffer)
-        setMessages((prev) =>
-          prev.map((m) =>
-            m.id === assistantId
-              ? {
-                  ...m,
-                  streaming: false,
-                  answerPending: false,
-                  error: m.text?.trim() ? undefined : 'Answer was interrupted before it finished. Try again.',
-                }
-              : m,
-          ),
-        )
+        return stillRunning ? 'still_running' : 'finished'
+      }
+
+      let recoverLeavePending = false
+      const maxRecoverChains = 120
+      let recoverChains = 0
+      try {
+        while (!ctrl.signal.aborted) {
+          if (recoverChains >= maxRecoverChains) {
+            recoverLeavePending = true
+            break
+          }
+          recoverChains += 1
+          const outcome = await readRecoverPushStream()
+          if (outcome === 'still_running') {
+            recoverLeavePending = true
+            continue
+          }
+          recoverLeavePending = false
+          if (!ctrl.signal.aborted) finalizeRecoveredAssistant()
+          break
+        }
       } catch (err: unknown) {
+        recoverLeavePending = false
         if ((err as { name?: string })?.name !== 'AbortError') {
           setMessages((prev) =>
             prev.map((m) =>
@@ -1225,7 +1255,9 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
         }
       } finally {
         recoverAbortRef.current = null
-        setStreaming(false)
+        if (!recoverLeavePending) {
+          setStreaming(false)
+        }
       }
     },
     [],
@@ -1267,6 +1299,14 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
       const requestThreadId = threadIdRef.current
       let requestChatId = serverChatIdRef.current
       if (!requestChatId) {
+        requestChatId = crypto.randomUUID()
+        setServerChatId(requestChatId)
+        setFreeChatThreadServerChatId(requestThreadId, requestChatId)
+      }
+      const threadHasPendingAnswer = snapshot.some(
+        (m) => m.role === 'assistant' && Boolean(m.streaming || (m.answerPending && !m.text?.trim())),
+      )
+      if (!regenerate && !threadHasPendingAnswer && countThreadsWithServerChatId(requestChatId) > 1) {
         requestChatId = crypto.randomUUID()
         setServerChatId(requestChatId)
         setFreeChatThreadServerChatId(requestThreadId, requestChatId)

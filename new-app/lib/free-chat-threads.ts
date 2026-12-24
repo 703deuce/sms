@@ -204,6 +204,12 @@ export function getActiveFreeChatThreadId(): string | null {
   }
 }
 
+/** How many saved threads reference the same server harness chat id (legacy cookie id collisions). */
+export function countThreadsWithServerChatId(serverChatId: string | undefined): number {
+  if (!serverChatId) return 0
+  return listFreeChatThreads().filter((t) => t.serverChatId === serverChatId).length
+}
+
 /** Persist the server chat id for one stored thread without touching its messages or ordering. */
 export function setFreeChatThreadServerChatId(id: string, serverChatId: string | undefined): void {
   if (typeof window === 'undefined') return
