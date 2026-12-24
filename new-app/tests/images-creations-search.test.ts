@@ -5,7 +5,6 @@ describe('My Creations search badge parity', () => {
   const studioOnly = {
     prompt: 'a lighthouse at dusk',
     styleId: 'unknown-style-id',
-    styleLabel: 'Studio Creation',
     isEdit: false,
     transparent: false,
   }
@@ -13,7 +12,6 @@ describe('My Creations search badge parity', () => {
   const edited = {
     prompt: 'remove background',
     styleId: 'missing-style',
-    styleLabel: 'Edited Image',
     isEdit: true,
     transparent: false,
   }

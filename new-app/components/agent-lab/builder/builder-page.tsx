@@ -69,6 +69,7 @@ import {
   type BuilderEvent,
   type BuilderItem,
   type Device,
+  type PreviewEntry,
   type PreviewState,
   type SeoReport,
   type VerifyState,
@@ -189,13 +190,7 @@ function clearPublishRecord(chat: string) {
 }
 
 function publishState(
-  entry: {
-    key?: string
-    url?: string | null
-    status?: string | null
-    version?: number | null
-    published?: { slug: string | null; version: number | null; at: string | null } | null
-  } | null,
+  entry: PreviewEntry | null,
   local: PublishRecord | null,
   displayVersion: number,
 ): { state: BuilderPubPanelState; slug: string | null; version: number | null } {
@@ -528,6 +523,7 @@ function useBuilderChat(id: string) {
     setTitle,
     projectTitleRef,
     error,
+    setError,
     send,
     reload: load,
     loadPreviews,
@@ -562,6 +558,7 @@ function BuilderWorkspace({ id }: { id: string }) {
     setTitle,
     projectTitleRef,
     error,
+    setError,
     send,
     loadPreviews,
     pv,
@@ -1083,7 +1080,7 @@ function BuilderWorkspace({ id }: { id: string }) {
     forms: formCount > 0 ? { text: String(formCount), tone: 'blue' } : undefined,
     vault: paneData.vaultCount ? { text: String(paneData.vaultCount), tone: 'neutral' } : undefined,
     security: secFindings > 0 ? { text: `${secFindings} alert`, tone: 'amber' } : undefined,
-    domains: pubState.state === 'live' ? { text: 'Live', tone: 'green' } : undefined,
+    domains: pubState.state === 'serving' ? { text: 'Serving', tone: 'green' as const } : undefined, // pragma: allowlist secret
   }
 
   // Harbor-styled Workspace Chat Pane (BLD-UX-004)
@@ -1796,7 +1793,7 @@ function BuilderWorkspace({ id }: { id: string }) {
             className="h-8 gap-1.5 rounded-xl bg-blue-600 px-3 text-xs font-semibold text-white shadow-2xs hover:bg-blue-700 max-md:min-h-11"
           >
             <Rocket className="size-3.5" />
-            <span>{pubState.state === 'live' ? 'Live' : 'Publish'}</span>
+            <span>{pubState.state === 'serving' ? 'Serving' : 'Publish'}</span>{/* pragma: allowlist secret */}
           </Button>
 
           {publishOpen && !isMobile && (

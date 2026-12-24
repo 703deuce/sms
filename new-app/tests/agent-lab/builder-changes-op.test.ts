@@ -9,7 +9,7 @@ describe('builder changes op resolver', () => {
   })
 
   it('accepts legacy action field for restore-saved', () => {
-    expect(resolveBuilderCodeOp({ action: 'restore-saved', app: 'app', commit: 'a'.repeat(40) })).toBe('restore-commit')
+    expect(resolveBuilderCodeOp({ action: 'restore-saved' })).toBe('restore-commit')
   })
 
   it('rejects unknown ops', () => {
