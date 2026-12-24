@@ -2,6 +2,7 @@
 
 import { Download, Expand, Pencil, RefreshCw, Sparkles, Trash2, X } from 'lucide-react'
 import { getStyleById, type AspectRatioId, type ShowcaseItem } from '@/lib/image-styles'
+import { creationCardBadgeLabel } from '@/lib/images-creation-badge'
 import { getImageDownloadFilename, type StoredCreation } from '@/lib/image-gallery-db'
 import {
   ASPECT_RATIO_CSS,
@@ -231,7 +232,7 @@ export function MasonryCreationCard({
         <div className="absolute inset-x-0 bottom-0 flex flex-col justify-end bg-gradient-to-t from-slate-950/92 via-slate-950/60 to-transparent p-3 pt-12 opacity-0 transition-opacity duration-200 group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:hidden">
           <div className="mb-1.5 flex items-center gap-1.5">
             <span className="rounded-full border border-white/20 bg-white/15 px-2 py-0.5 text-[10px] font-semibold text-white backdrop-blur-md">
-              {item.isEdit ? 'Edited' : style?.name ?? 'Studio'}
+              {creationCardBadgeLabel(item)}
             </span>
           </div>
           <p className="mb-2.5 line-clamp-2 text-xs leading-snug text-white/95">{item.prompt}</p>

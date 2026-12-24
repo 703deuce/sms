@@ -35,7 +35,7 @@ import {
   runCalculation,
   type CalculationRecord,
 } from '@/lib/server/free-chat-calc'
-import { resolveInstantWidget } from '@/lib/server/free-chat-widgets'
+import { classifyCalculatorIntent, resolveInstantWidget } from '@/lib/server/free-chat-widgets'
 import {
   normalizeFreeChatDepth,
   sanitizeSiteDomain,
@@ -1781,6 +1781,7 @@ export async function streamFreeChatTurn(opts: {
     pendingYtTranscripts.set(vid, p)
   }
 
+  const harnessCalculatorIntentPromise = classifyCalculatorIntent(opts.message, turnAbort.signal)
   const widgetPromise = resolveInstantWidget(opts.message, turnAbort.signal)
     .then((w) => {
       if (w) {
@@ -2364,7 +2365,11 @@ export async function streamFreeChatTurn(opts: {
   }
 
   await Promise.race([widgetPromise, new Promise((r) => setTimeout(r, 3_200))])
-  if (!resolvedWidget && harnessCalculations.length > 0) {
+  const wantsHarnessCalculator = await Promise.race([
+    harnessCalculatorIntentPromise,
+    new Promise<boolean>((r) => setTimeout(() => r(false), 4_600)),
+  ])
+  if (!resolvedWidget && wantsHarnessCalculator && harnessCalculations.length > 0) {
     for (let i = harnessCalculations.length - 1; i >= 0; i--) {
       const calcWidget = calculatorWidgetFromHarnessRecord(harnessCalculations[i]!)
       if (calcWidget) {

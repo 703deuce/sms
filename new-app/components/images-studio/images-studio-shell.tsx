@@ -43,6 +43,7 @@ import {
   type StoredCreation,
 } from '@/lib/image-gallery-db'
 import { CustomerSafeImageError, toCustomerSafeImageError } from '@/lib/image-error-copy'
+import { creationMatchesCreationsQuery } from '@/lib/images-creation-badge'
 import { cn } from '@/lib/utils'
 import {
   buildImageGeneratePayload,
@@ -214,17 +215,10 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
   }, [exploreFilter, showcaseQuery])
 
   const filteredCreations = useMemo(() => {
-    const q = creationsQuery.trim().toLowerCase()
+    const q = creationsQuery.trim()
     return creations.filter((item) => {
       if (creationsFilter === 'transparent' && !item.transparent) return false
-      if (!q) return true
-      const styleName = getStyleById(item.styleId)?.name.toLowerCase() ?? ''
-      const styleLabel = item.styleLabel?.toLowerCase() ?? ''
-      return (
-        item.prompt.toLowerCase().includes(q) ||
-        styleName.includes(q) ||
-        styleLabel.includes(q)
-      )
+      return creationMatchesCreationsQuery(item, q)
     })
   }, [creations, creationsFilter, creationsQuery])
 

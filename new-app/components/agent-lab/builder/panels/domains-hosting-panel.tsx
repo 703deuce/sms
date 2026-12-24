@@ -105,7 +105,7 @@ export function DomainsHostingPanel({
   const [error, setError] = useState<string | null>(null)
 
   const serving = previewServingAddress(entry)
-  const siteDeployed = pubState.state === 'serving' || pubState.state === 'stale'
+  const siteDeployed = Boolean(serving?.url) || pubState.state === 'serving' || pubState.state === 'stale'
   const publishedSlug = entry?.published?.slug ?? pubState.slug ?? serving?.slug ?? null
   const slug =
     siteDeployed && publishedSlug ? publishedSlug : pubState.slug || serving?.slug || entry?.published?.slug || app || 'my-site'

@@ -474,8 +474,8 @@ export function PublishSheet({
 
           {publishErr && <p className="text-xs font-medium text-red-600">{publishErr}</p>}
 
-          {(pubState.state === 'serving' || pubState.state === 'stale') &&
-          (publicServeUrl || entry?.published?.slug || currentSlug) ? (
+          {publicServeUrl || ((pubState.state === 'serving' || pubState.state === 'stale') &&
+          (entry?.published?.slug || currentSlug)) ? (
             <div className="flex flex-wrap items-center gap-2 rounded-xl border border-emerald-200/80 bg-emerald-50/60 px-3 py-2 text-xs">
               <span className="font-medium text-emerald-800">Public URL</span>
               <code className="min-w-0 flex-1 truncate font-mono text-emerald-900">

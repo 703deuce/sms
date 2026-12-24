@@ -1491,7 +1491,9 @@ function BuilderWorkspace({ id }: { id: string }) {
                     onCodeChanged()
                     setFrameKey((k) => k + 1)
                   })
-                  .catch(() => null)
+                  .catch((e) => {
+                    setError(e instanceof Error ? e.message : 'Could not restore this version.')
+                  })
               }
             }}
             onReload={() => setFrameKey((k) => k + 1)}

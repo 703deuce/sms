@@ -835,6 +835,59 @@ async function tryQuoteWidget(query: string, signal?: AbortSignal): Promise<Quot
   }
 }
 
+type CalculatorClassifyResult = { wantsCalculator: boolean }
+
+export async function classifyCalculatorIntent(query: string, signal?: AbortSignal): Promise<boolean> {
+  const apiKey = process.env.MUSE_EMBER_API_KEY?.trim()
+  if (!apiKey) return false
+  const agentLabUrl = process.env.AGENT_LAB_URL?.trim()
+  const relayBase = agentLabUrl ? `http://${new URL(agentLabUrl).hostname}:6295` : 'https://api.meta.ai'
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Authorization: `Bearer ${apiKey}`,
+  }
+  const relayToken = process.env.AGENT_LAB_TOKEN?.trim()
+  if (relayToken && relayBase.includes(':6295')) headers['X-Relay-Token'] = relayToken
+
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), 4_500)
+  const onAbort = () => ctrl.abort()
+  signal?.addEventListener('abort', onAbort, { once: true })
+  try {
+    const res = await fetch(`${relayBase}/v1/chat/completions`, {
+      method: 'POST',
+      headers,
+      signal: ctrl.signal,
+      body: JSON.stringify({
+        model: 'muse-ember-1.1',
+        messages: [
+          {
+            role: 'system',
+            content:
+              'You classify whether the user is asking for a direct arithmetic or numeric calculation answer (multiplication, division, percentages, unit conversion math, etc.) as the main task. Respond ONLY with JSON: {"wantsCalculator":boolean}. wantsCalculator is true only when the primary request is to compute a number; false when calculation is incidental to research, news, history, or general knowledge.',
+          },
+          { role: 'user', content: query.slice(0, 800) },
+        ],
+        response_format: { type: 'json_object' },
+        max_tokens: WIDGET_MUSE_MAX_COMPLETION_TOKENS,
+      }),
+    })
+    if (!res.ok) return false
+    const data = (await res.json()) as {
+      choices?: Array<{ finish_reason?: string | null; message?: { content?: string | null } }>
+    }
+    const raw = museEmberJsonContent(data)
+    if (!raw) return false
+    const parsed = JSON.parse(raw) as CalculatorClassifyResult
+    return parsed.wantsCalculator === true
+  } catch {
+    return false
+  } finally {
+    clearTimeout(timer)
+    signal?.removeEventListener('abort', onAbort)
+  }
+}
+
 export async function resolveInstantWidget(query: string, signal?: AbortSignal): Promise<FreeChatWidget | null> {
   const calc = tryCalculatorWidget(query)
   if (calc) return calc
