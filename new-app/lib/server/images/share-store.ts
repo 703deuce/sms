@@ -298,6 +298,18 @@ async function findByDedupeKey(dedupeKey: string): Promise<ImageShareRecord | nu
   return rows[0] ? rowToRecord(rows[0]) : null
 }
 
+export async function findImageShareBySourceId(sourceId: string): Promise<ImageShareRecord | null> {
+  const sid = sourceId.trim().slice(0, 128)
+  if (!sid) return null
+  const rows = await getPrisma().$queryRaw<Row[]>`
+    SELECT "id", "source_id", "owner_user_id", "prompt", "style_id", "style_label", "width", "height",
+           "aspect_ratio", "transparent", "mime", "byte_size", "created_at"
+    FROM "images_shares" WHERE "source_id" = ${sid}
+    ORDER BY "created_at" DESC
+    LIMIT 1`
+  return rows[0] ? rowToRecord(rows[0]) : null
+}
+
 export async function createOrGetImageShare(args: {
   input: NormalizedShareInput
   image: ResolvedShareImage

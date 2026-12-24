@@ -56,6 +56,7 @@ import {
   type FreeChatSessionLogEvent,
   type FreeChatTextAttachment,
 } from '@/lib/free-chat-turn-policy'
+import { shouldUseMultimodalFreeChatPath } from '@/lib/free-chat-turn-routing'
 
 export type { FreeChatDepth, FreeChatFocus, FreeChatImage, FreeChatVideo, FreeChatWidget }
 
@@ -1570,11 +1571,12 @@ export async function streamFreeChatTurn(opts: {
       data: img.data,
     })),
   ]
-  const textAttachmentsOnly = (opts.attachments?.length ?? 0) > 0 && allMedia.length === 0
   if (
-    textAttachmentsOnly ||
-    (allMedia.length > 0 && (process.env.MUSE_EMBER_API_KEY?.trim() || allMedia.some((m) => m.kind !== 'image'))) ||
-    (opts.webSearch === false && Boolean(process.env.MUSE_EMBER_API_KEY?.trim()))
+    shouldUseMultimodalFreeChatPath({
+      media: allMedia.map((m) => ({ kind: m.kind })),
+      webSearch: opts.webSearch !== false,
+      hasMuseKey: Boolean(process.env.MUSE_EMBER_API_KEY?.trim()),
+    })
   ) {
     const attachmentBlocks = (opts.attachments ?? []).map(
       (a) => `<attached_file name="${a.name.replace(/"/g, '')}" type="${a.mimeType}">\n${a.text}\n</attached_file>`,
@@ -1630,12 +1632,7 @@ export async function streamFreeChatTurn(opts: {
   try {
     setMaxListeners(32, turnAbort.signal)
   } catch {}
-  // Passive disconnect (reload, tab close, navigation) aborts the SSE response only — the harness turn keeps
-  // running so /api/free-chat/recover can read the finished answer. Explicit Stop calls /api/free-chat/stop.
-  const onParentAbort = () => {
-    turnAbort.abort()
-  }
-  opts.signal.addEventListener('abort', onParentAbort, { once: true })
+  // Passive browser disconnect must NOT abort the harness turn — only Stop (/api/free-chat/stop) or timeouts may cancel.
 
   const layeredTimeouts = resolveLayeredTimeouts(focus, depth)
   let timedOutReason: 'ceiling' | 'idle' | null = null
@@ -1886,11 +1883,11 @@ export async function streamFreeChatTurn(opts: {
   const priorSessionState = await c.remote.session.state({ sessionId: activeSessionId }).catch(() => null)
   const harnessWasRunning = Boolean(priorSessionState?.ok && priorSessionState.value.running)
   if (harnessWasRunning) {
+  // Supersede only when the customer explicitly stopped, or is sending a new question (this POST).
+  // A reload/recover alone does not hit this route — never cancel a turn the customer may still want.
+    await c.remote.session.cancel({ sessionId: activeSessionId }).catch(() => {})
     if (isFreeChatHarnessCancelPending(opts.chatId)) {
-      await c.remote.session.cancel({ sessionId: activeSessionId }).catch(() => {})
       pendingHarnessCancelChatIds.delete(opts.chatId)
-    } else {
-      await c.remote.session.cancel({ sessionId: activeSessionId }).catch(() => {})
     }
     await new Promise((r) => setTimeout(r, 250))
   }
@@ -1984,7 +1981,7 @@ export async function streamFreeChatTurn(opts: {
   const attachmentPrimary = attachmentBlocks.length > 0
   const attachedUserMessage = attachmentPrimary
     ? [
-        `The user attached ${attachmentBlocks.length} file(s). Use the file contents below as the primary source of truth to answer accurately. Do not run web_search unless the user explicitly asks for open-web research or the attachments cannot answer the question.`,
+        `The user attached ${attachmentBlocks.length} file(s). Prefer the attached file contents below when they answer the question. When the user asks for current or web information, or the attachments are insufficient, use web_search and cite sources as usual.`,
         attachmentBlocks.join('\n\n'),
         opts.message,
       ].join('\n\n')
@@ -2220,7 +2217,6 @@ export async function streamFreeChatTurn(opts: {
     disarmResearchSoftTimer()
     if (streamIdleTimer) clearTimeout(streamIdleTimer)
     clearTimeout(hardTimer)
-    opts.signal.removeEventListener('abort', onParentAbort)
     turnAbort.abort()
   }
 
@@ -2236,10 +2232,8 @@ export async function streamFreeChatTurn(opts: {
 
   // Pillar C: If :6203 stalled with 0 (or <80 chars) synthesis tokens and client is still connected,
   // silently synthesize directly with Muse Ember 1.1 from buffered sources (or direct retry) on the same SSE stream.
-  if (shouldRunSilentAnswerFallback(answer.length, timedOutReason, opts.signal.aborted)) {
+  if (shouldRunSilentAnswerFallback(answer.length, timedOutReason, isFreeChatHarnessCancelPending(opts.chatId))) {
     const fbController = new AbortController()
-    const onFbParentAbort = () => fbController.abort()
-    opts.signal.addEventListener('abort', onFbParentAbort, { once: true })
     const fbTimer = setTimeout(() => fbController.abort(), 25_000)
     try {
       const bufferedSources = rankedSources()
@@ -2279,7 +2273,6 @@ export async function streamFreeChatTurn(opts: {
       console.warn('[free-chat] silent fallback synthesis failed:', fbErr instanceof Error ? fbErr.message : String(fbErr))
     } finally {
       clearTimeout(fbTimer)
-      opts.signal.removeEventListener('abort', onFbParentAbort)
     }
   }
   if (answer) {

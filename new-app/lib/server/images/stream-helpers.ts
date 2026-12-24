@@ -160,14 +160,6 @@ export function createMonotonicProgressController(
       const emitted = emit('working', s.progress, s.message)
       return emitted ? 'progress' : 'idle'
     }
-    if (lastProgress < 98) {
-      const waiting =
-        lastMessage.includes('Polishing') || lastMessage.includes('Finishing') || lastMessage.includes('Almost ready')
-          ? 'Still rendering your image…'
-          : lastMessage
-      emit('working', lastProgress + 1, waiting)
-      return 'progress'
-    }
     return 'idle'
   }
 

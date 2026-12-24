@@ -399,6 +399,68 @@ async function tryTimeWidget(query: string, signal?: AbortSignal): Promise<TimeW
 
 // --- 4. Stock & Crypto Quote Widget ---
 
+type QuoteClassifyResult = {
+  wantsMarketQuote: boolean
+  symbol: string | null
+  assetType: 'stock' | 'crypto' | 'unknown'
+}
+
+async function classifyMarketQuoteIntent(query: string, signal?: AbortSignal): Promise<QuoteClassifyResult | null> {
+  const apiKey = process.env.MUSE_EMBER_API_KEY?.trim()
+  if (!apiKey) return null
+  const agentLabUrl = process.env.AGENT_LAB_URL?.trim()
+  const relayBase = agentLabUrl ? `http://${new URL(agentLabUrl).hostname}:6295` : 'https://api.meta.ai'
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Authorization: `Bearer ${apiKey}`,
+  }
+  const relayToken = process.env.AGENT_LAB_TOKEN?.trim()
+  if (relayToken && relayBase.includes(':6295')) headers['X-Relay-Token'] = relayToken
+
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), 4_500)
+  const onAbort = () => ctrl.abort()
+  signal?.addEventListener('abort', onAbort, { once: true })
+  try {
+    const res = await fetch(`${relayBase}/v1/chat/completions`, {
+      method: 'POST',
+      headers,
+      signal: ctrl.signal,
+      body: JSON.stringify({
+        model: 'muse-ember-1.1',
+        messages: [
+          {
+            role: 'system',
+            content:
+              'You classify whether the user wants a market stock or cryptocurrency price quote widget. Respond ONLY with JSON: {"wantsMarketQuote":boolean,"symbol":string|null,"assetType":"stock"|"crypto"|"unknown"}. symbol must be a ticker like AAPL or BTC when wantsMarketQuote is true; otherwise null.',
+          },
+          { role: 'user', content: query.slice(0, 800) },
+        ],
+        response_format: { type: 'json_object' },
+        max_tokens: 120,
+      }),
+    })
+    if (!res.ok) return null
+    const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> }
+    const raw = data.choices?.[0]?.message?.content?.trim()
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as QuoteClassifyResult
+    if (typeof parsed.wantsMarketQuote !== 'boolean') return null
+    const sym =
+      typeof parsed.symbol === 'string' && parsed.symbol.trim() ? parsed.symbol.trim().toUpperCase().slice(0, 12) : null
+    const assetType =
+      parsed.assetType === 'stock' || parsed.assetType === 'crypto' || parsed.assetType === 'unknown'
+        ? parsed.assetType
+        : 'unknown'
+    return { wantsMarketQuote: parsed.wantsMarketQuote, symbol: sym, assetType }
+  } catch {
+    return null
+  } finally {
+    clearTimeout(timer)
+    signal?.removeEventListener('abort', onAbort)
+  }
+}
+
 const CRYPTO_MAP: Record<string, { id: string; symbol: string; name: string }> = {
   bitcoin: { id: 'bitcoin', symbol: 'BTC', name: 'Bitcoin' },
   btc: { id: 'bitcoin', symbol: 'BTC', name: 'Bitcoin' },
@@ -413,19 +475,16 @@ const CRYPTO_MAP: Record<string, { id: string; symbol: string; name: string }> =
 }
 
 async function tryQuoteWidget(query: string, signal?: AbortSignal): Promise<QuoteWidgetData | null> {
-  const lower = query.toLowerCase()
-  const hasMarketIntent =
-    lower.includes('price') ||
-    lower.includes('stock') ||
-    lower.includes('ticker') ||
-    lower.includes('quote') ||
-    lower.includes('share')
-  if (!hasMarketIntent) return null
+  const classified = await classifyMarketQuoteIntent(query, signal)
+  if (classified && !classified.wantsMarketQuote) return null
 
-  // Check known crypto
+  const lower = query.toLowerCase()
   const words = lower.replace(/[^a-z0-9\s$]/g, ' ').split(/\s+/).filter(Boolean)
-  for (const w of words) {
-    const clean = w.replace(/^\$/, '')
+  const seedSymbol = classified?.symbol ?? null
+
+  // Check known crypto (classifier symbol or message tokens)
+  const cryptoTokens = seedSymbol ? [seedSymbol.toLowerCase()] : words.map((w) => w.replace(/^\$/, ''))
+  for (const clean of cryptoTokens) {
     const crypto = CRYPTO_MAP[clean]
     if (crypto) {
       const data = await fetchJson<Record<string, { usd?: number; usd_24h_change?: number }>>(
@@ -448,12 +507,7 @@ async function tryQuoteWidget(query: string, signal?: AbortSignal): Promise<Quot
     }
   }
 
-  // Check explicit stock ticker ($AAPL or AAPL stock)
-  const tickerMatch =
-    query.match(/\$([A-Z]{1,5})\b/) ||
-    query.match(/\b([A-Z]{1,5})\s+(?:stock|share|ticker|quote|price)\b/) ||
-    query.match(/\b(?:stock|ticker|quote)\s+(?:price\s+(?:of|for)\s+)?([A-Z]{1,5})\b/)
-  const symbol = tickerMatch?.[1]
+  const symbol = seedSymbol ?? query.match(/\$([A-Z]{1,5})\b/)?.[1] ?? null
   if (!symbol || ['USD', 'THE', 'FOR', 'NOW', 'HOW', 'WHAT'].includes(symbol)) return null
 
   const yh = await fetchJson<{

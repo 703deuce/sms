@@ -5,6 +5,7 @@ import {
   MAX_SHARE_BODY_CHARS,
   ShareInputError,
   createOrGetImageShare,
+  findImageShareBySourceId,
   normalizeShareInput,
   resolveShareImage,
   shareToJson,
@@ -109,6 +110,15 @@ export async function POST(req: NextRequest) {
 
   try {
     const input = normalizeShareInput(body)
+    if (input.sourceId) {
+      const prior = await findImageShareBySourceId(input.sourceId)
+      if (prior) {
+        return NextResponse.json(
+          { ...shareToJson(prior, siteOrigin), created: false },
+          { status: 200, headers: NO_STORE },
+        )
+      }
+    }
     const image = await resolveShareImage(body.imageUrl)
     const { record, created } = await createOrGetImageShare({ input, image, ownerUserId: userId })
     return NextResponse.json(

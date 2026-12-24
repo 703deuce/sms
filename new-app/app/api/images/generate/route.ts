@@ -413,7 +413,7 @@ export async function POST(req: NextRequest) {
           /* client disconnected */
         }
       }
-      const sendKeepalive = () => {
+      const sendSseComment = () => {
         try {
           controller.enqueue(encoder.encode(': keepalive\n\n'))
         } catch {
@@ -429,7 +429,7 @@ export async function POST(req: NextRequest) {
       ticker = setInterval(() => {
         const result = progressCtrl.tick()
         if (result === 'idle') {
-          sendKeepalive()
+          sendSseComment()
         }
       }, 6500)
 
@@ -451,20 +451,59 @@ export async function POST(req: NextRequest) {
             }),
           )
 
-          const batchRes = await callMingBatch({
-            endpoint,
-            apiKey,
-            effectivePrompt,
-            width,
-            height,
-            count: batches[b],
-            transparent,
-            lora: activeLora,
-            loraScale,
-            referenceImageBase64: body.referenceImageBase64,
-            seed: baseSeed + b * 17,
-            signal: req.signal,
-          })
+          if (ticker) {
+            clearInterval(ticker)
+            ticker = null
+          }
+
+          const batchStarted = Date.now()
+          const lastStepProgress = progressCtrl.currentProgress()
+          progressCtrl.emit('studio-queue', lastStepProgress, 'Sending your prompt to the GPU studio…')
+          const studioPulse = setInterval(() => {
+            const sec = Math.round((Date.now() - batchStarted) / 1000)
+            const base = progressCtrl.currentProgress()
+            const next = Math.min(91, Math.max(base, lastStepProgress) + Math.min(6, Math.floor(sec / 12)))
+            progressCtrl.emit('studio-render', next, `Studio is rendering (${sec}s)…`)
+          }, 4_000)
+
+          let batchRes: Awaited<ReturnType<typeof callMingBatch>>
+          try {
+            // Do not tie RunPod work to the browser tab — client disconnect only drops SSE, not GPU work.
+            batchRes = await callMingBatch({
+              endpoint,
+              apiKey,
+              effectivePrompt,
+              width,
+              height,
+              count: batches[b],
+              transparent,
+              lora: activeLora,
+              loraScale,
+              referenceImageBase64: body.referenceImageBase64,
+              seed: baseSeed + b * 17,
+            })
+          } finally {
+            clearInterval(studioPulse)
+          }
+
+          console.info(
+            '[api/images/generate] runpod batch complete',
+            JSON.stringify({
+              count: batches[b],
+              transparent,
+              elapsedMs: batchRes.elapsedMs,
+              queueMs: batchStarted ? Date.now() - batchStarted - batchRes.elapsedMs : null,
+            }),
+          )
+
+          progressCtrl.emit(
+            'studio-returned',
+            93,
+            `Studio returned ${batchRes.images.length} image${batchRes.images.length === 1 ? '' : 's'} (${Math.round(batchRes.elapsedMs / 1000)}s)`,
+          )
+          if (transparent) {
+            progressCtrl.emit('postprocess', 95, 'Cleaning transparent PNG edges…')
+          }
 
           const mapped = await mapImages(batchRes.images, {
             transparent,
