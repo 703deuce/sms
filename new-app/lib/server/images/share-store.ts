@@ -328,13 +328,31 @@ export async function findImageShareBySourceId(sourceId: string): Promise<ImageS
   return rows[0] ? rowToRecord(rows[0]) : null
 }
 
+const SHARE_COMPRESS_MIN_BYTES = 280_000
+
+/** Smaller DB writes on first share (remote Postgres on small hosts). */
+export async function compressShareImageForPersist(image: ResolvedShareImage): Promise<ResolvedShareImage> {
+  if (image.bytes.length < SHARE_COMPRESS_MIN_BYTES) return image
+  if (image.mime === 'image/gif') return image
+  try {
+    const out = await sharp(image.bytes, { animated: false }).webp({ quality: 86, effort: 1 }).toBuffer()
+    if (out.length + 8_192 < image.bytes.length) {
+      return { bytes: out, mime: 'image/webp', width: image.width, height: image.height }
+    }
+  } catch {
+    /* keep original bytes */
+  }
+  return image
+}
+
 export async function createOrGetImageShare(args: {
   input: NormalizedShareInput
   image: ResolvedShareImage
   ownerUserId: string | null
 }): Promise<{ record: ImageShareRecord; created: boolean }> {
   const prisma = getPrisma()
-  const { input, image } = args
+  const { input } = args
+  const image = await compressShareImageForPersist(args.image)
   const aspectRatio = input.aspectRatio ?? inferShareAspectRatio(image.width, image.height)
   const dedupeKey = computeDedupeKey(image.bytes, input, aspectRatio)
 

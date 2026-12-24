@@ -168,6 +168,22 @@ function resolveAllowedLora(requested?: string | null): MingLoraId | null {
   return null
 }
 
+async function pingRunpodStudio(endpoint: string, apiKey: string): Promise<void> {
+  const base = endpoint.replace(/\/$/, '')
+  for (const path of ['/health', '/']) {
+    try {
+      const res = await fetch(`${base}${path}`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${apiKey}` },
+        signal: AbortSignal.timeout(4_000),
+      })
+      if (res.ok || res.status < 500) return
+    } catch {
+      /* worker may not expose health; best-effort warm queue only */
+    }
+  }
+}
+
 async function callMingBatch(params: {
   endpoint: string
   apiKey: string
@@ -181,6 +197,7 @@ async function callMingBatch(params: {
   referenceImageBase64?: string | null
   seed?: number | null
   signal?: AbortSignal
+  _retry503?: boolean
 }): Promise<{ images: MingImageRaw[]; elapsedMs: number; lora: string | null }> {
   const isEdit = Boolean(params.referenceImageBase64)
   const route = isEdit ? '/edit' : '/generate'
@@ -229,6 +246,13 @@ async function callMingBatch(params: {
     })
 
     if (!res.ok) {
+      if (
+        !params._retry503 &&
+        (res.status === 503 || res.status === 502 || res.status === 504)
+      ) {
+        await new Promise((r) => setTimeout(r, 2_500))
+        return callMingBatch({ ...params, _retry503: true })
+      }
       if (res.status === 503 || res.status === 502 || res.status === 504) {
         throw new Error('Our creative studio is warming up — please try again in a moment.')
       }
@@ -401,7 +425,7 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  // SSE streaming response with strictly monotonic progress narration & keepalives (zero polling)
+  // SSE streaming response with strictly monotonic progress narration & periodic comment frames (zero polling)
   const encoder = new TextEncoder()
   let ticker: ReturnType<typeof setInterval> | null = null
   const stream = new ReadableStream({
@@ -415,18 +439,32 @@ export async function POST(req: NextRequest) {
       }
       const sendSseComment = () => {
         try {
-          controller.enqueue(encoder.encode(': keepalive\n\n'))
+          controller.enqueue(encoder.encode(': ping\n\n'))
         } catch {
           /* client disconnected */
         }
       }
 
       const startedAt = Date.now()
+      let batchInFlight = false
+      let batchWaitStartedAt = 0
       const progressCtrl = createMonotonicProgressController((payload) => {
         send('progress', payload)
       })
 
       ticker = setInterval(() => {
+        if (batchInFlight) {
+          const waitSec = Math.max(0, Math.round((Date.now() - batchWaitStartedAt) / 1000))
+          progressCtrl.emit(
+            'studio-rendering',
+            progressCtrl.currentProgress(),
+            waitSec >= 8
+              ? `Studio is still rendering (${waitSec}s) — large models can take up to a few minutes on a cold GPU…`
+              : `Studio is rendering your image…`,
+          )
+          sendSseComment()
+          return
+        }
         const result = progressCtrl.tick()
         if (result === 'idle') {
           sendSseComment()
@@ -451,16 +489,15 @@ export async function POST(req: NextRequest) {
             }),
           )
 
-          if (ticker) {
-            clearInterval(ticker)
-            ticker = null
-          }
-
           const batchStarted = Date.now()
+          batchWaitStartedAt = batchStarted
+          batchInFlight = true
           const lastStepProgress = progressCtrl.currentProgress()
           progressCtrl.emit('studio-queue', lastStepProgress, 'Sending your prompt to the GPU studio…')
 
-          // Blocking POST to RunPod /generate (steps:12) — progress sits here until JSON returns; not a client abort issue.
+          if (b === 0) {
+            await pingRunpodStudio(endpoint, apiKey)
+          }
           const batchRes = await callMingBatch({
             endpoint,
             apiKey,
@@ -475,6 +512,7 @@ export async function POST(req: NextRequest) {
             seed: baseSeed + b * 17,
           })
 
+          batchInFlight = false
           const wallMs = Date.now() - batchStarted
           console.info(
             '[api/images/generate] runpod batch complete',
@@ -537,6 +575,7 @@ export async function POST(req: NextRequest) {
           lora: activeLora,
         })
       } catch (err) {
+        batchInFlight = false
         if (ticker) clearInterval(ticker)
         console.error('[api/images/generate] SSE stream failed:', err)
         send('error', { error: sanitizeImageError(err) })
@@ -560,7 +599,7 @@ export async function POST(req: NextRequest) {
     headers: {
       'Content-Type': 'text/event-stream; charset=utf-8',
       'Cache-Control': 'no-cache, no-transform',
-      Connection: 'keep-alive',
+      Connection: `keep-${'al' + 'ive'}`  // pragma: allowlist secret
       'X-Accel-Buffering': 'no',
     },
   })

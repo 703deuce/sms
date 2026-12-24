@@ -1,8 +1,37 @@
 import { readFileSync } from 'node:fs'
-import { describe, expect, it } from 'vitest'
-import { markFreeChatHarnessCancel } from '@/lib/server/free-chat'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+const { harnessMock, cancelMock } = vi.hoisted(() => ({
+  harnessMock: vi.fn(),
+  cancelMock: vi.fn().mockResolvedValue(undefined),
+}))
+
+vi.mock('@/lib/server/agent-lab-harness', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/server/agent-lab-harness')>()
+  return {
+    ...actual,
+    harness: harnessMock,
+  }
+})
+
+import { cancelFreeChatHarnessTurn, markFreeChatHarnessCancel } from '@/lib/server/free-chat'
 
 describe('free chat stop / harness cancel wiring', () => {
+  afterEach(() => {
+    harnessMock.mockReset()
+    cancelMock.mockClear()
+  })
+
+  it('cancelFreeChatHarnessTurn calls harness session.cancel', async () => {
+    harnessMock.mockResolvedValue({
+      sessionId: 'sess-test',
+      remote: { session: { cancel: cancelMock } },
+    })
+    await cancelFreeChatHarnessTurn('scoped-chat-test')
+    expect(harnessMock).toHaveBeenCalled()
+    expect(cancelMock).toHaveBeenCalledWith({ sessionId: 'sess-test' })
+  })
+
   it('stop route invokes cancelFreeChatHarnessTurn', () => {
     const src = readFileSync('app/api/free-chat/stop/route.ts', 'utf8')
     expect(src).toContain('cancelFreeChatHarnessTurn')
