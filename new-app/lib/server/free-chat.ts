@@ -2365,10 +2365,13 @@ export async function streamFreeChatTurn(opts: {
   }
 
   await Promise.race([widgetPromise, new Promise((r) => setTimeout(r, 3_200))])
-  const wantsHarnessCalculator = await Promise.race([
-    harnessCalculatorIntentPromise,
-    new Promise<boolean>((r) => setTimeout(() => r(false), 4_600)),
-  ])
+  const calcIntent = await harnessCalculatorIntentPromise.catch(() => null as boolean | null)
+  const researchTurn = searchCount > 0 || fetchCount > 0 || finalSources.length > 0
+  const wantsHarnessCalculator =
+    calcIntent === true ||
+    (calcIntent === null &&
+      !researchTurn &&
+      harnessCalculations.some((c) => c.ok))
   if (!resolvedWidget && wantsHarnessCalculator && harnessCalculations.length > 0) {
     for (let i = harnessCalculations.length - 1; i >= 0; i--) {
       const calcWidget = calculatorWidgetFromHarnessRecord(harnessCalculations[i]!)

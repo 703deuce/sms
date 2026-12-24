@@ -837,9 +837,10 @@ async function tryQuoteWidget(query: string, signal?: AbortSignal): Promise<Quot
 
 type CalculatorClassifyResult = { wantsCalculator: boolean }
 
-export async function classifyCalculatorIntent(query: string, signal?: AbortSignal): Promise<boolean> {
+/** true/false = model decision; null = timeout, abort, or unparseable (caller may apply a safe fallback). */
+export async function classifyCalculatorIntent(query: string, signal?: AbortSignal): Promise<boolean | null> {
   const apiKey = process.env.MUSE_EMBER_API_KEY?.trim()
-  if (!apiKey) return false
+  if (!apiKey) return null
   const agentLabUrl = process.env.AGENT_LAB_URL?.trim()
   const relayBase = agentLabUrl ? `http://${new URL(agentLabUrl).hostname}:6295` : 'https://api.meta.ai'
   const headers: Record<string, string> = {
@@ -850,7 +851,7 @@ export async function classifyCalculatorIntent(query: string, signal?: AbortSign
   if (relayToken && relayBase.includes(':6295')) headers['X-Relay-Token'] = relayToken
 
   const ctrl = new AbortController()
-  const timer = setTimeout(() => ctrl.abort(), 4_500)
+  const timer = setTimeout(() => ctrl.abort(), 12_000)
   const onAbort = () => ctrl.abort()
   signal?.addEventListener('abort', onAbort, { once: true })
   try {
@@ -872,16 +873,17 @@ export async function classifyCalculatorIntent(query: string, signal?: AbortSign
         max_tokens: WIDGET_MUSE_MAX_COMPLETION_TOKENS,
       }),
     })
-    if (!res.ok) return false
+    if (!res.ok) return null
     const data = (await res.json()) as {
       choices?: Array<{ finish_reason?: string | null; message?: { content?: string | null } }>
     }
     const raw = museEmberJsonContent(data)
-    if (!raw) return false
+    if (!raw) return null
     const parsed = JSON.parse(raw) as CalculatorClassifyResult
-    return parsed.wantsCalculator === true
+    if (typeof parsed.wantsCalculator !== 'boolean') return null
+    return parsed.wantsCalculator
   } catch {
-    return false
+    return null
   } finally {
     clearTimeout(timer)
     signal?.removeEventListener('abort', onAbort)
