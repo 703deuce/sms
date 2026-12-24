@@ -141,6 +141,20 @@ export function InstantWidgetCard({ widget }: { widget: FreeChatWidget }) {
     )
   }
 
+  if (widget.kind === 'quotation') {
+    return (
+      <div
+        data-testid="instant-widget-quotation"
+        className="mb-4 rounded-2xl border border-[#dce6f2] bg-gradient-to-br from-[#f8fafd] via-white to-[#f2f6ff] px-5 py-4 shadow-[0_8px_24px_-14px_rgba(22,82,240,0.18)]"
+      >
+        <div className="text-[11px] font-semibold uppercase tracking-[0.07em] text-[#1652f0]">Quotation</div>
+        <blockquote className="mt-2 text-base font-medium leading-relaxed text-[#0b1f33]">“{widget.text}”</blockquote>
+        <div className="mt-3 text-sm font-semibold text-[#475569]">— {widget.author}</div>
+        <div className="mt-1 text-[11px] text-[#64748b]">{widget.source}</div>
+      </div>
+    )
+  }
+
   if (widget.kind === 'time') {
     return (
       <div

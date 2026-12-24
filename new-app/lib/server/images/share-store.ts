@@ -170,7 +170,12 @@ export interface ResolvedShareImage {
   height: number
 }
 
-export async function resolveShareImage(imageUrl: unknown): Promise<ResolvedShareImage> {
+const DATA_URL_MIME_RE = /^data:([^;,]+)/i
+
+export async function resolveShareImage(
+  imageUrl: unknown,
+  hints?: { width?: number; height?: number },
+): Promise<ResolvedShareImage> {
   if (typeof imageUrl !== 'string' || !imageUrl.trim()) {
     throw new ShareInputError(400, 'missing_image', 'No image was provided to share.')
   }
@@ -178,6 +183,19 @@ export async function resolveShareImage(imageUrl: unknown): Promise<ResolvedShar
   let bytes: Buffer
   if (raw.startsWith('data:')) {
     bytes = parseDataUrl(raw)
+    const hintW = hints?.width ?? 0
+    const hintH = hints?.height ?? 0
+    if (hintW > 0 && hintH > 0 && hintW <= MAX_DIMENSION && hintH <= MAX_DIMENSION) {
+      const mimeMatch = raw.match(DATA_URL_MIME_RE)
+      const mimeRaw = mimeMatch?.[1]?.toLowerCase() ?? ''
+      const mime =
+        mimeRaw === 'image/jpg'
+          ? 'image/jpeg'
+          : mimeRaw === 'image/png' || mimeRaw === 'image/jpeg' || mimeRaw === 'image/webp' || mimeRaw === 'image/gif'
+            ? mimeRaw
+            : null
+      if (mime) return { bytes, mime, width: hintW, height: hintH }
+    }
   } else {
     const staticPath = raw.startsWith('blob:') ? null : sameOriginStaticImagePath(raw)
     if (!staticPath) {

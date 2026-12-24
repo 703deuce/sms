@@ -1,6 +1,7 @@
 import type {
   CalculatorWidgetData,
   FreeChatWidget,
+  QuotationWidgetData,
   QuoteWidgetData,
   TimeWidgetData,
   WeatherWidgetData,
@@ -397,7 +398,129 @@ async function tryTimeWidget(query: string, signal?: AbortSignal): Promise<TimeW
   }
 }
 
-// --- 4. Stock & Crypto Quote Widget ---
+// --- 4a. Literary / famous quotation card (not market prices) ---
+
+type QuotationClassifyResult = {
+  wantsQuotation: boolean
+  author: string | null
+  topic: string | null
+}
+
+async function classifyQuotationIntent(query: string, signal?: AbortSignal): Promise<QuotationClassifyResult | null> {
+  const apiKey = process.env.MUSE_EMBER_API_KEY?.trim()
+  if (!apiKey) return null
+  const agentLabUrl = process.env.AGENT_LAB_URL?.trim()
+  const relayBase = agentLabUrl ? `http://${new URL(agentLabUrl).hostname}:6295` : 'https://api.meta.ai'
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Authorization: `Bearer ${apiKey}`,
+  }
+  const relayToken = process.env.AGENT_LAB_TOKEN?.trim()
+  if (relayToken && relayBase.includes(':6295')) headers['X-Relay-Token'] = relayToken
+
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), 4_500)
+  const onParentAbort = () => ctrl.abort()
+  signal?.addEventListener('abort', onParentAbort, { once: true })
+  try {
+    const res = await fetch(`${relayBase}/v1/chat/completions`, {
+      method: 'POST',
+      headers,
+      signal: ctrl.signal,
+      body: JSON.stringify({
+        model: 'muse-ember-1.1',
+        messages: [
+          {
+            role: 'system',
+            content:
+              'Classify whether the user wants a famous quotation card (literary or inspirational words attributed to a person), NOT a stock/crypto market price. Respond ONLY with JSON: {"wantsQuotation":boolean,"author":string|null,"topic":string|null}. author is a person name when they named one; topic is a short theme keyword when implied (success, courage); both null when they asked for any random quote.',
+          },
+          { role: 'user', content: query.slice(0, 800) },
+        ],
+        response_format: { type: 'json_object' },
+        max_tokens: 120,
+      }),
+    })
+    if (!res.ok) return null
+    const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> }
+    const raw = data.choices?.[0]?.message?.content?.trim()
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as QuotationClassifyResult
+    if (typeof parsed.wantsQuotation !== 'boolean') return null
+    const author = typeof parsed.author === 'string' && parsed.author.trim() ? parsed.author.trim().slice(0, 80) : null
+    const topic = typeof parsed.topic === 'string' && parsed.topic.trim() ? parsed.topic.trim().slice(0, 60) : null
+    return { wantsQuotation: parsed.wantsQuotation, author, topic }
+  } catch {
+    return null
+  } finally {
+    clearTimeout(timer)
+    signal?.removeEventListener('abort', onParentAbort)
+  }
+}
+
+function looksLikeMarketQuoteRequest(query: string): boolean {
+  const lower = query.toLowerCase()
+  return (
+    /\$[A-Z]{1,5}\b/.test(query) ||
+    /\b(stock|ticker|share price|market cap|crypto price|coin price)\b/.test(lower) ||
+    /\b(price of|quote for)\s+[A-Z]{1,5}\b/.test(query)
+  )
+}
+
+function looksLikeQuotationRequest(query: string): boolean {
+  if (looksLikeMarketQuoteRequest(query)) return false
+  const lower = query.toLowerCase()
+  return (
+    /\b(quotation|inspirational quote|famous quote|give me a quote|share a quote|quote from)\b/.test(lower) ||
+    /\bquote\b/.test(lower)
+  )
+}
+
+function authorSlug(name: string): string {
+  return name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 80)
+}
+
+async function fetchZenQuotation(author: string | null, signal?: AbortSignal): Promise<{ text: string; author: string } | null> {
+  const path = author
+    ? `https://zenquotes.io/api/quotes/author/${encodeURIComponent(authorSlug(author))}/0`
+    : 'https://zenquotes.io/api/random'
+  const rows = await fetchJson<Array<{ q?: string; a?: string }>>(path, signal)
+  const row = Array.isArray(rows) ? rows[0] : null
+  const text = row?.q?.trim()
+  const who = row?.a?.trim()
+  if (!text || !who) return null
+  return { text, author: who }
+}
+
+async function tryQuotationWidget(query: string, signal?: AbortSignal): Promise<QuotationWidgetData | null> {
+  const classified = await classifyQuotationIntent(query, signal)
+  const wants =
+    classified?.wantsQuotation === true ||
+    (classified == null && looksLikeQuotationRequest(query))
+  if (!wants || classified?.wantsQuotation === false) return null
+
+  const authorHint =
+    classified?.author ??
+    query.match(/\bquote\s+from\s+([A-Za-z][A-Za-z\s.'-]{2,60})/i)?.[1]?.trim() ??
+    query.match(/\bby\s+([A-Za-z][A-Za-z\s.'-]{2,60})\s*$/i)?.[1]?.trim() ??
+    null
+
+  const picked = await fetchZenQuotation(authorHint, signal)
+  if (!picked) return null
+
+  return {
+    kind: 'quotation',
+    text: picked.text,
+    author: picked.author,
+    source: 'ZenQuotes',
+  }
+}
+
+// --- 4b. Stock & Crypto Quote Widget ---
 
 type QuoteClassifyResult = {
   wantsMarketQuote: boolean
@@ -556,6 +679,9 @@ export async function resolveInstantWidget(query: string, signal?: AbortSignal):
 
   const time = await tryTimeWidget(query, signal)
   if (time) return time
+
+  const quotation = await tryQuotationWidget(query, signal)
+  if (quotation) return quotation
 
   const quote = await tryQuoteWidget(query, signal)
   if (quote) return quote

@@ -458,33 +458,26 @@ export async function POST(req: NextRequest) {
 
           const batchStarted = Date.now()
           const lastStepProgress = progressCtrl.currentProgress()
-          progressCtrl.emit('studio-queue', lastStepProgress, 'Sending your prompt to the GPU studio…')
-          const studioPulse = setInterval(() => {
-            const sec = Math.round((Date.now() - batchStarted) / 1000)
-            const base = progressCtrl.currentProgress()
-            const next = Math.min(91, Math.max(base, lastStepProgress) + Math.min(6, Math.floor(sec / 12)))
-            progressCtrl.emit('studio-render', next, `Studio is rendering (${sec}s)…`)
-          }, 4_000)
+          progressCtrl.emit(
+            'studio-queue',
+            lastStepProgress,
+            'Sending your prompt to the GPU studio (this step blocks until RunPod returns PNGs)…',
+          )
 
-          let batchRes: Awaited<ReturnType<typeof callMingBatch>>
-          try {
-            // Do not tie RunPod work to the browser tab — client disconnect only drops SSE, not GPU work.
-            batchRes = await callMingBatch({
-              endpoint,
-              apiKey,
-              effectivePrompt,
-              width,
-              height,
-              count: batches[b],
-              transparent,
-              lora: activeLora,
-              loraScale,
-              referenceImageBase64: body.referenceImageBase64,
-              seed: baseSeed + b * 17,
-            })
-          } finally {
-            clearInterval(studioPulse)
-          }
+          // Blocking POST to RunPod /generate (steps:12) — progress sits here until JSON returns; not a client abort issue.
+          const batchRes = await callMingBatch({
+            endpoint,
+            apiKey,
+            effectivePrompt,
+            width,
+            height,
+            count: batches[b],
+            transparent,
+            lora: activeLora,
+            loraScale,
+            referenceImageBase64: body.referenceImageBase64,
+            seed: baseSeed + b * 17,
+          })
 
           console.info(
             '[api/images/generate] runpod batch complete',

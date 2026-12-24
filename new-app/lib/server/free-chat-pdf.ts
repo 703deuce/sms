@@ -1,3 +1,9 @@
+/**
+ * PDF text extraction for Free Chat attachments.
+ * Prior bug: PDF-only uploads were routed through Muse multimodal (textAttachmentsOnly), which dropped
+ * harness web_search and often failed to surface file text reliably; empty pdftotext without fallback
+ * also produced blank attachment.text. Harness path + this module fixes both.
+ */
 import { execFile } from 'node:child_process'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'

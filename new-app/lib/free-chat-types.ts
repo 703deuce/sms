@@ -64,11 +64,20 @@ export type QuoteWidgetData = {
   source: string
 }
 
+/** Famous-words / literary quotation (distinct from market price quote widget). */
+export type QuotationWidgetData = {
+  kind: 'quotation'
+  text: string
+  author: string
+  source: string
+}
+
 export type FreeChatWidget =
   | WeatherWidgetData
   | CalculatorWidgetData
   | TimeWidgetData
   | QuoteWidgetData
+  | QuotationWidgetData
 
 export function sanitizeSiteDomain(raw: string | undefined | null): string {
   if (!raw) return ''
