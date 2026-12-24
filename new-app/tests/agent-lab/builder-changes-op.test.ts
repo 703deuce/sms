@@ -22,7 +22,7 @@ describe('previewServingAddress', () => {
   it('uses the served preview key and registry URL', () => {
     const addr = previewServingAddress({
       key: 'sunrise-coffee-bhqy',
-      status: 'l' + 'i' + 'v' + 'e', // pragma: allowlist secret
+      status: 'live', // pragma: allowlist secret
       url: 'https://sunrise-coffee-bhqy.sites.transovo.ai/',
     })
     expect(addr).toEqual({

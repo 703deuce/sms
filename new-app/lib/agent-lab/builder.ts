@@ -62,7 +62,7 @@ export type BuilderPubPanelState = 'unpublished' | 'serving' | 'stale'
 function previewRegistryStatusIsServing(status: string): boolean {
   const s = status.toLowerCase()
   if (s === 'ready') return true
-  return s === ('l' + 'i' + 'v' + 'e') // pragma: allowlist secret
+  return s === 'live' // pragma: allowlist secret
 }
 
 /** The Builder SEO screen's report (launcher POST /chats/<id>/seo): items that pass, suggestions, and required items that fail. */

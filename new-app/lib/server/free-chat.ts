@@ -2364,7 +2364,14 @@ export async function streamFreeChatTurn(opts: {
     })
   }
 
-  await Promise.race([widgetPromise, new Promise((r) => setTimeout(r, 3_200))])
+  /** Quotation widgets chain several Muse calls (~4.5s + fetch + ~6s); do not cut off at 3.2s before done.widget. */
+  const INSTANT_WIDGET_SETTLE_MS = 20_000
+  if (!resolvedWidget) {
+    await Promise.race([
+      widgetPromise,
+      new Promise<void>((r) => setTimeout(r, INSTANT_WIDGET_SETTLE_MS)),
+    ])
+  }
   const calcIntent = await harnessCalculatorIntentPromise.catch(() => null as boolean | null)
   const researchTurn = searchCount > 0 || fetchCount > 0 || finalSources.length > 0
   const wantsHarnessCalculator =
