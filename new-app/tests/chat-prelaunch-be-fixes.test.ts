@@ -49,16 +49,14 @@ describe('Pre-Launch Chat Back-End Fixes (BE-CHAT-01..04)', () => {
         'Coach Darryl Overton denied illegally recruiting players and maintained that every athlete was cleared by the VHSL.',
       ].join(' ')
 
-      const selected = selectVerifierPassage(
-        [longDoc],
-        [
-          '14 transfers from Freedom and 17 from other schools totaled 31 new players',
-          'A judge paused the postseason ban on Nov. 15, 2024',
-          'Overton denied illegally recruiting and said every player was cleared by the VHSL',
-        ],
-        3200,
-      )
+      const selected = selectVerifierPassage([longDoc], [
+        '14 transfers from Freedom and 17 from other schools totaled 31 new players',
+        'A judge paused the postseason ban on Nov. 15, 2024',
+        'Overton denied illegally recruiting and said every player was cleared by the VHSL',
+      ])
 
+      expect(selected).toContain('document-order segment')
+      expect(selected).not.toContain('embedding rank')
       expect(selected).toContain('31 new student-athletes')
       expect(selected).toContain('temporary injunction pausing the VHSL postseason ban')
       expect(selected).toContain('denied illegally recruiting players')

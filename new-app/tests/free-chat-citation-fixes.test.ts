@@ -12,7 +12,13 @@ import {
   type StrictCitationSource,
   type VerbatimVerificationResult,
 } from '@/lib/source-evidence'
-import { selectVerifierPassage, verifyFreeChatCitations, type VerifierBatchDecision } from '@/lib/server/citation-verifier'
+import {
+  buildVerifierPassageParts,
+  selectVerifierPassage,
+  splitVerifierPassageSlices,
+  verifyFreeChatCitations,
+  type VerifierBatchDecision,
+} from '@/lib/server/citation-verifier'
 
 describe('Free Chat citation fixes (Perplexity-style)', () => {
   it('paragraph claims keep U.S. abbreviations and decimals (no punctuation sentence split)', () => {
@@ -39,14 +45,27 @@ describe('Free Chat citation fixes (Perplexity-style)', () => {
     ])
   })
 
+  it('buildVerifierPassageParts never drops embedding-ranked chunks', () => {
+    const ranked = Array.from({ length: 8 }, (_, i) => `Ranked chunk ${i + 1} unique token ${i}.`)
+    const built = buildVerifierPassageParts(ranked)
+    expect(built.isEmbeddingRankOrder).toBe(true)
+    expect(built.chunkCount).toBe(8)
+    for (let i = 1; i <= 8; i++) {
+      expect(built.passage).toContain(`Ranked chunk ${i} unique token`)
+      expect(built.passage).toContain(`embedding rank ${i}`)
+    }
+    expect(splitVerifierPassageSlices(built.passage).join('')).toContain('Ranked chunk 8')
+  })
+
   it('selectVerifierPassage includes embedding-ranked chunks in order (no keyword window scoring)', () => {
     const ranked = [
       'Chunk rank 1: opening census overview.',
       'Chunk rank 2: metro population was 14.27 million on Oct 1, 2025.',
       'Chunk rank 3: wards held 9.95 million residents.',
     ]
-    const selected = selectVerifierPassage(ranked, ['9.95 million in wards'], 4_000)
+    const selected = selectVerifierPassage(ranked, ['9.95 million in wards'])
     expect(selected).toContain('embedding rank 1')
+    expect(selected).toContain('embedding rank 3')
     expect(selected).toContain('14.27 million')
     expect(selected).toContain('9.95 million')
   })
