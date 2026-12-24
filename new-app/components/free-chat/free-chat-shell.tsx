@@ -1041,6 +1041,8 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
   }, [autoResize, input])
 
   const handleStop = useCallback(() => {
+    recoverAbortRef.current?.abort()
+    recoverAbortRef.current = null
     const harnessChatId = serverChatIdRef.current
     if (harnessChatId) {
       void fetch('/api/free-chat/stop', {
@@ -1172,6 +1174,19 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
             setMessages((prev) =>
               prev.map((m) => (m.id === assistantId ? { ...m, text: payload.text! } : m)),
             )
+          } else if (eventName === 'activity' || eventName === 'progress') {
+            const raw = payload as Partial<ActivityStep> & { step?: string; label?: string }
+            const step: ActivityStep = {
+              id: typeof raw.id === 'string' && raw.id ? raw.id : `recover-${Date.now()}`,
+              kind: raw.kind ?? 'thinking',
+              label: raw.label ?? raw.step ?? 'Recovering answer…',
+              detail: raw.detail,
+              query: raw.query,
+              done: Boolean(raw.done),
+            }
+            setMessages((prev) =>
+              prev.map((m) => (m.id === assistantId ? { ...m, activities: [step] } : m)),
+            )
           } else if (eventName === 'done') {
             if (payload.stillRunning) {
               stillRunning = true
@@ -1234,7 +1249,10 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
             continue
           }
           recoverLeavePending = false
-          if (!ctrl.signal.aborted) finalizeRecoveredAssistant()
+          if (!ctrl.signal.aborted) {
+            const asst = messagesRef.current.find((m) => m.id === assistantId)
+            if (!asst?.text?.trim()) finalizeRecoveredAssistant()
+          }
           break
         }
       } catch (err: unknown) {
