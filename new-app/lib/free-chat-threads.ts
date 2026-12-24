@@ -6,10 +6,19 @@ export type StoredFreeChatActivity = {
   done: boolean
 }
 
+export type StoredChatAttachmentBadge = {
+  name: string
+  kind: 'image' | 'video' | 'audio' | 'file'
+  sizeLabel?: string
+}
+
 export type StoredFreeChatMessage = {
   id: string
   role: 'user' | 'assistant'
   text: string
+  attachments?: StoredChatAttachmentBadge[]
+  /** True while the assistant reply was still streaming when last autosaved (reload recovery). */
+  answerPending?: boolean
   activities?: StoredFreeChatActivity[]
   sources?: Array<{
     id?: number
@@ -49,6 +58,8 @@ export type FreeChatThread = {
   id: string
   title: string
   updatedAt: string
+  /** When set, autosave must not replace the title from the first user message. */
+  titleCustom?: boolean
   pinned?: boolean
   messages: StoredFreeChatMessage[]
   /** Server harness chat id (from SSE `meta.chatId`) so this thread keeps its own model memory. */
@@ -110,7 +121,13 @@ export function saveFreeChatThread(thread: FreeChatThread): void {
     const compact: FreeChatThread = {
       ...thread,
       pinned: thread.pinned ?? prev?.pinned,
-      title: prev?.title && prev.title !== 'New chat' && thread.title === 'New chat' ? prev.title : thread.title,
+      titleCustom: thread.titleCustom ?? prev?.titleCustom,
+      title:
+        prev?.titleCustom && prev.title
+          ? prev.title
+          : prev?.title && prev.title !== 'New chat' && thread.title === 'New chat'
+            ? prev.title
+            : thread.title,
       messages: thread.messages.slice(-40).map(stripLargeImages),
     }
     // Callers that only update messages must not wipe a previously captured server chat id.
@@ -132,7 +149,7 @@ export function renameFreeChatThread(id: string, title: string): void {
   const trimmed = title.trim().slice(0, 120)
   if (!trimmed) return
   try {
-    const next = listFreeChatThreads().map((t) => (t.id === id ? { ...t, title: trimmed } : t))
+    const next = listFreeChatThreads().map((t) => (t.id === id ? { ...t, title: trimmed, titleCustom: true } : t))
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next))
     emitThreadsChanged()
   } catch {

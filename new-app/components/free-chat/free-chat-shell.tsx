@@ -146,6 +146,8 @@ type ChatMessage = {
   widget?: FreeChatWidget | null
   followUps?: string[]
   streaming?: boolean
+  /** Saved mid-answer so reload can recover from the harness session. */
+  answerPending?: boolean
   elapsedMs?: number
   feedback?: 'up' | 'down'
   /** Saved assistant drafts for 1/N Regenerate navigation (UX-009). */
@@ -313,12 +315,14 @@ function formatActivityStepLabel(step: ActivityStep): string {
 function ActivityRail({
   activities,
   streaming,
+  answerPending,
   elapsedMs,
   sourceCount,
   trailing,
 }: {
   activities: ActivityStep[]
   streaming?: boolean
+  answerPending?: boolean
   elapsedMs?: number
   sourceCount: number
   trailing?: React.ReactNode
@@ -332,15 +336,19 @@ function ActivityRail({
 
   const desktopLabel = streaming
     ? formatActivityStepLabel(activeStep)
-    : searchSteps.length > 0
-      ? `Researched ${searchSteps.length} ${searchSteps.length === 1 ? 'search' : 'searches'}${sourceCount > 0 ? ` · ${sourceCount} sources` : ''}${secs ? ` · ${secs}` : ''}`
-      : `Answered directly${secs ? ` · ${secs}` : ''}`
+    : answerPending
+      ? 'Recovering answer…'
+      : searchSteps.length > 0
+        ? `Researched ${searchSteps.length} ${searchSteps.length === 1 ? 'search' : 'searches'}${sourceCount > 0 ? ` · ${sourceCount} sources` : ''}${secs ? ` · ${secs}` : ''}`
+        : `Answered directly${secs ? ` · ${secs}` : ''}`
 
   const mobileLabel = streaming
     ? formatActivityStepLabel(activeStep)
-    : searchSteps.length > 0
-      ? `Researched${sourceCount > 0 ? ` · ${sourceCount} sources` : ''}${secs ? ` · ${secs}` : ''}`
-      : `Answered${secs ? ` · ${secs}` : ''}`
+    : answerPending
+      ? 'Recovering…'
+      : searchSteps.length > 0
+        ? `Researched${sourceCount > 0 ? ` · ${sourceCount} sources` : ''}${secs ? ` · ${secs}` : ''}`
+        : `Answered${secs ? ` · ${secs}` : ''}`
 
   return (
     <div className="mb-2.5" data-testid="research-progress-card">
@@ -744,16 +752,21 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
 
   useEffect(() => {
     if (messages.length === 0) return
+    const storedThread = getFreeChatThread(threadId)
     const firstUser = messages.find((m) => m.role === 'user')?.text?.trim() || 'New chat'
-    const title = firstUser.length > 64 ? firstUser.slice(0, 64) + '…' : firstUser
+    const autoTitle = firstUser.length > 64 ? firstUser.slice(0, 64) + '…' : firstUser
+    const title = storedThread?.titleCustom && storedThread.title ? storedThread.title : autoTitle
     saveFreeChatThread({
       id: threadId,
       title,
+      titleCustom: storedThread?.titleCustom,
       updatedAt: new Date().toISOString(),
       messages: messages.map((m) => ({
         id: m.id,
         role: m.role,
         text: m.text,
+        attachments: m.attachments?.map(({ name, kind, sizeLabel }) => ({ name, kind, sizeLabel })),
+        answerPending: Boolean(m.streaming || (m.answerPending && !m.text?.trim())),
         activities: m.activities,
         sources: m.sources,
         citations: m.citations,
@@ -799,6 +812,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
       setMessages(restored)
       hydrateThreadImages(restored)
       setServerChatId(found.serverChatId)
+      tryRecoverPendingAssistant(restored, found.serverChatId)
       setSelectedResearchMsgId(null)
       setFocusedSourceNumber(null)
       setFocusedOverride(null)
@@ -823,6 +837,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
   }, [])
 
   const abortRef = useRef<AbortController | null>(null)
+  const recoverAbortRef = useRef<AbortController | null>(null)
   const endRef = useRef<HTMLDivElement | null>(null)
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
   const composerBarRef = useRef<HTMLDivElement | null>(null)
@@ -1029,7 +1044,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
     abortRef.current = null
     setStreaming(false)
     setMessages((prev) =>
-      prev.map((m) => (m.streaming ? { ...m, streaming: false } : m)),
+      prev.map((m) => (m.streaming ? { ...m, streaming: false, answerPending: false } : m)),
     )
   }, [])
 
@@ -1039,6 +1054,10 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
     setImageMode(false)
     setImageTransparent(false)
     setImageAspectRatio('1:1')
+    setFocus('web')
+    setDepth('balanced')
+    setSiteDomain('')
+    setFocusMenuOpen(false)
     setAttachments((prev) => {
       for (const a of prev) if (a.previewUrl) URL.revokeObjectURL(a.previewUrl)
       return prev.length ? [] : prev
@@ -1074,6 +1093,116 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
   const handleNewChat = useCallback(async () => {
     startFreshThread()
   }, [startFreshThread])
+
+  const recoverAssistantAnswer = useCallback(
+    async (assistantId: string, harnessChatId: string) => {
+      recoverAbortRef.current?.abort()
+      const ctrl = new AbortController()
+      recoverAbortRef.current = ctrl
+      setStreaming(true)
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === assistantId ? { ...m, streaming: true, answerPending: true, error: undefined } : m,
+        ),
+      )
+      try {
+        const res = await fetch('/api/free-chat/recover', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ chatId: harnessChatId }),
+          signal: ctrl.signal,
+        })
+        if (!res.ok || !res.body) {
+          throw new Error('recover failed')
+        }
+        const reader = res.body.getReader()
+        const decoder = new TextDecoder()
+        let buffer = ''
+        const processFrame = (block: string) => {
+          let eventName = 'message'
+          const dataLines: string[] = []
+          for (const line of block.split('\n')) {
+            if (line.startsWith('event:')) eventName = line.slice(6).trim()
+            else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim())
+          }
+          if (!dataLines.length) return
+          let payload: { text?: string; message?: string }
+          try {
+            payload = JSON.parse(dataLines.join('\n'))
+          } catch {
+            return
+          }
+          if (eventName === 'delta' && typeof payload.text === 'string') {
+            setMessages((prev) =>
+              prev.map((m) => (m.id === assistantId ? { ...m, text: payload.text! } : m)),
+            )
+          } else if (eventName === 'done' && typeof payload.text === 'string' && payload.text) {
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === assistantId
+                  ? { ...m, text: payload.text!, streaming: false, answerPending: false }
+                  : m,
+              ),
+            )
+          } else if (eventName === 'error') {
+            throw new Error(payload.message || 'recover failed')
+          }
+        }
+        while (true) {
+          const { done, value } = await reader.read()
+          if (done) break
+          buffer += decoder.decode(value, { stream: true })
+          const parts = buffer.split('\n\n')
+          buffer = parts.pop() ?? ''
+          for (const part of parts) {
+            if (part.trim()) processFrame(part)
+          }
+        }
+        if (buffer.trim()) processFrame(buffer)
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === assistantId
+              ? {
+                  ...m,
+                  streaming: false,
+                  answerPending: false,
+                  error: m.text?.trim() ? undefined : 'Answer was interrupted before it finished. Try again.',
+                }
+              : m,
+          ),
+        )
+      } catch (err: unknown) {
+        if ((err as { name?: string })?.name !== 'AbortError') {
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === assistantId
+                ? {
+                    ...m,
+                    streaming: false,
+                    answerPending: false,
+                    error: 'Could not recover that answer. Try sending your question again.',
+                  }
+                : m,
+            ),
+          )
+        }
+      } finally {
+        recoverAbortRef.current = null
+        setStreaming(false)
+      }
+    },
+    [],
+  )
+
+  const tryRecoverPendingAssistant = useCallback(
+    (restored: ChatMessage[], harnessChatId: string | undefined) => {
+      if (!harnessChatId) return
+      const last = restored[restored.length - 1]
+      if (last?.role !== 'assistant' || last.text?.trim() || !last.answerPending) return
+      void recoverAssistantAnswer(last.id, harnessChatId)
+    },
+    [recoverAssistantAnswer],
+  )
 
   const sendMessage = useCallback(
     async (overrideText?: string, regenerate?: RegenerateTarget, depthOverride?: FreeChatDepth) => {
@@ -1297,6 +1426,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
         activities: [{ id: 'think', kind: 'thinking', label: 'Understanding your question…', done: false }],
         sources: [],
         streaming: true,
+        answerPending: true,
       }
 
       placeAssistantTurn(asstMsg)
@@ -1437,11 +1567,13 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
               followUps: Array.isArray(payload.followUps) ? payload.followUps : m.followUps,
               elapsedMs: typeof payload.elapsedMs === 'number' ? payload.elapsedMs : m.elapsedMs,
               streaming: false,
+              answerPending: false,
             }))
           } else if (eventName === 'error') {
             patchAssistant((m) => ({
               ...m,
               streaming: false,
+              answerPending: false,
               error: payload.message || 'Something went wrong. Please try again.',
             }))
           }
@@ -1676,7 +1808,8 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
     setMessages(restored)
     hydrateThreadImages(restored)
     setServerChatId(found.serverChatId)
-  }, [hydrateThreadImages, setServerChatId])
+    tryRecoverPendingAssistant(restored, found.serverChatId)
+  }, [hydrateThreadImages, setServerChatId, tryRecoverPendingAssistant])
 
   // /chat URL query params: ?depth= applies on load with or without ?q=; ?q=... auto-runs once
   // (normalizes URL immediately so refresh never loops)
@@ -2430,6 +2563,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
                           <ActivityRail
                             activities={msg.activities ?? []}
                             streaming={msg.streaming}
+                            answerPending={msg.answerPending && !msg.text?.trim()}
                             elapsedMs={msg.elapsedMs}
                             sourceCount={msg.sources?.length ?? 0}
                             trailing={

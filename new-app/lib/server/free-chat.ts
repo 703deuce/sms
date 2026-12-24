@@ -2,7 +2,8 @@ import { setMaxListeners } from 'node:events'
 import type { PromptImage } from '@/lib/server/agent-lab-harness'
 import crypto from 'node:crypto'
 import type { NextRequest, NextResponse } from 'next/server'
-import { harness } from '@/lib/server/agent-lab-harness'
+import { harness, HISTORY_TYPES } from '@/lib/server/agent-lab-harness'
+import { sessionLog } from '@/lib/server/agent-lab-read'
 import { redactSecrets } from '@/lib/server/agent-lab'
 import {
   addPassage,
@@ -39,6 +40,14 @@ import {
   type FreeChatVideo,
   type FreeChatWidget,
 } from '@/lib/free-chat-types'
+import {
+  PARTIAL_PRESERVE_MIN_CHARS as TURN_PARTIAL_PRESERVE_MIN_CHARS,
+  buildAttachmentUserPromptPrefix,
+  buildAttachedFilePromptBlocks,
+  resolveFreeChatFollowTurnEnd,
+  shouldRunSilentAnswerFallback,
+  type FreeChatTextAttachment,
+} from '@/lib/free-chat-turn-policy'
 
 export type { FreeChatDepth, FreeChatFocus, FreeChatImage, FreeChatVideo, FreeChatWidget }
 
@@ -54,8 +63,16 @@ export interface LayeredTimeouts {
   turnCeilingMs: number
 }
 
-export const PARTIAL_PRESERVE_MIN_CHARS = 80
+export const PARTIAL_PRESERVE_MIN_CHARS = TURN_PARTIAL_PRESERVE_MIN_CHARS
 export const SSE_KEEPALIVE_INTERVAL_MS = 10_000
+
+export type { FreeChatTextAttachment }
+export {
+  buildAttachedFilePromptBlocks,
+  buildAttachmentUserPromptPrefix,
+  resolveFreeChatFollowTurnEnd,
+  shouldRunSilentAnswerFallback,
+} from '@/lib/free-chat-turn-policy'
 
 export const EVIDENCE_CAPS: Record<FreeChatDepth, number> = {
   speed: 48_000,
@@ -1456,12 +1473,6 @@ export function selectFinalSources(
   return selected.slice(0, maxSources)
 }
 
-export type FreeChatTextAttachment = {
-  name: string
-  mimeType: string
-  text: string
-}
-
 export async function streamFreeChatTurn(opts: {
   chatId: string
   message: string
@@ -1567,7 +1578,10 @@ export async function streamFreeChatTurn(opts: {
   try {
     setMaxListeners(32, turnAbort.signal)
   } catch {}
-  const onParentAbort = () => turnAbort.abort()
+  const onParentAbort = () => {
+    void c.remote.session.cancel({ sessionId: activeSessionId }).catch(() => {})
+    turnAbort.abort()
+  }
   opts.signal.addEventListener('abort', onParentAbort, { once: true })
 
   const layeredTimeouts = resolveLayeredTimeouts(focus, depth)
@@ -1677,7 +1691,7 @@ export async function streamFreeChatTurn(opts: {
 
   const activeTools = new Map<string, FreeChatActivity>()
   const deltaGate = createStepDeltaGate()
-  let liveDraft = ''
+  let streamDraft = ''
   let finalText = ''
   let searchCount = 0
   let fetchCount = 0
@@ -1790,9 +1804,9 @@ export async function streamFreeChatTurn(opts: {
   )
 
   const requestId = `fc-${crypto.randomUUID()}`
-  const attachmentBlocks = (opts.attachments ?? []).map(
-    (a) => `<attached_file name="${a.name.replace(/"/g, '')}" type="${a.mimeType}">\n${a.text}\n</attached_file>`,
-  )
+  const attachmentBlocks = buildAttachedFilePromptBlocks(opts.attachments ?? [])
+  const priorSessionState = await c.remote.session.state({ sessionId: activeSessionId }).catch(() => null)
+  let skipPriorTurnEnd = Boolean(priorSessionState?.ok && priorSessionState.value.running)
   const hasUploads = attachmentBlocks.length > 0 || (opts.images?.length ?? 0) > 0
   const harnessClock = buildClockLine(opts.timezone)
   const harnessMathRule =
@@ -1897,8 +1911,32 @@ export async function streamFreeChatTurn(opts: {
     sessionId: activeSessionId,
     content: [{ type: 'text', text: effectivePrompt }, ...(opts.images ?? [])],
     requestId,
-    mode: 'queue',
+    mode: 'queue', // pragma: allowlist secret
   })
+
+  const clearTurnAccumulator = () => {
+    streamDraft = ''
+    finalText = ''
+    sawTurnStart = false
+    sawToolCall = false
+    pendingWritingText = false
+    if (writingSignaled) {
+      writingSignaled = false
+      opts.onActivity({ id: 'synth', kind: 'writing', label: 'Writing answer…', done: true })
+    }
+    cancelWritingTimer()
+    searchCount = 0
+    fetchCount = 0
+    activeTools.clear()
+    harnessCalcCalls.clear()
+    toolCallUrls.clear()
+    sourcesByUrl.clear()
+    rawPassagesByUrl.clear()
+    lastSnapshot = ''
+    deltaGate.startStep()
+    opts.onSources([])
+    opts.onDelta('')
+  }
 
   try {
     const promptRes = await promptPromise
@@ -1913,15 +1951,15 @@ export async function streamFreeChatTurn(opts: {
         const fr = frame.frame
         if (fr.type === 'start') {
           deltaGate.startStep()
-          liveDraft = ''
+          streamDraft = ''
         } else if (fr.type === 'chunk' && fr.chunk?.type && String(fr.chunk.type).includes('tool')) {
           deltaGate.onToolChunk()
-          liveDraft = ''
+          streamDraft = ''
         } else if (fr.type === 'chunk' && fr.chunk?.type === 'text-delta') {
           const piece = String(fr.chunk.text ?? '')
           if (piece) {
             const emitText = deltaGate.onTextDelta(piece, toolsRunning())
-            liveDraft = deltaGate.getBuffer()
+            streamDraft = deltaGate.getBuffer()
             if (emitText !== null) {
               bumpStreamIdleTimer()
               if (sawToolCall) {
@@ -1951,7 +1989,7 @@ export async function streamFreeChatTurn(opts: {
         if (calls.length > 0) {
           sawToolCall = true
           deltaGate.onToolCallMessage()
-          liveDraft = ''
+          streamDraft = ''
           cancelWritingTimer()
           if (writingSignaled) {
             // A tool started after some text streamed: that text was a preamble, so retract "Writing answer…".
@@ -2040,7 +2078,16 @@ export async function streamFreeChatTurn(opts: {
       }
 
       if (e.type === 'turn/end') {
-        if (sawTurnStart || finalText || liveDraft) {
+        const endAction = resolveFreeChatFollowTurnEnd(
+          skipPriorTurnEnd,
+          Boolean(sawTurnStart || finalText || streamDraft),
+        )
+        if (endAction === 'consume_prior') {
+          skipPriorTurnEnd = false
+          clearTurnAccumulator()
+          continue
+        }
+        if (endAction === 'complete') {
           break
         }
       }
@@ -2054,7 +2101,7 @@ export async function streamFreeChatTurn(opts: {
     turnAbort.abort()
   }
 
-  const extractedFu = extractInlineFollowUps((finalText || redactSecrets(liveDraft)).trim())
+  const extractedFu = extractInlineFollowUps((finalText || redactSecrets(streamDraft)).trim())
   const rawAnswer = extractedFu.cleanAnswer
   let answer = stripStrayPreamble(rawAnswer)
 
@@ -2066,7 +2113,7 @@ export async function streamFreeChatTurn(opts: {
 
   // Pillar C: If :6203 stalled with 0 (or <80 chars) synthesis tokens and client is still connected,
   // silently synthesize directly with Muse Ember 1.1 from buffered sources (or direct retry) on the same SSE stream.
-  if (answer.length < PARTIAL_PRESERVE_MIN_CHARS && !opts.signal.aborted) {
+  if (shouldRunSilentAnswerFallback(answer.length, timedOutReason, opts.signal.aborted)) {
     const fbController = new AbortController()
     const onFbParentAbort = () => fbController.abort()
     opts.signal.addEventListener('abort', onFbParentAbort, { once: true })
@@ -2083,10 +2130,14 @@ export async function streamFreeChatTurn(opts: {
         evidenceLines.push(line)
         evidenceBudget -= line.length
       }
+      const attachmentPrefix = buildAttachmentUserPromptPrefix(opts.attachments ?? [])
+      const userQuestionBlock = attachmentPrefix
+        ? `${attachmentPrefix}\n\n${opts.message}`
+        : opts.message
       const fallbackPrompt =
         evidenceLines.length > 0
-          ? `Write a cohesive, engaging, journalistic answer using the verified web evidence below, drawing across multiple diverse sources/domains rather than leaning on 1–2 pages. Use an opening synthesis, clear ## sections with flowing explanatory paragraphs, a brief concluding takeaway, and Markdown tables only for genuinely tabular numeric comparisons. Write every fact, rate, fee, name, domain, and page title as plain text, and cite sources strictly as bare numbered markdown links [1](URL), [2](URL) right after the factual claim they directly support (never wrapping prose or titles in [label](URL)). Leave connective, framing, and synthesis sentences clean and uncited.\n\nUser question: ${opts.message}\n\nVerified web evidence:\n${evidenceLines.join('\n')}`
-          : opts.message
+          ? `Write a cohesive, engaging, journalistic answer using the verified web evidence below, drawing across multiple diverse sources/domains rather than leaning on 1–2 pages. Use an opening synthesis, clear ## sections with flowing explanatory paragraphs, a brief concluding takeaway, and Markdown tables only for genuinely tabular numeric comparisons. Write every fact, rate, fee, name, domain, and page title as plain text, and cite sources strictly as bare numbered markdown links [1](URL), [2](URL) right after the factual claim they directly support (never wrapping prose or titles in [label](URL)). Leave connective, framing, and synthesis sentences clean and uncited.\n\nUser question: ${userQuestionBlock}\n\nVerified web evidence:\n${evidenceLines.join('\n')}`
+          : userQuestionBlock
       const fallbackSystem = buildChatSystemPrompt(harnessClock.line, 0)
       const fbAnswer = await runMuseEmberMultimodalTurn({
         prompt: fallbackPrompt,
@@ -2256,4 +2307,91 @@ export async function streamFreeChatTurn(opts: {
     searchCount,
     fetchCount,
   }
+}
+
+/** Read the latest completed assistant answer from the harness session log (after reload disconnected SSE). */
+export async function readLatestFreeChatAssistantFromLog(chatId: string): Promise<string | null> {
+  const log = await sessionLog(chatId, HISTORY_TYPES, { customerOnly: true, stripStream: true, limit: 120 })
+  if (!log?.events?.length) return null
+  for (const e of [...log.events].reverse()) {
+    if (e.type !== 'assistant/message') continue
+    const blocks = Array.isArray(e.data?.message?.content) ? e.data.message.content : []
+    const calls = blocks.filter((b: { type?: string }) => b?.type === 'tool-call')
+    if (calls.length > 0) continue
+    const text = contentBlocksText(blocks).trim()
+    if (text) return stripStrayPreamble(redactSecrets(text))
+  }
+  return null
+}
+
+/** Push-based recovery: follow an in-flight harness turn after the browser reconnected. */
+export async function streamFreeChatRecover(opts: {
+  chatId: string
+  signal: AbortSignal
+  onActivity: (a: FreeChatActivity) => void
+  onDelta: (fullText: string) => void
+}): Promise<{ text: string; stillRunning: boolean }> {
+  const c = await harness(opts.chatId, { customer: FREE_CHAT_CUSTOMER, main: false })
+  const log = await sessionLog(opts.chatId, HISTORY_TYPES, { customerOnly: true, stripStream: true, limit: 5 })
+  if (!log?.open) {
+    const text = await readLatestFreeChatAssistantFromLog(opts.chatId)
+    if (text) opts.onDelta(text)
+    return { text: text ?? '', stillRunning: false }
+  }
+
+  const turnAbort = new AbortController()
+  const onParentAbort = () => {
+    turnAbort.abort()
+  }
+  opts.signal.addEventListener('abort', onParentAbort, { once: true })
+
+  let streamDraft = ''
+  let finalText = ''
+  try {
+    const follow = c.remote.session.follow(
+      { address: { kind: 'session', sessionId: c.sessionId }, assistantStream: true, activate: true, maxMessages: 1 },
+      turnAbort.signal,
+    )
+    for await (const frame of follow) {
+      if (turnAbort.signal.aborted) break
+      if (frame.type === 'assistant-stream') {
+        const fr = frame.frame
+        if (fr.type === 'chunk' && fr.chunk?.type === 'text-delta') {
+          const piece = String(fr.chunk.text ?? '')
+          if (piece) {
+            streamDraft += piece
+            opts.onDelta(stripStrayPreamble(streamDraft))
+          }
+        }
+        continue
+      }
+      if (frame.type !== 'event') continue
+      const e = frame.event
+      if (e?.type === 'assistant/message') {
+        const blocks = Array.isArray(e.data?.message?.content) ? e.data.message.content : []
+        const text = contentBlocksText(blocks).trim()
+        const calls = blocks.filter((b: { type?: string }) => b?.type === 'tool-call')
+        if (!calls.length && text) {
+          finalText = redactSecrets(text)
+          opts.onDelta(stripStrayPreamble(finalText))
+        }
+      }
+      if (e?.type === 'turn/end') {
+        break
+      }
+    }
+  } finally {
+    opts.signal.removeEventListener('abort', onParentAbort)
+    turnAbort.abort()
+  }
+
+  const merged = stripStrayPreamble((finalText || redactSecrets(streamDraft)).trim())
+  if (!merged) {
+    const fromLog = await readLatestFreeChatAssistantFromLog(opts.chatId)
+    if (fromLog) {
+      opts.onDelta(fromLog)
+      return { text: fromLog, stillRunning: false }
+    }
+  }
+  return { text: merged, stillRunning: false }
 }
