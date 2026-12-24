@@ -8,6 +8,7 @@ import {
   Check,
   KeyRound,
   Monitor,
+  Plug,
   Plus,
   Send,
   Trash2,
@@ -28,9 +29,10 @@ import {
 import type { TeamAgent } from '@/lib/agent-lab/team'
 import { gbPost, gbUrl } from '@/components/agent-lab/ops/gb14'
 import { VaultPanel } from '@/components/agent-lab/agent-lab-extras'
+import { AgentLabConnections } from '@/components/agent-lab/agent-lab-connections'
 import { cn } from '@/lib/utils'
 
-export type AgentSettingsTab = 'soul' | 'skills' | 'computer' | 'vault' | 'schedule'
+export type AgentSettingsTab = 'soul' | 'connections' | 'skills' | 'computer' | 'vault' | 'schedule'
 
 type SoulDoc = {
   agent_id: string
@@ -63,6 +65,7 @@ type AutoRow = { id: string; name?: string; trigger_type?: string; schedule?: st
 
 const TABS: Array<{ id: AgentSettingsTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
   { id: 'soul', label: 'Soul & Memory', icon: Brain },
+  { id: 'connections', label: 'Connections', icon: Plug },
   { id: 'skills', label: 'Skills', icon: Wrench },
   { id: 'computer', label: 'Computer', icon: Monitor },
   { id: 'vault', label: 'Vault', icon: KeyRound },
@@ -700,6 +703,12 @@ export function AgentSettingsDrawer({
                   </Link>
                 </div>
               </div>
+            </div>
+          ) : null}
+
+          {tab === 'connections' ? (
+            <div className="min-h-[420px]">
+              <AgentLabConnections />
             </div>
           ) : null}
 

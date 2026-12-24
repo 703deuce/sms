@@ -4,9 +4,9 @@ import { agentFileUrl } from '@/lib/agent-lab/file-url'
 import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
-import { ArrowDown, Bot, Check, CheckCircle2, ChevronDown, ChevronRight, Compass, Copy, FileText, Flag, Folder, KeyRound, Loader2, Menu, MessageSquare, MessagesSquare, Monitor, Mic, MoreHorizontal, Paperclip, Plus, RefreshCw, Send, Settings2, SkipForward, Sparkles, Square, SquarePen, Terminal, User, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, Bot, Check, CheckCircle2, ChevronDown, ChevronRight, Compass, Copy, FileText, Flag, Folder, KeyRound, Loader2, Menu, MessageSquare, MessagesSquare, Monitor, Mic, MoreHorizontal, Paperclip, Plug, Plus, RefreshCw, Send, Settings2, ShieldCheck, SkipForward, Sparkles, Square, SquarePen, Terminal, User, X } from 'lucide-react'
 import { BottomSheet } from '@/components/ui/bottom-sheet'
-import { useSidebar } from '@/components/ui/sidebar'
+import { SidebarTrigger, useSidebar } from '@/components/ui/sidebar'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { AgentMarkdown } from '@/components/agent-lab/agent-lab-markdown'
 import { SourceEvidenceStrip } from '@/components/shared/source-evidence'
@@ -28,6 +28,7 @@ import { FILES_ONLY_TEXT, duplicateAgentReplyReason, messageKey, withAttachmentL
 import { cleanThreadTitle, stripAgentIdentity } from '@/lib/agent-lab/strip-agent-identity'
 import { Badge } from '@/components/ui/badge'
 import { GradientIcon } from '@/components/agent-lab/ops/agent-hero'
+import { HarborShimmer } from '@/components/agent-lab/builder/harbor-ui'
 import { Button } from '@/components/ui/button'
 import { TakeoverViewer, useTakeover } from '@/components/agent-lab/takeover-viewer'
 import { Textarea } from '@/components/ui/textarea'
@@ -688,27 +689,32 @@ function ApprovalCard({ chatId, pending }: { chatId: string; pending: ApprovalPe
     }
   }
   return (
-    <div className="max-w-full rounded-2xl rounded-bl-md border border-amber-500/40 md:ml-9 md:max-w-[92%] bg-amber-500/10 px-4 py-3 text-sm" data-testid="approval-card">
-      <span className="flex items-center gap-2 font-medium">
-        <KeyRound className="size-4 shrink-0 text-amber-600" />
-        {q.header || 'Approval needed'}
-      </span>
-      <p className="mt-2 whitespace-pre-wrap break-words text-[13px]">{q.question}</p>
-      {q.detail ? (
-        <details className="mt-2 text-xs text-muted-foreground">
-          <summary className="cursor-pointer select-none">Show the exact command</summary>
-          <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-md bg-background/60 p-2 font-mono text-[11px]">{q.detail}</pre>
-        </details>
-      ) : null}
-      <div className="mt-3 flex gap-2">
-        <Button size="sm" disabled={!!busy} onClick={() => answer(q.intent!.approve!)} data-testid="approval-approve">
-          {busy === q.intent.approve ? <Loader2 className="size-3 animate-spin" /> : <Check className="size-3" />} {q.intent.approve}
-        </Button>
-        <Button size="sm" variant="outline" disabled={!!busy} onClick={() => answer(q.intent!.reject!)} data-testid="approval-reject">
-          <X className="size-3" /> {q.intent.reject}
-        </Button>
+    <div className="max-w-full overflow-hidden rounded-2xl border border-amber-200/90 bg-white shadow-[0_4px_20px_rgba(15,23,42,0.06)] md:ml-9 md:max-w-[92%] dark:border-amber-500/40 dark:bg-card" data-testid="approval-card">
+      <div className="flex items-center gap-2.5 border-b border-amber-100 bg-gradient-to-r from-amber-50/90 via-amber-50/40 to-transparent px-4 py-2.5 dark:border-amber-500/20 dark:from-amber-500/10">
+        <span className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-amber-500 to-orange-500 text-white shadow-xs">
+          <ShieldCheck className="size-4" />
+        </span>
+        <span className="text-sm font-semibold text-foreground">{q.header || 'Approval needed'}</span>
+        <Badge variant="outline" className="ml-auto border-amber-200 bg-amber-50 text-[11px] font-medium text-amber-700 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-300">Action required</Badge>
       </div>
-      {err ? <p className="mt-2 text-xs text-destructive">{err}</p> : null}
+      <div className="px-4 py-3 text-sm">
+        <p className="whitespace-pre-wrap break-words text-[13px] leading-relaxed text-slate-700 dark:text-foreground/90">{q.question}</p>
+        {q.detail ? (
+          <details className="mt-2.5 text-xs text-muted-foreground">
+            <summary className="cursor-pointer select-none font-medium text-slate-600 hover:text-slate-900 dark:text-muted-foreground">Show the exact command</summary>
+            <pre className="mt-1.5 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-xl border border-slate-200/80 bg-slate-50 p-2.5 font-mono text-[11px] text-slate-800 dark:border-border dark:bg-muted/60 dark:text-foreground">{q.detail}</pre>
+          </details>
+        ) : null}
+        <div className="mt-3.5 flex flex-wrap gap-2">
+          <Button size="sm" className="rounded-xl bg-gradient-to-r from-blue-600 to-blue-500 text-white shadow-xs hover:from-blue-700 hover:to-blue-600" disabled={!!busy} onClick={() => answer(q.intent!.approve!)} data-testid="approval-approve">
+            {busy === q.intent.approve ? <Loader2 className="size-3.5 animate-spin" /> : <Check className="size-3.5" />} {q.intent.approve}
+          </Button>
+          <Button size="sm" variant="outline" className="rounded-xl border-slate-200 bg-white hover:bg-slate-50 dark:border-border dark:bg-card" disabled={!!busy} onClick={() => answer(q.intent!.reject!)} data-testid="approval-reject">
+            <X className="size-3.5" /> {q.intent.reject}
+          </Button>
+        </div>
+        {err ? <p className="mt-2 text-xs text-destructive">{err}</p> : null}
+      </div>
     </div>
   )
 }
@@ -728,42 +734,45 @@ function NeedsYouCard({
 }) {
   const [busy, setBusy] = useState(false)
   return (
-    <div className="max-w-full rounded-2xl rounded-bl-md border border-amber-500/40 md:ml-9 md:max-w-[92%] bg-amber-500/10 px-4 py-3 text-sm" data-testid="needs-you-card">
-      <div className="flex flex-wrap items-baseline gap-x-2">
-        <span className="flex items-center gap-2 font-medium">
-          <KeyRound className="size-4 shrink-0 self-center text-amber-600" />
-          Waiting on you
+    <div className="max-w-full overflow-hidden rounded-2xl border border-blue-200/90 bg-white shadow-[0_4px_20px_rgba(15,23,42,0.06)] md:ml-9 md:max-w-[92%] dark:border-blue-500/40 dark:bg-card" data-testid="needs-you-card">
+      <div className="flex flex-wrap items-center gap-2.5 border-b border-blue-100 bg-gradient-to-r from-blue-50/90 via-sky-50/40 to-transparent px-4 py-2.5 dark:border-blue-500/20 dark:from-blue-500/10">
+        <span className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-blue-600 to-sky-500 text-white shadow-xs">
+          <KeyRound className="size-4" />
         </span>
-        <span className="text-xs text-muted-foreground">{agentName} is paused until this is done</span>
+        <span className="text-sm font-semibold text-foreground">Sign-in / Hand-off needed</span>
+        <Badge variant="outline" className="ml-auto border-blue-200 bg-blue-50 text-[11px] font-medium text-blue-700 dark:border-blue-500/40 dark:bg-blue-500/10 dark:text-blue-300">{agentName} is paused</Badge>
       </div>
-      <dl className="mt-2.5 flex flex-col gap-2">
-        <div>
-          <dt className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">What I need</dt>
-          <dd className="mt-0.5 leading-snug">{need}</dd>
+      <div className="px-4 py-3 text-sm">
+        <dl className="flex flex-col gap-2.5">
+          <div>
+            <dt className="text-[11px] font-semibold tracking-wider text-slate-500 uppercase dark:text-muted-foreground">What I need</dt>
+            <dd className="mt-0.5 leading-relaxed text-slate-800 dark:text-foreground">{need}</dd>
+          </div>
+          <div>
+            <dt className="text-[11px] font-semibold tracking-wider text-slate-500 uppercase dark:text-muted-foreground">Meanwhile</dt>
+            <dd className="mt-0.5 leading-relaxed text-muted-foreground">{meanwhile}</dd>
+          </div>
+        </dl>
+        <div className="mt-3.5 flex flex-wrap gap-2">
+          <Button size="sm" variant="outline" className="rounded-xl border-slate-200 bg-white hover:bg-slate-50 dark:border-border dark:bg-card" onClick={onOpenScreen}>
+            <Monitor className="size-3.5" /> Open live screen
+          </Button>
+          <Button
+            size="sm"
+            className="rounded-xl bg-gradient-to-r from-blue-600 to-blue-500 text-white shadow-xs hover:from-blue-700 hover:to-blue-600"
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true)
+              try {
+                await onDone()
+              } finally {
+                setBusy(false)
+              }
+            }}
+          >
+            <CheckCircle2 className="size-3.5" /> I&apos;m done
+          </Button>
         </div>
-        <div>
-          <dt className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">What I&apos;m doing meanwhile</dt>
-          <dd className="mt-0.5 leading-snug text-muted-foreground">{meanwhile}</dd>
-        </div>
-      </dl>
-      <div className="mt-3 flex flex-wrap gap-2">
-        <Button size="sm" variant="outline" onClick={onOpenScreen}>
-          <Monitor /> Open live screen
-        </Button>
-        <Button
-          size="sm"
-          disabled={busy}
-          onClick={async () => {
-            setBusy(true)
-            try {
-              await onDone()
-            } finally {
-              setBusy(false)
-            }
-          }}
-        >
-          <CheckCircle2 /> I&apos;m done
-        </Button>
       </div>
     </div>
   )
@@ -845,6 +854,8 @@ export function AgentLabChat() {
   const fileInput = useRef<HTMLInputElement>(null)
     const [mobileList, setMobileList] = useState(false)
   const [filesOpen, setFilesOpen] = useState(false)
+  const [connectedCount, setConnectedCount] = useState<number | null>(null)
+  const [stoppingRun, setStoppingRun] = useState(false)
   // Threads: the New chat picker is open, and the screen is a fresh (not yet saved) thread rather than the main chat.
   const [pickerOpen, setPickerOpen] = useState(false)
   const [freshThread, setFreshThread] = useState(false)
@@ -860,6 +871,20 @@ export function AgentLabChat() {
   const [showScreen, setShowScreen] = useState(false)
   const [showVault, setShowVault] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  useEffect(() => {
+    let alive = true
+    fetch('/api/agent-lab/connections/connected', { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { connected?: Record<string, { status?: string }> } | null) => {
+        if (!alive || !d?.connected) return
+        const n = Object.values(d.connected).filter((v) => !v?.status || v.status === 'active' || v.status === 'connected').length
+        setConnectedCount(n)
+      })
+      .catch(() => null)
+    return () => {
+      alive = false
+    }
+  }, [settingsOpen])
   const [settingsTab, setSettingsTab] = useState<AgentSettingsTab>('soul')
   // Mobile pass (Dec 14): one compact top bar that hides while reading/typing, a "more" sheet, jump-to-latest.
   const isMobile = useIsMobile()
@@ -2335,6 +2360,18 @@ export function AgentLabChat() {
     </>
   )
 
+  const stopRun = useCallback(async () => {
+    if (!activeId || stoppingRun) return
+    setStoppingRun(true)
+    try {
+      await fetch(`/api/agent-lab/conversations/${encodeURIComponent(activeId)}/stop`, { method: 'POST' })
+    } catch {
+      /* best effort */
+    } finally {
+      setStoppingRun(false)
+    }
+  }, [activeId, stoppingRun])
+
   const filesBody = (
     <>
       <div className="flex items-center justify-between gap-2 px-3 py-2">
@@ -2401,7 +2438,11 @@ export function AgentLabChat() {
   )
 
   return (
-    <div className="relative flex h-full min-h-0 flex-col bg-background">
+    <div className="relative flex h-full min-h-0 flex-col bg-[#fbfcfe] dark:bg-background">
+      <div
+        aria-hidden
+        className="pointer-events-none absolute inset-x-0 top-0 h-56 bg-[radial-gradient(ellipse_at_top,rgba(37,99,235,0.08),transparent_70%)] dark:bg-[radial-gradient(ellipse_at_top,rgba(59,130,246,0.12),transparent_70%)]"
+      />
       {error ? (
         <div className="shrink-0 px-3 pt-2">
           <div className="rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">
@@ -2418,11 +2459,7 @@ export function AgentLabChat() {
           <VaultPanel onClose={() => setShowVault(false)} />
         </div>
       ) : null}
-      {showScreen && !isMobile ? (
-        <div className="shrink-0 overflow-y-auto border-b border-border">
-          <LiveScreen onClose={() => setShowScreen(false)} />
-        </div>
-      ) : null}
+
       <BottomSheet open={showVault && isMobile} onClose={() => setShowVault(false)} hideHeader maxHeight="88dvh" testId="vault">
         <VaultPanel onClose={() => setShowVault(false)} />
       </BottomSheet>
@@ -2623,11 +2660,9 @@ export function AgentLabChat() {
               </Button>
             </div>
           </div>
-          <div className="relative z-30 flex min-h-[4.75rem] shrink-0 flex-wrap items-center gap-1.5 border-b border-border/80 bg-background/90 px-2 py-2 backdrop-blur max-md:hidden md:px-4">
-            <Button size="icon" variant="ghost" className="size-11 shrink-0 md:hidden" aria-label="Agents" onClick={() => setMobileAgents(true)}>
-              <Menu className="size-5" />
-            </Button>
-            <div className="flex shrink-0 items-center gap-2">
+          <div className="relative z-30 flex h-16 shrink-0 items-center gap-2 border-b border-slate-200/80 bg-white/85 px-3 backdrop-blur-md max-md:hidden md:px-4 dark:border-border dark:bg-background/90">
+            <div className="flex shrink-0 items-center gap-1.5">
+              <SidebarTrigger className="size-8 rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-muted-foreground dark:hover:bg-muted" />
               <AgentSwitcher
                 iconOnly
                 agents={agents}
@@ -2668,69 +2703,78 @@ export function AgentLabChat() {
               </span>
             </button>
             </div>
-            <div className="flex shrink-0 items-center justify-end gap-1 md:flex-nowrap">
-            <Button
-              size="xs"
-              variant="outline"
-              data-testid="agent-settings-btn"
-              className="shrink-0 gap-1 whitespace-nowrap"
-              onClick={() => {
-                setSettingsTab('soul')
-                setSettingsOpen(true)
-              }}
-            >
-              <Settings2 className="size-3.5" />
-              <span className="hidden xl:inline">Agent Settings</span>
-              <span className="xl:hidden">Settings</span>
-            </Button>
-            {activeId && !isMainChat && currentAgent?.conversation_id ? (
-              <Button size="xs" variant="outline" className="shrink-0 whitespace-nowrap max-md:h-11" onClick={openMainChat} title={`Back to chat with ${agentName}`}><span className="xl:hidden">Main chat</span><span className="hidden xl:inline">Back to chat with {agentName}</span></Button>
-            ) : null}
-            <Button size="xs" variant="ghost" className="shrink-0 whitespace-nowrap max-md:size-11 max-md:[&_svg]:size-5" aria-label="Start a new chat" onClick={() => setPickerOpen(true)}>
-              <Plus /> <span className="hidden lg:inline">New chat</span>
-            </Button>
-            <Button size="xs" variant="ghost" className="shrink-0 whitespace-nowrap max-md:size-11 max-md:[&_svg]:size-5" aria-label={`${agentName} threads`} onClick={() => setMobileList(true)}>
-              <MessagesSquare /> <span className="hidden lg:inline">Threads</span>
-              {earlierConversations.length ? <Badge variant="secondary" className="max-sm:hidden">{earlierConversations.length}</Badge> : null}
-            </Button>
-            <div className="flex min-w-0 shrink-0 flex-wrap items-center gap-1 md:flex-nowrap md:justify-end">
-              {adminView.isAdmin ? <DetailToggle detail={adminView.detail} onChange={adminView.setDetail} /> : null}
-              {activeId ? (
-                <Badge variant={running || backgroundActive ? 'default' : 'secondary'}>{running || backgroundActive ? 'Working' : status}</Badge>
+            <div className="flex shrink-0 items-center justify-end gap-1.5 md:flex-nowrap">
+              {activeId && !isMainChat && currentAgent?.conversation_id ? (
+                <Button size="sm" variant="outline" className="h-8 shrink-0 rounded-xl border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-border dark:bg-card dark:text-foreground" onClick={openMainChat} title={`Back to chat with ${agentName}`}>
+                  <span className="xl:hidden">Main chat</span><span className="hidden xl:inline">Back to {agentName}</span>
+                </Button>
               ) : null}
+              <Button size="sm" variant="ghost" className="h-8 shrink-0 gap-1.5 rounded-xl px-2.5 text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-muted-foreground dark:hover:bg-muted" aria-label="Start a new chat" onClick={() => setPickerOpen(true)}>
+                <Plus className="size-3.5" /> <span className="hidden lg:inline">New</span>
+              </Button>
+              <Button size="sm" variant="ghost" className="h-8 shrink-0 gap-1.5 rounded-xl px-2.5 text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-muted-foreground dark:hover:bg-muted" aria-label={`${agentName} threads`} onClick={() => setMobileList(true)}>
+                <MessagesSquare className="size-3.5" /> <span className="hidden lg:inline">Threads</span>
+                {earlierConversations.length ? <Badge variant="secondary" className="h-4 rounded-full bg-slate-100 px-1.5 text-[10px] font-semibold text-slate-600 dark:bg-muted dark:text-muted-foreground">{earlierConversations.length}</Badge> : null}
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                data-testid="agent-connections-btn"
+                className="h-8 shrink-0 gap-1.5 rounded-xl border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 shadow-2xs hover:border-blue-200 hover:bg-blue-50/60 hover:text-blue-700 dark:border-border dark:bg-card dark:text-foreground"
+                onClick={() => {
+                  setSettingsTab('connections')
+                  setSettingsOpen(true)
+                }}
+              >
+                <Plug className="size-3.5 text-blue-600" />
+                <span className="hidden xl:inline">Connections</span>
+                {connectedCount !== null && connectedCount > 0 ? (
+                  <Badge variant="secondary" className="h-4 rounded-full bg-blue-50 px-1.5 text-[10px] font-semibold text-blue-700 dark:bg-blue-500/20 dark:text-blue-300">{connectedCount}</Badge>
+                ) : null}
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                data-testid="agent-settings-btn"
+                className="h-8 shrink-0 gap-1.5 rounded-xl border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 shadow-2xs hover:bg-slate-50 dark:border-border dark:bg-card dark:text-foreground"
+                onClick={() => {
+                  setSettingsTab('soul')
+                  setSettingsOpen(true)
+                }}
+              >
+                <Settings2 className="size-3.5" />
+                <span className="hidden xl:inline">Settings</span>
+              </Button>
+              {adminView.isAdmin ? <DetailToggle detail={adminView.detail} onChange={adminView.setDetail} /> : null}
               {running ? (
                 <>
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    className="shrink-0 whitespace-nowrap max-md:h-11 max-md:min-w-11 max-md:px-2.5"
-                    disabled={sending}
-                    title="Finish now: stop the current sub-task, deliver the best current result and list open issues"
-                    onClick={() => steer(WRAP_UP)}
-                  >
-                    <Flag /> Wrap up
+                  <Button size="sm" variant="outline" className="h-8 shrink-0 gap-1 rounded-xl border-slate-200 bg-white px-2.5 text-xs font-medium" disabled={sending} title="Finish now: stop the current sub-task, deliver the best current result and list open issues" onClick={() => steer(WRAP_UP)}>
+                    <Flag className="size-3.5" /> Wrap up
                   </Button>
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    className="shrink-0 whitespace-nowrap max-md:h-11 max-md:min-w-11 max-md:px-2.5"
-                    disabled={sending}
-                    title="Drop the part it is working on and continue with the rest"
-                    onClick={() => steer(SKIP)}
-                  >
-                    <SkipForward /> Skip this
+                  <Button size="sm" variant="outline" className="h-8 shrink-0 gap-1 rounded-xl border-slate-200 bg-white px-2.5 text-xs font-medium" disabled={sending} title="Drop the part it is working on and continue with the rest" onClick={() => steer(SKIP)}>
+                    <SkipForward className="size-3.5" /> Skip
                   </Button>
                 </>
               ) : null}
-              {/* t896u-t901u: the header keeps only this chat's Files and Live screen. Vault, Connections and Pages are on the main menu;
-                  the one bell is the app header bell. */}
-              <Button size="sm" variant={showScreen ? 'default' : 'outline'} className="shrink-0 whitespace-nowrap max-md:size-11 max-md:px-0" title="Live screen" onClick={() => setShowScreen((v) => !v)}>
-                <Monitor /> <span className="max-md:sr-only">Live screen</span>
+              <Button
+                size="sm"
+                variant={showScreen ? 'default' : 'outline'}
+                className={cn(
+                  'h-8 shrink-0 gap-1.5 rounded-xl px-2.5 text-xs font-medium shadow-2xs',
+                  showScreen ? 'bg-blue-600 text-white hover:bg-blue-700' : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-border dark:bg-card dark:text-foreground',
+                )}
+                title="Live screen"
+                onClick={() => setShowScreen((v) => !v)}
+              >
+                <Monitor className="size-3.5" /> <span className="hidden xl:inline">Live screen</span>
               </Button>
               <Button
                 size="sm"
                 variant={filesOpen || mobileFiles ? 'default' : 'outline'}
-                className="shrink-0 whitespace-nowrap max-md:h-11 max-md:min-w-11 max-md:px-2.5"
+                className={cn(
+                  'h-8 shrink-0 gap-1.5 rounded-xl px-2.5 text-xs font-medium shadow-2xs',
+                  filesOpen || mobileFiles ? 'bg-blue-600 text-white hover:bg-blue-700' : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-border dark:bg-card dark:text-foreground',
+                )}
                 title="Files in this chat"
                 onClick={() => {
                   if (typeof window !== 'undefined' && window.matchMedia('(max-width: 767px)').matches) {
@@ -2742,10 +2786,9 @@ export function AgentLabChat() {
                   setFilesOpen(next)
                 }}
               >
-                <Folder /> <span className="max-md:sr-only">Files</span>
-                {files.length > 0 ? <Badge variant="secondary">{files.length}</Badge> : null}
+                <Folder className="size-3.5" /> <span className="hidden xl:inline">Files</span>
+                {files.length > 0 ? <Badge variant="secondary" className="h-4 rounded-full bg-blue-50 px-1.5 text-[10px] font-semibold text-blue-700 dark:bg-muted dark:text-foreground">{files.length}</Badge> : null}
               </Button>
-            </div>
             </div>
           </div>
           <WorkingOnCard conversationId={activeId} />
@@ -2775,37 +2818,84 @@ export function AgentLabChat() {
           >
             <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-4 px-3 py-4 sm:px-6 sm:py-6">
               {items.length === 0 ? (
-                <div className="m-auto flex max-w-md flex-col items-center text-center">
-                  {activeId ? null : <GradientIcon icon={MessageSquare} size="lg" className="mb-4" />}
-                  {!activeId && currentAgent ? <p className="mb-2 text-2xl font-light tracking-[-0.02em] text-foreground">{freshThread ? `New thread with ${currentAgent.name}` : currentAgent.name}</p> : null}
-                  <p className="text-sm leading-relaxed text-muted-foreground">
-                    {activeId ? 'Loading…' : freshThread && currentAgent
-                      ? `A fresh lane for one topic. ${currentAgent.name} remembers everything from your other conversations — threads only keep topics apart. Say what this one is about.`
-                      : currentAgent
-                        ? `This is your direct chat with ${currentAgent.name}${currentAgent.role ? ` (${currentAgent.role.replace(/\.$/, '')})` : ''}. Ask for anything, or have it work with your other agents.`
-                        : 'Ask for anything.'}
-                  </p>
-                  {!activeId && respChips.length ? (
-                    <div className="mt-5 flex flex-col items-center gap-2">
-                      <p className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-                        <Sparkles className="size-3.5" /> Start with work {agentName} already owns
-                      </p>
-                      <div className="flex flex-wrap justify-center gap-2">
-                        {respChips.map((c) => (
-                          <button
-                            key={c.id}
-                            type="button"
-                            disabled={sending}
-                            onClick={() => send(c.ask)}
-                            className="rounded-full border border-border bg-card px-3.5 py-2 text-left text-[13px] shadow-sm transition hover:border-primary/40 hover:bg-primary/[0.04] disabled:opacity-50"
-                          >
-                            {c.label}
-                          </button>
-                        ))}
+                activeId ? (
+                  <div className="m-auto flex w-full max-w-2xl flex-col gap-3 px-2 py-8" aria-label="Loading conversation">
+                    <div className="flex items-start gap-3">
+                      <HarborShimmer className="size-8 shrink-0 rounded-full" />
+                      <div className="flex-1 space-y-2">
+                        <HarborShimmer className="h-4 w-40 rounded-lg" />
+                        <HarborShimmer className="h-16 w-full max-w-lg rounded-2xl" />
                       </div>
                     </div>
-                  ) : null}
-                </div>
+                    <div className="flex justify-end">
+                      <HarborShimmer className="h-11 w-64 rounded-2xl" />
+                    </div>
+                  </div>
+                ) : (
+                  <div className="m-auto flex w-full max-w-xl flex-col items-center px-2 py-6 text-center">
+                    <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-blue-200/80 bg-white/90 px-3 py-1 text-xs font-medium text-slate-700 shadow-2xs dark:border-blue-500/30 dark:bg-card dark:text-foreground">
+                      <span className="inline-flex size-4 items-center justify-center rounded-full bg-gradient-to-br from-blue-600 to-sky-500 text-white">
+                        <Sparkles className="size-2.5" />
+                      </span>
+                      Autonomous Assistant
+                    </div>
+                    <GradientIcon icon={MessageSquare} size="lg" className="mb-4 shadow-sm" />
+                    <h1 className="mb-2 text-3xl font-semibold tracking-[-0.025em] text-slate-900 dark:text-foreground">
+                      {freshThread && currentAgent ? `New thread with ${currentAgent.name}` : currentAgent ? `How can ${currentAgent.name} help?` : 'How can I help today?'}
+                    </h1>
+                    <p className="max-w-md text-sm leading-relaxed text-slate-500 dark:text-muted-foreground">
+                      {freshThread && currentAgent
+                        ? `A fresh lane for one topic. ${currentAgent.name} remembers everything from your other conversations.`
+                        : currentAgent
+                          ? `Direct chat with ${currentAgent.name}${currentAgent.role ? ` — ${currentAgent.role.replace(/\.$/, '')}` : ''}. Research, operate your browser, manage connected apps, or collaborate with your team.`
+                          : 'Ask for anything — research, browser work, files, or connected apps.'}
+                    </p>
+                    <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-8 rounded-full border-slate-200 bg-white px-3.5 text-xs font-medium text-slate-700 shadow-2xs hover:border-blue-200 hover:bg-blue-50/60 hover:text-blue-700 dark:border-border dark:bg-card dark:text-foreground"
+                        onClick={() => {
+                          setSettingsTab('connections')
+                          setSettingsOpen(true)
+                        }}
+                      >
+                        <Plug className="size-3.5 text-blue-600" />
+                        {connectedCount && connectedCount > 0 ? `${connectedCount} apps connected` : 'Connect apps'}
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-8 rounded-full border-slate-200 bg-white px-3.5 text-xs font-medium text-slate-700 shadow-2xs hover:bg-slate-50 dark:border-border dark:bg-card dark:text-foreground"
+                        onClick={() => setShowScreen(true)}
+                      >
+                        <Monitor className="size-3.5 text-slate-500" />
+                        Live computer
+                      </Button>
+                    </div>
+                    {respChips.length ? (
+                      <div className="mt-6 flex w-full flex-col items-center gap-2.5">
+                        <p className="flex items-center gap-1.5 text-xs font-medium text-slate-500 dark:text-muted-foreground">
+                          <Sparkles className="size-3.5 text-blue-600" /> Start with work {agentName} owns
+                        </p>
+                        <div className="grid w-full gap-2 sm:grid-cols-2">
+                          {respChips.map((c) => (
+                            <button
+                              key={c.id}
+                              type="button"
+                              disabled={sending}
+                              onClick={() => send(c.ask)}
+                              className="flex items-center justify-between gap-2 rounded-xl border border-slate-200/90 bg-white px-3.5 py-2.5 text-left text-[13px] font-medium text-slate-800 shadow-2xs transition hover:border-blue-300 hover:bg-blue-50/40 disabled:opacity-50 dark:border-border dark:bg-card dark:text-foreground"
+                            >
+                              <span className="truncate">{c.label}</span>
+                              <ChevronRight className="size-3.5 shrink-0 text-slate-400" />
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    ) : null}
+                  </div>
+                )
               ) : (
                 <>
                   {hasMore || loadingOlder ? (
@@ -2963,8 +3053,8 @@ export function AgentLabChat() {
               ))}
             </div>
           ) : null}
-          <div className="shrink-0 bg-gradient-to-t from-background via-background to-background/0 px-2 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-4 sm:pb-4">
-          <div className="mx-auto flex w-full max-w-5xl items-end gap-1 rounded-[1.6rem] border border-[#dbe4ef] bg-card p-1 shadow-[0_1px_2px_rgba(11,31,51,0.04),0_10px_30px_-18px_rgba(11,31,51,0.25)] transition-[box-shadow,border-color] duration-300 focus-within:border-primary/40 focus-within:shadow-glow md:rounded-2xl dark:border-border dark:bg-input/30">
+          <div className="shrink-0 bg-gradient-to-t from-[#fbfcfe] via-[#fbfcfe] to-[#fbfcfe]/0 px-2 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-4 sm:pb-4 dark:from-background dark:via-background dark:to-background/0">
+          <div className="mx-auto flex w-full max-w-4xl items-end gap-1.5 rounded-2xl border border-slate-200/90 bg-white p-1.5 shadow-[0_4px_24px_rgba(15,23,42,0.06)] transition-[box-shadow,border-color] duration-200 focus-within:border-blue-300 focus-within:ring-2 focus-within:ring-blue-100 dark:border-border dark:bg-card dark:focus-within:ring-blue-500/20">
             <input
               ref={fileInput}
               type="file"
@@ -2976,8 +3066,8 @@ export function AgentLabChat() {
                 e.target.value = ''
               }}
             />
-            <Button size="icon" variant="ghost" className="size-11 shrink-0 rounded-full" onClick={() => fileInput.current?.click()} aria-label="Attach files" title="Attach files or images">
-              <Paperclip />
+            <Button size="icon" variant="ghost" className="size-10 shrink-0 rounded-xl text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-muted-foreground dark:hover:bg-muted" onClick={() => fileInput.current?.click()} aria-label="Attach files" title="Attach files or images">
+              <Paperclip className="size-4" />
             </Button>
             <Textarea
               onPaste={(e) => {
@@ -2992,8 +3082,8 @@ export function AgentLabChat() {
               onBlur={() => setComposerFocused(false)}
               rows={1}
               className={cn(
-                'flex-1 resize-none border-0 bg-transparent px-2 py-2.5 shadow-none focus-visible:ring-0 dark:bg-transparent',
-                composerFocused ? 'max-h-36 min-h-11 md:max-h-72 md:min-h-32' : draft ? 'max-h-36 min-h-11 md:max-h-48' : 'h-11 min-h-11 overflow-hidden',
+                'flex-1 resize-none border-0 bg-transparent px-2 py-2.5 text-sm shadow-none placeholder:text-slate-400 focus-visible:ring-0 dark:bg-transparent',
+                composerFocused ? 'max-h-36 min-h-10 md:max-h-72 md:min-h-24' : draft ? 'max-h-36 min-h-10 md:max-h-48' : 'h-10 min-h-10 overflow-hidden',
               )}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !e.shiftKey) {
@@ -3004,20 +3094,74 @@ export function AgentLabChat() {
               }}
             />
             <VoiceButton disabled={sending || transcribing} busy={transcribing} onRecorded={(f) => void sendRecording(f)} onRecordingChange={setRecording} stopRef={stopRecordingRef} />
-            <Button size="icon" className="size-11 shrink-0 rounded-full" onClick={() => (recording ? stopRecordingRef.current?.() : send())} disabled={!recording && !draft.trim() && !attachments.length} aria-label={recording ? "Stop and send" : "Send"} title={recording ? "Stop and send what you said" : "Send"}>
-              {sending ? <Loader2 className="animate-spin" /> : <Send />}
-            </Button>
+            {running && !draft.trim() && !attachments.length && !recording ? (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={stoppingRun}
+                onClick={() => void stopRun()}
+                aria-label="Stop run"
+                title="Stop current run"
+                className="h-10 shrink-0 gap-1.5 rounded-xl border-red-200 bg-red-50 px-3 text-xs font-semibold text-red-700 hover:bg-red-100 dark:border-red-500/40 dark:bg-red-500/10 dark:text-red-300"
+              >
+                {stoppingRun ? <Loader2 className="size-3.5 animate-spin" /> : <Square className="size-3 fill-current" />}
+                <span>Stop</span>
+              </Button>
+            ) : (
+              <Button
+                size="icon"
+                className="size-10 shrink-0 rounded-xl bg-gradient-to-r from-blue-600 to-blue-500 text-white shadow-xs hover:from-blue-700 hover:to-blue-600 disabled:opacity-40"
+                onClick={() => (recording ? stopRecordingRef.current?.() : send())}
+                disabled={!recording && !draft.trim() && !attachments.length}
+                aria-label={recording ? "Stop and send" : "Send"}
+                title={recording ? "Stop and send what you said" : "Send"}
+              >
+                {sending ? <Loader2 className="size-4 animate-spin" /> : <ArrowUp className="size-4" />}
+              </Button>
+            )}
           </div>
           </div>
         </section>
 
         <aside
           className={cn(
-            'hidden h-full shrink-0 flex-col overflow-hidden border-l border-border bg-card transition-[width] md:flex',
-            filesOpen ? 'w-72' : 'w-0 border-l-0',
+            'hidden h-full shrink-0 flex-col overflow-hidden border-l border-slate-200/80 bg-white transition-[width] md:flex dark:border-border dark:bg-card',
+            showScreen ? 'w-[28rem]' : filesOpen ? 'w-80' : 'w-0 border-l-0',
           )}
         >
-          {filesOpen ? <div className="flex h-full min-h-0 w-72 flex-col">{filesBody}</div> : null}
+          {showScreen ? (
+            <div className="flex h-full min-h-0 w-[28rem] flex-col">
+              <div className="flex items-center justify-between border-b border-slate-200/80 px-3 py-2 dark:border-border">
+                <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-0.5 dark:bg-muted">
+                  <button
+                    type="button"
+                    onClick={() => setShowScreen(true)}
+                    className="inline-flex items-center gap-1.5 rounded-md bg-white px-2.5 py-1 text-xs font-medium text-slate-900 shadow-2xs dark:bg-card dark:text-foreground"
+                  >
+                    <Monitor className="size-3.5 text-blue-600" /> Live screen
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowScreen(false)
+                      setFilesOpen(true)
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium text-slate-600 hover:text-slate-900 dark:text-muted-foreground"
+                  >
+                    <Folder className="size-3.5" /> Files {files.length > 0 ? `(${files.length})` : ''}
+                  </button>
+                </div>
+                <Button size="icon-xs" variant="ghost" aria-label="Close panel" onClick={() => setShowScreen(false)}>
+                  <X className="size-3.5" />
+                </Button>
+              </div>
+              <div className="min-h-0 flex-1 overflow-y-auto">
+                <LiveScreen onClose={() => setShowScreen(false)} />
+              </div>
+            </div>
+          ) : filesOpen ? (
+            <div className="flex h-full min-h-0 w-80 flex-col">{filesBody}</div>
+          ) : null}
         </aside>
 
         {/* Pinned result pane (desktop only): the newest presented file stays beside the chat while the

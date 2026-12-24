@@ -59,6 +59,7 @@ import {
   Users,
   Video,
   WandSparkles,
+  Code2,
   Hammer,
   type LucideIcon,
 } from 'lucide-react'
@@ -162,6 +163,7 @@ const ICONS: Record<SidebarNavIcon, LucideIcon> = {
   agentRules: ScrollText,
   agentImprovements: History,
   agentBuilder: Hammer,
+  agentCode: Code2,
   security: ShieldAlert,
   inbox: MessagesSquare,
   sms: MessageSquareText,

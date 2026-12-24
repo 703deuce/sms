@@ -14,7 +14,7 @@ export type SidebarNavIcon =
   | 'studio' | 'motionStudio' | 'media' | 'brand' | 'templates' | 'exports' | 'learn' | 'settings' | 'agentLab' | 'freeChat' | 'imagesStudio' | 'world'
   | 'agentChat' | 'agentNeeds' | 'agentResponsibilities' | 'agentActivity' | 'agentCalendar' | 'callTracking'
   | 'agentAssignments' | 'agentPermissions' | 'agentConnections' | 'agentComputer' | 'agentFiles' | 'agentHome' | 'agentMemory'
-  | 'agentGoals' | 'agentTeam' | 'agentBrain' | 'agentVault' | 'agentSkills' | 'agentRules' | 'agentImprovements' | 'agentBuilder'
+  | 'agentGoals' | 'agentTeam' | 'agentBrain' | 'agentVault' | 'agentSkills' | 'agentRules' | 'agentImprovements' | 'agentBuilder' | 'agentCode'
   | 'security' | 'inbox' | 'sms' | 'receptionist' | 'phoneNumbers' | 'contacts' | 'deals' | 'crmTasks' | 'crmReports' | 'crmSequences' | 'reviews' | 'estimates' | 'invoices' | 'payments' | 'automations' | 'compliance'
 export type SidebarNavItem = {
   id: string
@@ -147,6 +147,7 @@ export const AGENT_PAGES: SidebarNavItem[] = []
 export const PLATFORM_NAV: SidebarNavItem[] = [
   { id: 'free-chat', label: 'Chat', href: '/chat', icon: 'freeChat', group: 'top' },
   AGENT_PARENT,
+  { id: 'agent-code', label: 'Code', href: '/app/agent-lab/code', icon: 'agentCode', group: 'top' },
   { id: 'images', label: 'Images', href: '/images', icon: 'imagesStudio', group: 'top' },
   { id: 'agent-builder', label: 'Builder', href: '/app/agent-lab/builder', icon: 'agentBuilder', group: 'top' },
   { id: 'world', label: 'World', href: '/world', icon: 'world', group: 'top' },
@@ -171,6 +172,7 @@ export function activeAgentNavId(pathname: string): string | null {
   if (p === '/chat' || p.startsWith('/chat/')) return 'free-chat'
   if (p === '/images' || p.startsWith('/images/')) return 'images'
   if (p === '/world' || p.startsWith('/world/')) return 'world'
+  if (p === '/app/agent-lab/code' || p.startsWith('/app/agent-lab/code/')) return 'agent-code'
   if (p === '/app/agent-lab/builder' || p.startsWith('/app/agent-lab/builder/')) return 'agent-builder'
   if (p === '/app/agent-lab/security' || p.startsWith('/app/agent-lab/security/')) return 'security'
   if (p === '/app/settings' || p.startsWith('/app/settings/')) return 'settings'
@@ -227,6 +229,12 @@ export function isAgentChatRoute(pathname: string): boolean {
 }
 
 /** The Builder page (chat + live preview) also fills the area beside the side menu. */
+/** The Code agent workspace (projects + coding chat + files/diffs/preview) fills the area beside the side menu. */
+export function isCodeRoute(pathname: string): boolean {
+  const p = pathname.replace(/\/+$/, '') || '/'
+  return p === '/app/agent-lab/code' || p.startsWith('/app/agent-lab/code/')
+}
+
 export function isBuilderRoute(pathname: string): boolean {
   const p = pathname.replace(/\/+$/, '') || '/'
   return p === '/app/agent-lab/builder'
