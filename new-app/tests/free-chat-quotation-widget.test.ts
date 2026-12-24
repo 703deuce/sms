@@ -46,4 +46,21 @@ describe('quotation instant widget', () => {
     const w = await resolveInstantWidget('give me an inspirational quote')
     expect(w).toBeNull()
   })
+
+  it('does not treat finish_reason=length with empty JSON as a successful quotation classify', async () => {
+    process.env.MUSE_EMBER_API_KEY = 'test-key'
+    vi.stubGlobal('fetch', fetchMock)
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          choices: [{ finish_reason: 'length', message: { content: '' } }],
+        }),
+        { status: 200 },
+      ),
+    )
+    const w = await resolveInstantWidget('Give me a quote from Winston Churchill about success.')
+    expect(w).toBeNull()
+    const body = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body)) as { max_tokens?: number }
+    expect(body.max_tokens).toBeGreaterThanOrEqual(16_384)
+  })
 })

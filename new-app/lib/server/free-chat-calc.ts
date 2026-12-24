@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import type { CalculatorWidgetData } from '@/lib/free-chat-types'
 
 /**
  * Server-side calculation tool for Transovo Chat (Dec 19 2026, John).
@@ -93,6 +94,46 @@ process.stdin.on('end', () => {
 `
 
 export type CalculationRecord = { code: string; ok: boolean; result: string }
+
+function formatWidgetCalcResult(n: number): string {
+  if (Number.isInteger(n)) return n.toLocaleString('en-US')
+  const rounded = Math.round(n * 1e8) / 1e8
+  return rounded.toLocaleString('en-US', { maximumFractionDigits: 8 })
+}
+
+/** Build an instant calculator card from a successful harness calculate tool result (no regex on user free text). */
+export function calculatorWidgetFromHarnessRecord(rec: CalculationRecord): CalculatorWidgetData | null {
+  if (!rec.ok) return null
+  const code = rec.code.trim()
+  if (!code) return null
+  const numeric = primaryNumericFromHarnessResult(rec.result)
+  if (numeric === null) return null
+  return {
+    kind: 'calculator',
+    expression: code.length > 160 ? `${code.slice(0, 157)}…` : code,
+    result: formatWidgetCalcResult(numeric),
+  }
+}
+
+function primaryNumericFromHarnessResult(raw: string): number | null {
+  const cleaned = (raw ?? '').trim()
+  if (!cleaned || cleaned.toLowerCase().includes('calculation error')) return null
+  const arrowIdx = cleaned.lastIndexOf('=>')
+  let candidate = (arrowIdx >= 0 ? cleaned.slice(arrowIdx + 2) : cleaned).trim()
+  const firstLine = candidate.split(/\r?\n/).find((l) => l.trim())?.trim() ?? candidate
+  candidate = firstLine
+  const direct = Number(candidate.replace(/,/g, ''))
+  if (Number.isFinite(direct)) return direct
+  if (candidate.startsWith('{') || candidate.startsWith('[') || (candidate.startsWith('"') && candidate.endsWith('"'))) {
+    try {
+      const parsed = JSON.parse(candidate) as unknown
+      if (typeof parsed === 'number' && Number.isFinite(parsed)) return parsed
+    } catch {
+      // not JSON
+    }
+  }
+  return null
+}
 
 const MAX_CODE_CHARS = 8000
 const HARD_KILL_MS = 3000

@@ -19,7 +19,7 @@ import { SITES_DOMAIN } from '@/components/agent-lab/agent-lab-preview-card'
 import { copyText } from '@/lib/copy'
 import { cn } from '@/lib/utils'
 import { cleanDomainInput, isValidCustomDomain } from '@/lib/agent-lab/builder-ux'
-import type { PreviewEntry } from '@/lib/agent-lab/builder'
+import { previewServingAddress, type BuilderPubPanelState, type PreviewEntry } from '@/lib/agent-lab/builder'
 import { HarborCheckbox, HarborConfirmModal, HarborShimmer } from '../harbor-ui'
 import { Input } from '@/components/ui/input'
 
@@ -70,7 +70,7 @@ export function DomainsHostingPanel({
   app: string | null
   entry: PreviewEntry | null
   projectTitle: string
-  pubState: { state: 'unpublished' | 'live' | 'stale'; slug: string | null; version: number | null }
+  pubState: { state: BuilderPubPanelState; slug: string | null; version: number | null }
   onOpenPublish: () => void
   onPrimaryDomainChange?: (domain: string | null) => void
   onUnpublished: () => void
@@ -104,11 +104,12 @@ export function DomainsHostingPanel({
   const [notice, setNotice] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
-  const siteDeployed = pubState.state === 'published' || pubState.state === 'stale'
-  const publishedSlug = entry?.published?.slug ?? pubState.slug
+  const serving = previewServingAddress(entry)
+  const siteDeployed = pubState.state === 'serving' || pubState.state === 'stale'
+  const publishedSlug = entry?.published?.slug ?? pubState.slug ?? serving?.slug ?? null
   const slug =
-    siteDeployed && publishedSlug ? publishedSlug : pubState.slug || entry?.published?.slug || app || 'my-site'
-  const publishedUrl = `https://${slug}.${SITES_DOMAIN}/`
+    siteDeployed && publishedSlug ? publishedSlug : pubState.slug || serving?.slug || entry?.published?.slug || app || 'my-site'
+  const publishedUrl = serving?.url ?? `https://${slug}.${SITES_DOMAIN}/`
 
   // Published deployment history (authoritative when backend supplies snapshots, graceful fallback from current version)
   const snapshots: PublishedSnapshot[] = pubState.version

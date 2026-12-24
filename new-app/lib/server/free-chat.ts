@@ -31,6 +31,7 @@ import {
   buildClockLine,
   CALCULATE_TOOL_DESCRIPTION,
   NO_MENTAL_MATH_RULE,
+  calculatorWidgetFromHarnessRecord,
   runCalculation,
   type CalculationRecord,
 } from '@/lib/server/free-chat-calc'
@@ -2363,6 +2364,16 @@ export async function streamFreeChatTurn(opts: {
   }
 
   await Promise.race([widgetPromise, new Promise((r) => setTimeout(r, 3_200))])
+  if (!resolvedWidget && harnessCalculations.length > 0) {
+    for (let i = harnessCalculations.length - 1; i >= 0; i--) {
+      const calcWidget = calculatorWidgetFromHarnessRecord(harnessCalculations[i]!)
+      if (calcWidget) {
+        resolvedWidget = calcWidget
+        opts.onWidget?.(calcWidget)
+        break
+      }
+    }
+  }
   if (imageSearchPromise && relatedImages.length === 0) {
     await Promise.race([imageSearchPromise, new Promise((r) => setTimeout(r, 450))])
   }

@@ -58,6 +58,8 @@ import {
   mergeBuilderItems,
   mergePreviews,
   previewSaved,
+  type BuilderPubPanelState,
+  previewServingAddress,
   previewVersion,
   previewsIn,
   rejectedIds,
@@ -187,16 +189,23 @@ function clearPublishRecord(chat: string) {
 }
 
 function publishState(
-  entry: { version?: number | null; published?: { slug: string | null; version: number | null; at: string | null } | null } | null,
+  entry: {
+    key?: string
+    url?: string | null
+    status?: string | null
+    version?: number | null
+    published?: { slug: string | null; version: number | null; at: string | null } | null
+  } | null,
   local: PublishRecord | null,
   displayVersion: number,
-): { state: 'unpublished' | 'live' | 'stale'; slug: string | null; version: number | null } {
+): { state: BuilderPubPanelState; slug: string | null; version: number | null } {
   const pub = entry?.published
-  const slug = pub?.slug || local?.slug || null
-  const ver = pub?.version ?? local?.version ?? null
+  const serving = previewServingAddress(entry)
+  const slug = pub?.slug || local?.slug || serving?.slug || null
+  const ver = pub?.version ?? local?.version ?? (typeof entry?.version === 'number' ? entry.version : null)
   if (!slug) return { state: 'unpublished', slug: null, version: null }
   if (ver !== null && displayVersion > ver) return { state: 'stale', slug, version: ver }
-  return { state: 'live', slug, version: ver }
+  return { state: 'serving', slug, version: ver }
 }
 
 const planFirstKey = (chat: string) => `builder-plan-first-${chat}`

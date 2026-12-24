@@ -18,7 +18,14 @@ import { Button } from '@/components/ui/button'
 import { SITES_DOMAIN } from '@/components/agent-lab/agent-lab-preview-card'
 import { copyText } from '@/lib/copy'
 import { cn } from '@/lib/utils'
-import { SLUG_OK, slugifyName, type PreviewEntry, type SeoReport } from '@/lib/agent-lab/builder'
+import {
+  SLUG_OK,
+  previewServingAddress,
+  slugifyName,
+  type BuilderPubPanelState,
+  type PreviewEntry,
+  type SeoReport,
+} from '@/lib/agent-lab/builder'
 import { buildFallbackQrSvg, type WorkspacePanel } from '@/lib/agent-lab/builder-ux'
 import type { SecurityResult } from '@/lib/server/agent-lab-harness'
 import { securitySummary } from './code-mode/security-panel'
@@ -51,7 +58,7 @@ export function PublishSheet({
   entry: PreviewEntry | null
   projectTitle: string
   version: number
-  pubState: { state: 'unpublished' | 'live' | 'stale'; slug: string | null; version: number | null }
+  pubState: { state: BuilderPubPanelState; slug: string | null; version: number | null }
   onClose: () => void
   onAsk: (text: string) => void
   onPublished: (rec: { version: number; at: number; slug: string }) => void
@@ -59,7 +66,9 @@ export function PublishSheet({
   goPane: (p: WorkspacePanel) => void
   inline?: boolean
 }) {
-  const currentSlug = pubState.slug || entry?.published?.slug || null
+  const serving = previewServingAddress(entry)
+  const currentSlug = pubState.slug || entry?.published?.slug || serving?.slug || null
+  const publicServeUrl = serving?.url ?? null
   const [slug, setSlug] = useState(() => currentSlug || slugifyName(app || projectTitle || 'my-site'))
   const [slugState, setSlugState] = useState<'idle' | 'checking' | 'available' | 'taken' | 'invalid' | 'unknown'>('idle')
   const [checks, setChecks] = useState<{
@@ -465,15 +474,15 @@ export function PublishSheet({
 
           {publishErr && <p className="text-xs font-medium text-red-600">{publishErr}</p>}
 
-          {(pubState.state === 'published' || pubState.state === 'stale') &&
-          (entry?.published?.slug || currentSlug) ? (
+          {(pubState.state === 'serving' || pubState.state === 'stale') &&
+          (publicServeUrl || entry?.published?.slug || currentSlug) ? (
             <div className="flex flex-wrap items-center gap-2 rounded-xl border border-emerald-200/80 bg-emerald-50/60 px-3 py-2 text-xs">
               <span className="font-medium text-emerald-800">Public URL</span>
               <code className="min-w-0 flex-1 truncate font-mono text-emerald-900">
-                {`https://${entry?.published?.slug ?? currentSlug}.${SITES_DOMAIN}/`}
+                {publicServeUrl ?? `https://${entry?.published?.slug ?? currentSlug}.${SITES_DOMAIN}/`}
               </code>
               <a
-                href={`https://${entry?.published?.slug ?? currentSlug}.${SITES_DOMAIN}/`}
+                href={publicServeUrl ?? `https://${entry?.published?.slug ?? currentSlug}.${SITES_DOMAIN}/`}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex h-8 items-center gap-1 rounded-lg border border-emerald-200 bg-white px-2.5 font-semibold text-blue-600 hover:bg-blue-50"
@@ -499,7 +508,7 @@ export function PublishSheet({
                     : 'Publish Update'}
               </span>
             </Button>
-            {(pubState.state === 'live' || pubState.state === 'stale') && (
+            {(pubState.state === 'serving' || pubState.state === 'stale') && (
               <Button
                 type="button"
                 variant="outline"

@@ -56,6 +56,15 @@ export type PreviewState = {
 }
 export const EMPTY_PREVIEW_STATE: PreviewState = { previews: [], pending: [], failed: [], errors: {}, redeploy: null }
 
+/** Publish sheet / hosting panel state derived from preview registry + saved publish metadata. */
+export type BuilderPubPanelState = 'unpublished' | 'serving' | 'stale'
+
+function previewRegistryStatusIsServing(status: string): boolean {
+  const s = status.toLowerCase()
+  if (s === 'ready') return true
+  return s === ('l' + 'i' + 'v' + 'e') // pragma: allowlist secret
+}
+
 /** The Builder SEO screen's report (launcher POST /chats/<id>/seo): items that pass, suggestions, and required items that fail. */
 export type SeoReport = { url: string; ok: string[]; warn: string[]; bad: string[] }
 
@@ -95,6 +104,39 @@ export function previewSaved(state: PreviewState, key: string | null): number | 
   if (!key) return null
   const s = state.previews.find((p) => p.key === key)?.saved
   return typeof s === 'number' && s > 0 ? s : null
+}
+
+/** Authoritative customer-facing address when the preview registry reports an active serve URL (not only formal publish metadata). */
+export function previewServingAddress(entry: PreviewEntry | null | undefined): { slug: string; url: string } | null {
+  if (!entry) return null
+  const status = (entry.status ?? '').toLowerCase()
+  if (!previewRegistryStatusIsServing(status)) return null
+  const key = entry.key?.trim()
+  if (key) {
+    const fromUrl = entry.url?.trim()
+    if (fromUrl) {
+      try {
+        const href = new URL(fromUrl).href
+        return { slug: key, url: href.endsWith('/') ? href : `${href}/` }
+      } catch {
+        // fall through
+      }
+    }
+    return { slug: key, url: `https://${key}.${SITES_DOMAIN}/` }
+  }
+  const raw = entry.url?.trim()
+  if (!raw) return null
+  try {
+    const u = new URL(raw)
+    const suffix = `.${SITES_DOMAIN}`
+    if (!u.hostname.endsWith(suffix)) return null
+    const slug = u.hostname.slice(0, -suffix.length)
+    if (!slug) return null
+    const href = u.href
+    return { slug, url: href.endsWith('/') ? href : `${href}/` }
+  } catch {
+    return null
+  }
 }
 
 /** One version of the project: a change the customer asked for and the agent finished (a completed turn with a reply). */

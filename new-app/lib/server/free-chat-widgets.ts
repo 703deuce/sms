@@ -8,6 +8,23 @@ import type {
 } from '@/lib/free-chat-types'
 
 const WIDGET_TIMEOUT_MS = 2800
+/** Muse Ember 1.1 bills reasoning tokens against max_tokens — use a large cap so JSON classifier answers are not empty. */
+export const WIDGET_MUSE_MAX_COMPLETION_TOKENS = 32_768
+
+function museEmberJsonContent(
+  data: { choices?: Array<{ finish_reason?: string | null; message?: { content?: string | null } }> },
+): string | null {
+  const choice = data.choices?.[0]
+  const finishReason = choice?.finish_reason ?? null
+  const raw = choice?.message?.content?.trim() ?? ''
+  if (!raw) return null
+  if (finishReason === 'length') {
+    const fence = raw.match(/```(?:json)?\s*([\s\S]*?)```/i)
+    const inner = (fence?.[1] ?? raw).trim()
+    if (!inner.startsWith('{') && !inner.startsWith('[')) return null
+  }
+  return raw
+}
 
 async function fetchJson<T>(url: string, signal?: AbortSignal): Promise<T | null> {
   const ctrl = new AbortController()
@@ -438,12 +455,14 @@ async function classifyQuotationIntent(query: string, signal?: AbortSignal): Pro
           { role: 'user', content: query.slice(0, 800) },
         ],
         response_format: { type: 'json_object' },
-        max_tokens: 120,
+        max_tokens: WIDGET_MUSE_MAX_COMPLETION_TOKENS,
       }),
     })
     if (!res.ok) return null
-    const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> }
-    const raw = data.choices?.[0]?.message?.content?.trim()
+    const data = (await res.json()) as {
+      choices?: Array<{ finish_reason?: string | null; message?: { content?: string | null } }>
+    }
+    const raw = museEmberJsonContent(data)
     if (!raw) return null
     const parsed = JSON.parse(raw) as QuotationClassifyResult
     if (typeof parsed.wantsQuotation !== 'boolean') return null
@@ -553,12 +572,14 @@ async function musePickMatchingQuotation(opts: {
           },
         ],
         response_format: { type: 'json_object' },
-        max_tokens: 80,
+        max_tokens: WIDGET_MUSE_MAX_COMPLETION_TOKENS,
       }),
     })
     if (!res.ok) return null
-    const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> }
-    const raw = data.choices?.[0]?.message?.content?.trim()
+    const data = (await res.json()) as {
+      choices?: Array<{ finish_reason?: string | null; message?: { content?: string | null } }>
+    }
+    const raw = museEmberJsonContent(data)
     if (!raw) return null
     const parsed = JSON.parse(raw) as { index?: number | null }
     const idx = parsed.index
@@ -613,12 +634,14 @@ async function museResolveKnownQuotation(opts: {
           },
         ],
         response_format: { type: 'json_object' },
-        max_tokens: 220,
+        max_tokens: WIDGET_MUSE_MAX_COMPLETION_TOKENS,
       }),
     })
     if (!res.ok) return null
-    const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> }
-    const raw = data.choices?.[0]?.message?.content?.trim()
+    const data = (await res.json()) as {
+      choices?: Array<{ finish_reason?: string | null; message?: { content?: string | null } }>
+    }
+    const raw = museEmberJsonContent(data)
     if (!raw) return null
     const parsed = JSON.parse(raw) as { ok?: boolean; text?: string; author?: string }
     if (!parsed.ok) return null
@@ -706,12 +729,14 @@ async function classifyMarketQuoteIntent(query: string, signal?: AbortSignal): P
           { role: 'user', content: query.slice(0, 800) },
         ],
         response_format: { type: 'json_object' },
-        max_tokens: 120,
+        max_tokens: WIDGET_MUSE_MAX_COMPLETION_TOKENS,
       }),
     })
     if (!res.ok) return null
-    const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> }
-    const raw = data.choices?.[0]?.message?.content?.trim()
+    const data = (await res.json()) as {
+      choices?: Array<{ finish_reason?: string | null; message?: { content?: string | null } }>
+    }
+    const raw = museEmberJsonContent(data)
     if (!raw) return null
     const parsed = JSON.parse(raw) as QuoteClassifyResult
     if (typeof parsed.wantsMarketQuote !== 'boolean') return null
