@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import {
   Brain,
@@ -13,9 +13,22 @@ import {
   Send,
   Trash2,
   Sparkles,
+  BarChart3,
+  Bell,
+  Palette,
+  ShieldCheck,
+  Upload,
   Wrench,
   X,
 } from 'lucide-react'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Separator } from '@/components/ui/separator'
+import { Switch } from '@/components/ui/switch'
+import { Textarea } from '@/components/ui/textarea'
 import { AgentAvatar, setAgentAvatarOverride } from '@/components/agent-lab/team/agent-avatar'
 import { teamChanged } from '@/components/agent-lab/team/use-team'
 import {
@@ -32,7 +45,18 @@ import { VaultPanel } from '@/components/agent-lab/agent-lab-extras'
 import { AgentLabConnections } from '@/components/agent-lab/agent-lab-connections'
 import { cn } from '@/lib/utils'
 
-export type AgentSettingsTab = 'soul' | 'connections' | 'skills' | 'computer' | 'vault' | 'schedule'
+export type AgentSettingsTab =
+  | 'soul'
+  | 'import-memory'
+  | 'connections'
+  | 'skills'
+  | 'vault'
+  | 'permissions'
+  | 'schedule'
+  | 'computer'
+  | 'usage'
+  | 'notifications'
+  | 'appearance'
 
 type SoulDoc = {
   agent_id: string
@@ -65,11 +89,16 @@ type AutoRow = { id: string; name?: string; trigger_type?: string; schedule?: st
 
 const TABS: Array<{ id: AgentSettingsTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
   { id: 'soul', label: 'Soul & Memory', icon: Brain },
+  { id: 'import-memory', label: 'Import Memory', icon: Upload },
   { id: 'connections', label: 'Connections', icon: Plug },
   { id: 'skills', label: 'Skills', icon: Wrench },
-  { id: 'computer', label: 'Computer', icon: Monitor },
   { id: 'vault', label: 'Vault', icon: KeyRound },
+  { id: 'permissions', label: 'Permissions', icon: ShieldCheck },
   { id: 'schedule', label: 'Schedule', icon: CalendarClock },
+  { id: 'computer', label: 'Computer', icon: Monitor },
+  { id: 'usage', label: 'Usage', icon: BarChart3 },
+  { id: 'notifications', label: 'Notifications', icon: Bell },
+  { id: 'appearance', label: 'Appearance', icon: Palette },
 ]
 
 export function AgentSettingsDrawer({
@@ -90,6 +119,7 @@ export function AgentSettingsDrawer({
   onAgentDeleted?: (deletedId: string) => void
 }) {
   const [tab, setTab] = useState<AgentSettingsTab>(initialTab)
+  const importFileRef = useRef<HTMLInputElement | null>(null)
   const [soulText, setSoulText] = useState('')
   const [memoryText, setMemoryText] = useState('')
   const [isolatedDir, setIsolatedDir] = useState('')
@@ -116,6 +146,22 @@ export function AgentSettingsDrawer({
   const [creatingRoutine, setCreatingRoutine] = useState(false)
   const [routineNotice, setRoutineNotice] = useState<string | null>(null)
   const [deletingRoutineId, setDeletingRoutineId] = useState<string | null>(null)
+  const [importSource, setImportSource] = useState('chatgpt')
+  const [importText, setImportText] = useState('')
+  const [importingMemory, setImportingMemory] = useState(false)
+  const [importStatus, setImportStatus] = useState<{ kind: 'ok' | 'err'; message: string } | null>(null)
+  const [usageState, setUsageState] = useState<{ loading: boolean; error: string | null; data: Record<string, unknown> | null }>({
+    loading: false,
+    error: null,
+    data: null,
+  })
+  const [askBeforeSend, setAskBeforeSend] = useState(true)
+  const [askBeforeSpend, setAskBeforeSpend] = useState(true)
+  const [notifyDesktop, setNotifyDesktop] = useState(true)
+  const [notifyApprovals, setNotifyApprovals] = useState(true)
+  const [notifySchedules, setNotifySchedules] = useState(false)
+  const [themePref, setThemePref] = useState('system')
+  const [compactMode, setCompactMode] = useState(true)
   const [automations, setAutomations] = useState<AutoRow[]>([])
   const [colorPreview, setColorPreview] = useState<TovoCubeColorwayId | null>(null)
   const [colorSaving, setColorSaving] = useState<TovoCubeColorwayId | null>(null)
@@ -209,6 +255,63 @@ export function AgentSettingsDrawer({
       })
     }
   }, [open, tab, agent?.id, loadSoulAndInbox])
+
+  useEffect(() => {
+    if (!open || tab !== 'usage') return
+    let cancelled = false
+    setUsageState({ loading: true, error: null, data: null })
+    fetch('/api/agent-lab/billing/settings', { cache: 'no-store' })
+      .then(async (res) => {
+        if (!res.ok) throw new Error(`Usage service unavailable (${res.status}). No usage figures are shown while offline.`)
+        const data = (await res.json()) as Record<string, unknown>
+        if (!cancelled) setUsageState({ loading: false, error: null, data })
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setUsageState({
+            loading: false,
+            error: err instanceof Error ? err.message : 'Usage data is currently unavailable.',
+            data: null,
+          })
+        }
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [open, tab])
+
+  async function handleImportMemory() {
+    const trimmed = importText.trim()
+    if (!trimmed || importingMemory) return
+    if (!agent?.id) {
+      setImportStatus({
+        kind: 'err',
+        message: 'Agent backend is offline (503). Memory was not imported — reconnect the agent server to save into MEMORY.md.',
+      })
+      return
+    }
+    setImportingMemory(true)
+    setImportStatus(null)
+    try {
+      const stamp = new Date().toISOString().slice(0, 10)
+      const header = `\n\n## Imported from ${importSource.toUpperCase()} (${stamp})\n`
+      const merged = (memoryText ? memoryText.trimEnd() : '') + header + trimmed
+      await gbPost(`agents/${encodeURIComponent(agent.id)}/soul`, {
+        soul: soulText,
+        memory: merged,
+      })
+      setMemoryText(merged)
+      setImportText('')
+      setImportStatus({ kind: 'ok', message: 'Imported into MEMORY.md.' })
+    } catch (err) {
+      setImportStatus({
+        kind: 'err',
+        message: err instanceof Error ? `Import failed: ${err.message}` : 'Import failed: backend did not accept memory update.',
+      })
+    } finally {
+      setImportingMemory(false)
+    }
+  }
 
   async function saveSoulMemory() {
     if (!agent?.id || savingSoul) return
@@ -331,67 +434,112 @@ export function AgentSettingsDrawer({
     }
   }
 
-  if (!open || !agent) return null
+  if (!open) return null
 
-  const teammates = agents.filter((a) => a.id !== agent.id)
+  const effectiveAgent: TeamAgent = agent ?? {
+    id: 'default',
+    name: 'Your Agent',
+    role: 'Autonomous Assistant',
+    is_default: true,
+    running: false,
+  }
+  const backendOffline = !agent
+  const teammates = agents.filter((a) => a.id !== effectiveAgent.id)
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-black/40 backdrop-blur-[2px]" data-testid="agent-settings-drawer">
       <button type="button" className="flex-1 cursor-default" aria-label="Close Agent Settings" onClick={onClose} />
-      <div className="flex h-full w-full max-w-2xl flex-col overflow-hidden border-l border-border bg-white shadow-2xl">
-        <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-3.5 sm:px-6">
+      <div className="flex h-full w-full max-w-3xl flex-col overflow-hidden border-l border-border bg-white shadow-2xl dark:bg-card">
+        <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-3 sm:px-5">
           <div className="flex min-w-0 items-center gap-3">
-            <AgentAvatar avatar={agent.avatar} name={agent.name} color={agent.color} agentId={agent.id} isDefault={agent.is_default} colorway={colorPreview ?? undefined} size="md" running={agent.running} />
+            <AgentAvatar avatar={effectiveAgent.avatar} name={effectiveAgent.name} color={effectiveAgent.color} agentId={effectiveAgent.id} isDefault={effectiveAgent.is_default} colorway={colorPreview ?? undefined} size="md" running={effectiveAgent.running} />
             <div className="min-w-0">
-              <h2 className="truncate text-base font-semibold text-foreground">{agent.name} — Agent Settings</h2>
+              <div className="flex items-center gap-2">
+                <h2 className="truncate text-sm font-semibold text-foreground">{effectiveAgent.name} — Settings</h2>
+                {backendOffline ? (
+                  <Badge variant="outline" className="border-amber-200 bg-amber-50 text-[10px] text-amber-700">
+                    Local preview
+                  </Badge>
+                ) : null}
+              </div>
               <p className="truncate text-xs text-muted-foreground">
-                {agent.role || 'Autonomous Agent'} · Isolated workspace <code className="rounded bg-muted px-1">{isolatedDir || `agents/${agent.id}`}</code>
+                {effectiveAgent.role || 'Autonomous Agent'} · Workspace <code className="rounded bg-muted px-1 font-mono text-[11px]">{isolatedDir || `agents/${effectiveAgent.id}`}</code>
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close settings"
-            className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted"
-          >
+          <Button type="button" size="icon-sm" variant="ghost" onClick={onClose} aria-label="Close settings">
             <X className="size-4" />
-          </button>
+          </Button>
         </div>
 
-        <div className="flex gap-1 overflow-x-auto border-b border-border bg-[#f8fafc] px-4 py-2 sm:px-6" role="tablist">
+        {/* Mobile horizontal tab strip */}
+        <div className="flex gap-1 overflow-x-auto border-b border-border bg-[#f8fafc] px-3 py-2 md:hidden dark:bg-muted/30" role="tablist">
           {TABS.map((t) => {
             const Icon = t.icon
             const active = tab === t.id
             return (
-              <button
+              <Button
                 key={t.id}
                 type="button"
                 role="tab"
+                size="xs"
+                variant={active ? 'secondary' : 'ghost'}
                 aria-selected={active}
-                data-testid={`settings-tab-${t.id}`}
                 onClick={() => setTab(t.id)}
                 className={cn(
-                  'inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition',
-                  active
-                    ? 'bg-white text-[#0b1f33] shadow-xs ring-1 ring-border'
-                    : 'text-muted-foreground hover:bg-white/70 hover:text-foreground',
+                  'h-7 shrink-0 gap-1.5 rounded-lg px-2.5 text-xs',
+                  active && 'border border-blue-200/80 bg-white text-[#0b1f33] shadow-2xs',
                 )}
               >
                 <Icon className="size-3.5" />
                 <span>{t.label}</span>
-              </button>
+              </Button>
             )
           })}
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6">
+        <div className="flex min-h-0 flex-1 overflow-hidden">
+          {/* Desktop left vertical settings nav (Grok Bot style, Transovo colors) */}
+          <nav className="hidden w-48 shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-border bg-[#f8fafc] p-2.5 md:flex dark:bg-muted/20" role="tablist" aria-orientation="vertical">
+            {TABS.map((t) => {
+              const Icon = t.icon
+              const active = tab === t.id
+              return (
+                <Button
+                  key={t.id}
+                  type="button"
+                  role="tab"
+                  size="sm"
+                  variant={active ? 'secondary' : 'ghost'}
+                  aria-selected={active}
+                  data-testid={`settings-tab-${t.id}`}
+                  onClick={() => setTab(t.id)}
+                  className={cn(
+                    'h-8 w-full justify-start gap-2 rounded-lg px-2.5 text-xs font-medium',
+                    active
+                      ? 'border border-blue-200/80 bg-white text-[#0b1f33] shadow-2xs hover:bg-white dark:border-border dark:bg-card dark:text-foreground'
+                      : 'text-slate-600 hover:bg-white/70 hover:text-foreground dark:text-muted-foreground',
+                  )}
+                >
+                  <Icon className={cn('size-3.5 shrink-0', active ? 'text-blue-600' : 'text-muted-foreground')} />
+                  <span className="truncate">{t.label}</span>
+                </Button>
+              )
+            })}
+          </nav>
+
+          <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6">
+            {backendOffline ? (
+              <div className="mb-4 rounded-xl border border-amber-200/80 bg-amber-50/70 px-3 py-2 text-xs text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300">
+                Agent API is offline locally (503). You can browse all settings sections; backend-saved changes will activate once connected.
+              </div>
+            ) : null}
           {tab === 'soul' ? (
             <div className="space-y-5">
               <div className="rounded-xl border border-[#1652f0]/20 bg-[#eaf1ff]/50 p-3.5 text-xs leading-relaxed text-[#0b1f33]">
-                <p className="font-semibold text-[#0f3fc4]">How {agent.name}&apos;s mind works</p>
+                <p className="font-semibold text-[#0f3fc4]">How {effectiveAgent.name}&apos;s mind works</p>
                 <p className="mt-1 text-muted-foreground">
-                  Core system <strong>AGENTS.md</strong> handles table-stakes reliability underneath. Your <strong>SOUL.md</strong> layers on top to define {agent.name}&apos;s unique role, tone, and standing rules, while <strong>MEMORY.md</strong> stores durable facts isolated strictly to {agent.name}.
+                  Core system <strong>AGENTS.md</strong> handles table-stakes reliability underneath. Your <strong>SOUL.md</strong> layers on top to define {effectiveAgent.name}&apos;s unique role, tone, and standing rules, while <strong>MEMORY.md</strong> stores durable facts isolated strictly to {effectiveAgent.name}.
                 </p>
               </div>
 
@@ -417,7 +565,7 @@ export function AgentSettingsDrawer({
                   <div className="min-w-0 flex-1">
                     <p className="text-xs font-semibold uppercase tracking-wider text-foreground">Bot Colorway</p>
                     <p className="text-xs text-muted-foreground">
-                      {getColorway(colorPreview ?? resolveAvatarColor(agent)).label} · pick a Tovo Cube look for {agent.name}
+                      {getColorway(colorPreview ?? resolveAvatarColor(agent)).label} · pick a Tovo Cube look for {effectiveAgent.name}
                     </p>
                     {colorNotice ? (
                       <p className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700" data-testid="bot-colorway-notice">
@@ -430,9 +578,10 @@ export function AgentSettingsDrawer({
                   {TOVO_CUBE_COLORWAYS.map((c) => {
                     const active = c.id === (colorPreview ?? resolveAvatarColor(agent))
                     return (
-                      <button
+                      <Button
                         key={c.id}
                         type="button"
+                        variant="ghost"
                         role="radio"
                         aria-checked={active}
                         aria-label={c.label}
@@ -441,14 +590,14 @@ export function AgentSettingsDrawer({
                         data-testid={'bot-colorway-' + c.id}
                         onClick={() => void saveColorway(c.id)}
                         className={cn(
-                          'flex flex-col items-center gap-1 rounded-xl bg-white px-1 py-1.5 ring-1 transition hover:ring-primary/50 disabled:cursor-wait',
+                          'flex h-auto flex-col items-center gap-1 rounded-xl bg-white px-1 py-1.5 ring-1 transition hover:bg-white hover:ring-primary/50 disabled:cursor-wait',
                           active ? 'ring-2 ring-primary shadow-xs' : 'ring-border',
                         )}
                       >
                         {/* eslint-disable-next-line @next/next/no-img-element */}
                         <img src={tovoCubeSrc(c.id)} alt="" width={320} height={320} className="size-10 object-contain sm:size-11" />
                         <span className="w-full truncate text-center text-[10px] font-medium text-muted-foreground">{c.label.replace(/^(Harbor|Warm|Forest|Amber|Deep|Ocean|Studio|Midnight|Berry|Botanical|Graphite) /, '')}</span>
-                      </button>
+                      </Button>
                     )
                   })}
                 </div>
@@ -472,7 +621,7 @@ export function AgentSettingsDrawer({
               <div>
                 <div className="mb-1.5 flex items-center justify-between">
                   <label className="text-xs font-semibold uppercase tracking-wider text-foreground">MEMORY.md</label>
-                  <span className="text-[11px] text-muted-foreground">Isolated long-term memory (editable by you &amp; {agent.name})</span>
+                  <span className="text-[11px] text-muted-foreground">Isolated long-term memory (editable by you &amp; {effectiveAgent.name})</span>
                 </div>
                 <textarea
                   data-testid="memory-md-editor"
@@ -492,16 +641,17 @@ export function AgentSettingsDrawer({
                     </span>
                   ) : null}
                 </span>
-                <button
+                <Button
                   type="button"
+                  size="sm"
                   data-testid="save-soul-memory-btn"
                   disabled={savingSoul || loadingSoul}
                   onClick={() => void saveSoulMemory()}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-primary px-4 text-xs font-semibold text-primary-foreground transition hover:bg-primary/90 disabled:opacity-50"
+                  className="h-9 gap-1.5 rounded-xl px-4 text-xs font-semibold"
                 >
                   <Sparkles className="size-3.5" />
                   <span>{savingSoul ? 'Saving…' : 'Save Soul & Memory'}</span>
-                </button>
+                </Button>
               </div>
 
               <div className="border-t border-border pt-4">
@@ -509,7 +659,7 @@ export function AgentSettingsDrawer({
                   Teammate Messaging (Loop-Safe · Max 3 Hops)
                 </h3>
                 <p className="mt-0.5 text-xs text-muted-foreground">
-                  {agent.name} can hand off tasks to your other agents without mixing memories.
+                  {effectiveAgent.name} can hand off tasks to your other agents without mixing memories.
                 </p>
 
                 {teammates.length > 0 ? (
@@ -533,16 +683,17 @@ export function AgentSettingsDrawer({
                         type="text"
                         value={handoffMsg}
                         onChange={(e) => setHandoffMsg(e.target.value)}
-                        placeholder={`Message from ${agent.name} to teammate…`}
+                        placeholder={`Message from ${effectiveAgent.name} to teammate…`}
                         className="h-9 min-w-0 flex-1 rounded-lg border border-border bg-white px-3 text-xs outline-none focus:border-primary"
                       />
-                      <button
+                      <Button
                         type="submit"
+                        size="sm"
                         disabled={sendingHandoff || !handoffTarget || !handoffMsg.trim()}
-                        className="inline-flex h-9 shrink-0 items-center justify-center gap-1 rounded-lg bg-primary px-3 text-xs font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+                        className="h-9 shrink-0 gap-1 rounded-lg px-3 text-xs font-semibold"
                       >
                         <Send className="size-3" /> Send
-                      </button>
+                      </Button>
                       </div>
                     </div>
                     {handoffNotice ? <p className="text-xs font-medium text-primary">{handoffNotice}</p> : null}
@@ -574,37 +725,41 @@ export function AgentSettingsDrawer({
                 <h3 className="text-xs font-semibold uppercase tracking-wider text-foreground">
                   Remove Agent
                 </h3>
-                {agent.is_default ? (
+                {effectiveAgent.is_default ? (
                   <p className="mt-1 text-xs text-muted-foreground">
-                    {agent.name} is your primary workspace agent and cannot be deleted.
+                    {effectiveAgent.name} is your primary workspace agent and cannot be deleted.
                   </p>
                 ) : confirmDeleteAgent ? (
                   <div className="mt-2 rounded-xl border border-destructive/30 bg-destructive/5 p-3">
                     <p className="text-xs font-medium text-foreground">
-                      Delete <strong>{agent.name}</strong>? This removes it from your Agents switcher.
+                      Delete <strong>{effectiveAgent.name}</strong>? This removes it from your Agents switcher.
                     </p>
                     <div className="mt-2.5 flex items-center gap-2">
-                      <button
+                      <Button
                         type="button"
+                        size="sm"
+                        variant="destructive"
                         data-testid="confirm-delete-agent-btn"
                         disabled={deletingAgent}
                         onClick={() => void handleDeleteAgent()}
-                        className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-destructive px-3 text-xs font-semibold text-white transition hover:bg-destructive/90 disabled:opacity-50"
+                        className="h-8 gap-1.5 rounded-lg px-3 text-xs font-semibold"
                       >
                         <Trash2 className="size-3.5" />
                         <span>{deletingAgent ? 'Deleting…' : 'Confirm Delete'}</span>
-                      </button>
-                      <button
+                      </Button>
+                      <Button
                         type="button"
+                        size="sm"
+                        variant="outline"
                         disabled={deletingAgent}
                         onClick={() => {
                           setConfirmDeleteAgent(false)
                           setDeleteAgentErr(null)
                         }}
-                        className="inline-flex h-8 items-center rounded-lg border border-border bg-white px-3 text-xs font-medium text-foreground hover:bg-muted"
+                        className="h-8 rounded-lg px-3 text-xs font-medium"
                       >
                         Cancel
-                      </button>
+                      </Button>
                     </div>
                     {deleteAgentErr ? <p className="mt-2 text-xs text-destructive">{deleteAgentErr}</p> : null}
                   </div>
@@ -613,15 +768,17 @@ export function AgentSettingsDrawer({
                     <p className="text-xs text-muted-foreground">
                       Remove this custom agent from your workspace switcher.
                     </p>
-                    <button
+                    <Button
                       type="button"
+                      size="sm"
+                      variant="outline"
                       data-testid="delete-agent-btn"
                       onClick={() => setConfirmDeleteAgent(true)}
-                      className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-destructive/30 bg-white px-3 text-xs font-semibold text-destructive transition hover:bg-destructive/5"
+                      className="h-8 shrink-0 gap-1.5 rounded-lg border-destructive/30 bg-white px-3 text-xs font-semibold text-destructive hover:bg-destructive/5 hover:text-destructive"
                     >
                       <Trash2 className="size-3.5" />
                       <span>Delete Agent</span>
-                    </button>
+                    </Button>
                   </div>
                 )}
               </div>
@@ -632,7 +789,7 @@ export function AgentSettingsDrawer({
             <div className="space-y-4">
               <div className="flex items-center justify-between">
                 <div>
-                  <h3 className="text-sm font-semibold text-foreground">{agent.name}&apos;s Skills</h3>
+                  <h3 className="text-sm font-semibold text-foreground">{effectiveAgent.name}&apos;s Skills</h3>
                   <p className="text-xs text-muted-foreground">Private skills isolated to this agent, plus shared workspace skills.</p>
                 </div>
                 <Link
@@ -648,7 +805,7 @@ export function AgentSettingsDrawer({
                 </p>
                 {skills.agent.length === 0 ? (
                   <p className="rounded-xl border border-dashed border-border p-3 text-xs text-muted-foreground">
-                    No private skills assigned exclusively to {agent.name} yet.
+                    No private skills assigned exclusively to {effectiveAgent.name} yet.
                   </p>
                 ) : (
                   skills.agent.map((s) => (
@@ -680,20 +837,21 @@ export function AgentSettingsDrawer({
               <div className="rounded-xl border border-border bg-[#f8fafc] p-4">
                 <h3 className="text-sm font-semibold text-foreground">Sandbox Computer &amp; Live Screen</h3>
                 <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                  {agent.name} runs commands, code, and browser sessions inside an isolated Linux sandbox. Watch or take over the screen live anytime.
+                  {effectiveAgent.name} runs commands, code, and browser sessions inside an isolated Linux sandbox. Watch or take over the screen live anytime.
                 </p>
                 <div className="mt-4 flex flex-wrap gap-2">
                   {onToggleLiveScreen ? (
-                    <button
+                    <Button
                       type="button"
+                      size="sm"
                       onClick={() => {
                         onToggleLiveScreen()
                         onClose()
                       }}
-                      className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-primary px-4 text-xs font-semibold text-primary-foreground hover:bg-primary/90"
+                      className="h-9 gap-1.5 rounded-xl px-4 text-xs font-semibold"
                     >
                       <Monitor className="size-3.5" /> Toggle Live Screen
-                    </button>
+                    </Button>
                   ) : null}
                   <Link
                     href="/app/agent-lab/computer"
@@ -723,14 +881,14 @@ export function AgentSettingsDrawer({
               <div className="rounded-xl border border-[#1652f0]/20 bg-[#eaf1ff]/50 p-3.5 text-xs text-[#0b1f33]">
                 <p className="font-semibold text-[#0f3fc4]">Heartbeat + Zero-Cost Automation Engine</p>
                 <p className="mt-1 text-muted-foreground">
-                  Deterministic recurring jobs run in the Automation Engine at <strong>$0 LLM cost</strong>, and only wake {agent.name}&apos;s heartbeat when real judgment or action is needed.
+                  Deterministic recurring jobs run in the Automation Engine at <strong>$0 LLM cost</strong>, and only wake {effectiveAgent.name}&apos;s heartbeat when real judgment or action is needed.
                 </p>
               </div>
 
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
                   <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                    {agent.name}&apos;s Heartbeat &amp; Routines ({responsibilities.length})
+                    {effectiveAgent.name}&apos;s Heartbeat &amp; Routines ({responsibilities.length})
                   </p>
                   <Link href="/app/agent-lab/agent-calendar" className="text-xs font-medium text-primary hover:underline">
                     Full calendar →
@@ -776,28 +934,29 @@ export function AgentSettingsDrawer({
                     rows={2}
                     value={newRoutinePrompt}
                     onChange={(e) => setNewRoutinePrompt(e.target.value)}
-                    placeholder={`What should ${agent.name} do on this schedule?`}
+                    placeholder={`What should ${effectiveAgent.name} do on this schedule?`}
                     aria-label="Routine instruction"
                     data-testid="schedule-prompt-input"
                     className="w-full rounded-lg border border-border bg-white p-2.5 text-xs text-foreground outline-none focus:border-primary"
                   />
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs text-primary">{routineNotice || ''}</span>
-                    <button
+                    <Button
                       type="submit"
+                      size="sm"
                       data-testid="schedule-create-btn"
                       disabled={creatingRoutine || !newRoutineTitle.trim() || !newRoutinePrompt.trim()}
-                      className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-semibold text-primary-foreground transition hover:bg-primary/90 disabled:opacity-50"
+                      className="h-8 gap-1.5 rounded-lg px-3 text-xs font-semibold"
                     >
                       <Plus className="size-3.5" />
                       <span>{creatingRoutine ? 'Scheduling…' : 'Add Routine'}</span>
-                    </button>
+                    </Button>
                   </div>
                 </form>
 
                 {responsibilities.length === 0 ? (
                   <p className="rounded-xl border border-dashed border-border p-3 text-xs text-muted-foreground">
-                    No recurring heartbeat routines scheduled for {agent.name} yet. Create one above or ask {agent.name} in chat.
+                    No recurring heartbeat routines scheduled for {effectiveAgent.name} yet. Create one above or ask {effectiveAgent.name} in chat.
                   </p>
                 ) : (
                   responsibilities.map((r) => (
@@ -808,17 +967,19 @@ export function AgentSettingsDrawer({
                           {r.schedule || 'Recurring'} {r.next_run ? `· Next: ${r.next_run}` : ''}
                         </p>
                       </div>
-                      <button
+                      <Button
                         type="button"
+                        size="xs"
+                        variant="outline"
                         aria-label={`Delete ${r.title || r.name || 'routine'}`}
                         data-testid={`delete-routine-${r.id}`}
                         disabled={deletingRoutineId === r.id}
                         onClick={() => void handleDeleteRoutine(r.id)}
-                        className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-border bg-white px-2 text-[11px] font-medium text-muted-foreground transition hover:border-destructive/40 hover:bg-destructive/5 hover:text-destructive disabled:opacity-50"
+                        className="h-7 shrink-0 gap-1 rounded-lg px-2 text-[11px] font-medium text-muted-foreground hover:border-destructive/40 hover:bg-destructive/5 hover:text-destructive"
                       >
                         <Trash2 className="size-3" />
                         <span>{deletingRoutineId === r.id ? 'Removing…' : 'Delete'}</span>
-                      </button>
+                      </Button>
                     </div>
                   ))
                 )}
@@ -853,6 +1014,234 @@ export function AgentSettingsDrawer({
               </div>
             </div>
           ) : null}
+
+          {tab === 'import-memory' ? (
+            <div className="space-y-4" data-testid="settings-panel-import-memory">
+              <div className="rounded-xl border border-blue-200/70 bg-blue-50/50 p-3.5 text-xs text-[#0b1f33] dark:border-blue-500/30 dark:bg-blue-500/10 dark:text-foreground">
+                <p className="font-semibold text-blue-700 dark:text-blue-300">Import memory from another assistant</p>
+                <p className="mt-1 text-muted-foreground">
+                  Bring over your profile, standing preferences, or notes from ChatGPT, Claude, or another assistant directly into {effectiveAgent.name}&apos;s MEMORY.md.
+                </p>
+              </div>
+
+              <div className="space-y-2">
+                <Label className="text-xs font-medium">Source assistant</Label>
+                <Select value={importSource} onValueChange={(v) => v && setImportSource(v)}>
+                  <SelectTrigger className="h-8 w-full max-w-xs text-xs">
+                    <SelectValue placeholder="Choose source" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="chatgpt" className="text-xs">ChatGPT / OpenAI Memory</SelectItem>
+                    <SelectItem value="claude" className="text-xs">Claude / CLAUDE.md</SelectItem>
+                    <SelectItem value="markdown" className="text-xs">Markdown / Plain text notes</SelectItem>
+                    <SelectItem value="json" className="text-xs">JSON export</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <Label htmlFor="import-memory-textarea" className="text-xs font-medium">Paste memory or upload a file</Label>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    className="h-7 gap-1.5 rounded-lg px-2.5 text-[11px] font-medium"
+                    data-testid="import-memory-upload"
+                    onClick={() => importFileRef.current?.click()}
+                  >
+                    <Upload className="size-3 text-blue-600" />
+                    Upload .md / .txt / .json
+                  </Button>
+                  <input
+                    ref={importFileRef}
+                    type="file"
+                    accept=".md,.txt,.json"
+                    className="hidden"
+                    tabIndex={-1}
+                    aria-hidden="true"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0]
+                      if (!file) return
+                      void file.text().then((txt) => setImportText(txt))
+                      e.target.value = ''
+                    }}
+                  />
+                </div>
+                <Textarea
+                  id="import-memory-textarea"
+                  rows={7}
+                  value={importText}
+                  onChange={(e) => setImportText(e.target.value)}
+                  placeholder="Paste facts, preferences, business context, or memory entries here…"
+                  className="text-xs"
+                />
+              </div>
+
+              {importStatus ? (
+                <div
+                  className={cn(
+                    'rounded-xl border px-3 py-2 text-xs',
+                    importStatus.kind === 'ok'
+                      ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                      : 'border-amber-200 bg-amber-50 text-amber-800',
+                  )}
+                >
+                  {importStatus.message}
+                </div>
+              ) : null}
+
+              <div className="flex justify-end">
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={!importText.trim() || importingMemory}
+                  onClick={() => void handleImportMemory()}
+                  className="gap-1.5 bg-blue-600 text-white hover:bg-blue-700"
+                >
+                  <Upload className="size-3.5" />
+                  {importingMemory ? 'Importing…' : 'Import into MEMORY.md'}
+                </Button>
+              </div>
+            </div>
+          ) : null}
+
+          {tab === 'permissions' ? (
+            <div className="space-y-4" data-testid="settings-panel-permissions">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-semibold text-foreground">Permissions &amp; Approval Rules</h3>
+                  <p className="text-xs text-muted-foreground">Control when {effectiveAgent.name} must pause and ask before acting.</p>
+                </div>
+                <Button size="xs" variant="outline" render={<Link href="/app/agent-lab/permissions" />}>
+                  Full permissions →
+                </Button>
+              </div>
+              <div className="space-y-2 rounded-xl border border-border bg-[#f8fafc] p-3.5 dark:bg-muted/20">
+                <div className="flex items-center justify-between gap-3 py-1">
+                  <div>
+                    <p className="text-xs font-medium text-foreground">Ask before sending external messages</p>
+                    <p className="text-[11px] text-muted-foreground">Emails, Slack messages, SMS, and social posts require approval.</p>
+                  </div>
+                  <Switch checked={askBeforeSend} onCheckedChange={setAskBeforeSend} />
+                </div>
+                <Separator />
+                <div className="flex items-center justify-between gap-3 py-1">
+                  <div>
+                    <p className="text-xs font-medium text-foreground">Ask before spending or changing billing</p>
+                    <p className="text-[11px] text-muted-foreground">Block purchases, paid signups, and plan changes without approval.</p>
+                  </div>
+                  <Switch checked={askBeforeSpend} onCheckedChange={setAskBeforeSpend} />
+                </div>
+              </div>
+            </div>
+          ) : null}
+
+          {tab === 'usage' ? (
+            <div className="space-y-4" data-testid="settings-panel-usage">
+              <div>
+                <h3 className="text-sm font-semibold text-foreground">Usage &amp; Linked Devices</h3>
+                <p className="text-xs text-muted-foreground">Track agent runs, compute, and devices linked to {effectiveAgent.name}.</p>
+              </div>
+              {usageState.loading ? (
+                <div className="rounded-xl border border-border p-5 text-center text-xs text-muted-foreground">
+                  Loading usage data…
+                </div>
+              ) : usageState.error ? (
+                <div className="rounded-xl border border-dashed border-border bg-muted/20 p-5 text-center">
+                  <BarChart3 className="mx-auto mb-2 size-5 text-muted-foreground/70" />
+                  <p className="text-xs font-medium text-foreground">Usage data unavailable locally</p>
+                  <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">{usageState.error}</p>
+                </div>
+              ) : (
+                <div className="rounded-xl border border-border bg-[#f8fafc] p-4 text-xs dark:bg-muted/20">
+                  <p className="font-medium text-foreground">Live usage connected</p>
+                  <pre className="mt-2 overflow-x-auto rounded-lg bg-white p-2.5 font-mono text-[11px] text-muted-foreground dark:bg-background">
+                    {JSON.stringify(usageState.data, null, 2)}
+                  </pre>
+                </div>
+              )}
+              <div className="rounded-xl border border-border bg-white p-3.5 dark:bg-card">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-semibold text-foreground">Linked devices</p>
+                    <p className="text-[11px] text-muted-foreground">Devices authorized to route tasks and usage to {effectiveAgent.name}.</p>
+                  </div>
+                  <Badge variant="secondary" className="text-[10px]">Web session</Badge>
+                </div>
+              </div>
+            </div>
+          ) : null}
+
+          {tab === 'notifications' ? (
+            <div className="space-y-4" data-testid="settings-panel-notifications">
+              <div>
+                <h3 className="text-sm font-semibold text-foreground">Notifications</h3>
+                <p className="text-xs text-muted-foreground">Choose when Transovo alerts you about {effectiveAgent.name}.</p>
+              </div>
+              <div className="space-y-2 rounded-xl border border-border bg-[#f8fafc] p-3.5 dark:bg-muted/20">
+                <div className="flex items-center justify-between gap-3 py-1">
+                  <div>
+                    <p className="text-xs font-medium text-foreground">Desktop notifications</p>
+                    <p className="text-[11px] text-muted-foreground">Alert when a background run finishes.</p>
+                  </div>
+                  <Switch checked={notifyDesktop} onCheckedChange={setNotifyDesktop} />
+                </div>
+                <Separator />
+                <div className="flex items-center justify-between gap-3 py-1">
+                  <div>
+                    <p className="text-xs font-medium text-foreground">Needs-you approval alerts</p>
+                    <p className="text-[11px] text-muted-foreground">Notify immediately when the agent waits for your approval.</p>
+                  </div>
+                  <Switch checked={notifyApprovals} onCheckedChange={setNotifyApprovals} />
+                </div>
+                <Separator />
+                <div className="flex items-center justify-between gap-3 py-1">
+                  <div>
+                    <p className="text-xs font-medium text-foreground">Scheduled routine digests</p>
+                    <p className="text-[11px] text-muted-foreground">Send a summary after scheduled routines run.</p>
+                  </div>
+                  <Switch checked={notifySchedules} onCheckedChange={setNotifySchedules} />
+                </div>
+              </div>
+            </div>
+          ) : null}
+
+          {tab === 'appearance' ? (
+            <div className="space-y-4" data-testid="settings-panel-appearance">
+              <div>
+                <h3 className="text-sm font-semibold text-foreground">Appearance</h3>
+                <p className="text-xs text-muted-foreground">Tune the Transovo agent workspace look and density.</p>
+              </div>
+              <div className="space-y-3 rounded-xl border border-border bg-[#f8fafc] p-3.5 dark:bg-muted/20">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <p className="text-xs font-medium text-foreground">Theme</p>
+                    <p className="text-[11px] text-muted-foreground">Match your system or pick a fixed appearance.</p>
+                  </div>
+                  <Select value={themePref} onValueChange={(v) => v && setThemePref(v)}>
+                    <SelectTrigger className="h-8 w-36 bg-white text-xs dark:bg-background">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="system" className="text-xs">Follow System</SelectItem>
+                      <SelectItem value="light" className="text-xs">Light</SelectItem>
+                      <SelectItem value="dark" className="text-xs">Dark</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <Separator />
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <p className="text-xs font-medium text-foreground">Compact layout</p>
+                    <p className="text-[11px] text-muted-foreground">Tighter padding across threads, header, and side panels.</p>
+                  </div>
+                  <Switch checked={compactMode} onCheckedChange={setCompactMode} />
+                </div>
+              </div>
+            </div>
+          ) : null}
+          </div>
         </div>
       </div>
     </div>

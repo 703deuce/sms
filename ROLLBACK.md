@@ -160,3 +160,65 @@ D=/workspace/menu-nav-dec24/new-app/components/agent-lab
 cp -a $B/code/code-workspace.tsx $B/code/code-preview.tsx $D/code/
 cp -a $B/code-mode/code-panel.tsx $D/builder/code-mode/code-panel.tsx
 ```
+
+## Roll back Regular Agent Page Revamp (started 6:59 AM ET, Dec 25, 2026)
+Backup of the original files before this pass: `/workspace/menu-nav-dec24-notes/backup-agent-revamp-dec25/`
+
+To undo all changes from this pass:
+```bash
+B=/workspace/menu-nav-dec24-notes/backup-agent-revamp-dec25
+APP=/workspace/menu-nav-dec24/new-app
+cp "$B/agent-lab-chat.tsx" "$APP/components/agent-lab/agent-lab-chat.tsx"
+cp "$B/agent-settings-drawer.tsx" "$APP/components/agent-lab/agent-settings-drawer.tsx"
+cp "$B/sidebar-nav.ts" "$APP/lib/sidebar-nav.ts"
+rm -f "$APP/components/agent-lab/agent-voice-call-dialog.tsx"       "$APP/components/agent-lab/agent-meetings-sheet.tsx"       "$APP/components/agent-lab/agent-group-chat-dialog.tsx"       "$APP/components/agent-lab/agent-file-code-viewer.tsx"       "$APP/components/agent-lab/agent-activity-panel.tsx" \
+      "$APP/components/agent-lab/agent-workspace-dock.tsx"
+```
+
+### Follow-up: header, terminal, and shadcn fixes (7:19 AM ET, Dec 25, 2026)
+Backup of the first revamp batch, taken before this follow-up: `/workspace/menu-nav-dec24-notes/backup-agent-revamp-dec25/before-header-terminal-fix-0719/`
+
+What changed in this follow-up:
+- `agent-lab-chat.tsx`: desktop header stays on one row and no longer shrinks the agent name. When the chat column is narrower than 900px (for example with the right dock open), the header action labels hide and the buttons become icons. The Panels menu now also lists Voice call, Meetings, Group chat, Connections, Settings, Import memory, and Usage. Its labels are wrapped in `DropdownMenuGroup`, which fixes a Base UI menu error.
+- `agent-lab-chat.tsx`: the terminal receives `activeId` only when it is a UUID. Otherwise it shows a calm empty state ("The terminal opens once this chat starts") instead of "Invalid project id".
+- `agent-lab-chat.tsx`: the pinned and unpinned thread rows now use the shadcn `Button`.
+- `agent-settings-drawer.tsx`: the Import Memory upload control is a shadcn `Button` that opens a hidden file input.
+
+To undo only this follow-up and keep the first revamp batch:
+```bash
+B=/workspace/menu-nav-dec24-notes/backup-agent-revamp-dec25/before-header-terminal-fix-0719
+APP=/workspace/menu-nav-dec24/new-app
+cp "$B/agent-lab-chat.tsx" "$APP/components/agent-lab/agent-lab-chat.tsx"
+cp "$B/agent-settings-drawer.tsx" "$APP/components/agent-lab/agent-settings-drawer.tsx"
+```
+To undo the whole revamp, use the commands in the section above.
+
+### Follow-up: professional chat restyle (7:30 AM ET, Dec 25, 2026)
+Backup taken before this follow-up: `/workspace/menu-nav-dec24-notes/backup-agent-revamp-dec25/before-chat-tighten-0730/` (contains `agent-lab-chat.tsx`, `agent-lab-markdown.css`, `ROLLBACK.md` as they were after the 7:19 AM header/terminal fix).
+
+What changed in this follow-up:
+- `agent-lab-chat.tsx`: the page root now has `data-agent-lab-page`, used to scope the chat styles below to the regular agent page only.
+- `agent-lab-markdown.css`: new scoped rules. User messages are a light blue gradient with dark navy text and a thin blue border instead of a bright blue pill. Agent messages are a white card with a hairline border and soft shadow instead of a gray box. Corners are 14px with a small 6px tail corner, text is 14px. Dark mode user messages get a soft blue tint.
+- `agent-lab-chat.tsx`: the composer is slightly slimmer with a soft blue lift shadow. The message column is a bit narrower with tighter gaps. The empty-state shortcut chips are slimmer rounded rectangles instead of pills.
+- `agent-lab-chat.tsx`: raw `<button>` elements were switched to the shadcn `Button` (variant ghost, same classes): Show earlier, file rows, error Dismiss, mobile New Agent, mobile new-chat agent rows, empty-state starter chips, Load older messages, Jump to latest, worker Steer and Stop, and remove attachment.
+
+To undo only this follow-up and keep the earlier revamp work:
+```bash
+B=/workspace/menu-nav-dec24-notes/backup-agent-revamp-dec25/before-chat-tighten-0730
+APP=/workspace/menu-nav-dec24/new-app
+cp "$B/agent-lab-chat.tsx" "$APP/components/agent-lab/agent-lab-chat.tsx"
+cp "$B/agent-lab-markdown.css" "$APP/components/agent-lab/agent-lab-markdown.css"
+```
+
+## Regular Agent Page Visual Elevation, Header/Composer/Card Revamp & shadcn Pass (Dec 25, 2026 ~7:36 AM ET)
+- **Backup folder**: `/workspace/menu-nav-dec24-notes/backups/agent-lab-revamp-20261225-0735/`
+- **Files modified**:
+  - `new-app/components/agent-lab/agent-lab-chat.tsx`
+  - `new-app/components/agent-lab/agent-lab-markdown.css`
+  - `new-app/components/agent-lab/agent-settings-drawer.tsx`
+  - `new-app/components/agent-lab/agent-workspace-dock.tsx`
+- **Summary**: Added Transovo soft-blue gradient canvas and raised surfaces/shadows, uncluttered header to one royal-blue primary Call CTA + unified Terminal/Files/Panels strip + compact Settings icon (with Meetings & Connections in Panels), converted empty-state loose pills to a 2x3 (phone) / 3x2 (desktop) grid of raised shadcn cards, upgraded composer to a slim raised rounded card, fixed oversized mobile copy icons, refined bubble contrast/elevation, and converted all remaining visible raw `<button>` elements in `agent-lab-chat.tsx` and `agent-settings-drawer.tsx` to shadcn `Button`.
+- **Restore command**:
+  ```bash
+  cp /workspace/menu-nav-dec24-notes/backups/agent-lab-revamp-20261225-0735/* /workspace/menu-nav-dec24/new-app/components/agent-lab/
+  ```
