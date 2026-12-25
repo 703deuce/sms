@@ -14,7 +14,7 @@ export async function POST(request: Request, ctx: { params: Promise<{ id: string
     if (!access.ok) return access.response
     const { message: text, files, context, later, plan } = await readMessageRequest(request)
     if (!text && !files.length) return Response.json({ error: 'Message is required' }, { status: 400 })
-    const onHarness = await isHarnessChat(id).catch(() => false)
+    const onHarness = access.chat ? true : await isHarnessChat(id).catch(() => false)
     // A harness chat's folder is private to its customer's user: its attachments are written by the launcher, not the old agent server.
     const saved = files.length ? await saveAttachments(id, files, onHarness ? harnessUploadFile : undefined) : []
     const message = (text || 'Please look at the attached files.') + attachmentNote(saved, { files })
@@ -33,9 +33,16 @@ export async function POST(request: Request, ctx: { params: Promise<{ id: string
         })
       }
       try {
-        const chatMeta = await harnessChat(id).catch(() => undefined)
+        const chatMeta = access.chat ?? (await harnessChat(id).catch(() => undefined))
         const agentPrefix = chatMeta?.profile === 'builder' ? '' : await buildIsolatedAgentPrefix(id, chatMeta?.agentId).catch(() => '')
-        await harnessPrompt(id, agentPrefix + hMessage, { requestId: request.headers.get('x-request-id') ?? undefined, images, later, plan: plan === true })
+        await harnessPrompt(id, agentPrefix + hMessage, {
+          requestId: request.headers.get('x-request-id') ?? undefined,
+          images,
+          later,
+          plan: plan === true,
+          knownTurn: chatMeta?.turn ?? null,
+          reuseWarm: true,
+        })
       } catch (err) {
         if (withContext) await harnessBuilderContext(id, null, true).catch(() => undefined)
         throw err

@@ -401,12 +401,20 @@ async function connect(e: Ensure, _builder = false, onDead?: () => void): Promis
 }
 
 /** Start the chat's host if needed (launcher) and return a connected stock client; `fresh` = the chat is brand new. */
-export async function harness(id: string, opts: { agentId?: string; main?: boolean; profile?: string; customer?: string } = {}): Promise<Client & { fresh: boolean }> {
+export async function harness(id: string, opts: { agentId?: string; main?: boolean; profile?: string; customer?: string; reuseWarm?: boolean } = {}): Promise<Client & { fresh: boolean }> {
+  if (opts.reuseWarm && !opts.profile) {
+    const warm = clients.get(id) ? await clients.get(id)!.catch(() => null) : null
+    if (warm) {
+      touchClient(id)
+      return { ...warm, fresh: false }
+    }
+  }
   // Builder-home pilot (Dec 7 2026): a FRESH Builder chat binds to the paired builder customer 'tony-builder'
   // (broker.json pairedCustomer: tony-builder -> tony), so the Builder runs in its own home with its own profile
   // and memory, sharing the business Brain. The launcher ignores `customer` for a chat already in its registry,
   // so existing builder chats stay bound to the tony home forever; only fresh builder chats land in the new home.
-  const e = await launcher<Ensure>(`/chats/${id}/ensure`, opts.profile === 'builder' && !opts.customer ? { ...opts, customer: 'tony-builder' } : opts)
+  const { reuseWarm: _rw, ...ensureOpts } = opts
+  const e = await launcher<Ensure>(`/chats/${id}/ensure`, ensureOpts.profile === 'builder' && !ensureOpts.customer ? { ...ensureOpts, customer: 'tony-builder' } : ensureOpts)
   chatsCache?.ids.add(id)
   let c = clients.get(id) ? await clients.get(id)!.catch(() => null) : null
   if (!c || c.token !== e.token) {
@@ -455,32 +463,44 @@ export async function promptImages(files: File[]): Promise<PromptImage[]> {
  * turn at its next step and ends a `job_output` wait, so "stop" or a change of plan reaches the agent mid-work. A message to an
  * idle chat is a normal `queue` prompt that starts the next turn. No message text is looked at.
  */
-export async function harnessPrompt(id: string, text: string, opts: { agentId?: string; main?: boolean; profile?: string; timezone?: string; requestId?: string; images?: PromptImage[]; plan?: boolean; later?: boolean } = {}) {
-  const c = await harness(id, { agentId: opts.agentId, main: opts.main, profile: opts.profile })
-  if (c.fresh) ok(await withTimeout(c.remote.session.create({ cwd: HOST_JOBS + id, sessionId: c.sessionId }), 20_000, 'Starting the chat'), 'Starting the chat')
-  const working = c.fresh ? false : (await harnessChatOne(id))?.turn === 'working'
-  if (opts.plan && !working) {
-    // Builder "plan first": the stock plan mode (dsh-plan-mode `/plan <message>`), run as the stock commands RPC exactly as
-    // the web composer runs it. The agent plans, then exit_plan_mode asks for approval through the Builder's plan card.
-    const r = await withTimeout(
-      (c.ctx as any).connection.rpc.call('/api', 'commands/execute', {
-        args: { agentId: c.sessionId, line: `/plan ${text.replaceAll('/workspace/jobs/', HOST_JOBS)}`, submittedAttachments: [] },
-      }),
-      30_000,
-      'Starting the plan',
-    )
-    ok(r, 'Starting the plan')
-    if (r.value?.result?.kind && r.value.result.kind !== 'success') throw new AgentLabError(`Starting the plan failed: ${r.value.result.text ?? r.value.result.kind}`, 502)
-    return
+export async function harnessPrompt(id: string, text: string, opts: { agentId?: string; main?: boolean; profile?: string; timezone?: string; requestId?: string; images?: PromptImage[]; plan?: boolean; later?: boolean; knownTurn?: string | null; reuseWarm?: boolean; client?: Client & { fresh: boolean } } = {}) {
+  const sendWith = async (c: Client & { fresh: boolean }) => {
+    if (c.fresh) ok(await withTimeout(c.remote.session.create({ cwd: HOST_JOBS + id, sessionId: c.sessionId }), 20_000, 'Starting the chat'), 'Starting the chat')
+    const working = c.fresh ? false : (opts.knownTurn !== undefined ? opts.knownTurn === 'working' : (await harnessChatOne(id))?.turn === 'working')
+    if (opts.plan && !working) {
+      // Builder "plan first": the stock plan mode (dsh-plan-mode `/plan <message>`), run as the stock commands RPC exactly as
+      // the web composer runs it. The agent plans, then exit_plan_mode asks for approval through the Builder's plan card.
+      const r: any = await withTimeout(
+        (c.ctx as any).connection.rpc.call('/api', 'commands/execute', {
+          args: { agentId: c.sessionId, line: `/plan ${text.replaceAll('/workspace/jobs/', HOST_JOBS)}`, submittedAttachments: [] },
+        }),
+        30_000,
+        'Starting the plan',
+      )
+      ok(r, 'Starting the plan')
+      if (r.value?.result?.kind && r.value.result.kind !== 'success') throw new AgentLabError(`Starting the plan failed: ${r.value.result.text ?? r.value.result.kind}`, 502)
+      return
+    }
+    ok(await withTimeout(c.remote.session.prompt({
+      requestId: opts.requestId ?? crypto.randomUUID(),
+      sessionId: c.sessionId,
+      // later (Builder item 8): the customer chose "after this run": a stock next-turn queue item they can still edit or remove.
+      mode: working && !opts.later ? 'steer' : 'queue',
+      content: [{ type: 'text', text: text.replaceAll('/workspace/jobs/', HOST_JOBS) }, ...(opts.images ?? [])],
+      ...(opts.timezone ? { clientTimeZone: opts.timezone } : {}),
+    }), 30_000, 'Sending the message'), 'Sending the message')
   }
-  ok(await withTimeout(c.remote.session.prompt({
-    requestId: opts.requestId ?? crypto.randomUUID(),
-    sessionId: c.sessionId,
-    // later (Builder item 8): the customer chose "after this run": a stock next-turn queue item they can still edit or remove.
-    mode: working && !opts.later ? 'steer' : 'queue',
-    content: [{ type: 'text', text: text.replaceAll('/workspace/jobs/', HOST_JOBS) }, ...(opts.images ?? [])],
-    ...(opts.timezone ? { clientTimeZone: opts.timezone } : {}),
-  }), 30_000, 'Sending the message'), 'Sending the message')
+  const usedWarm = Boolean(opts.reuseWarm && !opts.client && clients.has(id))
+  const c = opts.client ?? await harness(id, { agentId: opts.agentId, main: opts.main, profile: opts.profile, reuseWarm: opts.reuseWarm })
+  try {
+    await sendWith(c)
+  } catch (err) {
+    if (!usedWarm) throw err
+    clients.delete(id)
+    clientUsed.delete(id)
+    const freshClient = await harness(id, { agentId: opts.agentId, main: opts.main, profile: opts.profile, reuseWarm: false })
+    await sendWith(freshClient)
+  }
 }
 
 /**

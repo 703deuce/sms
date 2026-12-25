@@ -19,6 +19,9 @@ export type TeammateSummary = {
 }
 
 const injectedVersion = new Map<string, string>()
+const AGENT_META_TTL_MS = 15_000
+let allAgentsCache: { at: number; value: { items: TeammateSummary[]; default_id: string } } | null = null
+const soulCache = new Map<string, { at: number; value: AgentSoulPayload | null }>()
 
 function fastHash(s: string): string {
   let h = 2166136261
@@ -31,19 +34,28 @@ function fastHash(s: string): string {
 
 export async function fetchAgentSoulMemory(agentId: string): Promise<AgentSoulPayload | null> {
   if (!agentId || !/^[A-Za-z0-9_.-]{1,120}$/.test(agentId)) return null
+  const hit = soulCache.get(agentId)
+  if (hit && Date.now() - hit.at < AGENT_META_TTL_MS) return hit.value
   try {
-    return await runnerJson<AgentSoulPayload>(`/gb14/agents/${encodeURIComponent(agentId)}/soul`, { timeoutMs: 5_000 })
+    const val = await runnerJson<AgentSoulPayload>(`/gb14/agents/${encodeURIComponent(agentId)}/soul`, { timeoutMs: 5_000 })
+    soulCache.set(agentId, { at: Date.now(), value: val })
+    if (soulCache.size > 100) {
+      const first = soulCache.keys().next().value
+      if (first) soulCache.delete(first)
+    }
+    return val
   } catch {
     return null
   }
 }
 
 export async function fetchAllAgents(): Promise<{ items: TeammateSummary[]; default_id: string }> {
+  if (allAgentsCache && Date.now() - allAgentsCache.at < AGENT_META_TTL_MS) return allAgentsCache.value
   try {
     const d = await runnerJson<{ items?: Array<{ id: string; name?: string; role?: string; is_default?: boolean }>; default_id?: string }>('/gb14/agents', {
       timeoutMs: 5_000,
     })
-    return {
+    const value = {
       items: (d.items ?? []).filter((a) => a.id !== 'admin').map((a) => ({
         id: a.id,
         name: a.name || a.id,
@@ -52,6 +64,8 @@ export async function fetchAllAgents(): Promise<{ items: TeammateSummary[]; defa
       })),
       default_id: d.default_id && d.default_id !== 'admin' ? d.default_id : ((d.items ?? []).find((a) => a.id !== 'admin')?.id ?? ''),
     }
+    allAgentsCache = { at: Date.now(), value }
+    return value
   } catch {
     return { items: [], default_id: '' }
   }
@@ -62,11 +76,25 @@ export async function fetchAllAgents(): Promise<{ items: TeammateSummary[]; defa
  * Injects on the first turn of a session or whenever SOUL.md / MEMORY.md / roster changes (never bloats unchanged turns).
  */
 export async function buildIsolatedAgentPrefix(conversationId: string, requestedAgentId?: string | null): Promise<string> {
-  const { items, default_id } = await fetchAllAgents()
-  const agentId = (requestedAgentId || default_id || '').trim()
+  const reqId = (requestedAgentId || '').trim()
+  let items: TeammateSummary[]
+  let default_id: string
+  let soulDoc: AgentSoulPayload | null
+  if (reqId) {
+    const [all, soul] = await Promise.all([fetchAllAgents(), fetchAgentSoulMemory(reqId)])
+    items = all.items
+    default_id = all.default_id
+    soulDoc = soul
+  } else {
+    const all = await fetchAllAgents()
+    items = all.items
+    default_id = all.default_id
+    const fallbackId = default_id.trim()
+    if (!fallbackId) return ''
+    soulDoc = await fetchAgentSoulMemory(fallbackId)
+  }
+  const agentId = (reqId || default_id || '').trim()
   if (!agentId) return ''
-
-  const soulDoc = await fetchAgentSoulMemory(agentId)
   if (!soulDoc) return ''
 
   const teammates = items.filter((a) => a.id !== agentId)
