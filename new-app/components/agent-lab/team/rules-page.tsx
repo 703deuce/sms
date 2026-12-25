@@ -43,7 +43,7 @@ function ChannelSelect({ value, onChange }: { value: string; onChange: (v: strin
 }
 
 export function RulesPage() {
-  const rules = usePolled<RulesDoc>(gbUrl('rules'), 30_000)
+  const rules = usePolled<RulesDoc>(gbUrl('rules'))
   const agents = useAgents()
   const nameOf = (id?: string | null) => agents.data?.items.find((a) => a.id === id)?.name
   const [busy, setBusy] = useState(false)

@@ -154,8 +154,6 @@ export function ProgressDock({
   agent = null,
   workerLine = null,
   workerStartedAt = null,
-  onStopWorker,
-  stoppingWorker = false,
 }: {
   items: ProgressItem[]
   live: boolean
@@ -178,10 +176,6 @@ export function ProgressDock({
   workerLine?: string | null
   /** Epoch ms when the active background worker started (drives live elapsed timer). */
   workerStartedAt?: number | null
-  /** Instant 1-click stop handler for an active background worker. */
-  onStopWorker?: () => void
-  /** True while a worker abort request is in flight. */
-  stoppingWorker?: boolean
 }) {
   const derived = useMemo(() => deriveProgress(items, live, { needsYou }), [items, live, needsYou])
   const awaitingNewTurn = useMemo(() => {
@@ -233,20 +227,6 @@ export function ProgressDock({
             </span>
           </span>
           <div className="ml-auto flex shrink-0 items-center gap-1">
-            {onStopWorker ? (
-              <button
-                type="button"
-                disabled={stoppingWorker}
-                onClick={onStopWorker}
-                className="inline-flex h-7 items-center gap-1 rounded-full border border-[#dbe4ef] bg-card px-2.5 text-[11px] font-medium text-muted-foreground transition hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive disabled:opacity-50 dark:border-border"
-                aria-label="Stop background worker"
-                title="Stop background worker immediately"
-                data-testid="worker-status-stop"
-              >
-                {stoppingWorker ? <Loader2 className="size-3 animate-spin" /> : <Square className="size-2.5 fill-current" />}
-                <span>Stop</span>
-              </button>
-            ) : null}
             <button
               type="button"
               className="inline-flex size-7 shrink-0 items-center justify-center rounded-full text-muted-foreground/70 transition hover:bg-primary/10 hover:text-foreground max-md:size-9"

@@ -2,7 +2,7 @@
 import { agentFileUrl } from '@/lib/agent-lab/file-url'
 
 import Link from 'next/link'
-import { useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import {
   Activity,
   BriefcaseBusiness,
@@ -53,7 +53,8 @@ import { AgentScopeSwitcher, AgentTag, ownedByScope, useAgentScope } from './age
 import { Dot, Drawer, Kpi, KpiGrid, Panel, PropList, SearchBox, Segmented, StackedColumns, TONE_BAR, Toolbar, dayHeading, plainError, plainSummary } from './ops-kit'
 import { calItemOwned, useRunFlags, useWeekStats, type CalItem } from './use-week'
 import { OpsCard, OpsEmpty, OpsError, OpsLoading, OpsPage, Pill, SectionHeading } from './ops-ui'
-import { useOverview, usePolled } from './use-ops-data'
+import { NEEDS_YOU_CHANGED, useOverview, usePolled } from './use-ops-data'
+import { approvalContract, blockedContract, changeContract, finishedContract, questionContract, type SurfaceContract } from '@/lib/agent-lab/needs-you-contract'
 
 const chatLink = cn(buttonVariants({ variant: 'outline', size: 'sm' }))
 
@@ -67,6 +68,29 @@ function NewResponsibilityButton() {
 }
 
 // ---------------- Needs you ----------------
+
+/** P2-03: "Here's what I did" / "Here's what I need" lines on a Needs-you item. */
+function SurfaceLines({ contract }: { contract: SurfaceContract }) {
+  return (
+    <dl className="flex flex-col gap-1.5 rounded-lg border border-border/70 bg-muted/30 px-3 py-2 text-sm" data-testid="surface-contract">
+      <div className="flex flex-col gap-0.5 sm:flex-row sm:gap-2">
+        <dt className="shrink-0 font-medium text-foreground">Here&apos;s what I did</dt>
+        <dd className="min-w-0 whitespace-pre-wrap text-muted-foreground">{contract.did}</dd>
+      </div>
+      {contract.need ? (
+        <div className="flex flex-col gap-0.5 sm:flex-row sm:gap-2">
+          <dt className="shrink-0 font-medium text-foreground">Here&apos;s what I need</dt>
+          <dd className="min-w-0 whitespace-pre-wrap text-foreground">{contract.need}</dd>
+        </div>
+      ) : null}
+    </dl>
+  )
+}
+
+function noteNeedsYouChanged() {
+  window.dispatchEvent(new Event(NEEDS_YOU_CHANGED))
+}
+
 
 function QuestionCard({ q, onAnswered }: { q: OpsQuestion; onAnswered: () => void }) {
   const [text, setText] = useState('')
@@ -85,6 +109,7 @@ function QuestionCard({ q, onAnswered }: { q: OpsQuestion; onAnswered: () => voi
       const body = (await res.json().catch(() => ({}))) as { error?: string; ok?: boolean }
       if (!res.ok || !body.ok) throw new Error(body.error || 'This question was already answered or has expired.')
       onAnswered()
+      noteNeedsYouChanged()
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Could not send your answer')
     } finally {
@@ -100,6 +125,7 @@ function QuestionCard({ q, onAnswered }: { q: OpsQuestion; onAnswered: () => voi
         </div>
         <Pill tone="warning">Question</Pill>
       </div>
+      <SurfaceLines contract={questionContract(displayName(q.title), q.question)} />
       {q.choices.length > 0 && (
         <div className="flex flex-wrap gap-2">
           {q.choices.map((c) => (
@@ -152,6 +178,7 @@ function ApprovalCard({ a, onDone }: { a: Approval; onDone: () => void }) {
       }
       await gbPost(`permissions/approvals/${encodeURIComponent(a.id)}/decide`, body)
       onDone()
+      noteNeedsYouChanged()
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'That did not go through')
     } finally {
@@ -168,6 +195,7 @@ function ApprovalCard({ a, onDone }: { a: Approval; onDone: () => void }) {
         </div>
         <Pill tone="warning">Approval</Pill>
       </div>
+      <SurfaceLines contract={approvalContract(displayName(a.title), a.consequence)} />
       {money && (
         <div className="grid grid-cols-2 gap-2 sm:max-w-sm">
           <label className="text-xs text-muted-foreground">
@@ -206,6 +234,7 @@ function ChangeCard({ c, onDone }: { c: PendingChange; onDone: () => void }) {
     try {
       await gbPost(`permissions/pending-changes/${encodeURIComponent(c.id)}/${what}`)
       onDone()
+      noteNeedsYouChanged()
     } finally {
       setBusy(false)
     }
@@ -216,6 +245,7 @@ function ChangeCard({ c, onDone }: { c: PendingChange; onDone: () => void }) {
         <p className="min-w-0 text-sm font-medium">{c.summary}</p>
         <Pill tone="warning">Permission change</Pill>
       </div>
+      <SurfaceLines contract={changeContract(c.summary)} />
       <div className="flex flex-wrap gap-2">
         <button type="button" disabled={busy} onClick={() => void go('confirm')} className={buttonVariants({ size: 'sm' })}>
           Confirm
@@ -237,9 +267,9 @@ type GbNeed = { id: string; kind: string; title: string; body?: string; created_
 
 export function NeedsYouPage() {
   const { data, error, loading, reload } = useOverview()
-  const appr = usePolled<{ items: Approval[] }>(gbUrl('permissions/approvals?status=pending'), 15_000)
-  const changes = usePolled<{ items: PendingChange[] }>(gbUrl('permissions/pending-changes'), 30_000)
-  const needs = usePolled<{ items: GbNeed[] }>(gbUrl('needs-you'), 30_000)
+  const appr = usePolled<{ items: Approval[] }>(gbUrl('permissions/approvals?status=pending'))
+  const changes = usePolled<{ items: PendingChange[] }>(gbUrl('permissions/pending-changes'))
+  const needs = usePolled<{ items: GbNeed[] }>(gbUrl('needs-you'))
   const flags = useRunFlags()
   const scope = useAgentScope()
   // "Handled without you" counts only this agent's work (same rule as below).
@@ -255,7 +285,7 @@ export function NeedsYouPage() {
   const local = recentFailures(data?.runs ?? []).filter((r) => !flags.hiddenRuns.has(r.id) && mine(r.id))
   // Problems: recent failed runs plus the server's own Needs-you failures and connection problems (deduplicated by run).
   const problems = useMemo(() => {
-    const out: { id: string; title: string; body: string; at: string | null; conversationId: string | null }[] = local.map((r) => ({
+    const out: { id: string; title: string; body: string; at: string | null; conversationId: string | null; connection?: boolean }[] = local.map((r) => ({
       id: r.id,
       title: displayName(r.title) || 'Task',
       body: plainError(r.error),
@@ -271,6 +301,7 @@ export function NeedsYouPage() {
         id: n.run_id || n.id,
         title: displayName(n.title.replace(/^Could not finish:\s*/i, '')) || 'Task',
         body: n.kind === 'connection' ? 'An app needs to be reconnected before this can continue.' : plainError(n.body),
+        connection: n.kind === 'connection',
         at: fromUnix(n.created_at),
         conversationId: n.conversation_id ?? null,
       })
@@ -278,6 +309,35 @@ export function NeedsYouPage() {
     return out
   }, [local, needs.data, scope.agentId, scope.defaultId, flags])
   const total = questions.length + problems.length + approvals.length + pendingChanges.length
+  // Finished work for this agent, newest first: each one says "Here's what I did" and needs nothing.
+  const finished = useMemo(() => {
+    const rows = (data?.runs ?? []).filter((r) => !r.helper && !flags.hiddenRuns.has(r.id) && runState(r.status) === 'done' && mine(r.id))
+    return rows
+      .sort((a, b) => new Date(b.finishedAt ?? b.createdAt).getTime() - new Date(a.finishedAt ?? a.createdAt).getTime())
+      .slice(0, 3)
+  }, [data, flags, scope.agentId, scope.defaultId]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Push updates for this page: follow each in-scope agent's main chat live stream (SSE) and refresh when that chat's
+  // status, items, or questions change. No timer.
+  const liveIds = useMemo(() => {
+    const agents = scope.agentId ? scope.agents.filter((a) => a.id === scope.agentId) : scope.agents
+    const ids = agents.map((a) => a.conversation_id).filter((id): id is string => Boolean(id))
+    return Array.from(new Set(ids)).slice(0, 8)
+  }, [scope.agentId, scope.agents])
+  useEffect(() => {
+    if (!liveIds.length || typeof EventSource === 'undefined') return
+    const sources = liveIds.map((id) => {
+      const es = new EventSource(`/api/agent-lab/conversations/${encodeURIComponent(id)}/live`)
+      const bump = () => window.dispatchEvent(new Event(NEEDS_YOU_CHANGED))
+      es.addEventListener('status', bump)
+      es.addEventListener('questions', bump)
+      es.addEventListener('items', bump)
+      return es
+    })
+    return () => {
+      for (const es of sources) es.close()
+    }
+  }, [liveIds])
   const handled = week.stats ? week.stats.totals.done + week.stats.totals.warning : null
   return (
     <OpsPage agentScoped icon={Inbox} title="Needs you" description="Only what your agent can't decide or couldn't fix. Work you've already authorized never waits here."
@@ -295,7 +355,7 @@ export function NeedsYouPage() {
         <OpsLoading />
       ) : data && data.questions === null && data.runs === null ? (
         <OpsError message="This list is temporarily unavailable." onRetry={reload} />
-      ) : total === 0 ? (
+      ) : total === 0 && finished.length === 0 ? (
         <OpsEmpty
           icon={Sparkles}
           title="All clear"
@@ -340,6 +400,9 @@ export function NeedsYouPage() {
                       <div className="min-w-0 flex-1">
                         <p className="text-sm font-medium">{r.title}</p>
                         {r.body && <p className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">{r.body}</p>}
+                        <div className="mt-2">
+                          <SurfaceLines contract={blockedContract(r.title, r.body, Boolean(r.connection))} />
+                        </div>
                         <p className="mt-1 text-[11px] text-muted-foreground">{formatWhen(r.at)}</p>
                       </div>
                       <Link href={r.conversationId ? chatHref(r.conversationId) : '/app/agent-lab'} className={chatLink}>
@@ -348,6 +411,28 @@ export function NeedsYouPage() {
                     </div>
                   ))}
                 </div>
+              </section>
+            )}
+            {finished.length > 0 && (
+              <section className="flex flex-col gap-3" data-testid="needs-you-finished">
+                <SectionHeading title="Recently finished" count={finished.length} />
+                {finished.map((r) => (
+                  <OpsCard key={r.id} className="flex flex-col gap-2">
+                    <div className="flex items-start justify-between gap-3">
+                      <p className="min-w-0 text-sm font-medium">{displayName(r.title) || 'Finished task'}</p>
+                      <Pill tone="success">Finished</Pill>
+                    </div>
+                    <SurfaceLines contract={finishedContract(displayName(r.title), plainSummary(r.progress))} />
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-[11px] text-muted-foreground">{formatWhen(r.finishedAt ?? r.createdAt)}</p>
+                      {r.conversationId ? (
+                        <Link href={chatHref(r.conversationId)} className={cn(chatLink, 'max-md:min-h-11')}>
+                          Open chat
+                        </Link>
+                      ) : null}
+                    </div>
+                  </OpsCard>
+                ))}
               </section>
             )}
           </div>
@@ -808,7 +893,7 @@ function ActivityDrawer({ item, onClose }: { item: GbActivity | null; onClose: (
 }
 
 export function ActivityPage() {
-  const feed = usePolled<{ items: GbActivity[] }>(gbUrl('activity?limit=100&group=1'), 20_000)
+  const feed = usePolled<{ items: GbActivity[] }>(gbUrl('activity?limit=100&group=1'))
   const [filter, setFilter] = useState<ActFilter>('all')
   const [source, setSource] = useState<string>('all')
   const [q, setQ] = useState('')
@@ -994,7 +1079,7 @@ export function CalendarPage() {
   const from = month ? startOfWeek(monthStart) : startOfWeek(new Date())
   if (!month) from.setDate(from.getDate() + offset * 7)
   const fromTs = Math.floor(from.getTime() / 1000)
-  const cal = usePolled<{ items: CalItem[] }>(gbUrl(`calendar?from=${fromTs}&to=${fromTs + span * 86400}&tasks=1`), 60_000)
+  const cal = usePolled<{ items: CalItem[] }>(gbUrl(`calendar?from=${fromTs}&to=${fromTs + span * 86400}&tasks=1`))
   const days = Array.from({ length: span }, (_, i) => {
     const d = new Date(from)
     d.setDate(from.getDate() + i)

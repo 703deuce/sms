@@ -1,6 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { subscribeAgentsEvents } from '@/lib/agent-lab-agents-events'
 import type { Overview } from '@/lib/agent-lab/ops'
 
 export type Loadable<T> = { data: T | null; error: string | null; loading: boolean; reload: () => void }
@@ -11,15 +12,22 @@ export type Loadable<T> = { data: T | null; error: string | null; loading: boole
  */
 export const LIVE_ACTIVITY = 'agentlab:live-activity'
 
+/** Fired in this tab after the customer answers, approves, or otherwise changes what Needs you shows. */
+export const NEEDS_YOU_CHANGED = 'agentlab:needs-you-changed'
+
+/** Fired in this tab when the agent team list changes (same name as components/agent-lab/team/use-team.ts). */
+const TEAM_CHANGED = 'agentlab:team-changed'
+
 /** Reloads triggered by LIVE_ACTIVITY or the tab coming back are spaced at least this far apart per endpoint. */
 const MIN_RELOAD_GAP_MS = 2_000
 
 /**
- * Loads one JSON endpoint. No timer: it loads when the page opens, when the customer comes back to the tab, when a chat
- * on this page reports agent activity (LIVE_ACTIVITY), and when the page calls reload() after its own change.
- * `_intervalMs` is ignored (kept so callers did not have to change); timers were removed on purpose (Nov 29, 2026).
+ * Loads one JSON endpoint. No timer and no polling: it loads when the page opens, when the customer comes back to the tab,
+ * when a chat on this page reports agent activity (LIVE_ACTIVITY), when the team changes (TEAM_CHANGED), when this tab
+ * changes Needs-you data (NEEDS_YOU_CHANGED), when the shared agent-list SSE stream pushes a change, and when the page
+ * calls reload() after its own change.
  */
-export function usePolled<T>(url: string | null, _intervalMs?: number): Loadable<T> {
+export function usePolled<T>(url: string | null): Loadable<T> {
   const [data, setData] = useState<T | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(Boolean(url))
@@ -64,11 +72,18 @@ export function usePolled<T>(url: string | null, _intervalMs?: number): Loadable
       if (document.visibilityState === 'visible') maybe()
     }
     window.addEventListener(LIVE_ACTIVITY, maybe)
+    window.addEventListener(TEAM_CHANGED, maybe)
+    window.addEventListener(NEEDS_YOU_CHANGED, maybe)
     window.addEventListener('focus', maybe)
     document.addEventListener('visibilitychange', onVis)
+    // Shared SSE singleton (/api/agent-lab/gb14/agents/events): one connection for the page, no timers.
+    const offSse = subscribeAgentsEvents(maybe)
     return () => {
       alive.current = false
+      offSse()
       window.removeEventListener(LIVE_ACTIVITY, maybe)
+      window.removeEventListener(TEAM_CHANGED, maybe)
+      window.removeEventListener(NEEDS_YOU_CHANGED, maybe)
       window.removeEventListener('focus', maybe)
       document.removeEventListener('visibilitychange', onVis)
     }

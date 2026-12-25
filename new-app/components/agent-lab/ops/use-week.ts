@@ -37,7 +37,7 @@ export function useWeekStats(keep?: (i: CalItem) => boolean): { stats: WeekStats
     d.setDate(d.getDate() - 6)
     return Math.floor(d.getTime() / 1000)
   }, [])
-  const q = usePolled<{ items: CalItem[] }>(gbUrl(`calendar?from=${from}&to=${from + 8 * 86400}&tasks=1`), 60_000)
+  const q = usePolled<{ items: CalItem[] }>(gbUrl(`calendar?from=${from}&to=${from + 8 * 86400}&tasks=1`))
   const scoped = q.data?.items ? (keep ? q.data.items.filter(keep) : q.data.items) : null
   const stats = (() => {
     if (!scoped) return null
@@ -71,7 +71,7 @@ export type GbOverview = {
 }
 
 export function useGbOverview() {
-  return usePolled<GbOverview>(gbUrl('overview'), 30_000)
+  return usePolled<GbOverview>(gbUrl('overview'))
 }
 
 export type RunFlags = {
@@ -93,7 +93,7 @@ type FlagsDoc = {
 
 /** Which runs and responsibilities to hide (video or test work) and which agent owns each, from GET /gb14/run-flags. */
 export function useRunFlags(): RunFlags {
-  const q = usePolled<FlagsDoc>(gbUrl('run-flags'), 60_000)
+  const q = usePolled<FlagsDoc>(gbUrl('run-flags'))
   return useMemo<RunFlags>(() => {
     const hiddenRuns = new Set<string>()
     const hiddenConversations = new Set<string>()

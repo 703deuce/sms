@@ -178,7 +178,7 @@ function ListSection({ f, items, needed, post, busy, nameOf }: { f: BrainField; 
 }
 
 export function BrainPage() {
-  const brain = usePolled<BrainDoc>(gbUrl('brain'), 30_000)
+  const brain = usePolled<BrainDoc>(gbUrl('brain'))
   const agents = useAgents()
   const nameOf = (id?: string | null) => agents.data?.items.find((a) => a.id === id)?.name
   const [busy, setBusy] = useState(false)

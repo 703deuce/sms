@@ -165,7 +165,7 @@ export function YourAgentPage() {
 /* ---------------------------------- profile ---------------------------------- */
 
 function ProfilePanel({ boot, reload }: { boot: Boot; reload: () => Promise<void> }) {
-  const brain = usePolled<BrainDoc>(gbUrl('brain'), 30_000)
+  const brain = usePolled<BrainDoc>(gbUrl('brain'))
   const agents = useAgents()
   const parsed = useMemo(() => parseSections(boot.profile.content), [boot.profile.content])
   const isSkeleton = boot.profile.content.includes('<Agent name>') || boot.profile.content.includes('<name>')

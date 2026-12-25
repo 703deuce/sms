@@ -57,7 +57,7 @@ function Side({ label, side }: { label: string; side: TestSide | null | undefine
 }
 
 export function ImprovementsPage() {
-  const doc = usePolled<ImprovementsDoc>(gbUrl('improvements'), 30_000)
+  const doc = usePolled<ImprovementsDoc>(gbUrl('improvements'))
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const items = doc.data?.items ?? []

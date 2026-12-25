@@ -3,6 +3,7 @@ import { buildIsolatedAgentPrefix } from '@/lib/server/agent-lab-agents'
 import { harnessBuilderContext, harnessChat, harnessPrompt, harnessUploadFile, isHarnessChat, promptImages } from '@/lib/server/agent-lab-harness'
 import { agentLabErrorResponse, agentLabJson, attachmentNote, readMessageRequest, recordCustomerMessage, runnerJson, saveAttachments, userMessage } from '@/lib/server/agent-lab'
 import { requireAgentConversationAccess } from '@/lib/server/agent-lab-workers'
+import { planModeForChat } from '@/lib/agent-lab/plan-mode-gate'
 
 export const dynamic = 'force-dynamic'
 
@@ -39,7 +40,8 @@ export async function POST(request: Request, ctx: { params: Promise<{ id: string
           requestId: request.headers.get('x-request-id') ?? undefined,
           images,
           later,
-          plan: plan === true,
+          // P2-16: only a Builder chat may enter plan mode; an Agent Lab ask never does.
+          plan: planModeForChat(chatMeta?.profile, plan),
           knownTurn: chatMeta?.turn ?? null,
           reuseWarm: true,
         })

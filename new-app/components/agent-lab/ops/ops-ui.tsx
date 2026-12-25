@@ -19,7 +19,7 @@ type Note = { id: number; kind: string; title: string; body: string; createdAt: 
 
 /** Bell with the runner's notifications (finished runs, reminders, failures). Marks all read when opened. */
 export function NotificationsBell() {
-  const { data, reload } = usePolled<{ items: Note[]; unread: number }>('/api/agent-lab/notifications', 30_000)
+  const { data, reload } = usePolled<{ items: Note[]; unread: number }>('/api/agent-lab/notifications')
   const [open, setOpen] = useState(false)
   const unread = data?.unread ?? 0
   const items = data?.items ?? []

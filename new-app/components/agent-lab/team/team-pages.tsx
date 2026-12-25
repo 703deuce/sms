@@ -91,7 +91,7 @@ export function TeamPage() {
   const params = useSearchParams()
   const open = params?.get('agent') ?? null
   const agents = useAgents()
-  const handoffs = usePolled<{ items: Handoff[] }>(gbUrl('delegations?limit=30'), 15_000)
+  const handoffs = usePolled<{ items: Handoff[] }>(gbUrl('delegations?limit=30'))
   const [creating, setCreating] = useState(false)
   const items = agents.data?.items ?? []
   const hs = handoffs.data?.items ?? []
@@ -246,12 +246,11 @@ export function TeamPage() {
 }
 
 function AgentDrawer({ id, onClose, onChanged }: { id: string | null; onClose: () => void; onChanged: () => void }) {
-  const detail = usePolled<AgentDetail>(id ? gbUrl(`agents/${encodeURIComponent(id)}`) : null, 30_000)
-  const skills = usePolled<{ agent: SkillRow[]; global: SkillRow[] }>(id ? gbUrl(`agents/${encodeURIComponent(id)}/skills`) : null, 120_000)
-  const memory = usePolled<{ agent: MemRow[]; shared: MemRow[]; brain: BrainEntry[] }>(id ? gbUrl(`agents/${encodeURIComponent(id)}/memory`) : null, 120_000)
+  const detail = usePolled<AgentDetail>(id ? gbUrl(`agents/${encodeURIComponent(id)}`) : null)
+  const skills = usePolled<{ agent: SkillRow[]; global: SkillRow[] }>(id ? gbUrl(`agents/${encodeURIComponent(id)}/skills`) : null)
+  const memory = usePolled<{ agent: MemRow[]; shared: MemRow[]; brain: BrainEntry[] }>(id ? gbUrl(`agents/${encodeURIComponent(id)}/memory`) : null)
   const resps = usePolled<{ items: { id: string; name?: string; title?: string; schedule?: string; status?: string }[] }>(
     id ? gbUrl(`responsibilities?agent=${encodeURIComponent(id)}`) : null,
-    60_000,
   )
   const a = detail.data
   const [tab, setTab] = useState<'profile' | 'memory' | 'work'>('profile')
@@ -534,7 +533,7 @@ function AgentDrawer({ id, onClose, onChanged }: { id: string | null; onClose: (
 export function GoalsPage() {
   const params = useSearchParams()
   const preset = params?.get('agent') ?? ''
-  const goals = usePolled<{ items: Goal[] }>(gbUrl('goals'), 30_000)
+  const goals = usePolled<{ items: Goal[] }>(gbUrl('goals'))
   const agents = useAgents()
   const team = agents.data?.items ?? []
   const items = goals.data?.items ?? []

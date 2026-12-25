@@ -1,3 +1,4 @@
+import { planModeForChat } from '@/lib/agent-lab/plan-mode-gate'
 import { harness, harnessChats, harnessPrompt, harnessUploadFile, invalidateHarnessChatsCache, noteHarnessChatKnown, promptImages, reasonStatus } from '@/lib/server/agent-lab-harness'
 import { buildIsolatedAgentPrefix } from '@/lib/server/agent-lab-agents'
 import { cleanThreadTitle } from '@/lib/agent-lab/strip-agent-identity'
@@ -101,7 +102,7 @@ export async function POST(request: Request) {
       profile === 'builder' ? Promise.resolve('') : buildIsolatedAgentPrefix(id, agentId).catch(() => ''),
       harness(id, { agentId, main: mainFlag, profile }),
     ])
-    await harnessPrompt(id, agentPrefix + message, { agentId, main: mainFlag, profile, timezone, requestId: crypto.randomUUID(), images, plan: profile === 'builder' && plan === true, client: preparedClient })
+    await harnessPrompt(id, agentPrefix + message, { agentId, main: mainFlag, profile, timezone, requestId: crypto.randomUUID(), images, plan: planModeForChat(profile, plan), client: preparedClient })
     invalidateHarnessChatsCache()
     noteHarnessChatKnown(id, { agentId, profile })
     return Response.json({ id, runId: null })

@@ -105,9 +105,9 @@ function SpendCard({ s, onRevoke, busy }: { s: SpendSummary; onRevoke: () => voi
 }
 
 export function PermissionsPage() {
-  const perms = usePolled<PermissionsDoc>(gbUrl('permissions'), 30_000)
-  const hist = usePolled<{ items: HistoryRow[] }>(gbUrl('permissions/history?limit=50'), 60_000)
-  const conn = usePolled<{ connected?: Record<string, { status?: string }> }>('/api/agent-lab/connections/connected', 60_000)
+  const perms = usePolled<PermissionsDoc>(gbUrl('permissions'))
+  const hist = usePolled<{ items: HistoryRow[] }>(gbUrl('permissions/history?limit=50'))
+  const conn = usePolled<{ connected?: Record<string, { status?: string }> }>('/api/agent-lab/connections/connected')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   const d = perms.data
@@ -353,8 +353,8 @@ export function PermissionsPage() {
 type DesktopStatus = { status?: string | null; message?: string | null; kind?: string | null; error?: string | null }
 
 export function ComputerPage() {
-  const { data, error } = usePolled<DesktopStatus>('/api/agent-lab/desktop/status', 10_000)
-  const jobs = usePolled<{ items: { run_id?: string; title?: string | null; status?: string; started_at?: number | null }[] }>(gbUrl('assignments'), 15_000)
+  const { data, error } = usePolled<DesktopStatus>('/api/agent-lab/desktop/status')
+  const jobs = usePolled<{ items: { run_id?: string; title?: string | null; status?: string; started_at?: number | null }[] }>(gbUrl('assignments'))
   const [showIdleDesktop, setShowIdleDesktop] = useState(false)
   const working = jobs.data?.items ?? []
   const live = working.length > 0 || showIdleDesktop
@@ -524,7 +524,7 @@ export function FilesPage() {
   const params = new URLSearchParams({ limit: String(FILES_PAGE), offset: String(offset) })
   if (kind !== 'all') params.set('kind', kind)
   if (scope.agentId) params.set('agent', scope.agentId)
-  const q = usePolled<FilesDoc>(gbUrl(`files?${params.toString()}`), 60_000)
+  const q = usePolled<FilesDoc>(gbUrl(`files?${params.toString()}`))
   const all = q.data?.items ?? []
   const needle = search.trim().toLowerCase()
   // Search narrows the page that is loaded (the runner has no text search yet).
@@ -725,8 +725,8 @@ function FilesPager({ start, end, total, busy, onPrev, onNext }: { start: number
 // ---------------- Memory & skills ----------------
 
 export function MemoryPage() {
-  const knowledge = usePolled<{ total?: number; items: KnowledgeItem[] }>(gbUrl('knowledge?limit=100'), 60_000)
-  const skills = usePolled<{ items: Skill[] }>(gbUrl('skills'), 60_000)
+  const knowledge = usePolled<{ total?: number; items: KnowledgeItem[] }>(gbUrl('knowledge?limit=100'))
+  const skills = usePolled<{ items: Skill[] }>(gbUrl('skills'))
   const scope = useAgentScope()
   // An agent's memory view is its own facts plus the ones shared by every agent.
   const mem = (knowledge.data?.items ?? []).filter((k) => k.agent_id === 'shared' || inAgentScope(k, scope.agentId))
