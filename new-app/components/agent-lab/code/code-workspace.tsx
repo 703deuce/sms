@@ -70,6 +70,7 @@ import {
 import { previewBase } from '@/components/agent-lab/agent-lab-preview-card'
 import { latestTurn, liveEdits, pendingFiles } from '@/lib/agent-lab/builder-code'
 import { deriveProgress } from '@/lib/agent-lab/progress'
+import { CodeTerminal } from '@/components/agent-lab/code/code-terminal'
 
 type CodeProject = {
   id: string
@@ -821,27 +822,10 @@ export function CodeWorkspace() {
             </div>
           </div>
         ) : rightTab === 'terminal' ? (
-          <div className="flex h-full min-h-0 flex-col bg-[#0f172a] text-slate-100">
-            <div className="flex items-center justify-between border-b border-white/10 px-3 py-2 text-xs text-slate-300">
-              <span className="inline-flex items-center gap-1.5 font-medium"><Terminal className="size-3.5" /> Terminal</span>
-              <span>Commands this coding run actually executed</span>
-            </div>
-            <div className="min-h-0 flex-1 overflow-auto p-3 font-mono text-[12px] leading-5">
-              {terminalCommands.length === 0 ? (
-                <p className="text-slate-400">No shell commands in this run yet.</p>
-              ) : (
-                terminalCommands.map((cmd) => (
-                  <div key={cmd.id} className="mb-3">
-                    <div className="text-emerald-300">$ {cmd.command}</div>
-                    <div className="text-slate-500">Output is not included in the conversation data for this command.</div>
-                  </div>
-                ))
-              )}
-              <p className="mt-4 border-t border-white/10 pt-3 text-[11px] leading-relaxed text-slate-400">
-                This panel is a read-only log of the agent&apos;s real shell commands. There is no interactive terminal endpoint, and successful command output is not sent to the page, so nothing here is typed or invented.
-              </p>
-            </div>
-          </div>
+          <CodeTerminal
+            projectId={projectId}
+            activityKey={`${terminalCommands.length}:${terminalCommands.at(-1)?.id ?? ''}:${items.length}`}
+          />
         ) : (
           <div className="h-full overflow-y-auto p-3">
             <GitHubExportPanel
