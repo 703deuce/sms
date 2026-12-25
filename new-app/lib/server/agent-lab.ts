@@ -129,6 +129,20 @@ function operatorFrontBase(): string {
   return u.toString().replace(/\/+$/, '')
 }
 
+/** Open the operator front listener and return the raw response, so an SSE body can be forwarded without polling. */
+export async function operatorFrontStream(path: string, signal: AbortSignal): Promise<Response> {
+  const { token } = config()
+  try {
+    return await fetch(`${operatorFrontBase()}${path}`, {
+      headers: { 'X-Session-API-Key': token, Accept: 'text/event-stream' },
+      cache: 'no-store',
+      signal,
+    })
+  } catch {
+    throw new AgentLabError('Live browser service unreachable')
+  }
+}
+
 export async function operatorFrontJson<T = unknown>(path: string, init: RequestInit & { timeoutMs?: number } = {}): Promise<T> {
   const { token } = config()
   const headers = new Headers(init.headers)
