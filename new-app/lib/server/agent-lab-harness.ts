@@ -94,6 +94,23 @@ export function invalidateHarnessChatsCache() {
   chatsCache = null
 }
 
+/** Prime per-chat cache right after creating a new harness chat so immediate /live attach avoids a cold lookup. */
+export function noteHarnessChatKnown(id: string, meta?: { agentId?: string | null; profile?: string | null }) {
+  const now = new Date().toISOString()
+  const summary: Chat = {
+    id,
+    agentId: meta?.agentId ?? null,
+    profile: meta?.profile ?? null,
+    createdAt: now,
+    updatedAt: now,
+    running: true,
+    turn: 'working',
+  }
+  if (chatOneCache.size > 500) chatOneCache.clear()
+  chatOneCache.set(id, { at: Date.now(), chat: summary })
+  chatsCache?.ids.add(id)
+}
+
 function refreshHarnessChats(): Promise<Chat[]> {
   if (chatsInflight) return chatsInflight
   // Singleflight deduplication: under 100-1,000 concurrent users, collapse simultaneous cache misses into 1 upstream call.
@@ -309,9 +326,8 @@ export async function harnessVersions(id: string): Promise<AppVersion[]> {
 /** True for chats that run on the harness (everything started since the switch); older chats stay read-only history. */
 export async function isHarnessChat(id: string): Promise<boolean> {
   if (chatsCache?.ids.has(id)) return true
-  if (await harnessChatOne(id)) return true
-  chatsCache = null
-  return (await harnessChats()).some((c) => c.id === id)
+  if (await harnessChatById(id)) return true
+  return false
 }
 
 type Client = { ctx: Context; remote: any; sessionId: string; token: string }
@@ -552,7 +568,7 @@ export type OurLimit = 'paused' | 'budget' | null | undefined
 
 /** The launcher's view of one chat (cached list), including any limit we impose on its customer. */
 export async function harnessChat(id: string): Promise<Chat | undefined> {
-  return (await harnessChatOne(id)) ?? (await harnessChats().catch(() => [] as Chat[])).find((c) => c.id === id)
+  return (await harnessChatById(id)) ?? undefined
 }
 
 /**
@@ -924,7 +940,7 @@ export async function harnessDrafts(
   onText: (t: string, meta?: DraftFrameMeta) => void,
   onReasoning?: (t: string, meta?: DraftFrameMeta) => void,
 ) {
-  const c = await harness(id)
+  const c = await harness(id, { reuseWarm: true })
   const stream = c.remote.session.follow({ address: { kind: 'session', sessionId: c.sessionId }, assistantStream: true, activate: true, maxMessages: 1 }, signal)
   let draft = ''
   let reasoning = ''

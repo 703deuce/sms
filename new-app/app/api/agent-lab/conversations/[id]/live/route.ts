@@ -523,29 +523,29 @@ function harnessLive(id: string, request: Request) {
       const lastId = request.headers.get('last-event-id')
       const afterParam = new URL(request.url).searchParams.get('after')
       const afterMs = Math.max(Date.parse(lastId ?? '') || 0, Date.parse(afterParam ?? '') || 0)
+      // Start live typing deltas immediately in parallel with the durable read feed so first tokens never wait on feed init.
+      void (async () => {
+        while (!closed && !abort.signal.aborted) {
+          await harnessDrafts(id, abort.signal, onText, (reasoningText, rMeta) => {
+            if (isInternalEvaluatorReasoning(reasoningText)) return
+            const clean = redactSecrets(reasoningText)
+            if (clean) lastGoodReasoning = clean
+            send('reasoning', {
+              text: clean,
+              attemptId: rMeta?.attemptId ?? null,
+              revision: rMeta?.revision ?? null,
+              phase: rMeta?.phase ?? 'chunk',
+            })
+          }).catch((err) => {
+            if (!closed && !abort.signal.aborted) console.warn(`[agent-lab live] draft follow ended for ${id}: ${String(err?.message ?? err)}`)
+          })
+          if (closed || abort.signal.aborted) return
+          await new Promise((r) => setTimeout(r, 3_000))
+        }
+      })()
       void (async () => {
         const reader = await openLiveFeed(id, afterMs, HISTORY_TYPES, abort.signal, afterSeq)
         if (!reader) return viaHost()
-        // typing: the host's token deltas only; retried while the stream is open (typing is lost meanwhile, nothing else)
-        void (async () => {
-          while (!closed && !abort.signal.aborted) {
-            await harnessDrafts(id, abort.signal, onText, (reasoningText, rMeta) => {
-              if (isInternalEvaluatorReasoning(reasoningText)) return
-              const clean = redactSecrets(reasoningText)
-              if (clean) lastGoodReasoning = clean
-              send('reasoning', {
-                text: clean,
-                attemptId: rMeta?.attemptId ?? null,
-                revision: rMeta?.revision ?? null,
-                phase: rMeta?.phase ?? 'chunk',
-              })
-            }).catch((err) => {
-              if (!closed && !abort.signal.aborted) console.warn(`[agent-lab live] draft follow ended for ${id}: ${String(err?.message ?? err)}`)
-            })
-            if (closed || abort.signal.aborted) return
-            await new Promise((r) => setTimeout(r, 3_000))
-          }
-        })()
         try {
           for await (const f of feedFrames(reader)) {
             if (closed) break

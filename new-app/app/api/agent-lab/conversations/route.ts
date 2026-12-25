@@ -1,4 +1,4 @@
-import { harness, harnessChats, harnessPrompt, harnessUploadFile, invalidateHarnessChatsCache, promptImages, reasonStatus } from '@/lib/server/agent-lab-harness'
+import { harness, harnessChats, harnessPrompt, harnessUploadFile, invalidateHarnessChatsCache, noteHarnessChatKnown, promptImages, reasonStatus } from '@/lib/server/agent-lab-harness'
 import { buildIsolatedAgentPrefix } from '@/lib/server/agent-lab-agents'
 import { cleanThreadTitle } from '@/lib/agent-lab/strip-agent-identity'
 import { agentLabErrorResponse, attachmentNote, readMessageRequest, redactSecrets, runnerJson, saveAttachments } from '@/lib/server/agent-lab'
@@ -103,6 +103,7 @@ export async function POST(request: Request) {
     ])
     await harnessPrompt(id, agentPrefix + message, { agentId, main: mainFlag, profile, timezone, requestId: crypto.randomUUID(), images, plan: profile === 'builder' && plan === true, client: preparedClient })
     invalidateHarnessChatsCache()
+    noteHarnessChatKnown(id, { agentId, profile })
     return Response.json({ id, runId: null })
   } catch (err) {
     return agentLabErrorResponse(err)

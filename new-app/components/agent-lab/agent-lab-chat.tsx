@@ -2,6 +2,7 @@
 import { agentFileUrl } from '@/lib/agent-lab/file-url'
 
 import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, Fragment, useState, type ReactNode } from 'react'
+import dynamic from 'next/dynamic'
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import { Activity, ArrowDown, ArrowUp, AudioLines, Bot, CalendarClock, Check, CheckCircle2, ChevronDown, ChevronRight, Compass, Copy, FileText, Flag, Folder, GitCompare, Globe, KeyRound, LayoutPanelLeft, ListTodo, Loader2, Menu, MessageSquare, MessagesSquare, Monitor, Mic, MoreHorizontal, PanelRightOpen, Paperclip, Phone, Pin, PinOff, Plug, Plus, RefreshCw, Search, Send, Settings2, ShieldCheck, SkipForward, Sparkles, Square, SquarePen, Terminal, User, Users, Video, X } from 'lucide-react'
@@ -35,14 +36,19 @@ import { Textarea } from '@/components/ui/textarea'
 import { cn } from '@/lib/utils'
 import { AgentAvatar } from '@/components/agent-lab/team/agent-avatar'
 import { AGENT_SWITCHER_OPEN_EVENT, AgentSwitcher, NEW_AGENT_OPEN_EVENT } from '@/components/agent-lab/agent-switcher'
-import { AgentSettingsDrawer, type AgentSettingsTab } from '@/components/agent-lab/agent-settings-drawer'
+import type { AgentSettingsTab } from '@/components/agent-lab/agent-settings-drawer'
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
-import { CodeTerminal } from '@/components/agent-lab/code/code-terminal'
-import { AgentVoiceCallDialog } from '@/components/agent-lab/agent-voice-call-dialog'
-import { AgentMeetingsSheet } from '@/components/agent-lab/agent-meetings-sheet'
-import { AgentGroupChatDialog, type AgentGroupRoom } from '@/components/agent-lab/agent-group-chat-dialog'
-import { AgentWorkspaceDock, type WorkspaceDockTab, type WorkspaceTaskItem } from '@/components/agent-lab/agent-workspace-dock'
+import type { AgentGroupRoom } from '@/components/agent-lab/agent-group-chat-dialog'
+import type { WorkspaceDockTab, WorkspaceTaskItem } from '@/components/agent-lab/agent-workspace-dock'
+
+// Lazy-load heavy on-demand drawers, dialogs, terminal, and workspace dock to keep initial /app/agent-lab cold load lean.
+const AgentSettingsDrawer = dynamic(() => import('@/components/agent-lab/agent-settings-drawer').then((m) => m.AgentSettingsDrawer), { ssr: false })
+const CodeTerminal = dynamic(() => import('@/components/agent-lab/code/code-terminal').then((m) => m.CodeTerminal), { ssr: false })
+const AgentVoiceCallDialog = dynamic(() => import('@/components/agent-lab/agent-voice-call-dialog').then((m) => m.AgentVoiceCallDialog), { ssr: false })
+const AgentMeetingsSheet = dynamic(() => import('@/components/agent-lab/agent-meetings-sheet').then((m) => m.AgentMeetingsSheet), { ssr: false })
+const AgentGroupChatDialog = dynamic(() => import('@/components/agent-lab/agent-group-chat-dialog').then((m) => m.AgentGroupChatDialog), { ssr: false })
+const AgentWorkspaceDock = dynamic(() => import('@/components/agent-lab/agent-workspace-dock').then((m) => m.AgentWorkspaceDock), { ssr: false })
 import { AgentFileCodeViewer, isCodeFile } from '@/components/agent-lab/agent-file-code-viewer'
 import type { ActivityEntry } from '@/components/agent-lab/agent-activity-panel'
 import { AGENT_THREADS_CHANGED_EVENT } from '@/components/shell/sidebar-recent-threads'
@@ -2118,15 +2124,23 @@ export function AgentLabChat() {
       const keep = keepPendingRef.current
       keepPendingRef.current = false
       setItems((prev) => (keep ? prev.filter((i) => i.pending) : []))
-      void loadHistory(activeId)
-        .then((s) => {
-          wasRunning = RUNNING.has(s)
-        })
-        .catch((e) => setError(e instanceof Error ? e.message : String(e)))
-        .finally(() => {
-          ready = true
-          openLive()
-        })
+      if (keep) {
+        // Brand-new chat just created by send(): there is no prior history, so attach /live immediately
+        // instead of blocking SSE behind a GET /conversations/[id] round-trip.
+        wasRunning = true
+        ready = true
+        openLive()
+      } else {
+        void loadHistory(activeId)
+          .then((s) => {
+            wasRunning = RUNNING.has(s)
+          })
+          .catch((e) => setError(e instanceof Error ? e.message : String(e)))
+          .finally(() => {
+            ready = true
+            openLive()
+          })
+      }
     } else {
       // Same chat: keep the messages on screen. Clearing them here jumped the view to the top,
       // and the history reload then scrolled back to the bottom.
@@ -3270,7 +3284,8 @@ export function AgentLabChat() {
         />
       </BottomSheet>
 
-      <AgentVoiceCallDialog
+      {voiceCallOpen ? (
+        <AgentVoiceCallDialog
           open={voiceCallOpen}
           onOpenChange={setVoiceCallOpen}
           agentName={agentName}
@@ -3282,30 +3297,37 @@ export function AgentLabChat() {
             await send(spoken.trim())
           }}
         />
-      <AgentMeetingsSheet
-        open={meetingsOpen}
-        onOpenChange={setMeetingsOpen}
-        agentName={agentName}
-      />
-      <AgentGroupChatDialog
-        open={groupDialogOpen}
-        onOpenChange={setGroupDialogOpen}
-        agents={agents}
-        onCreateGroup={handleCreateGroupRoom}
-      />
-      <AgentSettingsDrawer
-        open={settingsOpen}
-        initialTab={settingsTab}
-        agent={currentAgent}
-        agents={agents}
-        onClose={() => setSettingsOpen(false)}
-        onToggleLiveScreen={() => setShowScreen((v) => !v)}
-        onAgentDeleted={(deletedId) => {
-          agentsQ.reload()
-          const fallback = agents.find((a) => a.id !== deletedId && a.is_default) ?? agents.find((a) => a.id !== deletedId)
-          if (fallback) switchToAgent(fallback)
-        }}
-      />
+      ) : null}
+      {meetingsOpen ? (
+        <AgentMeetingsSheet
+          open={meetingsOpen}
+          onOpenChange={setMeetingsOpen}
+          agentName={agentName}
+        />
+      ) : null}
+      {groupDialogOpen ? (
+        <AgentGroupChatDialog
+          open={groupDialogOpen}
+          onOpenChange={setGroupDialogOpen}
+          agents={agents}
+          onCreateGroup={handleCreateGroupRoom}
+        />
+      ) : null}
+      {settingsOpen ? (
+        <AgentSettingsDrawer
+          open={settingsOpen}
+          initialTab={settingsTab}
+          agent={currentAgent}
+          agents={agents}
+          onClose={() => setSettingsOpen(false)}
+          onToggleLiveScreen={() => setShowScreen((v) => !v)}
+          onAgentDeleted={(deletedId) => {
+            agentsQ.reload()
+            const fallback = agents.find((a) => a.id !== deletedId && a.is_default) ?? agents.find((a) => a.id !== deletedId)
+            if (fallback) switchToAgent(fallback)
+          }}
+        />
+      ) : null}
 
       <div className="flex min-h-0 flex-1">
         <aside

@@ -15,17 +15,46 @@ export type AppAuthUser = {
   isBypass?: boolean
 }
 
+const BYPASS_CACHE_TTL_MS = 5 * 60_000
+let cachedBypassUser: { user: AppAuthUser; at: number } | null = null
+let inflightBypassUser: Promise<AppAuthUser | null> | null = null
+
 async function resolveBypassUser(): Promise<AppAuthUser | null> {
-  try {
-    const id = await resolveInternalUserId()
-    const prisma = getPrisma()
-    const row = await prisma.user.findUnique({ where: { id }, select: { id: true, email: true } })
-    if (row) return { id: row.id, email: row.email, supabaseUser: null, isBypass: true }
-  } catch {
-    // Fallback if DB is temporarily unreachable while bypass is enabled
-    return { id: 'workspace-owner', email: null, supabaseUser: null, isBypass: true }
+  if (cachedBypassUser && Date.now() - cachedBypassUser.at < BYPASS_CACHE_TTL_MS) {
+    return cachedBypassUser.user
   }
-  return null
+  if (inflightBypassUser) return inflightBypassUser
+
+  const work = (async (): Promise<AppAuthUser | null> => {
+    try {
+      const id = await resolveInternalUserId()
+      const prisma = getPrisma()
+      const row = await prisma.user.findUnique({ where: { id }, select: { id: true, email: true } })
+      if (row) {
+        const user: AppAuthUser = { id: row.id, email: row.email, supabaseUser: null, isBypass: true }
+        cachedBypassUser = { user, at: Date.now() }
+        return user
+      }
+    } catch {
+      // Fallback if DB is temporarily unreachable while bypass is enabled
+      return { id: 'workspace-owner', email: null, supabaseUser: null, isBypass: true }
+    }
+    return null
+  })().finally(() => {
+    if (inflightBypassUser === work) inflightBypassUser = null
+  })
+
+  inflightBypassUser = work
+  return work
+}
+
+function requestHasAuthCredentials(request?: NextRequest | Request): boolean {
+  if (!request) return true
+  const auth = request.headers.get('authorization')
+  if (auth && auth.trim().length > 0) return true
+  const cookie = request.headers.get('cookie')
+  if (cookie && cookie.includes('sb-')) return true
+  return false
 }
 
 /** Resolved Prisma user id from Supabase session, or workspace owner when temporary auth bypass is active. */
@@ -39,6 +68,12 @@ export async function getAuthenticatedUser(request?: NextRequest | Request): Pro
 
   if (!isSupabaseAuthConfigured()) {
     return bypassAllowed ? resolveBypassUser() : null
+  }
+
+  // Fast path: when a request carries neither a Supabase auth cookie nor an Authorization header,
+  // skip the remote Supabase getUser() round-trip and resolve the cached bypass user immediately.
+  if (bypassAllowed && !requestHasAuthCredentials(request)) {
+    return resolveBypassUser()
   }
 
   const supabase = await createSupabaseServerClient(request)
