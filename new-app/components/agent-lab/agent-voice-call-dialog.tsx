@@ -84,10 +84,15 @@ export function AgentVoiceCallDialog({
         const data = (await res.json().catch(() => ({}))) as {
           ok?: boolean
           error?: string
+          url?: string
+          token?: string
           livekit?: { url?: string; token?: string; room?: string }
         }
         if (cancelled) return
-        if (!res.ok || !data.ok || !data.livekit?.url || !data.livekit?.token) {
+        // The gateway on 6100 returns url and token at the top level. Accept the nested livekit shape too.
+        const livekitUrl = data.livekit?.url || data.url
+        const livekitToken = data.livekit?.token || data.token
+        if (!res.ok || !data.ok || !livekitUrl || !livekitToken) {
           throw new Error(data.error || 'Could not start a live voice session right now.')
         }
 
@@ -139,7 +144,7 @@ export function AgentVoiceCallDialog({
           if (!cancelled) setStatus('error')
         })
 
-        await room.connect(data.livekit.url, data.livekit.token)
+        await room.connect(livekitUrl, livekitToken)
         if (cancelled) {
           void room.disconnect()
           return
