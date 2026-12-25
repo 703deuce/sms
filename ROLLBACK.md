@@ -1,3 +1,28 @@
+# AgentLab Agent Page Full Pass Rollback (Fri Dec 25, 2026)
+
+- Branch: `cursor/menu-agents-back-dec24` (master untouched, not pushed)
+- Frontend & Next.js route backups: `/workspace/menu-nav-dec24-notes/backup-agent-pass-dec25/`
+- Contabo (`77.216.244.28`) Rust backend backups: `/opt/agentlab-clean/backups/agent-pass-dec25/`
+
+## Restore local frontend files
+```bash
+cd /workspace/menu-nav-dec24
+git checkout 9452185cd -- new-app/ services/code-terminal-rs/
+rm -f new-app/lib/server/agent-lab-ember-media.ts new-app/app/api/agent-lab/explain/route.ts new-app/app/api/agent-lab/voice/live-session/route.ts
+```
+
+## Restore Contabo Rust backend services
+```bash
+ssh -i ~/.ssh/contabo_ed25519 -o IdentitiesOnly=yes root@77.216.244.28 '
+cp /opt/agentlab-clean/backups/agent-pass-dec25/shared-rs-voice-main.rs /opt/agentlab-clean/shared-rs-voice/src/main.rs
+cd /opt/agentlab-clean/shared-rs-voice && /root/.cargo/bin/cargo build --release && systemctl restart agent-lab-voice.service
+systemctl disable --now agent-lab-terminal.service || true
+cp /opt/agentlab-clean/backups/agent-pass-dec25/code-terminal-rs-main.rs /opt/agentlab-clean/scratch/code-terminal-rs/src/main.rs
+'
+```
+
+---
+
 # Lockfile fix for Coolify web build
 
 Fri Dec 25, 2026, about 7:55 AM ET. Backup of the lockfile and package.json before the fix: `/workspace/menu-nav-dec24-notes/backup-lockfile-dec25/`.

@@ -224,10 +224,11 @@ export function SidebarRecentThreads() {
       const targetAgent = currentAgentId || mapData.default_id || ''
       const cmap = mapData.map || {}
       const defId = mapData.default_id || ''
-      const filtered = (convData.conversations ?? []).filter(
-        (c) => (cmap[c.id] ?? defId) === targetAgent,
-      )
-      setAgentThreads(filtered)
+      const allConvs = convData.conversations ?? []
+      const filtered = targetAgent
+        ? allConvs.filter((c) => (cmap[c.id] ?? defId) === targetAgent)
+        : allConvs
+      setAgentThreads(filtered.length > 0 || currentAgentId ? filtered : allConvs)
     } catch {
       /* ignore network hiccups */
     }

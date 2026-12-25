@@ -1154,11 +1154,52 @@ export function AgentSettingsDrawer({
                   <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">{usageState.error}</p>
                 </div>
               ) : (
-                <div className="rounded-xl border border-border bg-[#f8fafc] p-4 text-xs dark:bg-muted/20">
-                  <p className="font-medium text-foreground">Live usage connected</p>
-                  <pre className="mt-2 overflow-x-auto rounded-lg bg-white p-2.5 font-mono text-[11px] text-muted-foreground dark:bg-background">
-                    {JSON.stringify(usageState.data, null, 2)}
-                  </pre>
+                <div className="space-y-3" data-testid="usage-formatted-cards">
+                  <div className="grid grid-cols-2 gap-2.5">
+                    {(() => {
+                      const d = (usageState.data ?? {}) as Record<string, unknown>
+                      const plan = String(d.plan ?? d.tier ?? d.plan_name ?? 'Workspace')
+                      const currency = String(d.currency ?? 'USD')
+                      const balance = d.balance ?? d.credits_remaining ?? d.remaining
+                      const spend = d.spend ?? d.month_spend ?? d.usage_usd ?? d.total_spend
+                      const calls = d.runs ?? d.requests ?? d.total_runs
+                      const cards = [
+                        { label: 'Plan', value: plan },
+                        { label: 'Billing Currency', value: currency },
+                        ...(spend !== undefined && spend !== null ? [{ label: 'Current Spend', value: typeof spend === 'number' ? `${spend.toFixed(2)}` : String(spend) }] : []),
+                        ...(balance !== undefined && balance !== null ? [{ label: 'Remaining', value: typeof balance === 'number' ? `${balance.toFixed(2)}` : String(balance) }] : []),
+                        ...(calls !== undefined && calls !== null ? [{ label: 'Agent Runs', value: String(calls) }] : []),
+                      ]
+                      return cards.map((c) => (
+                        <div key={c.label} className="rounded-xl border border-border bg-[#f8fafc] p-3 dark:bg-muted/20">
+                          <p className="text-[10.5px] font-medium text-muted-foreground">{c.label}</p>
+                          <p className="mt-1 truncate text-sm font-semibold text-foreground">{c.value}</p>
+                        </div>
+                      ))
+                    })()}
+                  </div>
+                  {(() => {
+                    const d = (usageState.data ?? {}) as Record<string, unknown>
+                    const rows = Object.entries(d)
+                      .filter(([, v]) => v !== null && v !== undefined && typeof v !== 'object')
+                      .slice(0, 8)
+                    if (!rows.length) return null
+                    return (
+                      <div className="rounded-xl border border-border bg-white p-3 text-xs dark:bg-card">
+                        <p className="mb-2 text-[11px] font-semibold text-foreground">Account details</p>
+                        <div className="divide-y divide-border/60">
+                          {rows.map(([k, v]) => (
+                            <div key={k} className="flex items-center justify-between gap-3 py-1.5">
+                              <span className="capitalize text-muted-foreground">{k.replace(/_/g, ' ')}</span>
+                              <span className="truncate font-medium text-foreground">
+                                {typeof v === 'boolean' ? (v ? 'Enabled' : 'Disabled') : String(v)}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )
+                  })()}
                 </div>
               )}
               <div className="rounded-xl border border-border bg-white p-3.5 dark:bg-card">

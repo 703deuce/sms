@@ -1,232 +1,358 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
-import { AudioLines, Mic, MicOff, PhoneCall, PhoneOff, Send, Sparkles, Volume2 } from 'lucide-react'
-import { Badge } from '@/components/ui/badge'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Loader2, Mic, MicOff, Phone, PhoneOff, Volume2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { ScrollArea } from '@/components/ui/scroll-area'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { Separator } from '@/components/ui/separator'
-import { useGptVoices } from '@/components/agent-lab/receptionist/voice-preview'
 import { cn } from '@/lib/utils'
+
+type CallStatus = 'connecting' | 'listening' | 'processing' | 'speaking' | 'error'
 
 type TranscriptTurn = {
   id: string
   speaker: 'you' | 'agent'
   text: string
-  at: string
 }
-
-const DEFAULT_VOICES = [
-  { id: 'alloy', label: 'Alloy' },
-  { id: 'ash', label: 'Ash' },
-  { id: 'coral', label: 'Coral' },
-  { id: 'sage', label: 'Sage' },
-  { id: 'verse', label: 'Verse' },
-]
 
 export function AgentVoiceCallDialog({
   open,
   onOpenChange,
   agentName,
-  onInsertTranscript,
+  conversationId,
+  recentContext = [],
+  latestAgentReply,
+  onSendToChat,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   agentName: string
-  onInsertTranscript: (transcriptText: string) => void
+  conversationId?: string | null
+  recentContext?: Array<{ role: string; text: string }>
+  latestAgentReply?: string | null
+  onSendToChat?: (transcript: string) => void | Promise<void>
 }) {
-  const { voices: gptVoices } = useGptVoices()
-  const voiceOptions = gptVoices && gptVoices.length > 0 ? gptVoices : DEFAULT_VOICES
-
-  const [selectedVoice, setSelectedVoice] = useState('coral')
-  const [callState, setCallState] = useState<'idle' | 'connecting' | 'unavailable' | 'listening'>('idle')
+  const [status, setStatus] = useState<CallStatus>('connecting')
   const [muted, setMuted] = useState(false)
+  const [error, setError] = useState<string | null>(null)
   const [turns, setTurns] = useState<TranscriptTurn[]>([])
-  const [statusMessage, setStatusMessage] = useState<string | null>(null)
-  const [elapsedSec, setElapsedSec] = useState(0)
-  const timerRef = useRef<number | null>(null)
+  const [recording, setRecording] = useState(false)
 
-  useEffect(() => {
-    if (!open) {
-      if (timerRef.current) window.clearInterval(timerRef.current)
-      timerRef.current = null
-      setCallState('idle')
-      setElapsedSec(0)
-      setStatusMessage(null)
+  const streamRef = useRef<MediaStream | null>(null)
+  const recorderRef = useRef<MediaRecorder | null>(null)
+  const chunksRef = useRef<Blob[]>([])
+  const audioRef = useRef<HTMLAudioElement | null>(null)
+  const livekitRoomRef = useRef<{ disconnect?: () => void } | null>(null)
+  const lastSpokenRef = useRef<string | null>(latestAgentReply ?? null)
+  const waitingReplyRef = useRef(false)
+
+  const cleanup = useCallback(() => {
+    waitingReplyRef.current = false
+    if (recorderRef.current && recorderRef.current.state !== 'inactive') {
+      try { recorderRef.current.stop() } catch { /* ignore */ }
     }
-  }, [open])
+    recorderRef.current = null
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((t) => t.stop())
+      streamRef.current = null
+    }
+    if (audioRef.current) {
+      audioRef.current.pause()
+      audioRef.current = null
+    }
+    if (livekitRoomRef.current?.disconnect) {
+      try { livekitRoomRef.current.disconnect() } catch { /* ignore */ }
+      livekitRoomRef.current = null
+    }
+    setRecording(false)
+  }, [])
 
-  const startCall = async () => {
-    setCallState('connecting')
-    setStatusMessage('Connecting to GPT Live browser voice session…')
+  const speakText = useCallback(async (text: string) => {
+    const clean = text.trim()
+    if (!clean) return
+    setStatus('speaking')
     try {
-      const res = await fetch('/api/agent-lab/voice/live-session', {
+      const res = await fetch('/api/agent-lab/voice/speak', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ voice: selectedVoice }),
+        body: JSON.stringify({ text: clean.slice(0, 2000), part: 0 }),
       })
       if (!res.ok) {
-        throw new Error(`GPT Live browser voice endpoint is not wired on this server yet (${res.status}).`)
+        setStatus('listening')
+        return
       }
-      setCallState('listening')
-      setStatusMessage('Live voice connected.')
-      setElapsedSec(0)
-      timerRef.current = window.setInterval(() => setElapsedSec((s) => s + 1), 1000)
-    } catch (err) {
-      setCallState('unavailable')
-      setStatusMessage(
-        err instanceof Error
-          ? err.message
-          : 'GPT Live browser voice session is not wired yet. Backend WebRTC/WebSocket token route (Rust) is needed to connect live audio.',
-      )
+      const blob = await res.blob()
+      const url = URL.createObjectURL(blob)
+      const audio = new Audio(url)
+      audioRef.current = audio
+      audio.onended = () => {
+        URL.revokeObjectURL(url)
+        setStatus('listening')
+      }
+      audio.onerror = () => {
+        URL.revokeObjectURL(url)
+        setStatus('listening')
+      }
+      await audio.play().catch(() => setStatus('listening'))
+    } catch {
+      setStatus('listening')
     }
-  }
+  }, [])
 
-  const endCall = () => {
-    if (timerRef.current) window.clearInterval(timerRef.current)
-    timerRef.current = null
-    setCallState('idle')
-    setStatusMessage('Call ended.')
-  }
+  // When a new agent reply arrives in chat while the call is open, speak it aloud!
+  useEffect(() => {
+    if (!open || !latestAgentReply) return
+    if (latestAgentReply === lastSpokenRef.current) return
+    lastSpokenRef.current = latestAgentReply
+    if (!waitingReplyRef.current) return
+    waitingReplyRef.current = false
+    setTurns((prev) => [...prev, { id: `a-${Date.now()}`, speaker: 'agent', text: latestAgentReply }])
+    void speakText(latestAgentReply)
+  }, [open, latestAgentReply, speakText])
 
-  const handleInsertToChat = () => {
-    if (!turns.length) return
-    const formatted = turns
-      .map((t) => `${t.speaker === 'you' ? 'You' : agentName}: ${t.text}`)
-      .join('\n')
-    onInsertTranscript(`[Voice call transcript]\n${formatted}`)
-    onOpenChange(false)
-  }
+  const startListeningSegment = useCallback(() => {
+    const stream = streamRef.current
+    if (!stream || muted) return
+    chunksRef.current = []
+    try {
+      const mime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+        ? 'audio/webm;codecs=opus'
+        : MediaRecorder.isTypeSupported('audio/mp4')
+          ? 'audio/mp4'
+          : ''
+      const rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined)
+      recorderRef.current = rec
+      rec.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) chunksRef.current.push(ev.data)
+      }
+      rec.onstop = async () => {
+        setRecording(false)
+        const blob = new Blob(chunksRef.current, { type: rec.mimeType || 'audio/webm' })
+        chunksRef.current = []
+        if (blob.size < 400) {
+          setStatus('listening')
+          return
+        }
+        setStatus('processing')
+        try {
+          const res = await fetch('/api/agent-lab/voice/transcribe', {
+            method: 'POST',
+            headers: { 'Content-Type': blob.type || 'audio/webm' },
+            body: blob,
+          })
+          const data = (await res.json().catch(() => ({}))) as { text?: string; error?: string }
+          const spoken = (data.text || '').trim()
+          if (!res.ok || !spoken) {
+            setStatus('listening')
+            return
+          }
+          setTurns((prev) => [...prev, { id: `u-${Date.now()}`, speaker: 'you', text: spoken }])
+          waitingReplyRef.current = true
+          if (onSendToChat) {
+            await onSendToChat(spoken)
+          }
+        } catch {
+          setStatus('listening')
+        }
+      }
+      rec.start()
+      setRecording(true)
+      setStatus('listening')
+    } catch {
+      setError('Could not start microphone recording.')
+      setStatus('error')
+    }
+  }, [muted, onSendToChat])
 
-  const mm = String(Math.floor(elapsedSec / 60)).padStart(2, '0')
-  const ss = String(elapsedSec % 60).padStart(2, '0')
+  const finishSpeakingTurn = useCallback(() => {
+    if (recorderRef.current && recorderRef.current.state === 'recording') {
+      recorderRef.current.stop()
+    }
+  }, [])
+
+  // Auto-start immediately when opened — no extra start click, no voice picker!
+  useEffect(() => {
+    if (!open) {
+      cleanup()
+      setError(null)
+      setTurns([])
+      return
+    }
+    let cancelled = false
+    lastSpokenRef.current = latestAgentReply ?? null
+    setStatus('connecting')
+    setError(null)
+
+    ;(async () => {
+      try {
+        const res = await fetch('/api/agent-lab/voice/live-session', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            conversationId,
+            agentName,
+            recentContext: recentContext.slice(-8),
+          }),
+        })
+        const data = (await res.json().catch(() => ({}))) as {
+          ok?: boolean
+          mode?: string
+          livekit?: { url: string; token: string; room: string } | null
+          error?: string
+        }
+        if (cancelled) return
+        if (!res.ok) throw new Error(data.error || 'Could not start voice session')
+
+        // Request microphone immediately so the user can start talking right away
+        if (navigator.mediaDevices?.getUserMedia) {
+          const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+          if (cancelled) {
+            stream.getTracks().forEach((t) => t.stop())
+            return
+          }
+          streamRef.current = stream
+        }
+
+        // If LiveKit credentials were issued by the voice backend, connect the room
+        if (data.livekit?.url && data.livekit?.token) {
+          try {
+            const lk = await import('livekit-client')
+            const room = new lk.Room()
+            await room.connect(data.livekit.url, data.livekit.token)
+            await room.localParticipant.setMicrophoneEnabled(true)
+            livekitRoomRef.current = room
+          } catch {
+            /* fall back seamlessly to chat-bound voice capture */
+          }
+        }
+
+        if (!cancelled) {
+          setStatus('listening')
+          if (streamRef.current) startListeningSegment()
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : 'Microphone access is required for live voice.')
+          setStatus('error')
+        }
+      }
+    })()
+
+    return () => {
+      cancelled = true
+      cleanup()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open])
+
+  const toggleMute = () => {
+    const next = !muted
+    setMuted(next)
+    streamRef.current?.getAudioTracks().forEach((t) => { t.enabled = !next })
+  }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={(next) => { if (!next) cleanup(); onOpenChange(next) }}>
       <DialogContent className="sm:max-w-md" data-testid="agent-voice-call-dialog">
         <DialogHeader>
-          <div className="flex items-center justify-between gap-2 pr-6">
-            <DialogTitle className="flex items-center gap-2 text-base">
-              <span className="inline-flex size-7 items-center justify-center rounded-lg bg-gradient-to-br from-blue-600 to-sky-500 text-white shadow-xs">
-                <AudioLines className="size-4" />
-              </span>
-              Call {agentName}
-            </DialogTitle>
-            <Badge variant="outline" className="border-blue-200 bg-blue-50/70 text-[10.5px] font-medium text-blue-700">
-              GPT Live
-            </Badge>
-          </div>
+          <DialogTitle className="flex items-center gap-2 text-base">
+            <Phone className="size-4 text-blue-600" />
+            Voice with {agentName}
+          </DialogTitle>
           <DialogDescription className="text-xs">
-            Browser voice session using the GPT Live voice stack. Your back-and-forth transcript drops straight into this chat.
+            Connected to this chat&apos;s context. Anything you ask continues right in the conversation.
           </DialogDescription>
         </DialogHeader>
 
-        <div className="flex flex-col items-center rounded-2xl border border-slate-200/80 bg-gradient-to-b from-[#f4f8ff] to-white px-4 py-6 text-center dark:border-border dark:from-muted/30 dark:to-card">
-          <div
-            className={cn(
-              'grid size-20 place-items-center rounded-full bg-gradient-to-br from-blue-600 via-blue-500 to-sky-400 text-white shadow-[0_12px_30px_-10px_rgba(37,99,235,0.65)] transition-transform',
-              callState === 'listening' && 'animate-pulse scale-105',
-            )}
-          >
-            <Volume2 className="size-8" />
-          </div>
-          <p className="mt-3 text-sm font-semibold text-foreground">
-            {callState === 'listening'
-              ? `Connected · ${mm}:${ss}`
-              : callState === 'connecting'
-                ? 'Connecting…'
-                : callState === 'unavailable'
-                  ? 'Live voice backend not connected'
-                  : `Ready to call ${agentName}`}
-          </p>
-          {statusMessage ? (
-            <p className="mt-1 max-w-xs text-xs leading-relaxed text-muted-foreground" data-testid="voice-call-status">
-              {statusMessage}
-            </p>
-          ) : (
-            <p className="mt-1 text-xs text-muted-foreground">
-              Uses the same GPT Live voices as your phone AI agent, in-browser without the phone network.
-            </p>
-          )}
+        <div className="space-y-4 py-1">
+          <div className="flex flex-col items-center gap-3 rounded-2xl border border-slate-200/80 bg-[#f8fafc] px-4 py-6 text-center dark:border-border dark:bg-muted/30">
+            <div
+              className={cn(
+                'flex size-16 items-center justify-center rounded-full border transition-all',
+                status === 'listening'
+                  ? 'border-blue-300 bg-blue-600 text-white shadow-[0_0_0_8px_rgba(37,99,235,0.12)]'
+                  : status === 'speaking'
+                    ? 'border-emerald-300 bg-emerald-600 text-white shadow-[0_0_0_8px_rgba(16,185,129,0.14)]'
+                    : 'border-slate-200 bg-white text-blue-600',
+              )}
+            >
+              {status === 'connecting' || status === 'processing' ? (
+                <Loader2 className="size-7 animate-spin" />
+              ) : status === 'speaking' ? (
+                <Volume2 className="size-7" />
+              ) : (
+                <Mic className="size-7" />
+              )}
+            </div>
 
-          <div className="mt-4 flex w-full max-w-xs items-center gap-2">
-            <span className="shrink-0 text-xs font-medium text-muted-foreground">Voice</span>
-            <Select value={selectedVoice} onValueChange={(v) => v && setSelectedVoice(v)}>
-              <SelectTrigger className="h-8 flex-1 bg-white text-xs dark:bg-background">
-                <SelectValue placeholder="Choose voice" />
-              </SelectTrigger>
-              <SelectContent>
-                {voiceOptions.map((v) => (
-                  <SelectItem key={v.id} value={v.id} className="text-xs">
-                    {v.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
+            <div>
+              <p className="text-sm font-semibold text-foreground">
+                {status === 'connecting'
+                  ? 'Connecting voice…'
+                  : status === 'listening'
+                    ? muted
+                      ? 'Microphone muted'
+                      : recording
+                        ? 'Listening — speak now'
+                        : 'Ready to listen'
+                    : status === 'processing'
+                      ? `Sending to ${agentName}…`
+                      : status === 'speaking'
+                        ? `${agentName} is speaking…`
+                        : 'Voice unavailable'}
+              </p>
+              <p className="mt-1 text-xs text-muted-foreground">
+                {status === 'listening' && recording
+                  ? 'Tap "Send turn" when you finish speaking.'
+                  : status === 'speaking'
+                    ? 'Reply is also posted in your chat thread.'
+                    : 'Uses the messages already in this conversation.'}
+              </p>
+            </div>
 
-          <div className="mt-5 flex items-center gap-2.5">
-            {callState === 'listening' ? (
-              <>
-                <Button size="sm" variant="outline" className="gap-1.5 rounded-full" onClick={() => setMuted((m) => !m)}>
-                  {muted ? <MicOff className="size-3.5 text-destructive" /> : <Mic className="size-3.5" />}
-                  {muted ? 'Unmute' : 'Mute'}
+            {error ? (
+              <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 text-xs text-red-700">{error}</p>
+            ) : null}
+
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+              <Button size="sm" variant="outline" className="h-9 rounded-full px-3.5 text-xs" onClick={toggleMute} disabled={status === 'connecting'}>
+                {muted ? <MicOff className="mr-1.5 size-3.5" /> : <Mic className="mr-1.5 size-3.5" />}
+                {muted ? 'Unmute' : 'Mute'}
+              </Button>
+              {recording ? (
+                <Button size="sm" className="h-9 rounded-full bg-blue-600 px-4 text-xs text-white hover:bg-blue-700" onClick={finishSpeakingTurn}>
+                  Send turn
                 </Button>
-                <Button size="sm" variant="destructive" className="gap-1.5 rounded-full px-4" onClick={endCall}>
-                  <PhoneOff className="size-3.5" /> End call
+              ) : status === 'listening' ? (
+                <Button size="sm" className="h-9 rounded-full bg-blue-600 px-4 text-xs text-white hover:bg-blue-700" onClick={startListeningSegment}>
+                  <Mic className="mr-1.5 size-3.5" />
+                  Speak
                 </Button>
-              </>
-            ) : (
+              ) : null}
               <Button
                 size="sm"
-                className="gap-1.5 rounded-full bg-blue-600 px-5 text-white hover:bg-blue-700"
-                disabled={callState === 'connecting'}
-                onClick={() => void startCall()}
-                data-testid="start-voice-call-btn"
+                variant="destructive"
+                className="h-9 rounded-full px-4 text-xs"
+                onClick={() => {
+                  cleanup()
+                  onOpenChange(false)
+                }}
               >
-                <PhoneCall className="size-3.5" />
-                {callState === 'connecting' ? 'Connecting…' : 'Start GPT Live call'}
+                <PhoneOff className="mr-1.5 size-3.5" />
+                End
               </Button>
-            )}
+            </div>
           </div>
-        </div>
 
-        <Separator />
-
-        <div className="space-y-2">
-          <div className="flex items-center justify-between">
-            <span className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
-              <Sparkles className="size-3.5 text-blue-600" />
-              Live transcript
-            </span>
-            <Button
-              size="xs"
-              variant="outline"
-              disabled={turns.length === 0}
-              onClick={handleInsertToChat}
-              className="gap-1 text-[11px]"
-            >
-              <Send className="size-3" /> Send to chat
-            </Button>
-          </div>
-          <ScrollArea className="h-28 rounded-xl border border-border/80 bg-muted/20 p-2.5">
-            {turns.length === 0 ? (
-              <p className="py-6 text-center text-xs text-muted-foreground">
-                Transcript lines will stream here during the call so you can review and drop them into your chat.
-              </p>
-            ) : (
-              <div className="space-y-2">
-                {turns.map((t) => (
-                  <div key={t.id} className="text-xs">
-                    <span className="font-semibold text-foreground">{t.speaker === 'you' ? 'You' : agentName}: </span>
-                    <span className="text-muted-foreground">{t.text}</span>
-                  </div>
-                ))}
-              </div>
-            )}
-          </ScrollArea>
+          {turns.length > 0 ? (
+            <div className="max-h-36 space-y-1.5 overflow-y-auto rounded-xl border border-border/70 bg-white p-2.5 text-xs dark:bg-card">
+              {turns.map((t) => (
+                <div key={t.id} className="leading-relaxed">
+                  <span className="font-semibold text-foreground">{t.speaker === 'you' ? 'You' : agentName}: </span>
+                  <span className="text-muted-foreground">{t.text}</span>
+                </div>
+              ))}
+            </div>
+          ) : null}
         </div>
       </DialogContent>
     </Dialog>

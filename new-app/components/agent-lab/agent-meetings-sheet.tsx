@@ -1,22 +1,20 @@
 'use client'
 
 import { useState } from 'react'
-import { Calendar, FileText, Link2, Sparkles, Video } from 'lucide-react'
+import { Calendar, CheckCircle2, Info, Link2, Sparkles, Video } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { ScrollArea } from '@/components/ui/scroll-area'
-import { Separator } from '@/components/ui/separator'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { Switch } from '@/components/ui/switch'
 
-type QueuedMeeting = {
+export type QueuedMeeting = {
   id: string
-  title: string
   url: string
+  title: string
   autoNotes: boolean
-  status: 'pending-backend'
   createdAt: string
 }
 
@@ -24,132 +22,154 @@ export function AgentMeetingsSheet({
   open,
   onOpenChange,
   agentName,
+  onAskAgentInChat,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   agentName: string
+  onAskAgentInChat?: (text: string) => void
 }) {
   const [meetingUrl, setMeetingUrl] = useState('')
-  const [meetingTitle, setMeetingTitle] = useState('')
+  const [title, setTitle] = useState('')
   const [autoNotes, setAutoNotes] = useState(true)
-  const [meetings, setMeetings] = useState<QueuedMeeting[]>([])
-  const [notice, setNotice] = useState<string | null>(null)
+  const [saved, setSaved] = useState<QueuedMeeting[]>([])
+  const [error, setError] = useState<string | null>(null)
 
-  const handleQueueMeeting = (e: React.FormEvent) => {
+  const handleSave = (e: React.FormEvent) => {
     e.preventDefault()
-    const cleanUrl = meetingUrl.trim()
-    if (!cleanUrl) {
-      setNotice('Paste a Zoom, Google Meet, or Teams link first.')
+    const trimmed = meetingUrl.trim()
+    if (!trimmed) {
+      setError('Paste a Google Meet, Zoom, or Teams link first.')
       return
     }
-    const item: QueuedMeeting = {
-      id: `mtg-${Date.now()}`,
-      title: meetingTitle.trim() || 'Team meeting',
-      url: cleanUrl,
+    setError(null)
+    const entry: QueuedMeeting = {
+      id: `m-${Date.now()}`,
+      url: trimmed,
+      title: title.trim() || 'Upcoming meeting',
       autoNotes,
-      status: 'pending-backend',
       createdAt: new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }),
     }
-    setMeetings((prev) => [item, ...prev])
+    setSaved((prev) => [entry, ...prev])
     setMeetingUrl('')
-    setMeetingTitle('')
-    setNotice('Saved in UI only — Telnyx meeting bot backend is not connected yet.')
+    setTitle('')
   }
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent className="flex w-full flex-col px-5 py-5 sm:max-w-md" data-testid="agent-meetings-sheet">
-        <SheetHeader>
-          <div className="flex items-center gap-2">
-            <span className="inline-flex size-7 items-center justify-center rounded-lg bg-gradient-to-br from-blue-600 to-sky-500 text-white shadow-xs">
-              <Video className="size-4" />
-            </span>
-            <SheetTitle className="text-base">Meetings &amp; Note-Taker</SheetTitle>
-            <Badge variant="outline" className="border-blue-200 bg-blue-50/70 text-[10px] font-medium text-blue-700">
-              Telnyx · UI Preview
+      <SheetContent side="right" className="flex w-full flex-col gap-0 p-0 sm:max-w-md" data-testid="agent-meetings-sheet">
+        <SheetHeader className="border-b border-border px-5 py-4">
+          <div className="flex items-center justify-between gap-2 pr-6">
+            <SheetTitle className="flex items-center gap-2 text-base">
+              <Video className="size-4 text-blue-600" />
+              Meetings &amp; Note-Taker
+            </SheetTitle>
+            <Badge variant="outline" className="border-amber-200 bg-amber-50 text-[10.5px] font-medium text-amber-800">
+              Not connected yet
             </Badge>
           </div>
           <SheetDescription className="text-xs">
-            Send {agentName} into a meeting to join, record transcripts, and drop structured action items back into your chat.
+            Live meeting-bot joining is not wired up yet. You can save a meeting link here or ask {agentName} in chat to prepare an agenda or summarize a transcript you upload.
           </SheetDescription>
         </SheetHeader>
 
-        <form onSubmit={handleQueueMeeting} className="mt-4 space-y-3 rounded-xl border border-border bg-[#f8fafc] p-3.5 dark:bg-muted/30">
-          <div className="space-y-1.5">
-            <Label htmlFor="meeting-link" className="text-xs font-medium">Meeting link</Label>
-            <div className="relative">
-              <Link2 className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+        <div className="flex min-h-0 flex-1 flex-col">
+          <div className="mx-5 mt-4 flex items-start gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs text-slate-600 dark:border-border dark:bg-muted/30 dark:text-muted-foreground">
+            <Info className="mt-0.5 size-3.5 shrink-0 text-blue-600" />
+            <p className="leading-relaxed">
+              Your agent will not dial into a live call automatically yet. To summarize a meeting today, attach the audio or video recording in chat.
+            </p>
+          </div>
+
+          <form onSubmit={handleSave} className="space-y-3 border-b border-border px-5 py-4">
+            <div className="space-y-1.5">
+              <Label htmlFor="meeting-url" className="text-xs font-medium">
+                Meeting link
+              </Label>
+              <div className="relative">
+                <Link2 className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  id="meeting-url"
+                  value={meetingUrl}
+                  onChange={(e) => setMeetingUrl(e.target.value)}
+                  placeholder="https://meet.google.com/abc-defg-hij"
+                  className="h-9 pl-8 text-xs"
+                />
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="meeting-title" className="text-xs font-medium">
+                Meeting title <span className="font-normal text-muted-foreground">(optional)</span>
+              </Label>
               <Input
-                id="meeting-link"
-                value={meetingUrl}
-                onChange={(e) => setMeetingUrl(e.target.value)}
-                placeholder="https://meet.google.com/... or zoom.us/j/..."
-                className="h-8 bg-white pl-8 text-xs dark:bg-background"
+                id="meeting-title"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder="Weekly client sync"
+                className="h-9 text-xs"
               />
             </div>
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="meeting-title" className="text-xs font-medium">Title (optional)</Label>
-            <Input
-              id="meeting-title"
-              value={meetingTitle}
-              onChange={(e) => setMeetingTitle(e.target.value)}
-              placeholder="Product sync, client kickoff…"
-              className="h-8 bg-white text-xs dark:bg-background"
-            />
-          </div>
-          <div className="flex items-center justify-between gap-2 pt-0.5">
-            <div>
-              <p className="text-xs font-medium text-foreground">Auto-post notes to chat</p>
-              <p className="text-[11px] text-muted-foreground">Summarize decisions and action items when the call ends.</p>
+
+            <div className="flex items-center justify-between rounded-xl border border-border/80 bg-[#f8fafc] px-3 py-2 dark:bg-muted/30">
+              <div className="pr-3">
+                <p className="text-xs font-medium text-foreground">Prepare notes &amp; action items</p>
+                <p className="text-[11px] text-muted-foreground">Include a summary request if sent to chat</p>
+              </div>
+              <Switch checked={autoNotes} onCheckedChange={setAutoNotes} aria-label="Prepare notes" />
             </div>
-            <Switch checked={autoNotes} onCheckedChange={setAutoNotes} />
-          </div>
-          <Button type="submit" size="sm" className="w-full gap-1.5 bg-blue-600 text-white hover:bg-blue-700">
-            <Video className="size-3.5" /> Send {agentName} to meeting
-          </Button>
-          {notice ? (
-            <p className="text-[11px] leading-relaxed text-amber-700 dark:text-amber-400">{notice}</p>
-          ) : null}
-        </form>
 
-        <Separator className="my-4" />
+            {error ? <p className="text-xs text-destructive">{error}</p> : null}
 
-        <div className="flex min-h-0 flex-1 flex-col gap-2">
-          <div className="flex items-center justify-between">
-            <span className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
-              <FileText className="size-3.5 text-blue-600" />
-              Meeting notes &amp; queue
-            </span>
-            <Badge variant="secondary" className="text-[10px]">{meetings.length}</Badge>
-          </div>
-          <ScrollArea className="min-h-0 flex-1">
-            {meetings.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-border p-5 text-center">
+            <div className="flex gap-2">
+              <Button type="submit" size="sm" variant="outline" className="h-9 flex-1 text-xs">
+                <Calendar className="mr-1.5 size-3.5" />
+                Save note
+              </Button>
+              {onAskAgentInChat ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  className="h-9 flex-1 bg-blue-600 text-xs text-white hover:bg-blue-700"
+                  onClick={() => {
+                    const label = title.trim() || meetingUrl.trim() || 'my upcoming meeting'
+                    onAskAgentInChat(`Help me prepare notes and an agenda for ${label}${meetingUrl.trim() ? ` (${meetingUrl.trim()})` : ''}.`)
+                    onOpenChange(false)
+                  }}
+                >
+                  <Sparkles className="mr-1.5 size-3.5" />
+                  Prep in chat
+                </Button>
+              ) : null}
+            </div>
+          </form>
+
+          <ScrollArea className="min-h-0 flex-1 px-5 py-4">
+            <div className="mb-2 flex items-center justify-between">
+              <p className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">Saved meeting notes</p>
+              <span className="text-[11px] text-muted-foreground">{saved.length}</span>
+            </div>
+            {saved.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-border bg-[#fafcff] px-4 py-7 text-center dark:bg-muted/20">
                 <Calendar className="mx-auto mb-2 size-5 text-muted-foreground/70" />
-                <p className="text-xs font-medium text-foreground">No meetings recorded yet</p>
+                <p className="text-xs font-medium text-foreground">No saved meeting links</p>
                 <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">
-                  Powered by Telnyx meeting bots once connected on the backend. Paste a link above to preview the workflow.
+                  Save a link above or upload a recording in chat for {agentName} to transcribe and summarize.
                 </p>
               </div>
             ) : (
-              <div className="space-y-2 pr-2">
-                {meetings.map((m) => (
+              <div className="space-y-2">
+                {saved.map((m) => (
                   <div key={m.id} className="rounded-xl border border-border bg-white p-3 dark:bg-card">
                     <div className="flex items-center justify-between gap-2">
                       <p className="truncate text-xs font-semibold text-foreground">{m.title}</p>
-                      <Badge variant="outline" className="shrink-0 text-[10px] text-amber-700 border-amber-200 bg-amber-50">
-                        UI only
+                      <Badge variant="outline" className="text-[10px] text-slate-600">
+                        <CheckCircle2 className="mr-1 size-2.5 text-emerald-600" />
+                        Saved
                       </Badge>
                     </div>
                     <p className="mt-0.5 truncate font-mono text-[10.5px] text-muted-foreground">{m.url}</p>
-                    <div className="mt-2 flex items-center justify-between text-[10.5px] text-muted-foreground">
-                      <span className="inline-flex items-center gap-1">
-                        <Sparkles className="size-3 text-blue-600" />
-                        {m.autoNotes ? 'Auto-notes on' : 'Transcript only'}
-                      </span>
-                      <span>Queued {m.createdAt}</span>
-                    </div>
+                    <p className="mt-1.5 text-[10.5px] text-muted-foreground">Saved {m.createdAt}</p>
                   </div>
                 ))}
               </div>

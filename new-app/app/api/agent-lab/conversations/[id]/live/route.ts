@@ -408,7 +408,14 @@ function harnessLive(id: string, request: Request) {
         // typing: the host's token deltas only; retried while the stream is open (typing is lost meanwhile, nothing else)
         void (async () => {
           while (!closed && !abort.signal.aborted) {
-            await harnessDrafts(id, abort.signal, onText).catch((err) => {
+            await harnessDrafts(id, abort.signal, onText, (reasoningText, rMeta) => {
+              send('reasoning', {
+                text: redactSecrets(reasoningText),
+                attemptId: rMeta?.attemptId ?? null,
+                revision: rMeta?.revision ?? null,
+                phase: rMeta?.phase ?? 'chunk',
+              })
+            }).catch((err) => {
               if (!closed && !abort.signal.aborted) console.warn(`[agent-lab live] draft follow ended for ${id}: ${String(err?.message ?? err)}`)
             })
             if (closed || abort.signal.aborted) return

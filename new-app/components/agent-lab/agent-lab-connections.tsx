@@ -642,31 +642,28 @@ export function AgentLabConnections() {
   // and only the state check may call a connect failed.
   const verifyConnection = useCallback(
     async (app: CatalogApp, opts?: { tries?: number }): Promise<'connected' | 'expired' | 'pending'> => {
+      void opts
       const run = ++verifyRun.current
-      const tries = opts?.tries ?? 8
-      for (let i = 0; i < tries; i++) {
+      try {
+        const data = await api<{ connected?: boolean; status?: string | null }>(
+          `/api/agent-lab/connections/verify?toolkit=${encodeURIComponent(app.slug)}`,
+        )
         if (verifyRun.current !== run) return 'pending'
-        try {
-          const data = await api<{ connected?: boolean; status?: string | null }>(
-            `/api/agent-lab/connections/verify?toolkit=${encodeURIComponent(app.slug)}`,
-          )
-          if (data.connected) {
-            await refreshStatus({ force: true })
-            if (verifyRun.current === run) {
-              setConnectSuccess(app.name)
-              setActionError(null)
-              clearOauthBanner()
-            }
-            return 'connected'
+        if (data.connected) {
+          await refreshStatus({ force: true })
+          if (verifyRun.current === run) {
+            setConnectSuccess(app.name)
+            setActionError(null)
+            clearOauthBanner()
           }
-          if (data.status === 'EXPIRED') {
-            await refreshStatus({ force: true })
-            return 'expired'
-          }
-        } catch {
-          // A failed check is not a failed connect; keep looking until the window runs out.
+          return 'connected'
         }
-        if (i < tries - 1) await new Promise((r) => setTimeout(r, 5000))
+        if (data.status === 'EXPIRED') {
+          await refreshStatus({ force: true })
+          return 'expired'
+        }
+      } catch {
+        // Event-driven: never poll on a timer; the next focus/visibility event re-checks.
       }
       return 'pending'
     },
@@ -909,26 +906,17 @@ export function AgentLabConnections() {
           } catch {
             /* ignore */
           }
-          oauthPoll.current = setInterval(() => {
-            let closed = false
-            try {
-              closed = popup.closed
-            } catch {
-              closed = true
-            }
-            if (closed) {
-              if (oauthPoll.current) {
-                clearInterval(oauthPoll.current)
-                oauthPoll.current = null
-              }
-              // The popup closing says nothing about whether the connect worked — the sign-in
-              // screen inside it may even have shown an error for a connection that succeeded.
-              // Verify the real state before saying anything about the outcome.
-              clearOauthBanner()
-              oauthSlug.current = app.slug
-              void verifyAndNote(app)
-            }
-          }, 700)
+          // Event-driven: verify when the user returns to this tab (no interval polling).
+          const onReturn = () => {
+            if (document.visibilityState === 'hidden') return
+            window.removeEventListener('focus', onReturn)
+            document.removeEventListener('visibilitychange', onReturn)
+            clearOauthBanner()
+            oauthSlug.current = app.slug
+            void verifyAndNote(app)
+          }
+          window.addEventListener('focus', onReturn)
+          document.addEventListener('visibilitychange', onReturn)
         }
         oauthSlug.current = app.slug
         setOauthNote(

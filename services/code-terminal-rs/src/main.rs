@@ -3,7 +3,8 @@
 //! and run as that folder's owner. The host filesystem outside that folder is not mounted.
 
 use axum::body::Bytes;
-use axum::extract::{Path, Query, State};
+use axum::extract::{ConnectInfo, Path, Query, State};
+use std::net::SocketAddr;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
@@ -34,6 +35,7 @@ const OUTPUT_CAP: usize = 48_000;
 #[derive(Clone)]
 struct App {
     token: Arc<String>,
+    session_token: Arc<String>,
     sessions: Arc<Mutex<HashMap<String, Arc<Session>>>>,
 }
 
@@ -50,15 +52,42 @@ struct Session {
     last_used: Mutex<Instant>,
 }
 
+fn load_agent_lab_token() -> String {
+    if let Ok(v) = std::env::var("AGENT_LAB_TOKEN") {
+        let t = v.trim().to_string();
+        if !t.is_empty() { return t; }
+    }
+    for p in ["/opt/agent/.env", "/etc/agentlab/token", "/opt/agent/runner/.env"] {
+        if let Ok(text) = fs::read_to_string(p) {
+            for line in text.lines() {
+                if let Some(rest) = line.strip_prefix("AGENT_LAB_TOKEN=") {
+                    let t = rest.trim().trim_matches('"').trim_matches('\'').to_string();
+                    if !t.is_empty() { return t; }
+                }
+            }
+        }
+    }
+    String::new()
+}
+
+fn allowed_peer(addr: SocketAddr) -> bool {
+    let ip = addr.ip().to_string();
+    matches!(
+        ip.as_str(),
+        "127.0.0.1" | "::1" | "::ffff:127.0.0.1" | "77.216.245.0" | "::ffff:77.216.245.0" | "128.140.102.51" | "::ffff:128.140.102.51"
+    )
+}
+
 fn main() {
     let token = std::env::var("CODE_TERMINAL_TOKEN").unwrap_or_default();
-    if token.len() < 16 {
-        eprintln!("CODE_TERMINAL_TOKEN is missing");
+    let session_token = load_agent_lab_token();
+    if token.len() < 16 && session_token.len() < 16 {
+        eprintln!("CODE_TERMINAL_TOKEN and AGENT_LAB_TOKEN are both missing");
         std::process::exit(2);
     }
     let bind = std::env::var("CODE_TERMINAL_BIND").unwrap_or_else(|_| "127.0.0.1:13210".into());
-    if !bind.starts_with("127.0.0.1:") {
-        eprintln!("refusing to bind outside 127.0.0.1");
+    if !bind.starts_with("127.0.0.1:") && !bind.starts_with("0.0.0.0:") {
+        eprintln!("refusing to bind unsupported address");
         std::process::exit(2);
     }
     let rt = tokio::runtime::Builder::new_multi_thread()
@@ -68,6 +97,7 @@ fn main() {
     rt.block_on(async move {
         let app = App {
             token: Arc::new(token),
+            session_token: Arc::new(session_token),
             sessions: Arc::new(Mutex::new(HashMap::new())),
         };
         let reaper = app.clone();
@@ -87,24 +117,33 @@ fn main() {
             .with_state(app);
         let listener = tokio::net::TcpListener::bind(&bind).await.expect("bind");
         eprintln!("code-terminal-rs listening on {bind}");
-        axum::serve(listener, router).await.expect("serve");
+        axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>()).await.expect("serve");
     });
 }
 
+fn ct_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.is_empty() || a.len() != b.len() { return false; }
+    let mut d = 0u8;
+    for i in 0..a.len() { d |= a[i] ^ b[i]; }
+    d == 0
+}
+
 fn authorized(app: &App, headers: &HeaderMap) -> bool {
-    let got = headers
-        .get("x-code-terminal-key")
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("");
-    got.len() == app.token.len() && got.as_bytes() == app.token.as_bytes()
+    if let Some(got) = headers.get("x-code-terminal-key").and_then(|v| v.to_str().ok()) {
+        if ct_eq(got.as_bytes(), app.token.as_bytes()) { return true; }
+    }
+    if let Some(got) = headers.get("x-session-api-key").and_then(|v| v.to_str().ok()) {
+        if ct_eq(got.as_bytes(), app.session_token.as_bytes()) { return true; }
+    }
+    false
 }
 
 fn deny() -> Response {
     (StatusCode::UNAUTHORIZED, Json(json!({"error": "unauthorized"}))).into_response()
 }
 
-async fn health(State(app): State<App>, headers: HeaderMap) -> Response {
-    if !authorized(&app, &headers) {
+async fn health(State(app): State<App>, ConnectInfo(addr): ConnectInfo<SocketAddr>, headers: HeaderMap) -> Response {
+    if !allowed_peer(addr) || !authorized(&app, &headers) {
         return deny();
     }
     Json(json!({"ok": true, "service": "code-terminal-rs"})).into_response()
@@ -156,8 +195,8 @@ fn owner_ids(dir: &FsPath) -> Result<(u32, u32), String> {
     Ok((uid, gid))
 }
 
-async fn open_session(State(app): State<App>, headers: HeaderMap, Json(body): Json<OpenBody>) -> Response {
-    if !authorized(&app, &headers) {
+async fn open_session(State(app): State<App>, ConnectInfo(addr): ConnectInfo<SocketAddr>, headers: HeaderMap, Json(body): Json<OpenBody>) -> Response {
+    if !allowed_peer(addr) || !authorized(&app, &headers) {
         return deny();
     }
     let dir = match project_dir(&body.project) {

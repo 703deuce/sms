@@ -418,8 +418,8 @@ function ok<T>(r: { ok: boolean; value?: T; error?: { message?: string } }, what
 
 /** Image types the stock prompt accepts as picture parts (the host stores them with its attachment service). */
 const PROMPT_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif'])
-const PROMPT_IMAGE_MAX_BYTES = 5 * 2 ** 20
-const PROMPT_IMAGE_MAX = 4
+const PROMPT_IMAGE_MAX_BYTES = 10 * 2 ** 20
+const PROMPT_IMAGE_MAX = 8
 export type PromptImage = { type: 'image'; mediaType: string; data: string; name?: string }
 
 /** Native attachments: attached pictures also go into the prompt as stock image parts, so the model sees them directly. */
@@ -718,12 +718,26 @@ export async function harnessHistory(id: string, opts: { limit?: number; beforeS
   // socket, no multi-MB page transfer. Only the latest window of a chat with an open turn asks its host for live state.
   const limit = opts.limit && opts.limit > 0 ? Math.min(Math.floor(opts.limit), 1000) : HISTORY_PAGE_LIMIT
   const beforeSeq = opts.beforeSeq && opts.beforeSeq > 0 ? Math.floor(opts.beforeSeq) : undefined
-  const [log, chat] = await Promise.all([
+  let [log, chat] = await Promise.all([
     sessionLog(id, HISTORY_TYPES, { customerOnly: true, stripStream: true, limit, beforeSeq, maxBytes: HISTORY_PAGE_MAX_BYTES }),
     harnessChat(id),
   ])
   if (log) {
-    const events = log.events
+    let events = log.events
+    let mappedItems = harnessItems(events, chat?.limit as OurLimit)
+    // If the user clicked "Load older messages" and this raw window held only internal/filtered events,
+    // keep stepping backward up to 4 windows so the UI receives actual older bubbles or knows history ended.
+    if (beforeSeq && mappedItems.length === 0 && log.hasMore && typeof log.firstSeq === 'number') {
+      let cursor: number | undefined = log.firstSeq
+      for (let hop = 0; hop < 4 && mappedItems.length === 0 && log?.hasMore && cursor; hop++) {
+        const nextLog = await sessionLog(id, HISTORY_TYPES, { customerOnly: true, stripStream: true, limit, beforeSeq: cursor, maxBytes: HISTORY_PAGE_MAX_BYTES })
+        if (!nextLog) break
+        log = nextLog
+        events = nextLog.events
+        mappedItems = harnessItems(events, chat?.limit as OurLimit)
+        cursor = typeof nextLog.firstSeq === 'number' && nextLog.firstSeq < cursor ? nextLog.firstSeq : undefined
+      }
+    }
     let state: any = null
     if (log.open && !beforeSeq) {
       // Optional live-queue lookup: never block initial history / SSE open if the host socket is busy or reconnecting.
@@ -749,7 +763,7 @@ export async function harnessHistory(id: string, opts: { limit?: number; beforeS
     return {
       status,
       title: typeof title === 'string' ? cleanThreadTitle(title) : (title as string | undefined),
-      items: harnessItems(events, chat?.limit as OurLimit),
+      items: mappedItems,
       lastTs: log.last ? new Date(log.last.time).toISOString() : null,
       queued: queuedOf(state),
       hasMore: Boolean(log.hasMore),
@@ -793,18 +807,47 @@ export function rejectedReplySeqs(events: readonly WireEvent[]): Set<number> {
  */
 export type DraftFrameMeta = { attemptId: string | null; revision: number | null; phase: string; outcome?: unknown }
 
-export async function harnessDrafts(id: string, signal: AbortSignal, onText: (t: string, meta?: DraftFrameMeta) => void) {
+export async function harnessDrafts(
+  id: string,
+  signal: AbortSignal,
+  onText: (t: string, meta?: DraftFrameMeta) => void,
+  onReasoning?: (t: string, meta?: DraftFrameMeta) => void,
+) {
   const c = await harness(id)
   const stream = c.remote.session.follow({ address: { kind: 'session', sessionId: c.sessionId }, assistantStream: true, activate: true, maxMessages: 1 }, signal)
   let draft = ''
+  let reasoning = ''
   for await (const f of stream) {
     if (signal.aborted) break
     if (f.type !== 'assistant-stream') continue
     const fr = f.frame
-    if (fr.type === 'start' || fr.type === 'end') draft = ''
-    else if (fr.type === 'chunk' && fr.chunk?.type === 'text-delta') draft += String(fr.chunk.text ?? '')
-    else continue
-    onText(toPagePaths(draft), { attemptId: fr.attemptId ?? null, revision: fr.revision ?? null, phase: fr.type, ...(fr.type === 'end' ? { outcome: fr.outcome ?? null } : {}) })
+    const meta: DraftFrameMeta = { attemptId: fr.attemptId ?? null, revision: fr.revision ?? null, phase: fr.type, ...(fr.type === 'end' ? { outcome: fr.outcome ?? null } : {}) }
+    if (fr.type === 'start' || fr.type === 'end') {
+      draft = ''
+      reasoning = ''
+      onText('', meta)
+      if (onReasoning) onReasoning('', meta)
+      continue
+    }
+    if (fr.type === 'chunk' && fr.chunk?.type === 'text-delta') {
+      draft += String(fr.chunk.text ?? '')
+      onText(toPagePaths(draft), meta)
+      continue
+    }
+    if (
+      fr.type === 'chunk' &&
+      (fr.chunk?.type === 'reasoning-delta' ||
+        fr.chunk?.type === 'reasoning-summary-delta' ||
+        fr.chunk?.type === 'reasoning_summary_text.delta' ||
+        fr.chunk?.type === 'thinking-delta' ||
+        fr.chunk?.type === 'reasoning')
+    ) {
+      const piece = String(fr.chunk.text ?? fr.chunk.delta ?? fr.chunk.summary ?? '')
+      if (piece) {
+        reasoning += piece
+        if (onReasoning) onReasoning(toPagePaths(reasoning), meta)
+      }
+    }
   }
 }
 
