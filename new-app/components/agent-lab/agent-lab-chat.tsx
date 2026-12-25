@@ -2847,7 +2847,7 @@ export function AgentLabChat() {
         <VaultPanel onClose={() => setShowVault(false)} />
       </BottomSheet>
       <BottomSheet open={showScreen && isMobile} onClose={() => setShowScreen(false)} hideHeader maxHeight="88dvh" testId="live-screen">
-        <LiveScreen onClose={() => setShowScreen(false)} />
+        <LiveScreen running={running} onClose={() => setShowScreen(false)} />
       </BottomSheet>
       <BottomSheet open={moreOpen && isMobile} onClose={() => setMoreOpen(false)} title={agentName} subtitle={activeTitle} testId="more">
         <div className="flex flex-col px-2 pb-3">
@@ -3808,7 +3808,7 @@ export function AgentLabChat() {
               workingStatus={headerSubtitle}
               isCoding={isCodingNow}
               computerActive={showScreen}
-              renderLiveScreen={() => <LiveScreen onClose={() => { setShowScreen(false); setDockTab('work') }} />}
+              renderLiveScreen={() => <LiveScreen running={running} onClose={() => { setShowScreen(false); setDockTab('work') }} />}
               terminalOpen={terminalOpen}
               onToggleTerminal={(next) => { setTerminalOpen(next); if (next) setTerminalMinimized(false) }}
               terminalHasOutput={terminalHasOutput}

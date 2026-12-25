@@ -270,14 +270,19 @@ export async function saveAttachments(conversationId: string, files: File[], wri
   return paths
 }
 
-/** The note appended to Rick's message so the agent knows where the files are. */
-export function attachmentNote(paths: string[], opts: { inlineImages?: boolean } = {}): string {
+/**
+ * Structured attachment markers appended to the user's message.
+ * The Rust `agent-ember-gw-rs` gateway (:6218) reads each `[AGENTLAB_MEDIA:<path>|mime=<mime>]`
+ * line and injects the actual file bytes natively (input_image, input_video, input_audio,
+ * input_file, or input_text) into the agent's own Muse Ember 1.1 Responses API turn.
+ */
+export function attachmentNote(paths: string[], opts: { inlineImages?: boolean; files?: File[] } = {}): string {
   if (!paths.length) return ''
-  const lines = paths.map(
-    (p) =>
-      `- ${p}${IMAGE_EXT.test(p) ? (opts.inlineImages ? ' (image: also attached to this message as a picture)' : ' (image: inspect it with `look`)') : /voice-memo-[^/]*\.(webm|m4a|ogg)$/i.test(p) ? ' (voice memo from the user: run `transcribe` on it and treat the words as their message)' : ''}`,
-  )
-  return `\n\n[The user attached ${paths.length === 1 ? 'a file' : `${paths.length} files`}, saved in your job folder]\n${lines.join('\n')}`
+  const lines = paths.map((p, idx) => {
+    const mime = opts.files?.[idx]?.type?.trim() || 'application/octet-stream'
+    return `[AGENTLAB_MEDIA:${p}|mime=${mime}]`
+  })
+  return `\n\n[Attached files]\n${lines.join('\n')}`
 }
 
 /** The browser's IANA time zone ("America/Chicago") if it looks like one; the runner validates it again. */

@@ -1,4 +1,3 @@
-import { buildMultimodalAttachmentContext } from '@/lib/server/agent-lab-ember-media'
 import { harnessChats, harnessPrompt, harnessUploadFile, promptImages, reasonStatus } from '@/lib/server/agent-lab-harness'
 import { buildIsolatedAgentPrefix } from '@/lib/server/agent-lab-agents'
 import { cleanThreadTitle } from '@/lib/agent-lab/strip-agent-identity'
@@ -92,8 +91,8 @@ export async function POST(request: Request) {
     if (!text && !files.length) return Response.json({ error: 'Message is required' }, { status: 400 })
     const id = crypto.randomUUID()
     const saved = files.length ? await saveAttachments(id, files, harnessUploadFile) : []
-    const [images, mediaContext] = await Promise.all([promptImages(files), buildMultimodalAttachmentContext(files, text)])
-    const message = (text || 'Please look at the attached files.') + attachmentNote(saved, { inlineImages: images.length > 0 }) + mediaContext
+    const images = await promptImages(files)
+    const message = (text || 'Please look at the attached files.') + attachmentNote(saved, { inlineImages: images.length > 0, files })
     // The chat runs on the stock harness: its own host (started by the launcher), its own Session; no runner in between.
     // `plan` (approve a plan before building) is a Builder option only. A Builder project is never an agent's main chat
     // (team hand-offs go to the customer's main agent, not to a project).

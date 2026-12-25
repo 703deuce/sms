@@ -202,8 +202,9 @@ export function HandoffNotice({ message, onOpenScreen, onDone }: { message: stri
 }
 
 /** Live view of the agent's desktop (1920x1080), with click / type / key control. Not on a refresh timer. */
-export function LiveScreen({ onClose }: { onClose: () => void }) {
+export function LiveScreen({ onClose, running = false }: { onClose: () => void; running?: boolean }) {
   const [tick, setTick] = useState(0)
+  const [showIdleDesktop, setShowIdleDesktop] = useState(false)
   const [text, setText] = useState('')
   const [err, setErr] = useState<string | null>(null)
   const imgRef = useRef<HTMLImageElement>(null)
@@ -254,15 +255,34 @@ export function LiveScreen({ onClose }: { onClose: () => void }) {
           <X />
         </Button>
       </div>
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img
-        ref={imgRef}
-        src={`/api/agent-lab/desktop/live?t=${tick}`}
-        alt="Agent desktop"
-        className="w-full cursor-crosshair rounded border border-border bg-black"
-        onClick={(e) => click(e)}
-        onDoubleClick={(e) => click(e, true)}
-      />
+      {!running && !showIdleDesktop ? (
+        <div className="grid aspect-video w-full place-items-center rounded border border-border bg-muted/30 p-4 text-center">
+          <div className="max-w-xs">
+            <Monitor className="mx-auto size-7 text-muted-foreground" />
+            <p className="mt-2 text-sm font-medium">Nothing is running on your agent&apos;s computer right now</p>
+            <p className="mt-1 text-xs text-muted-foreground">
+              When your agent opens a browser or desktop app during a task, its live screen appears here.
+            </p>
+            <button
+              type="button"
+              onClick={() => setShowIdleDesktop(true)}
+              className="mt-2.5 text-xs font-medium text-primary hover:underline"
+            >
+              Show idle desktop anyway
+            </button>
+          </div>
+        </div>
+      ) : (
+        /* eslint-disable-next-line @next/next/no-img-element */
+        <img
+          ref={imgRef}
+          src={`/api/agent-lab/desktop/live?t=${tick}`}
+          alt="Agent desktop"
+          className="w-full cursor-crosshair rounded border border-border bg-black"
+          onClick={(e) => click(e)}
+          onDoubleClick={(e) => click(e, true)}
+        />
+      )}
       <div className="mt-2 flex items-center gap-2">
         <Input
           type="password"

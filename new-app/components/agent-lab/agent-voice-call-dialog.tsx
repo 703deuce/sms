@@ -2,11 +2,12 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Loader2, Mic, MicOff, Phone, PhoneOff, Volume2 } from 'lucide-react'
+import { Room, RoomEvent, Track, type RemoteTrack, type TranscriptionSegment, type Participant } from 'livekit-client'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { cn } from '@/lib/utils'
 
-type CallStatus = 'connecting' | 'listening' | 'processing' | 'speaking' | 'error'
+type CallStatus = 'connecting' | 'connected' | 'speaking' | 'error'
 
 type TranscriptTurn = {
   id: string
@@ -20,7 +21,6 @@ export function AgentVoiceCallDialog({
   agentName,
   conversationId,
   recentContext = [],
-  latestAgentReply,
   onSendToChat,
 }: {
   open: boolean
@@ -35,154 +35,40 @@ export function AgentVoiceCallDialog({
   const [muted, setMuted] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [turns, setTurns] = useState<TranscriptTurn[]>([])
-  const [recording, setRecording] = useState(false)
 
-  const streamRef = useRef<MediaStream | null>(null)
-  const recorderRef = useRef<MediaRecorder | null>(null)
-  const chunksRef = useRef<Blob[]>([])
-  const audioRef = useRef<HTMLAudioElement | null>(null)
-  const livekitRoomRef = useRef<{ disconnect?: () => void } | null>(null)
-  const lastSpokenRef = useRef<string | null>(latestAgentReply ?? null)
-  const waitingReplyRef = useRef(false)
+  const roomRef = useRef<Room | null>(null)
+  const audioHostRef = useRef<HTMLDivElement | null>(null)
+  const seenSegmentsRef = useRef<Set<string>>(new Set())
+  const onSendRef = useRef(onSendToChat)
+  onSendRef.current = onSendToChat
 
   const cleanup = useCallback(() => {
-    waitingReplyRef.current = false
-    if (recorderRef.current && recorderRef.current.state !== 'inactive') {
-      try { recorderRef.current.stop() } catch { /* ignore */ }
+    const room = roomRef.current
+    roomRef.current = null
+    if (room) {
+      try { void room.disconnect() } catch { /* ignore */ }
     }
-    recorderRef.current = null
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach((t) => t.stop())
-      streamRef.current = null
+    if (audioHostRef.current) {
+      audioHostRef.current.innerHTML = ''
     }
-    if (audioRef.current) {
-      audioRef.current.pause()
-      audioRef.current = null
-    }
-    if (livekitRoomRef.current?.disconnect) {
-      try { livekitRoomRef.current.disconnect() } catch { /* ignore */ }
-      livekitRoomRef.current = null
-    }
-    setRecording(false)
+    seenSegmentsRef.current.clear()
   }, [])
 
-  const speakText = useCallback(async (text: string) => {
-    const clean = text.trim()
-    if (!clean) return
-    setStatus('speaking')
-    try {
-      const res = await fetch('/api/agent-lab/voice/speak', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: clean.slice(0, 2000), part: 0 }),
-      })
-      if (!res.ok) {
-        setStatus('listening')
-        return
-      }
-      const blob = await res.blob()
-      const url = URL.createObjectURL(blob)
-      const audio = new Audio(url)
-      audioRef.current = audio
-      audio.onended = () => {
-        URL.revokeObjectURL(url)
-        setStatus('listening')
-      }
-      audio.onerror = () => {
-        URL.revokeObjectURL(url)
-        setStatus('listening')
-      }
-      await audio.play().catch(() => setStatus('listening'))
-    } catch {
-      setStatus('listening')
-    }
-  }, [])
-
-  // When a new agent reply arrives in chat while the call is open, speak it aloud!
-  useEffect(() => {
-    if (!open || !latestAgentReply) return
-    if (latestAgentReply === lastSpokenRef.current) return
-    lastSpokenRef.current = latestAgentReply
-    if (!waitingReplyRef.current) return
-    waitingReplyRef.current = false
-    setTurns((prev) => [...prev, { id: `a-${Date.now()}`, speaker: 'agent', text: latestAgentReply }])
-    void speakText(latestAgentReply)
-  }, [open, latestAgentReply, speakText])
-
-  const startListeningSegment = useCallback(() => {
-    const stream = streamRef.current
-    if (!stream || muted) return
-    chunksRef.current = []
-    try {
-      const mime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
-        ? 'audio/webm;codecs=opus'
-        : MediaRecorder.isTypeSupported('audio/mp4')
-          ? 'audio/mp4'
-          : ''
-      const rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined)
-      recorderRef.current = rec
-      rec.ondataavailable = (ev) => {
-        if (ev.data && ev.data.size > 0) chunksRef.current.push(ev.data)
-      }
-      rec.onstop = async () => {
-        setRecording(false)
-        const blob = new Blob(chunksRef.current, { type: rec.mimeType || 'audio/webm' })
-        chunksRef.current = []
-        if (blob.size < 400) {
-          setStatus('listening')
-          return
-        }
-        setStatus('processing')
-        try {
-          const res = await fetch('/api/agent-lab/voice/transcribe', {
-            method: 'POST',
-            headers: { 'Content-Type': blob.type || 'audio/webm' },
-            body: blob,
-          })
-          const data = (await res.json().catch(() => ({}))) as { text?: string; error?: string }
-          const spoken = (data.text || '').trim()
-          if (!res.ok || !spoken) {
-            setStatus('listening')
-            return
-          }
-          setTurns((prev) => [...prev, { id: `u-${Date.now()}`, speaker: 'you', text: spoken }])
-          waitingReplyRef.current = true
-          if (onSendToChat) {
-            await onSendToChat(spoken)
-          }
-        } catch {
-          setStatus('listening')
-        }
-      }
-      rec.start()
-      setRecording(true)
-      setStatus('listening')
-    } catch {
-      setError('Could not start microphone recording.')
-      setStatus('error')
-    }
-  }, [muted, onSendToChat])
-
-  const finishSpeakingTurn = useCallback(() => {
-    if (recorderRef.current && recorderRef.current.state === 'recording') {
-      recorderRef.current.stop()
-    }
-  }, [])
-
-  // Auto-start immediately when opened — no extra start click, no voice picker!
   useEffect(() => {
     if (!open) {
       cleanup()
       setError(null)
+      setMuted(false)
       setTurns([])
+      setStatus('connecting')
       return
     }
+
     let cancelled = false
-    lastSpokenRef.current = latestAgentReply ?? null
     setStatus('connecting')
     setError(null)
 
-    ;(async () => {
+    void (async () => {
       try {
         const res = await fetch('/api/agent-lab/voice/live-session', {
           method: 'POST',
@@ -195,45 +81,73 @@ export function AgentVoiceCallDialog({
         })
         const data = (await res.json().catch(() => ({}))) as {
           ok?: boolean
-          mode?: string
-          livekit?: { url: string; token: string; room: string } | null
           error?: string
+          livekit?: { url?: string; token?: string; room?: string }
         }
         if (cancelled) return
-        if (!res.ok) throw new Error(data.error || 'Could not start voice session')
+        if (!res.ok || !data.ok || !data.livekit?.url || !data.livekit?.token) {
+          throw new Error(data.error || 'Could not start a live voice session right now.')
+        }
 
-        // Request microphone immediately so the user can start talking right away
-        if (navigator.mediaDevices?.getUserMedia) {
-          const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
-          if (cancelled) {
-            stream.getTracks().forEach((t) => t.stop())
-            return
+        const room = new Room({ adaptiveStream: true, dynacast: true })
+        roomRef.current = room
+
+        room.on(RoomEvent.TrackSubscribed, (track: RemoteTrack) => {
+          if (track.kind === Track.Kind.Audio && audioHostRef.current) {
+            const el = track.attach()
+            el.autoplay = true
+            audioHostRef.current.appendChild(el)
           }
-          streamRef.current = stream
-        }
+        })
 
-        // If LiveKit credentials were issued by the voice backend, connect the room
-        if (data.livekit?.url && data.livekit?.token) {
-          try {
-            const lk = await import('livekit-client')
-            const room = new lk.Room()
-            await room.connect(data.livekit.url, data.livekit.token)
-            await room.localParticipant.setMicrophoneEnabled(true)
-            livekitRoomRef.current = room
-          } catch {
-            /* fall back seamlessly to chat-bound voice capture */
+        room.on(RoomEvent.TrackUnsubscribed, (track: RemoteTrack) => {
+          track.detach().forEach((el) => el.remove())
+        })
+
+        room.on(RoomEvent.ActiveSpeakersChanged, (speakers) => {
+          if (cancelled) return
+          const agentTalking = speakers.some((p) => !p.isLocal)
+          setStatus(agentTalking ? 'speaking' : 'connected')
+        })
+
+        room.on(RoomEvent.TranscriptionReceived, (segments: TranscriptionSegment[], participant?: Participant) => {
+          if (cancelled) return
+          const isYou = !!participant?.isLocal
+          for (const seg of segments) {
+            const text = seg.text?.trim()
+            if (!text) continue
+            const id = seg.id || `${isYou ? 'u' : 'a'}-${Date.now()}`
+            setTurns((prev) => {
+              const idx = prev.findIndex((t) => t.id === id)
+              if (idx >= 0) {
+                const next = [...prev]
+                next[idx] = { id, speaker: isYou ? 'you' : 'agent', text }
+                return next
+              }
+              return [...prev, { id, speaker: isYou ? 'you' : 'agent', text }]
+            })
+            if (seg.final && isYou && !seenSegmentsRef.current.has(id)) {
+              seenSegmentsRef.current.add(id)
+              if (onSendRef.current) void onSendRef.current(text)
+            }
           }
-        }
+        })
 
-        if (!cancelled) {
-          setStatus('listening')
-          if (streamRef.current) startListeningSegment()
+        room.on(RoomEvent.Disconnected, () => {
+          if (!cancelled) setStatus('error')
+        })
+
+        await room.connect(data.livekit.url, data.livekit.token)
+        if (cancelled) {
+          void room.disconnect()
+          return
         }
-      } catch (err) {
-        if (!cancelled) {
-          setError(err instanceof Error ? err.message : 'Microphone access is required for live voice.')
-          setStatus('error')
-        }
+        await room.localParticipant.setMicrophoneEnabled(true)
+        setStatus('connected')
+      } catch (e) {
+        if (cancelled) return
+        setError(e instanceof Error ? e.message : 'Live voice connection failed.')
+        setStatus('error')
       }
     })()
 
@@ -241,118 +155,93 @@ export function AgentVoiceCallDialog({
       cancelled = true
       cleanup()
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open])
+  }, [open, agentName, conversationId, recentContext, cleanup])
 
-  const toggleMute = () => {
+  const toggleMute = useCallback(async () => {
+    const room = roomRef.current
+    if (!room) return
     const next = !muted
+    await room.localParticipant.setMicrophoneEnabled(!next).catch(() => {})
     setMuted(next)
-    streamRef.current?.getAudioTracks().forEach((t) => { t.enabled = !next })
-  }
+  }, [muted])
 
   return (
-    <Dialog open={open} onOpenChange={(next) => { if (!next) cleanup(); onOpenChange(next) }}>
-      <DialogContent className="sm:max-w-md" data-testid="agent-voice-call-dialog">
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2 text-base">
-            <Phone className="size-4 text-blue-600" />
-            Voice with {agentName}
+          <DialogTitle className="flex items-center gap-2">
+            <Phone className="size-4 text-primary" />
+            Live voice with {agentName}
           </DialogTitle>
-          <DialogDescription className="text-xs">
-            Connected to this chat&apos;s context. Anything you ask continues right in the conversation.
+          <DialogDescription>
+            Start talking as soon as it connects. Your chat context is loaded and your spoken requests continue in this chat.
           </DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-4 py-1">
-          <div className="flex flex-col items-center gap-3 rounded-2xl border border-slate-200/80 bg-[#f8fafc] px-4 py-6 text-center dark:border-border dark:bg-muted/30">
-            <div
-              className={cn(
-                'flex size-16 items-center justify-center rounded-full border transition-all',
-                status === 'listening'
-                  ? 'border-blue-300 bg-blue-600 text-white shadow-[0_0_0_8px_rgba(37,99,235,0.12)]'
-                  : status === 'speaking'
-                    ? 'border-emerald-300 bg-emerald-600 text-white shadow-[0_0_0_8px_rgba(16,185,129,0.14)]'
-                    : 'border-slate-200 bg-white text-blue-600',
-              )}
-            >
-              {status === 'connecting' || status === 'processing' ? (
-                <Loader2 className="size-7 animate-spin" />
-              ) : status === 'speaking' ? (
-                <Volume2 className="size-7" />
-              ) : (
-                <Mic className="size-7" />
-              )}
-            </div>
+        <div ref={audioHostRef} className="hidden" aria-hidden />
 
-            <div>
-              <p className="text-sm font-semibold text-foreground">
-                {status === 'connecting'
-                  ? 'Connecting voice…'
-                  : status === 'listening'
-                    ? muted
-                      ? 'Microphone muted'
-                      : recording
-                        ? 'Listening — speak now'
-                        : 'Ready to listen'
-                    : status === 'processing'
-                      ? `Sending to ${agentName}…`
-                      : status === 'speaking'
-                        ? `${agentName} is speaking…`
-                        : 'Voice unavailable'}
-              </p>
-              <p className="mt-1 text-xs text-muted-foreground">
-                {status === 'listening' && recording
-                  ? 'Tap "Send turn" when you finish speaking.'
-                  : status === 'speaking'
-                    ? 'Reply is also posted in your chat thread.'
-                    : 'Uses the messages already in this conversation.'}
-              </p>
-            </div>
-
-            {error ? (
-              <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 text-xs text-red-700">{error}</p>
-            ) : null}
-
-            <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-              <Button size="sm" variant="outline" className="h-9 rounded-full px-3.5 text-xs" onClick={toggleMute} disabled={status === 'connecting'}>
-                {muted ? <MicOff className="mr-1.5 size-3.5" /> : <Mic className="mr-1.5 size-3.5" />}
-                {muted ? 'Unmute' : 'Mute'}
-              </Button>
-              {recording ? (
-                <Button size="sm" className="h-9 rounded-full bg-blue-600 px-4 text-xs text-white hover:bg-blue-700" onClick={finishSpeakingTurn}>
-                  Send turn
-                </Button>
-              ) : status === 'listening' ? (
-                <Button size="sm" className="h-9 rounded-full bg-blue-600 px-4 text-xs text-white hover:bg-blue-700" onClick={startListeningSegment}>
-                  <Mic className="mr-1.5 size-3.5" />
-                  Speak
-                </Button>
-              ) : null}
-              <Button
-                size="sm"
-                variant="destructive"
-                className="h-9 rounded-full px-4 text-xs"
-                onClick={() => {
-                  cleanup()
-                  onOpenChange(false)
-                }}
-              >
-                <PhoneOff className="mr-1.5 size-3.5" />
-                End
-              </Button>
-            </div>
+        <div className="flex flex-col items-center gap-4 py-3">
+          <div
+            className={cn(
+              'grid size-20 place-items-center rounded-full border-2 transition-colors',
+              status === 'speaking'
+                ? 'border-primary bg-primary/15 text-primary'
+                : status === 'connected'
+                  ? 'border-emerald-500/60 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+                  : status === 'error'
+                    ? 'border-destructive/60 bg-destructive/10 text-destructive'
+                    : 'border-border bg-muted text-muted-foreground',
+            )}
+          >
+            {status === 'connecting' ? (
+              <Loader2 className="size-7 animate-spin" />
+            ) : status === 'speaking' ? (
+              <Volume2 className="size-7 animate-pulse" />
+            ) : (
+              <Mic className="size-7" />
+            )}
           </div>
 
-          {turns.length > 0 ? (
-            <div className="max-h-36 space-y-1.5 overflow-y-auto rounded-xl border border-border/70 bg-white p-2.5 text-xs dark:bg-card">
+          <p className="text-sm font-medium">
+            {status === 'connecting' && `Connecting to ${agentName}…`}
+            {status === 'connected' && (muted ? 'Microphone muted' : 'Live — go ahead and speak')}
+            {status === 'speaking' && `${agentName} is speaking…`}
+            {status === 'error' && 'Voice session unavailable'}
+          </p>
+
+          {error && (
+            <p className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-center text-xs text-destructive">
+              {error}
+            </p>
+          )}
+
+          {turns.length > 0 && (
+            <div className="max-h-44 w-full space-y-2 overflow-y-auto rounded-lg border border-border bg-muted/30 p-3 text-xs">
               {turns.map((t) => (
-                <div key={t.id} className="leading-relaxed">
-                  <span className="font-semibold text-foreground">{t.speaker === 'you' ? 'You' : agentName}: </span>
-                  <span className="text-muted-foreground">{t.text}</span>
+                <div key={t.id} className={t.speaker === 'you' ? 'text-right' : 'text-left'}>
+                  <span className="font-medium text-muted-foreground">{t.speaker === 'you' ? 'You' : agentName}: </span>
+                  <span className="text-foreground">{t.text}</span>
                 </div>
               ))}
             </div>
-          ) : null}
+          )}
+
+          <div className="flex items-center gap-3 pt-1">
+            <Button
+              type="button"
+              variant={muted ? 'secondary' : 'outline'}
+              size="sm"
+              onClick={() => void toggleMute()}
+              disabled={status === 'connecting' || status === 'error'}
+            >
+              {muted ? <MicOff className="mr-1.5 size-4" /> : <Mic className="mr-1.5 size-4" />}
+              {muted ? 'Unmute' : 'Mute'}
+            </Button>
+            <Button type="button" variant="destructive" size="sm" onClick={() => onOpenChange(false)}>
+              <PhoneOff className="mr-1.5 size-4" />
+              End call
+            </Button>
+          </div>
         </div>
       </DialogContent>
     </Dialog>

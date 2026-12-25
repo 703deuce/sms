@@ -1,3 +1,38 @@
+## AgentLab Rust Gateway & Regular Agent Gap Fixes (Dec 25, 2026)
+
+### What changed
+1. **Rust gateway service `agent-ember-gw-rs`** (`services/agent-ember-gw-rs/`, deployed on Contabo `77.216.244.28` as `agent-ember-gw.service` listening on `127.0.0.1:6218` and `0.0.0.0:6219` restricted to `77.216.245.0` via peer IP allowlist + UFW + `X-Session-API-Key`):
+   - Injects `reasoning.summary = "auto"` on `/v1/responses` and streams live `response.reasoning_summary_text.delta` events on `GET :6219/v1/reasoning/stream/{chat_id}`.
+   - Reads `[AGENTLAB_MEDIA:<path>|mime=<mime>]` lines in user turns and injects actual native multimodal parts (`input_image`, `input_video`, `input_audio`, `input_file`, `input_text`) directly into the agent's own Muse Ember 1.1 turn.
+   - Serves `POST :6219/v1/explain` (Muse Ember 1.1 plain-English code explainer) and `POST :6219/v1/live-session` (LiveKit room + signed participant JWT using `/opt/agent/secrets/phone.env`, without touching receptionist config or phone numbers).
+   - Switched `/opt/agentlab-clean/chats/customers/tony/home/cordis.patch.yml` `llm-pi-ai-ember` `baseURL` from `http://127.0.0.1:6100/v1` to `http://127.0.0.1:6218/v1` (backup at `/opt/agentlab-clean/backups/agent-pass-dec25/tony-cordis.patch.yml`).
+2. **Next.js thin proxies & UI fixes** (branch `cursor/menu-agents-back-dec24`, `master` untouched, NOT deployed):
+   - Deleted `new-app/lib/server/agent-lab-ember-media.ts` (no Node description-only substitute or Node explain helper).
+   - Updated `attachmentNote` in `new-app/lib/server/agent-lab.ts` + `conversations/route.ts` + `conversations/[id]/messages/route.ts` to pass structured `[AGENTLAB_MEDIA:...]` tags for native Rust injection.
+   - Converted `/api/agent-lab/explain` and `/api/agent-lab/voice/live-session` into thin proxies to Rust `:6219`.
+   - Subscribed `/api/agent-lab/conversations/[id]/live` to Rust `:6219/v1/reasoning/stream/{id}` to stream `event: reasoning` deltas to the right panel.
+   - Replaced the `"chat-voice"` fallback in `agent-voice-call-dialog.tsx` with direct `livekit-client` room connection, mic publish, remote audio playback, live captions, and chat continuation (honest error on failure; no fake fallback, no GPT Live).
+   - Removed the `120ms` `setInterval` in `takeover-viewer.tsx` (event-driven input flush).
+   - Added honest idle states to `LiveScreen` (`agent-lab-extras.tsx`) and `ComputerPage` (`ops/more-pages.tsx`) when nothing is running on the virtual desktop.
+
+### How to roll back
+- **Contabo `agent-ember-gw-rs`:**
+  ```bash
+  ssh root@77.216.244.28 '
+    cp /opt/agentlab-clean/backups/agent-pass-dec25/tony-cordis.patch.yml /opt/agentlab-clean/chats/customers/tony/home/cordis.patch.yml
+    systemctl disable --now agent-ember-gw.service
+    rm -f /etc/systemd/system/agent-ember-gw.service
+    systemctl daemon-reload
+    ufw delete allow from 77.216.245.0 to any port 6219 proto tcp || true
+  '
+  ```
+- **Next.js repo (`cursor/menu-agents-back-dec24`):**
+  ```bash
+  cd /workspace/menu-nav-dec24 && git revert HEAD
+  ```
+
+---
+
 # AgentLab Agent Page Full Pass Rollback (Fri Dec 25, 2026)
 
 - Branch: `cursor/menu-agents-back-dec24` (master untouched, not pushed)

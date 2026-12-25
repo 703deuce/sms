@@ -1,6 +1,5 @@
 import { after } from 'next/server'
 import { buildIsolatedAgentPrefix } from '@/lib/server/agent-lab-agents'
-import { buildMultimodalAttachmentContext } from '@/lib/server/agent-lab-ember-media'
 import { harnessBuilderContext, harnessChat, harnessPrompt, harnessUploadFile, isHarnessChat, promptImages } from '@/lib/server/agent-lab-harness'
 import { agentLabErrorResponse, agentLabJson, attachmentNote, readMessageRequest, recordCustomerMessage, runnerJson, saveAttachments, userMessage } from '@/lib/server/agent-lab'
 import { requireAgentConversationAccess } from '@/lib/server/agent-lab-workers'
@@ -18,12 +17,12 @@ export async function POST(request: Request, ctx: { params: Promise<{ id: string
     const onHarness = await isHarnessChat(id).catch(() => false)
     // A harness chat's folder is private to its customer's user: its attachments are written by the launcher, not the old agent server.
     const saved = files.length ? await saveAttachments(id, files, onHarness ? harnessUploadFile : undefined) : []
-    const message = (text || 'Please look at the attached files.') + attachmentNote(saved)
+    const message = (text || 'Please look at the attached files.') + attachmentNote(saved, { files })
     if (onHarness) {
       // Stock harness chat: straight into its Session's inbox (durable; the request id makes a retried send land once).
       // Attached pictures also go in as native image parts; every file stays in the job folder for the agent's tools.
-      const [images, mediaContext] = await Promise.all([promptImages(files), buildMultimodalAttachmentContext(files, text)])
-      const hMessage = (text || 'Please look at the attached files.') + attachmentNote(saved, { inlineImages: images.length > 0 }) + mediaContext
+      const images = await promptImages(files)
+      const hMessage = (text || 'Please look at the attached files.') + attachmentNote(saved, { inlineImages: images.length > 0, files })
       // Builder select-and-ask: the context goes in first (hidden note for the agent's next step), so it is there when the message
       // lands; a context the launcher refuses never blocks the message itself. Removed again if the message is not accepted.
       let withContext = false

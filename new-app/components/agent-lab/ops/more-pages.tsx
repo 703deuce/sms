@@ -356,6 +356,7 @@ export function ComputerPage() {
   const jobs = usePolled<{ items: { run_id?: string; title?: string | null; status?: string; started_at?: number | null }[] }>(gbUrl('assignments'), 15_000)
   const [tick, setTick] = useState(0)
   const [imgFailed, setImgFailed] = useState(false)
+  const [showIdleDesktop, setShowIdleDesktop] = useState(false)
   // No timer. The picture loads when the page opens, then again when a chat reports agent activity
   // or the tab comes back (same rules as usePolled). usePolled already listens for those.
   useEffect(() => {
@@ -372,8 +373,8 @@ export function ComputerPage() {
       document.removeEventListener('visibilitychange', onVis)
     }
   }, [])
-  const live = !imgFailed
   const working = jobs.data?.items ?? []
+  const live = !imgFailed && (working.length > 0 || showIdleDesktop)
   return (
     <OpsPage icon={Monitor} title="Computer" description="Watch your agent's own computer while it works. To take control, ask in chat and you'll get a live session.">
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-[1fr_20rem]">
@@ -383,7 +384,24 @@ export function ComputerPage() {
             <span className="font-medium">{live ? 'Live' : 'Not live'}</span>
             <span className="text-muted-foreground">· updates when the agent is working, or when you come back to this page</span>
           </div>
-          {imgFailed ? (
+          {working.length === 0 && !showIdleDesktop ? (
+            <div className="grid aspect-video w-full place-items-center bg-muted/30 p-6 text-center">
+              <div className="max-w-sm">
+                <Monitor className="mx-auto size-8 text-muted-foreground" />
+                <p className="mt-3 text-sm font-medium">Nothing is running on your agent&apos;s computer right now</p>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  When your agent opens a browser or desktop app during a task, you&apos;ll see its live screen here.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setShowIdleDesktop(true)}
+                  className="mt-3 text-xs font-medium text-primary hover:underline"
+                >
+                  Show idle desktop anyway
+                </button>
+              </div>
+            </div>
+          ) : imgFailed ? (
             <div className="grid aspect-video w-full place-items-center bg-muted/40 p-6 text-center">
               <div>
                 <Monitor className="mx-auto size-8 text-muted-foreground" />

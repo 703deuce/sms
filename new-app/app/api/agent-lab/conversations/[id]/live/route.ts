@@ -1,3 +1,4 @@
+import { agentEmberGwBase, agentEmberGwHeaders } from '@/lib/server/agent-ember-gw'
 import { chatOwnedByPrincipal, resolveBuilderPrincipal } from '@/lib/server/builder-auth'
 import { harnessChatById } from '@/lib/server/agent-lab-harness'
 import { BUILDER_RECORD, HISTORY_TYPES, harnessChat, harnessDrafts, harnessItems, isHarnessChat, turnEndStatus, type OurLimit } from '@/lib/server/agent-lab-harness'
@@ -311,9 +312,53 @@ function harnessLive(id: string, request: Request) {
         if (!gotFrame) close(`no frame from the chat host within ${FIRST_FRAME_MS / 1000} s; the browser reconnects`)
       }, FIRST_FRAME_MS)
       let status: string | null = null
+      let reasoningBuf = ''
       const setStatus = (s: string) => {
-        if (s !== status) send('status', { status: (status = s) })
+        if (s !== status) {
+          if (s === 'running') {
+            reasoningBuf = ''
+            send('reasoning', { phase: 'start' })
+          }
+          send('status', { status: (status = s) })
+        }
       }
+      // Subscribe to Rust agent-ember-gw-rs live reasoning.summary SSE stream for this chat.
+      void (async () => {
+        try {
+          const res = await fetch(`${agentEmberGwBase()}/v1/reasoning/stream/${encodeURIComponent(id)}`, {
+            headers: agentEmberGwHeaders({ Accept: 'text/event-stream' }),
+            cache: 'no-store',
+            signal: abort.signal,
+          })
+          if (!res.ok || !res.body) return
+          const reader = res.body.getReader()
+          const dec = new TextDecoder()
+          let buf = ''
+          while (!closed) {
+            const { value, done } = await reader.read()
+            if (done) break
+            buf += dec.decode(value, { stream: true })
+            let nl = buf.indexOf('\n')
+            while (nl >= 0) {
+              const line = buf.slice(0, nl).trim()
+              buf = buf.slice(nl + 1)
+              if (line.startsWith('data:')) {
+                const raw = line.slice(5).trim()
+                try {
+                  const ev = JSON.parse(raw) as { delta?: string; done?: boolean }
+                  if (ev.delta) {
+                    reasoningBuf += ev.delta
+                    send('reasoning', { text: redactSecrets(reasoningBuf) })
+                  } else if (ev.done && reasoningBuf) {
+                    send('reasoning', { text: redactSecrets(reasoningBuf), done: true })
+                  }
+                } catch { /* non-JSON keepalive */ }
+              }
+              nl = buf.indexOf('\n')
+            }
+          }
+        } catch { /* aborted or gateway restarting */ }
+      })()
       let draftTimer: ReturnType<typeof setTimeout> | undefined
       let draft = ''
       let draftMeta: { attemptId: string | null; revision: number | null } = { attemptId: null, revision: null }

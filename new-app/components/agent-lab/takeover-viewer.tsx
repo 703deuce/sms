@@ -106,13 +106,13 @@ export function TakeoverViewer({ token, reason, agentName, onClose, onDone }: { 
     chain.current = chain.current.then(run, run)
     return chain.current
   }, [token])
-  useEffect(() => {
-    const t = setInterval(() => {
-      if (sending.current || (!typed.current && !queue.current.length)) return
-      sending.current = true
-      void flush().finally(() => { sending.current = false })
-    }, 120)
-    return () => clearInterval(t)
+  const triggerFlush = useCallback(() => {
+    if (sending.current || (!typed.current && !queue.current.length)) return
+    sending.current = true
+    void flush().finally(() => {
+      sending.current = false
+      if (typed.current || queue.current.length) triggerFlush()
+    })
   }, [flush])
   useEffect(() => { boxRef.current?.focus() }, [])
 
@@ -160,10 +160,10 @@ export function TakeoverViewer({ token, reason, agentName, onClose, onDone }: { 
         className="relative flex min-h-0 flex-1 items-start justify-center overflow-auto rounded-lg border border-border bg-muted/30 outline-none focus:ring-2 focus:ring-amber-500/40"
         onKeyDown={(e) => {
           if (e.metaKey || (e.ctrlKey && e.key.toLowerCase() === 'v')) return // let paste through (onPaste)
-          if (e.key.length === 1 && !e.ctrlKey && !e.altKey) { typed.current += e.key; e.preventDefault(); return }
+          if (e.key.length === 1 && !e.ctrlKey && !e.altKey) { typed.current += e.key; triggerFlush(); e.preventDefault(); return }
           if (SPECIAL.has(e.key) || (e.ctrlKey && e.key.length === 1)) { push({ t: 'key', key: (e.ctrlKey ? 'Control+' : '') + (e.shiftKey && e.key === 'Tab' ? 'Shift+Tab' : e.key) }); e.preventDefault() }
         }}
-        onPaste={(e) => { const t = e.clipboardData.getData('text'); if (t) { typed.current += t; e.preventDefault() } }}
+        onPaste={(e) => { const t = e.clipboardData.getData('text'); if (t) { typed.current += t; triggerFlush(); e.preventDefault() } }}
         onWheel={(e) => push({ t: 'wheel', dx: Math.round(e.deltaX), dy: Math.round(e.deltaY) })}
       >
         {frame ? (
