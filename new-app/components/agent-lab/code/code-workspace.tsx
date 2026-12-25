@@ -18,6 +18,7 @@ import {
   ArrowRight,
   ArrowUp,
   Check,
+  ChevronDown,
   Code2,
   Eye,
   FileCode2,
@@ -44,7 +45,7 @@ import { Badge } from '@/components/ui/badge'
 import { BottomSheet } from '@/components/ui/bottom-sheet'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { ScrollArea } from '@/components/ui/scroll-area'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { SidebarTrigger, useSidebar } from '@/components/ui/sidebar'
 import { Textarea } from '@/components/ui/textarea'
 import { useIsMobile } from '@/hooks/use-mobile'
@@ -164,7 +165,7 @@ export function CodeWorkspace() {
   const [projectsError, setProjectsError] = useState<string | null>(null)
   const [loadingProjects, setLoadingProjects] = useState(true)
   const [projectQuery, setProjectQuery] = useState('')
-  const [mobileProjectsOpen, setMobileProjectsOpen] = useState(false)
+  const [projectsMenuOpen, setProjectsMenuOpen] = useState(false)
   const [ghUser, setGhUser] = useState<string | null>(null)
 
   // Active conversation / run state
@@ -193,7 +194,6 @@ export function CodeWorkspace() {
 
   // Right panel state (Files, Changes, Preview, GitHub)
   const [rightOpen, setRightOpen] = useState(true)
-  const [projectsOpen, setProjectsOpen] = useState(false)
   const [rightTab, setRightTab] = useState<RightTab>('files')
   const [mobileRightOpen, setMobileRightOpen] = useState(false)
   const [previewMode, setPreviewMode] = useState<'app' | 'browser'>('app')
@@ -407,14 +407,14 @@ export function CodeWorkspace() {
   }, [projects, projectQuery])
 
   const openProject = (id: string) => {
-    setMobileProjectsOpen(false)
+    setProjectsMenuOpen(false)
     setSelectedDiff(null)
     setRightOpen(true)
     router.push(`/app/agent-lab/code?p=${encodeURIComponent(id)}`)
   }
 
   const startNewProject = () => {
-    setMobileProjectsOpen(false)
+    setProjectsMenuOpen(false)
     setSelectedDiff(null)
     router.push('/app/agent-lab/code')
   }
@@ -514,39 +514,42 @@ export function CodeWorkspace() {
     else setRightOpen(true)
   }
 
-  const projectsSidebarBody = (
-    <div className="flex h-full min-h-0 flex-col">
-      <div className="flex items-center justify-between gap-2 border-b border-slate-200/80 px-3 py-2.5 dark:border-border">
+  const showProjectFilter = projects.length > 6 || projectQuery.length > 0
+  const projectsMenuLabel = projectId ? title : 'Projects'
+
+  const projectsMenuBody = (
+    <div className="flex max-h-[min(28rem,70dvh)] min-h-0 flex-col" data-testid="code-projects-menu">
+      <div className="flex items-center justify-between gap-2 border-b border-slate-200/80 px-3 py-2 dark:border-border">
         <span className="text-xs font-semibold tracking-wider text-slate-500 uppercase dark:text-muted-foreground">Projects</span>
-        <div className="flex items-center gap-1">
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={startNewProject}
-            className="h-7 gap-1 rounded-lg border-slate-200 bg-white px-2 text-xs font-medium text-slate-700 hover:border-blue-200 hover:bg-blue-50/60 hover:text-blue-700 dark:border-border dark:bg-card dark:text-foreground"
-          >
-            <Plus className="size-3.5" /> New
-          </Button>
-          <button type="button" className="hidden rounded px-1 py-0.5 text-[11px] text-slate-500 hover:bg-slate-100 md:inline" onClick={() => setProjectsOpen(false)} aria-label="Collapse projects">Hide</button>
-        </div>
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={startNewProject}
+          className="h-7 gap-1 rounded-lg border-slate-200 bg-white px-2 text-xs font-medium text-slate-700 hover:border-blue-200 hover:bg-blue-50/60 hover:text-blue-700 dark:border-border dark:bg-card dark:text-foreground"
+        >
+          <Plus className="size-3.5" /> New
+        </Button>
       </div>
-      <div className="p-2.5">
-        <div className="relative">
-          <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-slate-400" />
-          <Input
-            value={projectQuery}
-            onChange={(e) => setProjectQuery(e.target.value)}
-            placeholder="Filter projects…"
-            className="h-8 rounded-xl border-slate-200/90 bg-slate-50/80 pl-8 text-xs shadow-none focus-visible:bg-white dark:border-border dark:bg-muted/40"
-          />
+      {showProjectFilter ? (
+        <div className="px-2.5 pt-2.5">
+          <div className="relative">
+            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-slate-400" />
+            <Input
+              value={projectQuery}
+              onChange={(e) => setProjectQuery(e.target.value)}
+              placeholder="Filter projects…"
+              aria-label="Filter projects"
+              className="h-8 rounded-xl border-slate-200/90 bg-slate-50/80 pl-8 text-xs shadow-none focus-visible:bg-white dark:border-border dark:bg-muted/40"
+            />
+          </div>
         </div>
-      </div>
-      <ScrollArea className="min-h-0 flex-1 px-2 pb-3">
+      ) : null}
+      <div className="min-h-0 flex-1 overflow-y-auto px-1.5 py-1.5">
         {loadingProjects ? (
           <div className="space-y-2 px-1 pt-1">
-            <HarborShimmer className="h-11 w-full rounded-xl" />
-            <HarborShimmer className="h-11 w-full rounded-xl" />
-            <HarborShimmer className="h-11 w-full rounded-xl" />
+            <HarborShimmer className="h-7 w-full rounded-lg" />
+            <HarborShimmer className="h-7 w-full rounded-lg" />
+            <HarborShimmer className="h-7 w-full rounded-lg" />
           </div>
         ) : filteredProjects.length === 0 ? (
           <div className="rounded-xl border border-dashed border-slate-200 px-3 py-6 text-center dark:border-border">
@@ -554,10 +557,10 @@ export function CodeWorkspace() {
             <p className="text-xs font-medium text-slate-600 dark:text-muted-foreground">
               {projectQuery ? 'No matching projects' : projectsError ? 'Could not load projects' : 'No coding projects yet'}
             </p>
-            <p className="mt-0.5 text-[11px] text-slate-400">{projectsError && !projectQuery ? 'The project list did not load. Try again in a moment.' : 'Start a prompt in the center to create one.'}</p>
+            <p className="mt-0.5 text-[11px] text-slate-400">{projectsError && !projectQuery ? 'The project list did not load. Try again in a moment.' : 'Send a coding prompt to create one.'}</p>
           </div>
         ) : (
-          <div className="flex flex-col">
+          <div className="flex flex-col" role="listbox" aria-label="Projects">
             {filteredProjects.map((p) => {
               const active = p.id === projectId
               const label = p.title || p.name || 'Untitled project'
@@ -565,29 +568,32 @@ export function CodeWorkspace() {
                 <button
                   key={p.id}
                   type="button"
+                  role="option"
+                  aria-selected={active}
                   onClick={() => openProject(p.id)}
                   className={cn(
-                    'group flex h-7 w-full items-center gap-1.5 rounded-none px-2 text-left transition',
+                    'group flex h-8 w-full items-center gap-1.5 rounded-lg px-2 text-left transition',
                     active
-                      ? 'bg-blue-50/90 text-blue-900 ring-1 ring-blue-200/80 dark:bg-blue-500/15 dark:text-blue-100 dark:ring-blue-500/30'
+                      ? 'bg-blue-50/90 text-blue-900 dark:bg-blue-500/15 dark:text-blue-100'
                       : 'text-slate-700 hover:bg-slate-100/80 dark:text-foreground/85 dark:hover:bg-muted/60',
                   )}
                 >
                   <FolderGit2 className={cn('size-3.5 shrink-0', active ? 'text-blue-600' : 'text-slate-400')} />
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-xs font-medium">{label}</span>
-
-                  </span>
+                  <span className="min-w-0 flex-1 truncate text-xs font-medium">{label}</span>
+                  {active ? <Check className="size-3.5 shrink-0 text-blue-600" /> : null}
                 </button>
               )
             })}
           </div>
         )}
-      </ScrollArea>
-      <div className="border-t border-slate-200/80 p-2.5 dark:border-border">
+      </div>
+      <div className="border-t border-slate-200/80 p-2 dark:border-border">
         <button
           type="button"
-          onClick={() => openPanelTab('github')}
+          onClick={() => {
+            setProjectsMenuOpen(false)
+            openPanelTab('github')
+          }}
           className="flex w-full items-center gap-2 rounded-xl border border-slate-200/90 bg-slate-50/70 px-2.5 py-2 text-left text-xs font-medium text-slate-700 transition hover:border-blue-200 hover:bg-blue-50/50 dark:border-border dark:bg-muted/40 dark:text-foreground"
         >
           <GitBranch className="size-3.5 shrink-0 text-blue-600" />
@@ -653,7 +659,7 @@ export function CodeWorkspace() {
             </span>
             <p className="text-sm font-semibold text-slate-800 dark:text-foreground">Select or start a project</p>
             <p className="mt-1 max-w-xs text-xs leading-relaxed text-slate-500 dark:text-muted-foreground">
-              Open a project on the left or send a coding prompt to inspect files, review diffs, preview the app, or push to GitHub.
+              Open the Projects menu or send a coding prompt to inspect files, review diffs, preview the app, or push to GitHub.
             </p>
           </div>
         ) : rightTab === 'files' ? (
@@ -874,6 +880,29 @@ export function CodeWorkspace() {
             <span className="whitespace-nowrap text-xs font-semibold tracking-tight text-slate-900 dark:text-foreground"><span className="hidden sm:inline">Transovo </span>Code</span>
           </div>
 
+          <Popover open={projectsMenuOpen} onOpenChange={setProjectsMenuOpen}>
+            <PopoverTrigger
+              render={
+                <button
+                  type="button"
+                  data-testid="code-projects-dropdown"
+                  aria-label="Projects"
+                  aria-haspopup="listbox"
+                  aria-expanded={projectsMenuOpen}
+                  className="inline-flex h-8 max-w-[9.5rem] min-w-0 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 shadow-2xs hover:bg-slate-50 sm:max-w-[14rem] dark:border-border dark:bg-card dark:text-foreground"
+                />
+              }
+            >
+              <FolderGit2 className="size-3.5 shrink-0 text-blue-600" />
+              <span className="min-w-0 truncate">{projectsMenuLabel}</span>
+              <ChevronDown className={cn('size-3.5 shrink-0 text-slate-400 transition-transform', projectsMenuOpen && 'rotate-180')} />
+            </PopoverTrigger>
+            <PopoverContent align="start" side="bottom" sideOffset={6} className="w-[min(20rem,calc(100vw-1.5rem))] gap-0 overflow-hidden p-0">
+              {projectsMenuBody}
+            </PopoverContent>
+          </Popover>
+
+
           {projectId ? (
             <div className="hidden min-w-0 items-center gap-2 lg:flex">
               <span className="text-slate-300 dark:text-border">/</span>
@@ -888,17 +917,6 @@ export function CodeWorkspace() {
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
-          {isMobile ? (
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => setMobileProjectsOpen(true)}
-              className="h-9 gap-1.5 rounded-xl border-slate-200 bg-white px-2.5 text-xs font-medium"
-            >
-              <FolderGit2 className="size-3.5 text-blue-600" /> Projects
-            </Button>
-          ) : null}
-
           <Button
             size="sm"
             variant={rightOpen && rightTab === 'files' && !isMobile ? 'default' : 'outline'}
@@ -965,17 +983,6 @@ export function CodeWorkspace() {
 
       {/* Main 3-pane workspace */}
       <div className="relative z-10 flex min-h-0 flex-1 overflow-hidden">
-        {/* Left pane: Projects list (desktop) */}
-        {projectsOpen ? (
-        <aside className="hidden w-44 shrink-0 flex-col border-r border-slate-200/80 bg-white md:flex dark:border-border dark:bg-card">
-          {projectsSidebarBody}
-        </aside>
-        ) : (
-          <button type="button" className="hidden w-9 shrink-0 flex-col items-center gap-2 border-r border-slate-200/80 bg-[#f8fafc] pt-3 text-slate-500 hover:bg-slate-100 md:flex dark:border-border dark:bg-card" onClick={() => setProjectsOpen(true)} aria-label="Show projects" title="Show projects">
-            <FolderGit2 className="size-4" />
-          </button>
-        )}
-
         {/* Workbench: files, editor, diffs, preview, terminal. Larger than the chat. */}
         {!isMobile && rightOpen ? (
           <aside className="hidden min-w-0 flex-1 flex-col border-l border-slate-200/80 bg-white md:flex dark:border-border dark:bg-card">
@@ -1263,9 +1270,6 @@ export function CodeWorkspace() {
       />
 
       {/* Mobile sheets for Projects and Right Inspector */}
-      <BottomSheet open={mobileProjectsOpen && isMobile} onClose={() => setMobileProjectsOpen(false)} hideHeader height="80dvh" bodyClassName="flex flex-col" testId="code-projects-sheet">
-        {projectsSidebarBody}
-      </BottomSheet>
       <BottomSheet open={mobileRightOpen && isMobile} onClose={() => setMobileRightOpen(false)} hideHeader height="85dvh" bodyClassName="flex flex-col" testId="code-inspector-sheet">
         {rightPanelBody}
       </BottomSheet>
