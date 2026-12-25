@@ -50,7 +50,7 @@ export function isUnread(a: TeamAgent, seen: Record<string, number>): boolean {
 
 /** `large`: the dashboard's bot list (t888u-t890u): bigger rows, two columns on wide screens, no inner scroll. */
 export function AgentList({ currentId, className, large = false }: { currentId?: string | null; className?: string; large?: boolean }) {
-  const { data } = useAgents(10_000)
+  const { data } = useAgents()
   const [q, setQ] = useState('')
   const [creating, setCreating] = useState(false)
   const [seen, setSeen] = useState<Record<string, number>>({})

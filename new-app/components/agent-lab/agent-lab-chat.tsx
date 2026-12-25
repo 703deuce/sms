@@ -46,6 +46,7 @@ import { AgentWorkspaceDock, type WorkspaceDockTab, type WorkspaceTaskItem } fro
 import { AgentFileCodeViewer, isCodeFile } from '@/components/agent-lab/agent-file-code-viewer'
 import type { ActivityEntry } from '@/components/agent-lab/agent-activity-panel'
 import { AGENT_THREADS_CHANGED_EVENT } from '@/components/shell/sidebar-recent-threads'
+import { conversationsListUrl, fetchAgentLabConversations } from '@/lib/agent-lab-conversations-cache'
 import { AgentList, markAgentSeen } from '@/components/agent-lab/team/agent-list'
 import { HandoffCard, HandoffStrip, RelayCard } from '@/components/agent-lab/team/handoff-card'
 import { teamChanged, useAgents } from '@/components/agent-lab/team/use-team'
@@ -978,6 +979,13 @@ export function AgentLabChat() {
   const [showVault, setShowVault] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [threadSearch, setThreadSearch] = useState('')
+  // Server title search (?q=): debounced so typing does not fire a request per key; stale replies are aborted.
+  const [debouncedSearch, setDebouncedSearch] = useState('')
+  const [searchResults, setSearchResults] = useState<Conversation[]>([])
+  const [searchHasMore, setSearchHasMore] = useState(false)
+  const [searchLoading, setSearchLoading] = useState(false)
+  const searchNextOffsetRef = useRef(0)
+  const searchQueryRef = useRef('')
   const [pinnedThreadIds, setPinnedThreadIds] = useState<string[]>([])
   const [groupRooms, setGroupRooms] = useState<AgentGroupRoom[]>([])
   const [activeGroupId, setActiveGroupId] = useState<string | null>(null)
@@ -1165,7 +1173,7 @@ export function AgentLabChat() {
   const [agentId, setAgentId] = useState<string | null>(null)
   const openedFor = useRef<string | null>(null)
   const freshChat = useRef(false)
-  // The ?agent=/?c= pair the open-chat effect below last acted on. A refresh of the agent list or the conversation map (every 10 s)
+  // The ?agent=/?c= pair the open-chat effect below last acted on. A refresh of the agent list or the conversation map (pushed by the agent-list event stream)
   // changes the effect's inputs without changing the address, and must never reset or switch the chat the customer has open.
   const appliedParams = useRef<string | null>(null)
   const paramsKey = `${agentParam ?? ''}|${cParam ?? ''}`
@@ -1473,9 +1481,9 @@ export function AgentLabChat() {
     if (!filesUserClosed.current && window.matchMedia('(max-width: 767px)').matches) setFilesOpen(true)
   }, [files.length])
 
-  const loadConversations = useCallback(async () => {
+  const loadConversations = useCallback(async (opts?: { fresh?: boolean }) => {
     try {
-      const data = await api<{ conversations: Conversation[]; hasMore?: boolean; nextOffset?: number }>('/api/agent-lab/conversations?limit=5')
+      const data = await fetchAgentLabConversations<Conversation>(conversationsListUrl(), opts)
       const cleaned = (data.conversations ?? []).map((c) => ({ ...c, title: cleanThreadTitle(c.title) }))
       convNextOffsetRef.current = typeof data.nextOffset === 'number' ? data.nextOffset : cleaned.length
       setConversationsHasMore(Boolean(data.hasMore))
@@ -1495,13 +1503,26 @@ export function AgentLabChat() {
   }, [])
 
   const loadMoreConversations = useCallback(async () => {
-    if (loadingMoreConvs || !conversationsHasMore) return
+    const searching = debouncedSearch.trim()
+    if (loadingMoreConvs || !(searching ? searchHasMore : conversationsHasMore)) return
     setLoadingMoreConvs(true)
     try {
-      const offset = convNextOffsetRef.current || conversations.length
-      const data = await api<{ conversations: Conversation[]; hasMore?: boolean; nextOffset?: number }>(
-        `/api/agent-lab/conversations?limit=5&offset=${offset}`,
+      const offset = searching ? searchNextOffsetRef.current : convNextOffsetRef.current || conversations.length
+      const data = await fetchAgentLabConversations<Conversation>(
+        conversationsListUrl({ offset, q: searching || undefined }),
       )
+      if (searching) {
+        if (searchQueryRef.current !== searching) return
+        const cleanedSearch = (data.conversations ?? []).map((c) => ({ ...c, title: cleanThreadTitle(c.title) }))
+        searchNextOffsetRef.current = typeof data.nextOffset === 'number' ? data.nextOffset : offset + cleanedSearch.length
+        setSearchHasMore(Boolean(data.hasMore))
+        setSearchResults((prev) => {
+          const seen = new Set(prev.map((c) => c.id))
+          const fresh = cleanedSearch.filter((c) => !seen.has(c.id))
+          return fresh.length ? [...prev, ...fresh] : prev
+        })
+        return
+      }
       const cleaned = (data.conversations ?? []).map((c) => ({ ...c, title: cleanThreadTitle(c.title) }))
       convNextOffsetRef.current = typeof data.nextOffset === 'number' ? data.nextOffset : offset + cleaned.length
       setConversationsHasMore(Boolean(data.hasMore))
@@ -1515,7 +1536,7 @@ export function AgentLabChat() {
     } finally {
       setLoadingMoreConvs(false)
     }
-  }, [loadingMoreConvs, conversationsHasMore, conversations.length])
+  }, [loadingMoreConvs, conversationsHasMore, conversations.length, debouncedSearch, searchHasMore])
 
   // The checklist is the agent's task record (log/task.json): milestones, each with its success criteria.
   const loadTask = useCallback(async () => {
@@ -1916,7 +1937,7 @@ export function AgentLabChat() {
       if (wasRunning && !isRunning) {
         setStreamText('')
         void liveCallbacksRef.current.loadFiles()
-        void liveCallbacksRef.current.loadConversations()
+        void liveCallbacksRef.current.loadConversations({ fresh: true })
         if (catchUp) void loadHistory(activeId, { reset: false }).catch(() => {})
       }
       if (wasRunning !== isRunning) {
@@ -2348,7 +2369,7 @@ export function AgentLabChat() {
           setActiveId(started.id)
           markAccepted(pendingId)
           // One list reload right after the chat is created: the server lists a queued chat from its first second (conversations route, startingChats).
-          void loadConversations()
+          void loadConversations({ fresh: true })
           void loadConvMap()
           teamChanged()
         } else if (target) {
@@ -2573,9 +2594,50 @@ export function AgentLabChat() {
   // Threads (Dec 6 2026, reversing GB-18's one-conversation rule on Deuce's call): the drawer is the open agent's
   // thread list — visually separate from the agents list (the left column). The main conversation stays pinned and
   // primary; threads are separate lanes for topics, all sharing the agent's memory and business knowledge.
+  // Wire "Search chats…" to GET /api/agent-lab/conversations?q=… so chats beyond the loaded page can be found.
+  useEffect(() => {
+    const q = threadSearch.trim()
+    const timer = window.setTimeout(() => setDebouncedSearch(q), 250)
+    return () => window.clearTimeout(timer)
+  }, [threadSearch])
+
+  useEffect(() => {
+    searchQueryRef.current = debouncedSearch
+    if (!debouncedSearch) {
+      setSearchResults([])
+      setSearchHasMore(false)
+      setSearchLoading(false)
+      searchNextOffsetRef.current = 0
+      return
+    }
+    const ac = new AbortController()
+    setSearchLoading(true)
+    void fetchAgentLabConversations<Conversation>(conversationsListUrl({ q: debouncedSearch }), { signal: ac.signal })
+      .then((data) => {
+        if (ac.signal.aborted || searchQueryRef.current !== debouncedSearch) return
+        const cleaned = (data.conversations ?? []).map((c) => ({ ...c, title: cleanThreadTitle(c.title) }))
+        searchNextOffsetRef.current = typeof data.nextOffset === 'number' ? data.nextOffset : cleaned.length
+        setSearchHasMore(Boolean(data.hasMore))
+        setSearchResults(cleaned)
+      })
+      .catch((e: unknown) => {
+        if (ac.signal.aborted || (e instanceof DOMException && e.name === 'AbortError')) return
+        setSearchResults([])
+        setSearchHasMore(false)
+      })
+      .finally(() => {
+        if (!ac.signal.aborted) setSearchLoading(false)
+      })
+    return () => ac.abort()
+  }, [debouncedSearch])
+
   const normalizedSearch = threadSearch.trim().toLowerCase()
-  const filteredThreads = earlierConversations.filter((c) => {
-    if (!normalizedSearch) return true
+  const searchActive = Boolean(threadSearch.trim() && debouncedSearch)
+  const searchPool = searchActive
+    ? searchResults.filter((c) => (convMap[c.id] ?? defaultAgentId) === (currentAgent?.id ?? defaultAgentId) && c.id !== currentAgent?.conversation_id)
+    : earlierConversations
+  const filteredThreads = searchPool.filter((c) => {
+    if (!normalizedSearch || searchActive) return true
     const label = (displayName(c.title) || c.title || '').toLowerCase()
     return label.includes(normalizedSearch)
   })
@@ -2881,7 +2943,7 @@ export function AgentLabChat() {
             </div>
           )
         })}
-        {conversationsHasMore ? (
+        {(searchActive ? searchHasMore : conversationsHasMore) ? (
           <Button
             type="button"
             variant="ghost"
@@ -3312,7 +3374,7 @@ export function AgentLabChat() {
             </div>
           </div>
           <div className="relative z-30 flex h-14 shrink-0 flex-nowrap items-center justify-between gap-3 overflow-visible border-b border-slate-200/85 bg-white/95 px-3.5 shadow-[0_1px_12px_-6px_rgba(15,23,42,0.10)] backdrop-blur-md max-md:hidden md:px-4 dark:border-border dark:bg-background/90" data-testid="agent-desktop-header">
-            <div className="flex shrink-0 items-center gap-2">
+            <div className="flex min-w-0 flex-1 items-center gap-2">
               <SidebarTrigger className="size-8 shrink-0 rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-muted-foreground dark:hover:bg-muted" />
               <AgentSwitcher
                 agents={agents}

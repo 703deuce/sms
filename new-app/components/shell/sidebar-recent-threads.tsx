@@ -41,6 +41,8 @@ import {
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 
+import { conversationsListUrl, fetchAgentLabConversations } from '@/lib/agent-lab-conversations-cache'
+
 export const AGENT_THREADS_CHANGED_EVENT = 'transovo:agent-threads-changed'
 
 type AgentConv = {
@@ -216,12 +218,10 @@ export function SidebarRecentThreads() {
   const agentMapRef = useRef<{ map: Record<string, string>; default_id: string }>({ map: {}, default_id: '' })
   const refreshAgentThreads = useCallback(async () => {
     try {
-      const [convRes, mapRes] = await Promise.all([
-        fetch('/api/agent-lab/conversations?limit=5', { cache: 'no-store' }),
+      const [convData, mapRes] = await Promise.all([
+        fetchAgentLabConversations<AgentConv>(conversationsListUrl()),
         fetch('/api/agent-lab/gb14/agents/conversation-map', { cache: 'no-store' }),
       ])
-      if (!convRes.ok) return
-      const convData = (await convRes.json()) as { conversations?: AgentConv[]; hasMore?: boolean; nextOffset?: number }
       const mapData = mapRes.ok
         ? ((await mapRes.json()) as { map?: Record<string, string>; default_id?: string })
         : { map: {}, default_id: '' }
@@ -246,9 +246,7 @@ export function SidebarRecentThreads() {
     setAgentThreadsLoadingMore(true)
     try {
       const offset = agentThreadsOffsetRef.current
-      const convRes = await fetch(`/api/agent-lab/conversations?limit=5&offset=${offset}`, { cache: 'no-store' })
-      if (!convRes.ok) return
-      const convData = (await convRes.json()) as { conversations?: AgentConv[]; hasMore?: boolean; nextOffset?: number }
+      const convData = await fetchAgentLabConversations<AgentConv>(conversationsListUrl({ offset }))
       const nextSlice = convData.conversations ?? []
       agentThreadsOffsetRef.current = typeof convData.nextOffset === 'number' ? convData.nextOffset : offset + nextSlice.length
       setAgentThreadsHasMore(Boolean(convData.hasMore))

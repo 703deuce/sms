@@ -70,7 +70,7 @@ function useGreeting(): string {
  */
 function StartChat() {
   const router = useRouter()
-  const agents = useAgents(60_000)
+  const agents = useAgents()
   const [draft, setDraft] = useState('')
   const [busy, setBusy] = useState(false)
   const [creating, setCreating] = useState(false)

@@ -37,7 +37,7 @@ export function setAgentScope(id: string | null) {
 
 export function useAgentScope(): { agentId: string | null; agents: TeamAgent[]; current: TeamAgent | null; multi: boolean; defaultId: string | null } {
   const [agentId, setId] = useState<string | null>(null)
-  const { data } = useAgents(60_000)
+  const { data } = useAgents()
   useEffect(() => {
     const on = () => setId(readScope())
     on()

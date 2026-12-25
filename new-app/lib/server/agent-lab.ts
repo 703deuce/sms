@@ -86,6 +86,18 @@ export async function runnerFetch(path: string, init: RequestInit & { timeoutMs?
   }
 }
 
+/** Streaming GET to the runner (SSE). No timeout: the stream stays open until the browser disconnects (signal). */
+export async function runnerStream(path: string, signal: AbortSignal): Promise<Response> {
+  const { token } = config()
+  const headers = new Headers({ Accept: 'text/event-stream', 'X-Session-API-Key': token })
+  try {
+    return await fetch(`${runnerBase()}${path}`, { method: 'GET', headers, cache: 'no-store', signal })
+  } catch (err) {
+    if (signal.aborted) throw err
+    throw new AgentLabError('Agent Lab runner unreachable')
+  }
+}
+
 export async function runnerJson<T = unknown>(path: string, init: RequestInit & { timeoutMs?: number } = {}): Promise<T> {
   const res = await runnerFetch(path, init)
   const data = (await res.json().catch(() => ({}))) as T & { error?: string }
