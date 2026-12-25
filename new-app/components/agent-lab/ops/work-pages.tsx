@@ -319,16 +319,25 @@ export function NeedsYouPage() {
 
   // Push updates for this page: follow each in-scope agent's main chat live stream (SSE) and refresh when that chat's
   // status, items, or questions change. No timer.
-  const liveIds = useMemo(() => {
+  // Keyed by the ids themselves: reloading the agent list makes a new array, and reconnecting on that would replay
+  // each stream's opening frames and reload again, forever.
+  const liveKey = useMemo(() => {
     const agents = scope.agentId ? scope.agents.filter((a) => a.id === scope.agentId) : scope.agents
     const ids = agents.map((a) => a.conversation_id).filter((id): id is string => Boolean(id))
-    return Array.from(new Set(ids)).slice(0, 8)
+    return Array.from(new Set(ids)).slice(0, 8).join(',')
   }, [scope.agentId, scope.agents])
   useEffect(() => {
+    const liveIds = liveKey ? liveKey.split(',') : []
     if (!liveIds.length || typeof EventSource === 'undefined') return
     const sources = liveIds.map((id) => {
+      // The stream replays recent items and the current status when it opens. Those are not changes: only frames
+      // after the opening burst refresh the list.
+      const openedAt = Date.now()
       const es = new EventSource(`/api/agent-lab/conversations/${encodeURIComponent(id)}/live`)
-      const bump = () => window.dispatchEvent(new Event(NEEDS_YOU_CHANGED))
+      const bump = () => {
+        if (Date.now() - openedAt < 2500) return
+        window.dispatchEvent(new Event(NEEDS_YOU_CHANGED))
+      }
       es.addEventListener('status', bump)
       es.addEventListener('questions', bump)
       es.addEventListener('items', bump)
@@ -337,7 +346,7 @@ export function NeedsYouPage() {
     return () => {
       for (const es of sources) es.close()
     }
-  }, [liveIds])
+  }, [liveKey])
   const handled = week.stats ? week.stats.totals.done + week.stats.totals.warning : null
   return (
     <OpsPage agentScoped icon={Inbox} title="Needs you" description="Only what your agent can't decide or couldn't fix. Work you've already authorized never waits here."
