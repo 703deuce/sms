@@ -41,6 +41,8 @@ export function AgentVoiceCallDialog({
   const seenSegmentsRef = useRef<Set<string>>(new Set())
   const onSendRef = useRef(onSendToChat)
   onSendRef.current = onSendToChat
+  const recentContextRef = useRef(recentContext)
+  recentContextRef.current = recentContext
 
   const cleanup = useCallback(() => {
     const room = roomRef.current
@@ -76,7 +78,7 @@ export function AgentVoiceCallDialog({
           body: JSON.stringify({
             conversationId,
             agentName,
-            recentContext: recentContext.slice(-8),
+            recentContext: recentContextRef.current.slice(-8),
           }),
         })
         const data = (await res.json().catch(() => ({}))) as {
@@ -155,7 +157,7 @@ export function AgentVoiceCallDialog({
       cancelled = true
       cleanup()
     }
-  }, [open, agentName, conversationId, recentContext, cleanup])
+  }, [open, agentName, conversationId, cleanup])
 
   const toggleMute = useCallback(async () => {
     const room = roomRef.current

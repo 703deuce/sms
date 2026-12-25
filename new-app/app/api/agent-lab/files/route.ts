@@ -45,7 +45,7 @@ export async function GET(request: Request) {
     // Working files elsewhere in the job folder (research/, evidence/, src/...) are not customer files.
     // log/ and work/ stay hidden; helpers/ is otherwise hidden; dotfiles never show.
     const command =
-      `find ${dir} -type f \\( -path '${dir}/out/*' -o -path '${dir}/helpers/*/out/*' -o -path '${dir}/connector-files/*' -o -path '${dir}/helpers/*/connector-files/*' \\) ` +
+      `find ${dir} -type f \\( -path '${dir}/inputs/*' -o -path '${dir}/out/*' -o -path '${dir}/helpers/*/out/*' -o -path '${dir}/connector-files/*' -o -path '${dir}/helpers/*/connector-files/*' \\) ` +
       `-not -path '*/node_modules/*' -not -path '*/.git/*' -not -path '*/frames/*' -not -path '*/log/*' -not -path '*/work/*' ` +
       `-not \\( -path '${dir}/helpers/*' -not -path '${dir}/helpers/*/out/*' -not -path '${dir}/helpers/*/connector-files/*' \\) -not -path '*/.*/*' -not -name '.*' -not -name 'AGENTS.md' ` +
       `-printf '%T@\\t%s\\t%p\\n' 2>/dev/null | sort -rn | head -300`
@@ -59,7 +59,8 @@ export async function GET(request: Request) {
       .map((line) => {
         const [mtime, size, ...rest] = line.split('\t')
         const path = rest.join('\t')
-        return { path, name: (path.split('/').pop() ?? path).replace(HELPER_COPY, ''), size: Number(size) || 0, modifiedAt: new Date(Number(mtime) * 1000).toISOString() }
+        const rel = path.slice(dir.length).replace(/^\/+/, '').replace(HELPER_COPY, '')
+        return { path, name: rel || (path.split('/').pop() ?? path).replace(HELPER_COPY, ''), size: Number(size) || 0, modifiedAt: new Date(Number(mtime) * 1000).toISOString() }
       })
       .filter((f) => !isInternalJobPath(dir, f.path))
     // One entry per deliverable: the same file published from a helper into out/ (or saved under a .helper-<id> name) shows once,

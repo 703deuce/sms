@@ -16,6 +16,7 @@ import WebSocket from 'ws'
 import { AgentLabError, plainLabelOr, redactSecrets, runnerJson } from '@/lib/server/agent-lab'
 import { stepFromHarnessTool } from '@/lib/agent-lab/progress'
 import { cleanThreadTitle, stripAgentIdentity } from '@/lib/agent-lab/strip-agent-identity'
+import { formatUserAttachmentText } from '@/lib/agent-lab/repeat'
 import { fileLink, friendlyFileTitle } from '@/lib/server/agent-lab-files'
 import { HostFileError, listChatFiles, readChatFileBytes, streamChatFile } from '@/lib/server/agent-lab-host-files'
 import { watchSocketLiveness } from '@/lib/server/agent-lab-socket-liveness'
@@ -576,8 +577,8 @@ export function harnessItems(events: WireEvent[], limit?: OurLimit, rejectedSeqs
     if (e.type === 'user/message' && isCustomerMessage(e.data?.source)) {
       const text = textOf(e.data.content)
       // The internal per-agent identity block is never the customer's words: strip it before the bubble is rendered.
-      const shown = text ? stripAgentIdentity(text) : ''
-      if (shown) out.push({ id, ts, type: 'message', role: 'user', text: toPagePaths(shown) })
+      const shown = text ? formatUserAttachmentText(toPagePaths(stripAgentIdentity(text))) : ''
+      if (shown) out.push({ id, ts, type: 'message', role: 'user', text: shown })
     } else if (e.type === 'assistant/message') {
       const blocks = e.data?.message?.content ?? []
       const text = textOf(blocks)
@@ -681,13 +682,14 @@ export async function harnessFiles(id: string): Promise<Array<{ path: string; na
         if (!st?.ok) continue
         size = st.value.bytes ?? 0
       }
-      out.set(abs, { path: toPagePaths(abs), name: abs.split('/').pop() ?? 'file', size: size ?? 0, modifiedAt: new Date(e.time).toISOString(), description: typeof f.description === 'string' ? f.description : undefined })
+      const rel = abs.slice(dir.length).replace(/^\/+/, '') || (abs.split('/').pop() ?? 'file')
+      out.set(abs, { path: toPagePaths(abs), name: rel, size: size ?? 0, modifiedAt: new Date(e.time).toISOString(), description: typeof f.description === 'string' ? f.description : undefined })
     }
   }
   const when = lastTime !== undefined ? new Date(lastTime).toISOString() : new Date().toISOString()
   for (const f of listed) {
     const abs = dir + f.path
-    if (!out.has(abs)) out.set(abs, { path: toPagePaths(abs), name: f.name, size: f.size, modifiedAt: when })
+    if (!out.has(abs)) out.set(abs, { path: toPagePaths(abs), name: f.path || f.name, size: f.size, modifiedAt: when })
   }
   return [...out.values()]
 }

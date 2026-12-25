@@ -67,24 +67,96 @@ export function repeatsLastAgentMessage(shown: readonly MessageLike[], next: Mes
 export const FILES_ONLY_TEXT = 'Please look at the attached files.'
 
 const ATTACH_MARK = '\u{1F4CE} '
+const MEDIA_PREFIX = '[AGENTLAB_MEDIA:'
+const ATTACHED_HEADING = '[Attached files]'
 // The note the server appends for the agent; older chats say "Rick attached".
 const ATTACH_NOTE = /\n*\[(?:The user|Rick) attached (?:a file|\d+ files), saved in your job folder\]\n?((?:- [^\n]*(?:\n|$))*)/
 
+/** Strip the leading base36 timestamp prefix added by saveAttachments (e.g. "mjo1a2b3-photo.png" -> "photo.png"). */
+export function cleanUploadedFilename(rawPath: string): string {
+  const base = rawPath.split('/').pop() ?? rawPath
+  const dash = base.indexOf('-')
+  if (dash >= 7 && dash <= 10 && dash < base.length - 1) {
+    const prefix = base.slice(0, dash)
+    let isBase36 = true
+    for (let i = 0; i < prefix.length; i++) {
+      const c = prefix.charCodeAt(i)
+      const ok = (c >= 48 && c <= 57) || (c >= 97 && c <= 122)
+      if (!ok) { isBase36 = false; break }
+    }
+    if (isBase36) return base.slice(dash + 1)
+  }
+  return base
+}
+
+/** Extract structured [AGENTLAB_MEDIA:<path>|mime=<mime>] markers using plain string scanning (no regex on free text). */
+function splitMediaMarkers(text: string): { body: string; files: string[] } {
+  if (!text.includes(MEDIA_PREFIX)) return { body: text, files: [] }
+  const lines = text.split('\n')
+  const kept: string[] = []
+  const files: string[] = []
+  for (let i = 0; i < lines.length; i++) {
+    const trimmed = lines[i].trim()
+    if (trimmed === ATTACHED_HEADING) {
+      const next = lines[i + 1]?.trim() ?? ''
+      if (next.startsWith(MEDIA_PREFIX)) continue
+    }
+    if (trimmed.startsWith(MEDIA_PREFIX) && trimmed.endsWith(']')) {
+      const inner = trimmed.slice(MEDIA_PREFIX.length, -1)
+      const pipe = inner.indexOf('|')
+      const pathPart = (pipe >= 0 ? inner.slice(0, pipe) : inner).trim()
+      if (pathPart) files.push(cleanUploadedFilename(pathPart))
+      continue
+    }
+    // Also handle any inline [AGENTLAB_MEDIA:...|mime=...] inside a line
+    if (lines[i].includes(MEDIA_PREFIX)) {
+      let line = lines[i]
+      for (let guard = 0; guard < 30; guard++) {
+        const start = line.indexOf(MEDIA_PREFIX)
+        if (start < 0) break
+        const end = line.indexOf(']', start + MEDIA_PREFIX.length)
+        if (end < 0) break
+        const inner = line.slice(start + MEDIA_PREFIX.length, end)
+        const pipe = inner.indexOf('|')
+        const pathPart = (pipe >= 0 ? inner.slice(0, pipe) : inner).trim()
+        if (pathPart) files.push(cleanUploadedFilename(pathPart))
+        line = (line.slice(0, start) + line.slice(end + 1)).trim()
+      }
+      if (line && line !== ATTACHED_HEADING) kept.push(line)
+      continue
+    }
+    kept.push(lines[i])
+  }
+  while (kept.length && kept[kept.length - 1].trim() === '') kept.pop()
+  return { body: kept.join('\n').trim(), files }
+}
+
 /** A message's own words and the plain names of the files it carried, with the agent-facing note and folder paths removed. */
 export function splitAttachmentNote(text: string): { body: string; files: string[] } {
-  const m = ATTACH_NOTE.exec(text)
-  if (!m) return { body: text, files: [] }
-  const files = m[1]
+  const normalized = text.replace(/\r\n?/g, '\n')
+  const media = splitMediaMarkers(normalized)
+  const m = ATTACH_NOTE.exec(media.body)
+  if (!m) return media
+  const legacyFiles = m[1]
     .split('\n')
     .map((l) => l.replace(/^- /, '').replace(/ \((?:image|voice memo)[^)]*\)$/, '').trim())
     .filter(Boolean)
-    .map((p) => (p.split('/').pop() ?? p).replace(/^[0-9a-z]{8}-/, ''))
-  return { body: (text.slice(0, m.index) + text.slice(m.index + m[0].length)).trim(), files }
+    .map((p) => cleanUploadedFilename(p))
+  return {
+    body: (media.body.slice(0, m.index) + media.body.slice(m.index + m[0].length)).trim(),
+    files: [...media.files, ...legacyFiles],
+  }
 }
 
 /** What the page shows for a customer message: their words, then one line naming the files. */
 export function withAttachmentLine(text: string, files: readonly string[]): string {
   return files.length ? `${text}\n\n${ATTACH_MARK}${files.join(', ')}` : text
+}
+
+/** Replace any internal attachment notes or [AGENTLAB_MEDIA:...] markers with the clean customer-facing attachment line. */
+export function formatUserAttachmentText(text: string): string {
+  const { body, files } = splitAttachmentNote(text)
+  return files.length ? withAttachmentLine(body, files) : text
 }
 
 /**
@@ -93,7 +165,7 @@ export function withAttachmentLine(text: string, files: readonly string[]): stri
  * otherwise never matches its just-sent bubble and both stay on screen.
  */
 export function messageKey(text: string | null | undefined): string {
-  // The just-sent bubble uses a paperclip line; the saved copy uses the agent-facing "[The user attached…]" note.
+  // The just-sent bubble uses a paperclip line; the saved copy uses "[Attached files]\n[AGENTLAB_MEDIA:...]" or "[The user attached…]".
   // Both have to reduce to the same words, or the pending bubble stays on screen as a second copy.
   const normalized = (text ?? '').replace(/\r\n?/g, '\n')
   return splitAttachmentNote(normalized).body.split(`\n\n${ATTACH_MARK}`)[0].trim()

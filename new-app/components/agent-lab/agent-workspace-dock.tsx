@@ -41,6 +41,7 @@ import { Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { isCodeFile, type AgentWorkspaceFile } from '@/components/agent-lab/agent-file-code-viewer'
+import { cleanUploadedFilename } from '@/lib/agent-lab/repeat'
 import { type ActivityEntry } from '@/components/agent-lab/agent-activity-panel'
 import { cn } from '@/lib/utils'
 
@@ -88,9 +89,10 @@ type TreeNode = {
   file?: AgentWorkspaceFile
 }
 
-function buildFileTree(files: AgentWorkspaceFile[], stripPrefix?: string): TreeNode[] {
+function buildFileTree(files: AgentWorkspaceFile[], stripPrefix?: string, cleanLeaf = false): TreeNode[] {
   const root: TreeNode = { name: '', path: '', isDir: true, children: [] }
-  for (const f of files) {
+  for (let fi = 0; fi < files.length; fi++) {
+    const f = files[fi]
     let rel = f.name.replace(/^\/+/, '')
     if (stripPrefix && rel.toLowerCase().startsWith(stripPrefix.toLowerCase())) {
       rel = rel.slice(stripPrefix.length)
@@ -100,15 +102,20 @@ function buildFileTree(files: AgentWorkspaceFile[], stripPrefix?: string): TreeN
     let cur = root
     let acc = ''
     for (let i = 0; i < parts.length; i++) {
-      const part = parts[i]
-      acc = acc ? `${acc}/${part}` : part
       const isLast = i === parts.length - 1
-      let next = cur.children.find((c) => c.name === part && c.isDir === !isLast)
-      if (!next) {
-        next = { name: part, path: acc, isDir: !isLast, children: [], file: isLast ? f : undefined }
-        cur.children.push(next)
+      const part = isLast && cleanLeaf ? cleanUploadedFilename(parts[i]) : parts[i]
+      acc = acc ? `${acc}/${part}` : part
+      if (!isLast) {
+        let next = cur.children.find((c) => c.isDir && c.name === part)
+        if (!next) {
+          next = { name: part, path: acc, isDir: true, children: [] }
+          cur.children.push(next)
+        }
+        cur = next
+      } else {
+        // Never silently drop a distinct file if two entries share a display name.
+        cur.children.push({ name: part, path: `${acc}#${fi}`, isDir: false, children: [], file: f })
       }
-      cur = next
     }
   }
   const sortNodes = (nodes: TreeNode[]) => {
@@ -174,7 +181,7 @@ function FileTreeSection({
       const active = selectedFile?.name === f.name
       return (
         <div
-          key={`f-${f.name}`}
+          key={`f-${node.path}`}
           style={{ paddingLeft: `${16 + depth * 12}px` }}
           className={cn(
             'group flex items-center gap-1.5 rounded-md py-1 pr-1.5 text-left transition-colors',
@@ -294,8 +301,8 @@ export function AgentWorkspaceDock({
 
   const uploadedFiles = useMemo(() => files.filter(isUserUpload), [files])
   const agentFiles = useMemo(() => files.filter((f) => !isUserUpload(f)), [files])
-  const uploadTree = useMemo(() => buildFileTree(uploadedFiles, 'inputs/'), [uploadedFiles])
-  const agentTree = useMemo(() => buildFileTree(agentFiles), [agentFiles])
+  const uploadTree = useMemo(() => buildFileTree(uploadedFiles, 'inputs/', true), [uploadedFiles])
+  const agentTree = useMemo(() => buildFileTree(agentFiles, 'out/'), [agentFiles])
 
   const activeCodeFile = useMemo(() => {
     if (selectedFile && isCodeFile(selectedFile.name)) return selectedFile

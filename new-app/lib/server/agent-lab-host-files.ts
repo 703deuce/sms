@@ -57,7 +57,8 @@ export type ListedFile = { path: string; name: string; size: number }
 /** Every file under the deliverable folders of one chat, as workspace-relative paths (no dotfiles, no internal folders). */
 export async function listChatFiles(remote: WorkspaceFilesRemote, sessionId: string, signal?: AbortSignal): Promise<ListedFile[]> {
   const out: ListedFile[] = []
-  const queue: string[] = [...ROOT_DIRS]
+  // Include customer uploads in inputs/ alongside agent deliverables in out/ and connector-files/.
+  const queue: string[] = ['inputs', ...ROOT_DIRS]
   let lists = 0
   // A background job keeps its finished files under helpers/<id>/out/ (and apps' returns under connector-files/).
   try {

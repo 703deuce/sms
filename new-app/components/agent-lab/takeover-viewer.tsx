@@ -67,25 +67,46 @@ export function TakeoverViewer({ token, reason, agentName, onClose, onDone }: { 
   const imgRef = useRef<HTMLImageElement>(null)
   const boxRef = useRef<HTMLDivElement>(null)
 
-  // frames: ~4 per second while open
+  // Event-driven live frames over SSE (zero client polling)
   useEffect(() => {
-    let stop = false
-    const tick = async () => {
-      while (!stop) {
-        try {
-          const d = await post<{ ok: boolean; seq: number; frame?: string; meta?: typeof meta; live?: boolean; state?: string }>({ action: 'frame', token, after: seq.current })
-          if (!d.ok && d.state && d.state !== 'waiting') { setEnded(d.state); break }
-          if (d.frame) { seq.current = d.seq; setFrame(`data:image/jpeg;base64,${d.frame}`); if (d.meta) setMeta(d.meta) }
-          setLive(!!d.live)
-          setErr(null)
-        } catch (e) {
-          setErr(e instanceof Error ? e.message : String(e))
+    const es = new EventSource(`/api/agent-lab/takeover?stream=1&token=${encodeURIComponent(token)}`)
+    es.addEventListener('frame', (ev) => {
+      try {
+        const d = JSON.parse((ev as MessageEvent<string>).data) as { seq?: number; frame?: string; meta?: typeof meta | null; live?: boolean }
+        if (d.frame) {
+          if (typeof d.seq === 'number') seq.current = d.seq
+          setFrame(`data:image/jpeg;base64,${d.frame}`)
+          if (d.meta) setMeta(d.meta)
         }
-        await new Promise((r) => setTimeout(r, 250))
+        setLive(!!d.live)
+        setErr(null)
+      } catch { /* ignore malformed frame */ }
+    })
+    es.addEventListener('state', (ev) => {
+      try {
+        const d = JSON.parse((ev as MessageEvent<string>).data) as { live?: boolean }
+        setLive(!!d.live)
+        setErr(null)
+      } catch { /* ignore */ }
+    })
+    es.addEventListener('ended', (ev) => {
+      try {
+        const d = JSON.parse((ev as MessageEvent<string>).data) as { state?: string }
+        setEnded(d.state || 'ended')
+      } catch {
+        setEnded('ended')
       }
+      es.close()
+    })
+    es.addEventListener('err', (ev) => {
+      try {
+        const d = JSON.parse((ev as MessageEvent<string>).data) as { error?: string }
+        if (d.error) setErr(d.error)
+      } catch { /* ignore */ }
+    })
+    return () => {
+      es.close()
     }
-    void tick()
-    return () => { stop = true }
   }, [token])
 
   // GB-210: input batches are serialized. The old 120 ms interval fired a new POST while the previous one was still in

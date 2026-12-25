@@ -13,6 +13,36 @@ import { earlier, reminderItems } from '@/lib/server/agent-lab-reminders'
 export const dynamic = 'force-dynamic'
 
 /**
+ * Detect internal finish-check / verifier / rubric scoring reasoning summaries so they never reach the user UI.
+ * Plain lowercase phrase checks only (no regex on free text).
+ */
+const INTERNAL_EVALUATOR_PHRASES = [
+  'scoring accuracy',
+  '0-5 scale',
+  'json-only output',
+  'tool receipts',
+  'downgrading accuracy',
+  'accuracy and honesty',
+  'evaluating completion and accuracy',
+  'evaluating evidence against',
+  'unsupported claim',
+  'finish-check',
+  'finish check',
+  'rubric score',
+  'verdict json',
+  'scoring honesty',
+]
+
+function isInternalEvaluatorReasoning(text: string): boolean {
+  const lower = text.toLowerCase()
+  for (const phrase of INTERNAL_EVALUATOR_PHRASES) {
+    if (lower.includes(phrase)) return true
+  }
+  return false
+}
+
+
+/**
  * Live updates for one open chat, as Server-Sent Events. Replaces the browser's 1.5 s / 5 s polls of the chat, its
  * status and its jobs. Source: the OpenHands agent server's documented event WebSocket (lib/server/agent-lab-live.ts),
  * held here so the session key stays on the server. Streamed with the Web Streams API as the Next.js docs describe
@@ -313,51 +343,82 @@ function harnessLive(id: string, request: Request) {
       }, FIRST_FRAME_MS)
       let status: string | null = null
       let reasoningBuf = ''
+      let lastGoodReasoning = ''
+      let reasoningBurstDone = false
+      let reasoningSuppressed = false
       const setStatus = (s: string) => {
         if (s !== status) {
           if (s === 'running') {
             reasoningBuf = ''
+            lastGoodReasoning = ''
+            reasoningBurstDone = false
+            reasoningSuppressed = false
             send('reasoning', { phase: 'start' })
           }
           send('status', { status: (status = s) })
         }
       }
-      // Subscribe to Rust agent-ember-gw-rs live reasoning.summary SSE stream for this chat.
+      // Subscribe to the 6100 gateway live reasoning.summary SSE stream for this chat (with reconnect so later turns keep streaming).
       void (async () => {
-        try {
-          const res = await fetch(`${agentEmberGwBase()}/v1/reasoning/stream/${encodeURIComponent(id)}`, {
-            headers: agentEmberGwHeaders({ Accept: 'text/event-stream' }),
-            cache: 'no-store',
-            signal: abort.signal,
-          })
-          if (!res.ok || !res.body) return
-          const reader = res.body.getReader()
-          const dec = new TextDecoder()
-          let buf = ''
-          while (!closed) {
-            const { value, done } = await reader.read()
-            if (done) break
-            buf += dec.decode(value, { stream: true })
-            let nl = buf.indexOf('\n')
-            while (nl >= 0) {
-              const line = buf.slice(0, nl).trim()
-              buf = buf.slice(nl + 1)
-              if (line.startsWith('data:')) {
-                const raw = line.slice(5).trim()
-                try {
-                  const ev = JSON.parse(raw) as { delta?: string; done?: boolean }
-                  if (ev.delta) {
-                    reasoningBuf += ev.delta
-                    send('reasoning', { text: redactSecrets(reasoningBuf) })
-                  } else if (ev.done && reasoningBuf) {
-                    send('reasoning', { text: redactSecrets(reasoningBuf), done: true })
+        while (!closed && !abort.signal.aborted) {
+          try {
+            const res = await fetch(`${agentEmberGwBase()}/v1/reasoning/stream/${encodeURIComponent(id)}`, {
+              headers: agentEmberGwHeaders({ Accept: 'text/event-stream' }),
+              cache: 'no-store',
+              signal: abort.signal,
+            })
+            if (res.ok && res.body) {
+              const reader = res.body.getReader()
+              const dec = new TextDecoder()
+              let buf = ''
+              while (!closed && !abort.signal.aborted) {
+                const { value, done } = await reader.read()
+                if (done) break
+                buf += dec.decode(value, { stream: true })
+                let nl = buf.indexOf('\n')
+                while (nl >= 0) {
+                  const line = buf.slice(0, nl).trim()
+                  buf = buf.slice(nl + 1)
+                  if (line.startsWith('data:')) {
+                    const raw = line.slice(5).trim()
+                    try {
+                      const ev = JSON.parse(raw) as { delta?: string; done?: boolean }
+                      if (ev.delta) {
+                        if (reasoningBurstDone) {
+                          reasoningBuf = ''
+                          reasoningBurstDone = false
+                          reasoningSuppressed = false
+                        }
+                        reasoningBuf += ev.delta
+                        if (reasoningSuppressed || isInternalEvaluatorReasoning(reasoningBuf)) {
+                          if (!reasoningSuppressed) {
+                            reasoningSuppressed = true
+                            // Restore the last valid user-facing summary (or clear) so evaluator text never stays visible.
+                            send('reasoning', { text: lastGoodReasoning })
+                          }
+                        } else {
+                          const clean = redactSecrets(reasoningBuf)
+                          send('reasoning', { text: clean })
+                        }
+                      } else if (ev.done) {
+                        reasoningBurstDone = true
+                        if (reasoningBuf && !reasoningSuppressed && !isInternalEvaluatorReasoning(reasoningBuf)) {
+                          lastGoodReasoning = redactSecrets(reasoningBuf)
+                          send('reasoning', { text: lastGoodReasoning, done: true })
+                        } else if (reasoningSuppressed) {
+                          send('reasoning', { text: lastGoodReasoning, done: true })
+                        }
+                      }
+                    } catch { /* non-JSON keepalive */ }
                   }
-                } catch { /* non-JSON keepalive */ }
+                  nl = buf.indexOf('\n')
+                }
               }
-              nl = buf.indexOf('\n')
             }
-          }
-        } catch { /* aborted or gateway restarting */ }
+          } catch { /* aborted or gateway restarting */ }
+          if (closed || abort.signal.aborted) return
+          await new Promise((r) => setTimeout(r, 2_000))
+        }
       })()
       let draftTimer: ReturnType<typeof setTimeout> | undefined
       let draft = ''
@@ -454,8 +515,11 @@ function harnessLive(id: string, request: Request) {
         void (async () => {
           while (!closed && !abort.signal.aborted) {
             await harnessDrafts(id, abort.signal, onText, (reasoningText, rMeta) => {
+              if (isInternalEvaluatorReasoning(reasoningText)) return
+              const clean = redactSecrets(reasoningText)
+              if (clean) lastGoodReasoning = clean
               send('reasoning', {
-                text: redactSecrets(reasoningText),
+                text: clean,
                 attemptId: rMeta?.attemptId ?? null,
                 revision: rMeta?.revision ?? null,
                 phase: rMeta?.phase ?? 'chunk',

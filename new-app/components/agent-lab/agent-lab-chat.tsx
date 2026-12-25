@@ -4,7 +4,7 @@ import { agentFileUrl } from '@/lib/agent-lab/file-url'
 import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, Fragment, useState, type ReactNode } from 'react'
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
-import { Activity, ArrowDown, ArrowUp, AudioLines, Bot, CalendarClock, Check, CheckCircle2, ChevronDown, ChevronRight, Compass, Copy, FileText, Flag, Folder, GitCompare, Globe, KeyRound, LayoutPanelLeft, ListTodo, Loader2, Menu, MessageSquare, MessagesSquare, Monitor, Mic, MoreHorizontal, Paperclip, Phone, Pin, PinOff, Plug, Plus, RefreshCw, Search, Send, Settings2, ShieldCheck, SkipForward, Sparkles, Square, SquarePen, Terminal, User, Users, Video, X } from 'lucide-react'
+import { Activity, ArrowDown, ArrowUp, AudioLines, Bot, CalendarClock, Check, CheckCircle2, ChevronDown, ChevronRight, Compass, Copy, FileText, Flag, Folder, GitCompare, Globe, KeyRound, LayoutPanelLeft, ListTodo, Loader2, Menu, MessageSquare, MessagesSquare, Monitor, Mic, MoreHorizontal, PanelRightOpen, Paperclip, Phone, Pin, PinOff, Plug, Plus, RefreshCw, Search, Send, Settings2, ShieldCheck, SkipForward, Sparkles, Square, SquarePen, Terminal, User, Users, Video, X } from 'lucide-react'
 import { BottomSheet } from '@/components/ui/bottom-sheet'
 import { SidebarTrigger, useSidebar } from '@/components/ui/sidebar'
 import { useIsMobile } from '@/hooks/use-mobile'
@@ -3285,6 +3285,20 @@ export function AgentLabChat() {
                   </DropdownMenuContent>
                 </DropdownMenu>
               </div>
+              {!dockOpen ? (
+                <Button
+                  size="xs"
+                  variant="outline"
+                  data-testid="agent-dock-reopen-btn"
+                  aria-label="Open workspace panel"
+                  title="Open workspace panel"
+                  className="h-8 shrink-0 gap-1.5 rounded-lg border-slate-200/90 bg-white px-2.5 text-xs font-medium text-slate-700 shadow-2xs hover:border-blue-200 hover:bg-blue-50/50 hover:text-blue-700 dark:border-border dark:bg-card dark:text-foreground"
+                  onClick={() => setDockOpen(true)}
+                >
+                  <PanelRightOpen className="size-3.5" />
+                  <span className="hidden lg:inline @max-[900px]/agentchat:!hidden">Workspace</span>
+                </Button>
+              ) : null}
               <Button
                 size="icon-sm"
                 variant="outline"
@@ -3306,7 +3320,7 @@ export function AgentLabChat() {
                 aria-label="Voice call"
                 className="h-8 shrink-0 gap-1.5 rounded-lg bg-gradient-to-r from-[#1d4ed8] to-[#2563eb] px-3 text-xs font-semibold text-white shadow-[0_2px_10px_-2px_rgba(29,78,216,0.5)] hover:from-[#1e40af] hover:to-[#1d4ed8]"
                 onClick={() => setVoiceCallOpen(true)}
-                title="Live voice call (GPT Live)"
+                title="Live voice call"
               >
                 <Phone className="size-3.5" />
                 <span className="hidden sm:inline @max-[900px]/agentchat:!hidden">Call</span>
@@ -3318,7 +3332,7 @@ export function AgentLabChat() {
           {activeId ? <HandoffStrip items={handoffs} conversationId={activeId} agents={agents} /> : null}
           <div
             ref={scrollRef}
-            className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain"
+            className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain px-4 sm:px-6"
             data-testid="chat-scroll"
             onTouchMove={() => { lastUserScroll.current = Date.now() }}
             onWheel={() => { lastUserScroll.current = Date.now() }}
@@ -3338,7 +3352,7 @@ export function AgentLabChat() {
               }
             }}
           >
-            <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-3.5 px-4 py-4 sm:px-6 sm:py-6">
+            <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-3.5 py-4 sm:py-6">
               {items.length === 0 ? (
                 activeId ? (
                   <div className="m-auto flex w-full max-w-2xl flex-col gap-3 px-2 py-8" aria-label="Loading conversation">
@@ -3634,7 +3648,7 @@ export function AgentLabChat() {
               ))}
             </div>
           ) : null}
-          <div className="shrink-0 bg-gradient-to-t from-[#f6f9ff] via-[#f6f9ff]/90 to-transparent px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6 sm:pb-5 dark:from-background dark:via-background dark:to-background/0">
+          <div className="shrink-0 bg-gradient-to-t from-[#f6f9ff] via-[#f6f9ff]/90 to-transparent px-4 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6 sm:pb-5 dark:from-background dark:via-background dark:to-background/0">
           <div className="mx-auto flex w-full max-w-3xl flex-col rounded-2xl border border-slate-200/90 bg-white px-2.5 pt-2 pb-1.5 shadow-[0_12px_32px_-12px_rgba(15,23,42,0.16),0_2px_6px_-1px_rgba(29,78,216,0.08)] ring-1 ring-white transition-[box-shadow,border-color] duration-200 focus-within:border-blue-400/80 focus-within:shadow-[0_14px_36px_-12px_rgba(29,78,216,0.24)] focus-within:ring-4 focus-within:ring-blue-100/70 dark:border-border dark:bg-card dark:ring-0 dark:focus-within:ring-blue-500/20" data-testid="agent-composer-card">
             <input
               ref={fileInput}
@@ -3691,7 +3705,7 @@ export function AgentLabChat() {
                   className="size-8 shrink-0 rounded-lg text-blue-600 hover:bg-blue-50 hover:text-blue-700 dark:hover:bg-blue-500/10"
                   onClick={() => setVoiceCallOpen(true)}
                   aria-label="Start live voice call"
-                  title="Live voice call (GPT Live)"
+                  title="Live voice call"
                   data-testid="composer-voice-call-btn"
                 >
                   <Phone className="size-4" />

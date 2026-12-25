@@ -1,3 +1,5 @@
+import { formatUserAttachmentText } from '@/lib/agent-lab/repeat'
+
 /**
  * The per-agent identity block (SOUL.md / MEMORY.md / teammates) is prepended to a customer's prompt on the server so the
  * agent gets its isolated context. It is internal and must never be shown to the customer: not in their chat bubble, not in
@@ -49,5 +51,5 @@ export function stripFreeChatPreamble(text: string | null | undefined): string {
 }
 
 export function stripInternalUserText(text: string | null | undefined): string {
-  return stripFreeChatPreamble(stripAgentIdentity(text))
+  return formatUserAttachmentText(stripFreeChatPreamble(stripAgentIdentity(text)))
 }
