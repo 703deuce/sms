@@ -1,12 +1,30 @@
 import type {
   CalculatorWidgetData,
   FreeChatWidget,
+  QuotationWidgetData,
   QuoteWidgetData,
   TimeWidgetData,
   WeatherWidgetData,
 } from '@/lib/free-chat-types'
 
 const WIDGET_TIMEOUT_MS = 2800
+/** Muse Ember 1.1 bills reasoning tokens against max_tokens — use a large cap so JSON classifier answers are not empty. */
+export const WIDGET_MUSE_MAX_COMPLETION_TOKENS = 32_768
+
+function museEmberJsonContent(
+  data: { choices?: Array<{ finish_reason?: string | null; message?: { content?: string | null } }> },
+): string | null {
+  const choice = data.choices?.[0]
+  const finishReason = choice?.finish_reason ?? null
+  const raw = choice?.message?.content?.trim() ?? ''
+  if (!raw) return null
+  if (finishReason === 'length') {
+    const fence = raw.match(/```(?:json)?\s*([\s\S]*?)```/i)
+    const inner = (fence?.[1] ?? raw).trim()
+    if (!inner.startsWith('{') && !inner.startsWith('[')) return null
+  }
+  return raw
+}
 
 async function fetchJson<T>(url: string, signal?: AbortSignal): Promise<T | null> {
   const ctrl = new AbortController()
@@ -397,7 +415,345 @@ async function tryTimeWidget(query: string, signal?: AbortSignal): Promise<TimeW
   }
 }
 
-// --- 4. Stock & Crypto Quote Widget ---
+// --- 4a. Literary / famous quotation card (not market prices) ---
+
+type QuotationClassifyResult = {
+  wantsQuotation: boolean
+  author: string | null
+  topic: string | null
+}
+
+async function classifyQuotationIntent(query: string, signal?: AbortSignal): Promise<QuotationClassifyResult | null> {
+  const apiKey = process.env.MUSE_EMBER_API_KEY?.trim()
+  if (!apiKey) return null
+  const agentLabUrl = process.env.AGENT_LAB_URL?.trim()
+  const relayBase = agentLabUrl ? `http://${new URL(agentLabUrl).hostname}:6295` : 'https://api.meta.ai'
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Authorization: `Bearer ${apiKey}`,
+  }
+  const relayToken = process.env.AGENT_LAB_TOKEN?.trim()
+  if (relayToken && relayBase.includes(':6295')) headers['X-Relay-Token'] = relayToken
+
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), 4_500)
+  const onParentAbort = () => ctrl.abort()
+  signal?.addEventListener('abort', onParentAbort, { once: true })
+  try {
+    const res = await fetch(`${relayBase}/v1/chat/completions`, {
+      method: 'POST',
+      headers,
+      signal: ctrl.signal,
+      body: JSON.stringify({
+        model: 'muse-ember-1.1',
+        messages: [
+          {
+            role: 'system',
+            content:
+              'Classify whether the user wants a famous quotation card (literary or inspirational words attributed to a person), NOT a stock/crypto market price. Respond ONLY with JSON: {"wantsQuotation":boolean,"author":string|null,"topic":string|null}. author is a person name when they named one; topic is a short theme keyword when implied (success, courage); both null when they asked for any random quote.',
+          },
+          { role: 'user', content: query.slice(0, 800) },
+        ],
+        response_format: { type: 'json_object' },
+        max_tokens: WIDGET_MUSE_MAX_COMPLETION_TOKENS,
+      }),
+    })
+    if (!res.ok) return null
+    const data = (await res.json()) as {
+      choices?: Array<{ finish_reason?: string | null; message?: { content?: string | null } }>
+    }
+    const raw = museEmberJsonContent(data)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as QuotationClassifyResult
+    if (typeof parsed.wantsQuotation !== 'boolean') return null
+    const author = typeof parsed.author === 'string' && parsed.author.trim() ? parsed.author.trim().slice(0, 80) : null
+    const topic = typeof parsed.topic === 'string' && parsed.topic.trim() ? parsed.topic.trim().slice(0, 60) : null
+    return { wantsQuotation: parsed.wantsQuotation, author, topic }
+  } catch {
+    return null
+  } finally {
+    clearTimeout(timer)
+    signal?.removeEventListener('abort', onParentAbort)
+  }
+}
+
+function authorSlugFromClassifier(name: string): string {
+  return name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 80)
+}
+
+type QuotationCandidate = { text: string; author: string }
+
+function zenRowToCandidate(row: { q?: string; a?: string } | undefined): QuotationCandidate | null {
+  const text = row?.q?.trim()
+  const author = row?.a?.trim()
+  if (!text || !author || text.toLowerCase().includes('unauthorized api request')) return null
+  return { text, author }
+}
+
+async function fetchQuotationCandidates(author: string | null, signal?: AbortSignal): Promise<QuotationCandidate[]> {
+  const out: QuotationCandidate[] = []
+  const seen = new Set<string>()
+  const addRows = (rows: Array<{ q?: string; a?: string }> | null) => {
+    if (!Array.isArray(rows)) return
+    for (const row of rows) {
+      const c = zenRowToCandidate(row)
+      if (!c) continue
+      const key = `${c.author}\0${c.text}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      out.push(c)
+    }
+  }
+
+  if (author) {
+    const slug = authorSlugFromClassifier(author)
+    for (let page = 0; page < 3 && out.length < 12; page++) {
+      const rows = await fetchJson<Array<{ q?: string; a?: string }>>(
+        `https://zenquotes.io/api/quotes/author/${encodeURIComponent(slug)}/${page}`,
+        signal,
+      )
+      addRows(rows)
+    }
+  } else {
+    const pulls = await Promise.all(
+      Array.from({ length: 5 }, () =>
+        fetchJson<Array<{ q?: string; a?: string }>>('https://zenquotes.io/api/random', signal),
+      ),
+    )
+    for (const rows of pulls) addRows(rows)
+  }
+  return out.slice(0, 12)
+}
+
+async function musePickMatchingQuotation(opts: {
+  userQuery: string
+  topic: string | null
+  author: string | null
+  candidates: QuotationCandidate[]
+  signal?: AbortSignal
+}): Promise<QuotationCandidate | null> {
+  const apiKey = process.env.MUSE_EMBER_API_KEY?.trim()
+  if (!apiKey || opts.candidates.length === 0) return null
+
+  const agentLabUrl = process.env.AGENT_LAB_URL?.trim()
+  const relayBase = agentLabUrl ? `http://${new URL(agentLabUrl).hostname}:6295` : 'https://api.meta.ai'
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Authorization: `Bearer ${apiKey}`,
+  }
+  const relayToken = process.env.AGENT_LAB_TOKEN?.trim()
+  if (relayToken && relayBase.includes(':6295')) headers['X-Relay-Token'] = relayToken
+
+  const numbered = opts.candidates.map((c, i) => `${i}: "${c.text}" — ${c.author}`).join('\n')
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), 6_000)
+  const onParentAbort = () => ctrl.abort()
+  opts.signal?.addEventListener('abort', onParentAbort, { once: true })
+  try {
+    const res = await fetch(`${relayBase}/v1/chat/completions`, {
+      method: 'POST',
+      headers,
+      signal: ctrl.signal,
+      body: JSON.stringify({
+        model: 'muse-ember-1.1',
+        messages: [
+          {
+            role: 'system',
+            content:
+              'Pick ONE quotation from the numbered list that matches the user request and topic. If the user named an author, only pick quotes attributed to that person. If nothing in the list fits the request or topic, respond {"index":null}. Never pick an unrelated quote. Respond ONLY with JSON: {"index":number|null}.',
+          },
+          {
+            role: 'user',
+            content: `User request: ${opts.userQuery.slice(0, 600)}\nTopic: ${opts.topic ?? '(none)'}\nExpected author: ${opts.author ?? '(any)'}\n\nCandidates:\n${numbered}`,
+          },
+        ],
+        response_format: { type: 'json_object' },
+        max_tokens: WIDGET_MUSE_MAX_COMPLETION_TOKENS,
+      }),
+    })
+    if (!res.ok) return null
+    const data = (await res.json()) as {
+      choices?: Array<{ finish_reason?: string | null; message?: { content?: string | null } }>
+    }
+    const raw = museEmberJsonContent(data)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as { index?: number | null }
+    const idx = parsed.index
+    if (idx === null || idx === undefined) return null
+    if (!Number.isInteger(idx) || idx < 0 || idx >= opts.candidates.length) return null
+    return opts.candidates[idx] ?? null
+  } catch {
+    return null
+  } finally {
+    clearTimeout(timer)
+    opts.signal?.removeEventListener('abort', onParentAbort)
+  }
+}
+
+async function museResolveKnownQuotation(opts: {
+  userQuery: string
+  topic: string | null
+  author: string | null
+  signal?: AbortSignal
+}): Promise<QuotationCandidate | null> {
+  const apiKey = process.env.MUSE_EMBER_API_KEY?.trim()
+  if (!apiKey) return null
+  const agentLabUrl = process.env.AGENT_LAB_URL?.trim()
+  const relayBase = agentLabUrl ? `http://${new URL(agentLabUrl).hostname}:6295` : 'https://api.meta.ai'
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Authorization: `Bearer ${apiKey}`,
+  }
+  const relayToken = process.env.AGENT_LAB_TOKEN?.trim()
+  if (relayToken && relayBase.includes(':6295')) headers['X-Relay-Token'] = relayToken
+
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), 6_500)
+  const onParentAbort = () => ctrl.abort()
+  opts.signal?.addEventListener('abort', onParentAbort, { once: true })
+  try {
+    const res = await fetch(`${relayBase}/v1/chat/completions`, {
+      method: 'POST',
+      headers,
+      signal: ctrl.signal,
+      body: JSON.stringify({
+        model: 'muse-ember-1.1',
+        messages: [
+          {
+            role: 'system',
+            content:
+              'Return a famous quotation that matches the user request and topic, with correct attribution. If you cannot name a real quote that clearly matches (including a specific quote they asked for), set ok to false. Do not invent or misattribute. Respond ONLY with JSON: {"ok":boolean,"text":string,"author":string}.',
+          },
+          {
+            role: 'user',
+            content: `Request: ${opts.userQuery.slice(0, 700)}\nTopic: ${opts.topic ?? '(none)'}\nAuthor: ${opts.author ?? '(any)'}`,
+          },
+        ],
+        response_format: { type: 'json_object' },
+        max_tokens: WIDGET_MUSE_MAX_COMPLETION_TOKENS,
+      }),
+    })
+    if (!res.ok) return null
+    const data = (await res.json()) as {
+      choices?: Array<{ finish_reason?: string | null; message?: { content?: string | null } }>
+    }
+    const raw = museEmberJsonContent(data)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as { ok?: boolean; text?: string; author?: string }
+    if (!parsed.ok) return null
+    const text = typeof parsed.text === 'string' ? parsed.text.trim() : ''
+    const author = typeof parsed.author === 'string' ? parsed.author.trim() : ''
+    if (!text || !author) return null
+    return { text, author }
+  } catch {
+    return null
+  } finally {
+    clearTimeout(timer)
+    opts.signal?.removeEventListener('abort', onParentAbort)
+  }
+}
+
+async function tryQuotationWidget(query: string, signal?: AbortSignal): Promise<QuotationWidgetData | null> {
+  const classified = await classifyQuotationIntent(query, signal)
+  if (!classified?.wantsQuotation) return null
+
+  const candidates = await fetchQuotationCandidates(classified.author, signal)
+  let picked: QuotationCandidate | null = null
+  if (candidates.length > 0) {
+    picked = await musePickMatchingQuotation({
+      userQuery: query,
+      topic: classified.topic,
+      author: classified.author,
+      candidates,
+      signal,
+    })
+  } else {
+    picked = await museResolveKnownQuotation({
+      userQuery: query,
+      topic: classified.topic,
+      author: classified.author,
+      signal,
+    })
+  }
+  if (!picked) return null
+
+  return {
+    kind: 'quotation',
+    text: picked.text,
+    author: picked.author,
+    source: candidates.length > 0 ? 'ZenQuotes' : 'Muse Ember 1.1',
+  }
+}
+
+// --- 4b. Stock & Crypto Quote Widget ---
+
+type QuoteClassifyResult = {
+  wantsMarketQuote: boolean
+  symbol: string | null
+  assetType: 'stock' | 'crypto' | 'unknown'
+}
+
+async function classifyMarketQuoteIntent(query: string, signal?: AbortSignal): Promise<QuoteClassifyResult | null> {
+  const apiKey = process.env.MUSE_EMBER_API_KEY?.trim()
+  if (!apiKey) return null
+  const agentLabUrl = process.env.AGENT_LAB_URL?.trim()
+  const relayBase = agentLabUrl ? `http://${new URL(agentLabUrl).hostname}:6295` : 'https://api.meta.ai'
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Authorization: `Bearer ${apiKey}`,
+  }
+  const relayToken = process.env.AGENT_LAB_TOKEN?.trim()
+  if (relayToken && relayBase.includes(':6295')) headers['X-Relay-Token'] = relayToken
+
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), 4_500)
+  const onAbort = () => ctrl.abort()
+  signal?.addEventListener('abort', onAbort, { once: true })
+  try {
+    const res = await fetch(`${relayBase}/v1/chat/completions`, {
+      method: 'POST',
+      headers,
+      signal: ctrl.signal,
+      body: JSON.stringify({
+        model: 'muse-ember-1.1',
+        messages: [
+          {
+            role: 'system',
+            content:
+              'You classify whether the user wants a market stock or cryptocurrency price quote widget. Respond ONLY with JSON: {"wantsMarketQuote":boolean,"symbol":string|null,"assetType":"stock"|"crypto"|"unknown"}. symbol must be a ticker like AAPL or BTC when wantsMarketQuote is true; otherwise null.',
+          },
+          { role: 'user', content: query.slice(0, 800) },
+        ],
+        response_format: { type: 'json_object' },
+        max_tokens: WIDGET_MUSE_MAX_COMPLETION_TOKENS,
+      }),
+    })
+    if (!res.ok) return null
+    const data = (await res.json()) as {
+      choices?: Array<{ finish_reason?: string | null; message?: { content?: string | null } }>
+    }
+    const raw = museEmberJsonContent(data)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as QuoteClassifyResult
+    if (typeof parsed.wantsMarketQuote !== 'boolean') return null
+    const sym =
+      typeof parsed.symbol === 'string' && parsed.symbol.trim() ? parsed.symbol.trim().toUpperCase().slice(0, 12) : null
+    const assetType =
+      parsed.assetType === 'stock' || parsed.assetType === 'crypto' || parsed.assetType === 'unknown'
+        ? parsed.assetType
+        : 'unknown'
+    return { wantsMarketQuote: parsed.wantsMarketQuote, symbol: sym, assetType }
+  } catch {
+    return null
+  } finally {
+    clearTimeout(timer)
+    signal?.removeEventListener('abort', onAbort)
+  }
+}
 
 const CRYPTO_MAP: Record<string, { id: string; symbol: string; name: string }> = {
   bitcoin: { id: 'bitcoin', symbol: 'BTC', name: 'Bitcoin' },
@@ -413,48 +769,35 @@ const CRYPTO_MAP: Record<string, { id: string; symbol: string; name: string }> =
 }
 
 async function tryQuoteWidget(query: string, signal?: AbortSignal): Promise<QuoteWidgetData | null> {
-  const lower = query.toLowerCase()
-  const hasMarketIntent =
-    lower.includes('price') ||
-    lower.includes('stock') ||
-    lower.includes('ticker') ||
-    lower.includes('quote') ||
-    lower.includes('share')
-  if (!hasMarketIntent) return null
+  const classified = await classifyMarketQuoteIntent(query, signal)
+  if (!classified?.wantsMarketQuote) return null
 
-  // Check known crypto
-  const words = lower.replace(/[^a-z0-9\s$]/g, ' ').split(/\s+/).filter(Boolean)
-  for (const w of words) {
-    const clean = w.replace(/^\$/, '')
-    const crypto = CRYPTO_MAP[clean]
-    if (crypto) {
-      const data = await fetchJson<Record<string, { usd?: number; usd_24h_change?: number }>>(
-        `https://api.coingecko.com/api/v3/simple/price?ids=${crypto.id}&vs_currencies=usd&include_24hr_change=true`,
-        signal,
-      )
-      const entry = data?.[crypto.id]
-      if (typeof entry?.usd === 'number') {
-        return {
-          kind: 'quote',
-          symbol: crypto.symbol,
-          name: crypto.name,
-          assetType: 'crypto',
-          price: entry.usd,
-          currency: 'USD',
-          changePercent: typeof entry.usd_24h_change === 'number' ? entry.usd_24h_change : undefined,
-          source: 'CoinGecko',
-        }
+  const symbol = classified.symbol?.toUpperCase() ?? null
+  if (!symbol) return null
+
+  const crypto = CRYPTO_MAP[symbol.toLowerCase()]
+  if (crypto) {
+    const data = await fetchJson<Record<string, { usd?: number; usd_24h_change?: number }>>(
+      `https://api.coingecko.com/api/v3/simple/price?ids=${crypto.id}&vs_currencies=usd&include_24hr_change=true`,
+      signal,
+    )
+    const entry = data?.[crypto.id]
+    if (typeof entry?.usd === 'number') {
+      return {
+        kind: 'quote',
+        symbol: crypto.symbol,
+        name: crypto.name,
+        assetType: 'crypto',
+        price: entry.usd,
+        currency: 'USD',
+        changePercent: typeof entry.usd_24h_change === 'number' ? entry.usd_24h_change : undefined,
+        source: 'CoinGecko',
       }
     }
+    return null
   }
 
-  // Check explicit stock ticker ($AAPL or AAPL stock)
-  const tickerMatch =
-    query.match(/\$([A-Z]{1,5})\b/) ||
-    query.match(/\b([A-Z]{1,5})\s+(?:stock|share|ticker|quote|price)\b/) ||
-    query.match(/\b(?:stock|ticker|quote)\s+(?:price\s+(?:of|for)\s+)?([A-Z]{1,5})\b/)
-  const symbol = tickerMatch?.[1]
-  if (!symbol || ['USD', 'THE', 'FOR', 'NOW', 'HOW', 'WHAT'].includes(symbol)) return null
+  if (['USD', 'THE', 'FOR', 'NOW', 'HOW', 'WHAT'].includes(symbol)) return null
 
   const yh = await fetchJson<{
     chart?: {
@@ -492,6 +835,61 @@ async function tryQuoteWidget(query: string, signal?: AbortSignal): Promise<Quot
   }
 }
 
+type CalculatorClassifyResult = { wantsCalculator: boolean }
+
+/** true/false = model decision; null = timeout, abort, or unparseable (caller may apply a safe fallback). */
+export async function classifyCalculatorIntent(query: string, signal?: AbortSignal): Promise<boolean | null> {
+  const apiKey = process.env.MUSE_EMBER_API_KEY?.trim()
+  if (!apiKey) return null
+  const agentLabUrl = process.env.AGENT_LAB_URL?.trim()
+  const relayBase = agentLabUrl ? `http://${new URL(agentLabUrl).hostname}:6295` : 'https://api.meta.ai'
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Authorization: `Bearer ${apiKey}`,
+  }
+  const relayToken = process.env.AGENT_LAB_TOKEN?.trim()
+  if (relayToken && relayBase.includes(':6295')) headers['X-Relay-Token'] = relayToken
+
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), 12_000)
+  const onAbort = () => ctrl.abort()
+  signal?.addEventListener('abort', onAbort, { once: true })
+  try {
+    const res = await fetch(`${relayBase}/v1/chat/completions`, {
+      method: 'POST',
+      headers,
+      signal: ctrl.signal,
+      body: JSON.stringify({
+        model: 'muse-ember-1.1',
+        messages: [
+          {
+            role: 'system',
+            content:
+              'You classify whether the user is asking for a direct arithmetic or numeric calculation answer (multiplication, division, percentages, unit conversion math, etc.) as the main task. Respond ONLY with JSON: {"wantsCalculator":boolean}. wantsCalculator is true only when the primary request is to compute a number; false when calculation is incidental to research, news, history, or general knowledge.',
+          },
+          { role: 'user', content: query.slice(0, 800) },
+        ],
+        response_format: { type: 'json_object' },
+        max_tokens: WIDGET_MUSE_MAX_COMPLETION_TOKENS,
+      }),
+    })
+    if (!res.ok) return null
+    const data = (await res.json()) as {
+      choices?: Array<{ finish_reason?: string | null; message?: { content?: string | null } }>
+    }
+    const raw = museEmberJsonContent(data)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as CalculatorClassifyResult
+    if (typeof parsed.wantsCalculator !== 'boolean') return null
+    return parsed.wantsCalculator
+  } catch {
+    return null
+  } finally {
+    clearTimeout(timer)
+    signal?.removeEventListener('abort', onAbort)
+  }
+}
+
 export async function resolveInstantWidget(query: string, signal?: AbortSignal): Promise<FreeChatWidget | null> {
   const calc = tryCalculatorWidget(query)
   if (calc) return calc
@@ -502,6 +900,9 @@ export async function resolveInstantWidget(query: string, signal?: AbortSignal):
 
   const time = await tryTimeWidget(query, signal)
   if (time) return time
+
+  const quotation = await tryQuotationWidget(query, signal)
+  if (quotation) return quotation
 
   const quote = await tryQuoteWidget(query, signal)
   if (quote) return quote

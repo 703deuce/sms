@@ -7,7 +7,10 @@ import { sessionLog } from '@/lib/server/agent-lab-read'
 import { redactSecrets } from '@/lib/server/agent-lab'
 import {
   addPassage,
+  extractCitationOccurrences,
   extractSourcesWithSnippets,
+  isSyntheticToolControlText,
+  splitEmbeddingRankedPageChunks,
   extractYoutubeVideoId,
   stripStreamingCitationLinks,
   findMarkdownWebLinks,
@@ -28,10 +31,11 @@ import {
   buildClockLine,
   CALCULATE_TOOL_DESCRIPTION,
   NO_MENTAL_MATH_RULE,
+  calculatorWidgetFromHarnessRecord,
   runCalculation,
   type CalculationRecord,
 } from '@/lib/server/free-chat-calc'
-import { resolveInstantWidget } from '@/lib/server/free-chat-widgets'
+import { classifyCalculatorIntent, resolveInstantWidget } from '@/lib/server/free-chat-widgets'
 import {
   normalizeFreeChatDepth,
   sanitizeSiteDomain,
@@ -45,12 +49,15 @@ import {
   buildAttachmentUserPromptPrefix,
   buildAttachedFilePromptBlocks,
   assistantTextAfterLastUserMessage,
+  recoverWaitShouldContinue,
   resolveFreeChatFollowTurnEnd,
+  sessionRecoverAwaitingAnswer,
   sessionTurnStillAwaitingAssistant,
   shouldRunSilentAnswerFallback,
   type FreeChatSessionLogEvent,
   type FreeChatTextAttachment,
 } from '@/lib/free-chat-turn-policy'
+import { shouldUseMultimodalFreeChatPath } from '@/lib/free-chat-turn-routing'
 
 export type { FreeChatDepth, FreeChatFocus, FreeChatImage, FreeChatVideo, FreeChatWidget }
 
@@ -75,10 +82,50 @@ export {
   buildAttachedFilePromptBlocks,
   buildAttachmentUserPromptPrefix,
   lastCustomerUserMessageSeq,
+  recoverWaitShouldContinue,
   resolveFreeChatFollowTurnEnd,
+  sessionRecoverAwaitingAnswer,
   sessionTurnStillAwaitingAssistant,
   shouldRunSilentAnswerFallback,
 } from '@/lib/free-chat-turn-policy'
+
+const pendingHarnessCancelChatIds = new Set<string>()
+const FREE_CHAT_RECOVER_WAIT_MS = 180_000
+const FREE_CHAT_RECOVER_POLL_MS = 200
+
+export function markFreeChatHarnessCancel(chatId: string): void {
+  pendingHarnessCancelChatIds.add(chatId)
+}
+
+function isFreeChatHarnessCancelPending(chatId: string): boolean {
+  return pendingHarnessCancelChatIds.has(chatId)
+}
+
+async function sleepMs(ms: number, signal: AbortSignal): Promise<void> {
+  await new Promise<void>((resolve, reject) => {
+    if (signal.aborted) {
+      reject(new DOMException('Aborted', 'AbortError'))
+      return
+    }
+    const timer = setTimeout(resolve, ms)
+    signal.addEventListener(
+      'abort',
+      () => {
+        clearTimeout(timer)
+        reject(new DOMException('Aborted', 'AbortError'))
+      },
+      { once: true },
+    )
+  })
+}
+
+async function readHarnessSessionRunning(
+  c: Awaited<ReturnType<typeof harness>>,
+  sessionId: string,
+): Promise<boolean> {
+  const st = await c.remote.session.state({ sessionId }).catch(() => null)
+  return Boolean(st?.ok && st.value.running)
+}
 
 export const EVIDENCE_CAPS: Record<FreeChatDepth, number> = {
   speed: 48_000,
@@ -1327,7 +1374,6 @@ async function runMuseEmberMultimodalTurn(opts: {
         headers: relayHeaders,
         body: JSON.stringify({
           model: 'muse-ember-1.1',
-          reasoning_effort: 'low',
           max_tokens: 16384,
           tools: [{ type: 'function', function: { name: 'calculate', description: CALCULATE_TOOL_DESCRIPTION, parameters: codeParam } }],
           ...(allowTools ? {} : { tool_choice: 'none' }),
@@ -1527,8 +1573,11 @@ export async function streamFreeChatTurn(opts: {
     })),
   ]
   if (
-    (allMedia.length > 0 && (process.env.MUSE_EMBER_API_KEY?.trim() || allMedia.some((m) => m.kind !== 'image'))) ||
-    (opts.webSearch === false && Boolean(process.env.MUSE_EMBER_API_KEY?.trim()))
+    shouldUseMultimodalFreeChatPath({
+      media: allMedia.map((m) => ({ kind: m.kind })),
+      webSearch: opts.webSearch !== false,
+      hasMuseKey: Boolean(process.env.MUSE_EMBER_API_KEY?.trim()),
+    })
   ) {
     const attachmentBlocks = (opts.attachments ?? []).map(
       (a) => `<attached_file name="${a.name.replace(/"/g, '')}" type="${a.mimeType}">\n${a.text}\n</attached_file>`,
@@ -1584,12 +1633,7 @@ export async function streamFreeChatTurn(opts: {
   try {
     setMaxListeners(32, turnAbort.signal)
   } catch {}
-  // Passive disconnect (reload, tab close, navigation) aborts the SSE response only — the harness turn keeps
-  // running so /api/free-chat/recover can read the finished answer. Explicit Stop calls /api/free-chat/stop.
-  const onParentAbort = () => {
-    turnAbort.abort()
-  }
-  opts.signal.addEventListener('abort', onParentAbort, { once: true })
+  // Passive browser disconnect must NOT abort the harness turn — only Stop (/api/free-chat/stop) or timeouts may cancel.
 
   const layeredTimeouts = resolveLayeredTimeouts(focus, depth)
   let timedOutReason: 'ceiling' | 'idle' | null = null
@@ -1637,6 +1681,7 @@ export async function streamFreeChatTurn(opts: {
   const harnessCalcCalls = new Map<string, string>()
   // Every captured passage per URL (search snippet AND fetched body), never mixed across URLs.
   const rawPassagesByUrl = new Map<string, string[]>()
+  const passageEmbeddingRankKeys = new Set<string>()
   const toolCallUrls = new Map<string, string>()
   let lastSnapshot = ''
   const maxSources = maxSourcesForDepth(depth)
@@ -1688,7 +1733,13 @@ export async function streamFreeChatTurn(opts: {
       const domain = domainOf(item.url)
       if (!domain) continue
       const key = normalizeSourceUrl(item.url)
-      addPassage(rawPassagesByUrl, key, item.passage)
+      const chunks = splitEmbeddingRankedPageChunks(item.passage)
+      if (chunks.length > 1) {
+        passageEmbeddingRankKeys.add(normalizeEvidenceUrl(key))
+        for (const ch of chunks) addPassage(rawPassagesByUrl, key, ch)
+      } else {
+        addPassage(rawPassagesByUrl, key, item.passage)
+      }
       if (extractYoutubeVideoId(item.url)) warmYoutubeTranscript(item.url)
       // No highlight until the final answer exists: a highlight must be verified against the citing claim.
       enriched.push({ title: normalizeSourceTitle(item.title || domain, item.url, domain), url: item.url, domain })
@@ -1730,6 +1781,7 @@ export async function streamFreeChatTurn(opts: {
     pendingYtTranscripts.set(vid, p)
   }
 
+  const harnessCalculatorIntentPromise = classifyCalculatorIntent(opts.message, turnAbort.signal)
   const widgetPromise = resolveInstantWidget(opts.message, turnAbort.signal)
     .then((w) => {
       if (w) {
@@ -1804,6 +1856,24 @@ export async function streamFreeChatTurn(opts: {
 
   opts.onActivity({ id: 'think', kind: 'thinking', label: 'Understanding your question…', done: false })
 
+  if (isFreeChatHarnessCancelPending(opts.chatId)) {
+    pendingHarnessCancelChatIds.delete(opts.chatId)
+    await c.remote.session.cancel({ sessionId: activeSessionId }).catch(() => {})
+    return {
+      text: '',
+      sources: [],
+      citations: {},
+      images: [],
+      videos: [],
+      widget: null,
+      followUps: [],
+      elapsedMs: Date.now() - startedAt,
+      calculations: [],
+      searchCount: 0,
+      fetchCount: 0,
+    }
+  }
+
   // Open push stream BEFORE sending prompt so zero events or deltas can be missed.
   const follow = c.remote.session.follow(
     { address: { kind: 'session', sessionId: activeSessionId }, assistantStream: true, activate: true, maxMessages: 1 },
@@ -1813,7 +1883,17 @@ export async function streamFreeChatTurn(opts: {
   const requestId = `fc-${crypto.randomUUID()}`
   const attachmentBlocks = buildAttachedFilePromptBlocks(opts.attachments ?? [])
   const priorSessionState = await c.remote.session.state({ sessionId: activeSessionId }).catch(() => null)
-  let skipPriorTurnEnd = Boolean(priorSessionState?.ok && priorSessionState.value.running)
+  const harnessWasRunning = Boolean(priorSessionState?.ok && priorSessionState.value.running)
+  if (harnessWasRunning) {
+  // Supersede only when the customer explicitly stopped, or is sending a new question (this POST).
+  // A reload/recover alone does not hit this route — never cancel a turn the customer may still want.
+    await c.remote.session.cancel({ sessionId: activeSessionId }).catch(() => {})
+    if (isFreeChatHarnessCancelPending(opts.chatId)) {
+      pendingHarnessCancelChatIds.delete(opts.chatId)
+    }
+    await new Promise((r) => setTimeout(r, 250))
+  }
+  let skipPriorTurnEnd = false
   const hasUploads = attachmentBlocks.length > 0 || (opts.images?.length ?? 0) > 0
   const harnessClock = buildClockLine(opts.timezone)
   const harnessMathRule =
@@ -1900,10 +1980,20 @@ export async function streamFreeChatTurn(opts: {
   }
 
   const modeMetaHeader = `[free-chat-meta:${JSON.stringify({ mode: depth })}]`
-  const basePrompt = `${modeMetaHeader}\n${harnessClock.line}\n[${harnessMathRule}]\n\n${priorContextBlock}${buildFocusedPrompt(opts.message, focus, depth, siteDomain)}${ytPromptEvidence}`
+  const attachmentPrimary = attachmentBlocks.length > 0
+  const attachedUserMessage = attachmentPrimary
+    ? [
+        `The user attached ${attachmentBlocks.length} file(s). Prefer the attached file contents below when they answer the question. When the user asks for current or web information, or the attachments are insufficient, use web_search and cite sources as usual.`,
+        attachmentBlocks.join('\n\n'),
+        opts.message,
+      ].join('\n\n')
+    : opts.message
+  const basePrompt = attachmentPrimary
+    ? `${modeMetaHeader}\n${harnessClock.line}\n[${harnessMathRule}]\n\n${priorContextBlock}${attachedUserMessage}${ytPromptEvidence}`
+    : `${modeMetaHeader}\n${harnessClock.line}\n[${harnessMathRule}]\n\n${priorContextBlock}${buildFocusedPrompt(opts.message, focus, depth, siteDomain)}${ytPromptEvidence}`
   const effectivePrompt = hasUploads
     ? [
-        attachmentBlocks.length > 0
+        attachmentBlocks.length > 0 && !attachmentPrimary
           ? `The user attached ${attachmentBlocks.length} file(s). Use the file contents below to answer accurately:\n\n${attachmentBlocks.join('\n\n')}`
           : '',
         (opts.images?.length ?? 0) > 0
@@ -1939,10 +2029,19 @@ export async function streamFreeChatTurn(opts: {
     toolCallUrls.clear()
     sourcesByUrl.clear()
     rawPassagesByUrl.clear()
+    passageEmbeddingRankKeys.clear()
     lastSnapshot = ''
     deltaGate.startStep()
     opts.onSources([])
     opts.onDelta('')
+  }
+
+  const abortIfStopRequested = async (): Promise<boolean> => {
+    if (!isFreeChatHarnessCancelPending(opts.chatId)) return false
+    await c.remote.session.cancel({ sessionId: activeSessionId }).catch(() => {})
+    pendingHarnessCancelChatIds.delete(opts.chatId)
+    turnAbort.abort()
+    return true
   }
 
   try {
@@ -1950,9 +2049,25 @@ export async function streamFreeChatTurn(opts: {
     if (!promptRes?.ok) {
       throw new Error(promptRes?.error?.message || 'Could not send message')
     }
+    if (await abortIfStopRequested()) {
+      return {
+        text: '',
+        sources: [],
+        citations: {},
+        images: [],
+        videos: [],
+        widget: null,
+        followUps: [],
+        elapsedMs: Date.now() - startedAt,
+        calculations: harnessCalculations,
+        searchCount: 0,
+        fetchCount: 0,
+      }
+    }
 
     for await (const frame of follow) {
       if (turnAbort.signal.aborted) break
+      if (await abortIfStopRequested()) break
 
       if (frame.type === 'assistant-stream') {
         const fr = frame.frame
@@ -2104,7 +2219,6 @@ export async function streamFreeChatTurn(opts: {
     disarmResearchSoftTimer()
     if (streamIdleTimer) clearTimeout(streamIdleTimer)
     clearTimeout(hardTimer)
-    opts.signal.removeEventListener('abort', onParentAbort)
     turnAbort.abort()
   }
 
@@ -2120,10 +2234,8 @@ export async function streamFreeChatTurn(opts: {
 
   // Pillar C: If :6203 stalled with 0 (or <80 chars) synthesis tokens and client is still connected,
   // silently synthesize directly with Muse Ember 1.1 from buffered sources (or direct retry) on the same SSE stream.
-  if (shouldRunSilentAnswerFallback(answer.length, timedOutReason, opts.signal.aborted)) {
+  if (shouldRunSilentAnswerFallback(answer.length, timedOutReason, isFreeChatHarnessCancelPending(opts.chatId))) {
     const fbController = new AbortController()
-    const onFbParentAbort = () => fbController.abort()
-    opts.signal.addEventListener('abort', onFbParentAbort, { once: true })
     const fbTimer = setTimeout(() => fbController.abort(), 25_000)
     try {
       const bufferedSources = rankedSources()
@@ -2163,7 +2275,6 @@ export async function streamFreeChatTurn(opts: {
       console.warn('[free-chat] silent fallback synthesis failed:', fbErr instanceof Error ? fbErr.message : String(fbErr))
     } finally {
       clearTimeout(fbTimer)
-      opts.signal.removeEventListener('abort', onFbParentAbort)
     }
   }
   if (answer) {
@@ -2204,6 +2315,7 @@ export async function streamFreeChatTurn(opts: {
     answer,
     candidateSources,
     rawPassagesByUrl,
+    passageEmbeddingRankKeys,
     maxSources,
     signal: opts.signal,
     youtubeTranscriptsByVideoId,
@@ -2252,7 +2364,31 @@ export async function streamFreeChatTurn(opts: {
     })
   }
 
-  await Promise.race([widgetPromise, new Promise((r) => setTimeout(r, 250))])
+  /** Quotation widgets chain several Muse calls (~4.5s + fetch + ~6s); do not cut off at 3.2s before done.widget. */
+  const INSTANT_WIDGET_SETTLE_MS = 20_000
+  if (!resolvedWidget) {
+    await Promise.race([
+      widgetPromise,
+      new Promise<void>((r) => setTimeout(r, INSTANT_WIDGET_SETTLE_MS)),
+    ])
+  }
+  const calcIntent = await harnessCalculatorIntentPromise.catch(() => null as boolean | null)
+  const researchTurn = searchCount > 0 || fetchCount > 0 || finalSources.length > 0
+  const wantsHarnessCalculator =
+    calcIntent === true ||
+    (calcIntent === null &&
+      !researchTurn &&
+      harnessCalculations.some((c) => c.ok))
+  if (!resolvedWidget && wantsHarnessCalculator && harnessCalculations.length > 0) {
+    for (let i = harnessCalculations.length - 1; i >= 0; i--) {
+      const calcWidget = calculatorWidgetFromHarnessRecord(harnessCalculations[i]!)
+      if (calcWidget) {
+        resolvedWidget = calcWidget
+        opts.onWidget?.(calcWidget)
+        break
+      }
+    }
+  }
   if (imageSearchPromise && relatedImages.length === 0) {
     await Promise.race([imageSearchPromise, new Promise((r) => setTimeout(r, 450))])
   }
@@ -2316,10 +2452,26 @@ export async function streamFreeChatTurn(opts: {
   }
 }
 
-/** Explicit Stop/Escape: cancel the harness session's active turn. Queued inbox prompts are unchanged. */
+/** Explicit Stop/Escape: cancel the harness session's active turn (including before turn/start). */
 export async function cancelFreeChatHarnessTurn(chatId: string): Promise<void> {
+  markFreeChatHarnessCancel(chatId)
   const c = await harness(chatId, { customer: FREE_CHAT_CUSTOMER, main: false })
-  await c.remote.session.cancel({ sessionId: c.sessionId }).catch(() => {})
+  const sessionId = c.sessionId
+  const cancelOnce = () => c.remote.session.cancel({ sessionId }).catch(() => {})
+  await cancelOnce()
+  void (async () => {
+    for (const delayMs of [500, 1500, 4000, 8000]) {
+      if (!isFreeChatHarnessCancelPending(chatId)) return
+      await new Promise((r) => setTimeout(r, delayMs))
+      if (!isFreeChatHarnessCancelPending(chatId)) return
+      await cancelOnce()
+      const running = await readHarnessSessionRunning(c, sessionId)
+      if (!running) {
+        pendingHarnessCancelChatIds.delete(chatId)
+        return
+      }
+    }
+  })()
 }
 
 function mapSessionLogEventsForRecovery(events: { type: string; seq: number; data?: { message?: { content?: unknown } } }[]): FreeChatSessionLogEvent[] {
@@ -2345,27 +2497,19 @@ export async function readLatestFreeChatAssistantFromLog(chatId: string): Promis
   return assistantTextAfterLastUserMessage(mapped)
 }
 
-/** Push-based recovery: follow an in-flight harness turn after the browser reconnected. */
-export async function streamFreeChatRecover(opts: {
-  chatId: string
-  signal: AbortSignal
-  onActivity: (a: FreeChatActivity) => void
-  onDelta: (fullText: string) => void
-}): Promise<{ text: string; stillRunning: boolean }> {
-  const c = await harness(opts.chatId, { customer: FREE_CHAT_CUSTOMER, main: false })
-  const log = await sessionLog(opts.chatId, HISTORY_TYPES, { customerOnly: true, stripStream: true, limit: 120 })
+async function loadRecoverLogSnapshot(chatId: string) {
+  const log = await sessionLog(chatId, HISTORY_TYPES, { customerOnly: true, stripStream: true, limit: 120 })
   const mapped = log?.events?.length ? mapSessionLogEventsForRecovery(log.events) : []
-  const logOpen = Boolean(log?.open)
   const answerForLastUser = mapped.length ? assistantTextAfterLastUserMessage(mapped) : null
-  const awaitingAssistant = mapped.length
-    ? sessionTurnStillAwaitingAssistant(mapped, logOpen)
-    : logOpen
+  return { log, mapped, answerForLastUser }
+}
 
-  if (!awaitingAssistant) {
-    if (answerForLastUser) opts.onDelta(answerForLastUser)
-    return { text: answerForLastUser ?? '', stillRunning: false }
-  }
-
+async function followRecoverHarnessTurn(opts: {
+  c: Awaited<ReturnType<typeof harness>>
+  sessionId: string
+  signal: AbortSignal
+  onDelta: (fullText: string) => void
+}): Promise<string> {
   const turnAbort = new AbortController()
   const onParentAbort = () => {
     turnAbort.abort()
@@ -2375,8 +2519,14 @@ export async function streamFreeChatRecover(opts: {
   let streamDraft = ''
   let finalText = ''
   try {
-    const follow = c.remote.session.follow(
-      { address: { kind: 'session', sessionId: c.sessionId }, assistantStream: true, activate: true, maxMessages: 1 },
+    const follow = opts.c.remote.session.follow(
+      {
+        address: { kind: 'session', sessionId: opts.sessionId },
+        assistantStream: true,
+        // Do not activate: the message-route follow still owns the turn after reload; activating aborts it as "user".
+        activate: false,
+        maxMessages: 1,
+      },
       turnAbort.signal,
     )
     for await (const frame of follow) {
@@ -2411,22 +2561,190 @@ export async function streamFreeChatRecover(opts: {
     opts.signal.removeEventListener('abort', onParentAbort)
     turnAbort.abort()
   }
+  return stripStrayPreamble((finalText || redactSecrets(streamDraft)).trim())
+}
 
-  const merged = stripStrayPreamble((finalText || redactSecrets(streamDraft)).trim())
-  if (!merged) {
-    const fromLog = await readLatestFreeChatAssistantFromLog(opts.chatId)
-    if (fromLog) {
-      opts.onDelta(fromLog)
-      return { text: fromLog, stillRunning: false }
-    }
-    const logAfter = await sessionLog(opts.chatId, HISTORY_TYPES, { customerOnly: true, stripStream: true, limit: 120 })
-    const mappedAfter = logAfter?.events?.length ? mapSessionLogEventsForRecovery(logAfter.events) : []
-    const stillOpen = mappedAfter.length
-      ? sessionTurnStillAwaitingAssistant(mappedAfter, Boolean(logAfter?.open))
-      : Boolean(logAfter?.open)
-    if (stillOpen) {
-      return { text: '', stillRunning: true }
+async function buildPassagesFromHarnessSessionLog(chatId: string): Promise<{
+  passagesByUrl: Map<string, string[]>
+  embeddingRankKeys: Set<string>
+}> {
+  const passagesByUrl = new Map<string, string[]>()
+  const embeddingRankKeys = new Set<string>()
+  const log = await sessionLog(chatId, HISTORY_TYPES, { stripStream: true, limit: 240 })
+  if (!log?.events?.length) return { passagesByUrl, embeddingRankKeys }
+  for (const e of log.events) {
+    if (e?.type !== 'tool/result') continue
+    const raw = contentBlocksText((e.data as { message?: { content?: unknown } })?.message?.content)
+    if (!raw || isSyntheticToolControlText(raw)) continue
+    for (const item of extractSourcesWithSnippets(raw)) {
+      if (!item.passage?.trim()) continue
+      const key = normalizeEvidenceUrl(item.url)
+      const chunks = splitEmbeddingRankedPageChunks(item.passage)
+      if (chunks.length > 1) {
+        embeddingRankKeys.add(key)
+        for (const ch of chunks) addPassage(passagesByUrl, key, ch)
+      } else {
+        addPassage(passagesByUrl, key, item.passage)
+      }
     }
   }
-  return { text: merged, stillRunning: false }
+  return { passagesByUrl, embeddingRankKeys }
+}
+
+async function verifyRecoveredFreeChatAnswer(opts: {
+  chatId: string
+  answer: string
+  signal?: AbortSignal
+  maxSources?: number
+}): Promise<{ text: string; sources: FreeChatSource[]; citations: Record<string, VerifiedCitation> }> {
+  const raw = opts.answer.trim()
+  if (!raw || !extractCitationOccurrences(raw).length) {
+    return { text: raw, sources: [], citations: {} }
+  }
+  const { passagesByUrl: rawPassagesByUrl, embeddingRankKeys: passageEmbeddingRankKeys } =
+    await buildPassagesFromHarnessSessionLog(opts.chatId)
+  const candidateSources: FreeChatSource[] = []
+  const seen = new Set<string>()
+  for (const m of findMarkdownWebLinks(raw)) {
+    if (m.image) continue
+    const url = m.url.replace(/[),.;\]]+$/, '')
+    const key = normalizeSourceUrl(url)
+    if (seen.has(key)) continue
+    const domain = domainOf(url)
+    if (!domain || domain === '127.0.0.1' || domain === 'localhost') continue
+    seen.add(key)
+    candidateSources.push({
+      title: normalizeSourceTitle(domain, url, domain),
+      url,
+      domain,
+    })
+  }
+  if (!candidateSources.length) {
+    return { text: raw, sources: [], citations: {} }
+  }
+  if (rawPassagesByUrl.size === 0) {
+    return { text: raw, sources: [], citations: {} }
+  }
+  const strict = await verifyFreeChatCitations({
+    answer: raw,
+    candidateSources,
+    rawPassagesByUrl,
+    passageEmbeddingRankKeys,
+    maxSources: opts.maxSources ?? 12,
+    signal: opts.signal,
+    skipBackfill: false,
+  })
+  return { text: strict.text, sources: strict.sources, citations: strict.citations }
+}
+
+/** Push-based recovery: follow an in-flight harness turn after the browser reconnected. */
+export async function streamFreeChatRecover(opts: {
+  chatId: string
+  signal: AbortSignal
+  onActivity: (a: FreeChatActivity) => void
+  onDelta: (fullText: string) => void
+  onSources?: (sources: FreeChatSource[], citations: Record<string, VerifiedCitation>) => void
+}): Promise<{
+  text: string
+  stillRunning: boolean
+  sources?: FreeChatSource[]
+  citations?: Record<string, VerifiedCitation>
+}> {
+  const c = await harness(opts.chatId, { customer: FREE_CHAT_CUSTOMER, main: false })
+  const sessionId = c.sessionId
+  const deadline = Date.now() + FREE_CHAT_RECOVER_WAIT_MS
+
+  while (Date.now() < deadline && !opts.signal.aborted) {
+    if (isFreeChatHarnessCancelPending(opts.chatId)) {
+      return { text: '', stillRunning: false }
+    }
+    const { log, mapped, answerForLastUser } = await loadRecoverLogSnapshot(opts.chatId)
+    if (answerForLastUser) {
+      const verified = await verifyRecoveredFreeChatAnswer({
+        chatId: opts.chatId,
+        answer: answerForLastUser,
+        signal: opts.signal,
+      })
+      opts.onDelta(verified.text)
+      if (verified.sources.length) opts.onSources?.(verified.sources, verified.citations)
+      return {
+        text: verified.text,
+        stillRunning: false,
+        sources: verified.sources,
+        citations: verified.citations,
+      }
+    }
+    const logOpen = Boolean(log?.open)
+    const harnessRunning = await readHarnessSessionRunning(c, sessionId)
+    if (!recoverWaitShouldContinue(mapped, logOpen, harnessRunning, null)) {
+      return { text: '', stillRunning: false }
+    }
+    if (logOpen || harnessRunning) {
+      opts.onActivity({
+        id: 'recover',
+        kind: 'thinking',
+        label: 'Recovering answer…',
+        done: false,
+      })
+      const merged = await followRecoverHarnessTurn({
+        c,
+        sessionId,
+        signal: opts.signal,
+        onDelta: opts.onDelta,
+      })
+      if (merged) {
+        const verified = await verifyRecoveredFreeChatAnswer({
+          chatId: opts.chatId,
+          answer: merged,
+          signal: opts.signal,
+        })
+        opts.onDelta(verified.text)
+        if (verified.sources.length) opts.onSources?.(verified.sources, verified.citations)
+        return {
+          text: verified.text,
+          stillRunning: false,
+          sources: verified.sources,
+          citations: verified.citations,
+        }
+      }
+      const after = await loadRecoverLogSnapshot(opts.chatId)
+      if (after.answerForLastUser) {
+        const verified = await verifyRecoveredFreeChatAnswer({
+          chatId: opts.chatId,
+          answer: after.answerForLastUser,
+          signal: opts.signal,
+        })
+        opts.onDelta(verified.text)
+        if (verified.sources.length) opts.onSources?.(verified.sources, verified.citations)
+        return {
+          text: verified.text,
+          stillRunning: false,
+          sources: verified.sources,
+          citations: verified.citations,
+        }
+      }
+      const stillOpen = Boolean(after.log?.open) || (await readHarnessSessionRunning(c, sessionId))
+      if (stillOpen && !isFreeChatHarnessCancelPending(opts.chatId)) {
+        return { text: '', stillRunning: true }
+      }
+      return { text: '', stillRunning: false }
+    }
+    opts.onActivity({
+      id: 'recover-wait',
+      kind: 'thinking',
+      label: 'Waiting for answer to start…',
+      done: false,
+    })
+    try {
+      await sleepMs(FREE_CHAT_RECOVER_POLL_MS, opts.signal)
+    } catch {
+      break
+    }
+  }
+
+  const harnessRunning = await readHarnessSessionRunning(c, sessionId)
+  if (harnessRunning && !isFreeChatHarnessCancelPending(opts.chatId)) {
+    return { text: '', stillRunning: true }
+  }
+  return { text: '', stillRunning: false }
 }

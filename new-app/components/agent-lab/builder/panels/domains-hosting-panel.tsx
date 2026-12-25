@@ -19,7 +19,7 @@ import { SITES_DOMAIN } from '@/components/agent-lab/agent-lab-preview-card'
 import { copyText } from '@/lib/copy'
 import { cn } from '@/lib/utils'
 import { cleanDomainInput, isValidCustomDomain } from '@/lib/agent-lab/builder-ux'
-import type { PreviewEntry } from '@/lib/agent-lab/builder'
+import { previewServingAddress, type BuilderPubPanelState, type PreviewEntry } from '@/lib/agent-lab/builder'
 import { HarborCheckbox, HarborConfirmModal, HarborShimmer } from '../harbor-ui'
 import { Input } from '@/components/ui/input'
 
@@ -70,7 +70,7 @@ export function DomainsHostingPanel({
   app: string | null
   entry: PreviewEntry | null
   projectTitle: string
-  pubState: { state: 'unpublished' | 'live' | 'stale'; slug: string | null; version: number | null }
+  pubState: { state: BuilderPubPanelState; slug: string | null; version: number | null }
   onOpenPublish: () => void
   onPrimaryDomainChange?: (domain: string | null) => void
   onUnpublished: () => void
@@ -104,16 +104,19 @@ export function DomainsHostingPanel({
   const [notice, setNotice] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
-  const slug = pubState.slug || entry?.published?.slug || app || 'my-site'
-  const liveUrl = `https://${slug}.${SITES_DOMAIN}/`
-  const isLive = pubState.state === 'live' || pubState.state === 'stale'
+  const serving = previewServingAddress(entry)
+  const siteDeployed = Boolean(serving?.url) || pubState.state === 'serving' || pubState.state === 'stale'
+  const publishedSlug = entry?.published?.slug ?? pubState.slug ?? serving?.slug ?? null
+  const slug =
+    siteDeployed && publishedSlug ? publishedSlug : pubState.slug || serving?.slug || entry?.published?.slug || app || 'my-site'
+  const publishedUrl = serving?.url ?? `https://${slug}.${SITES_DOMAIN}/`
 
   // Published deployment history (authoritative when backend supplies snapshots, graceful fallback from current version)
   const snapshots: PublishedSnapshot[] = pubState.version
     ? Array.from({ length: Math.min(pubState.version, 4) }, (_, idx) => ({
         version: pubState.version! - idx,
         at: entry?.published?.at || entry?.updated || new Date().toISOString(),
-        active: idx === 0 && isLive,
+        active: idx === 0 && siteDeployed,
       }))
     : []
 
@@ -306,7 +309,7 @@ export function DomainsHostingPanel({
             onClick={onOpenPublish}
             className="bg-blue-600 text-xs text-white hover:bg-blue-700 max-md:h-11"
           >
-            {isLive ? 'Publish Update' : 'Publish Site'}
+            {siteDeployed ? 'Publish Update' : 'Publish Site'}
           </Button>
         </div>
 
@@ -328,7 +331,7 @@ export function DomainsHostingPanel({
               <h3 className="text-sm font-semibold text-slate-900">Transovo Hosting</h3>
               <p className="text-xs text-slate-500">Fast edge hosting with automatic SSL on <code className="font-mono">*.{SITES_DOMAIN}</code></p>
             </div>
-            {isLive ? (
+            {siteDeployed ? (
               <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700 ring-1 ring-emerald-200/80">
                 <span className="size-1.5 rounded-full bg-emerald-500" />
                 Live · v{pubState.version ?? 1}
@@ -343,18 +346,18 @@ export function DomainsHostingPanel({
           {/* Subdomain bar */}
           <div className="mt-4 flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2">
             <Globe className="size-4 shrink-0 text-slate-400" />
-            <code className="min-w-0 flex-1 truncate font-mono text-xs text-slate-900">{liveUrl}</code>
+            <code className="min-w-0 flex-1 truncate font-mono text-xs text-slate-900">{publishedUrl}</code>
             <Button variant="outline" size="sm"
               type="button"
-              onClick={() => void copyValue('live-url', liveUrl)}
+              onClick={() => void copyValue('published-url', publishedUrl)}
               className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50 max-md:h-11"
             >
-              {copiedKey === 'live-url' ? <Check className="size-3.5 text-emerald-600" /> : <Copy className="size-3.5" />}
-              {copiedKey === 'live-url' ? 'Copied' : 'Copy'}
+              {copiedKey === 'published-url' ? <Check className="size-3.5 text-emerald-600" /> : <Copy className="size-3.5" />}
+              {copiedKey === 'published-url' ? 'Copied' : 'Copy'}
             </Button>
-            {isLive && (
+            {siteDeployed && (
               <a
-                href={liveUrl}
+                href={publishedUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-blue-600 hover:bg-blue-50 max-md:h-11"
@@ -420,7 +423,7 @@ export function DomainsHostingPanel({
             </div>
           )}
 
-          {isLive && (
+          {siteDeployed && (
             <div className="mt-4 flex justify-end border-t border-slate-100 pt-3">
               <Button
                 type="button"

@@ -45,7 +45,7 @@ export function FormsPane({ chat, signal, onData }: { chat: string; signal: numb
         <Inbox className="size-4 text-muted-foreground" />
         <span className="font-medium">Form submissions</span>
         <span className="text-xs text-muted-foreground">{apps ? `${total} in total` : ''}</span>
-        <Button type="button" variant="ghost" size="icon" className="ml-auto size-7" aria-label="Refresh" onClick={() => void load()} disabled={busy}>
+        <Button type="button" variant="ghost" size="icon" className="ml-auto size-7" aria-label="Refresh" onClick={() => void load()} disabled={busy && apps === null}>
           {busy ? <HarborPulseDot /> : <RefreshCw className="size-3.5" />}
         </Button>
       </div>

@@ -5,6 +5,7 @@ import {
   MAX_SHARE_BODY_CHARS,
   ShareInputError,
   createOrGetImageShare,
+  findImageShareBySourceId,
   normalizeShareInput,
   resolveShareImage,
   shareToJson,
@@ -109,8 +110,32 @@ export async function POST(req: NextRequest) {
 
   try {
     const input = normalizeShareInput(body)
-    const image = await resolveShareImage(body.imageUrl)
+    if (input.sourceId) {
+      const prior = await findImageShareBySourceId(input.sourceId)
+      if (prior) {
+        return NextResponse.json(
+          { ...shareToJson(prior, siteOrigin), created: false },
+          { status: 200, headers: NO_STORE },
+        )
+      }
+    }
+    const shareStarted = Date.now()
+    const image = await resolveShareImage(body.imageUrl, { width: input.width, height: input.height })
+    const resolvedMs = Date.now() - shareStarted
     const { record, created } = await createOrGetImageShare({ input, image, ownerUserId: userId })
+    const persistMs = Date.now() - shareStarted - resolvedMs
+    console.info(
+      '[images/share] timing',
+      JSON.stringify({
+        resolvedMs,
+        persistMs,
+        byteSize: image.bytes.length,
+        clientWidth: input.width,
+        clientHeight: input.height,
+        sharpSkipped: input.width > 0 && input.height > 0 && typeof body.imageUrl === 'string' && body.imageUrl.trim().startsWith('data:'),
+        created,
+      }),
+    )
     return NextResponse.json(
       { ...shareToJson(record, siteOrigin), created },
       { status: created ? 201 : 200, headers: NO_STORE },

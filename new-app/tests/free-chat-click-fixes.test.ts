@@ -3,7 +3,9 @@ import {
   PARTIAL_PRESERVE_MIN_CHARS,
   assistantTextAfterLastUserMessage,
   buildAttachmentUserPromptPrefix,
+  recoverWaitShouldContinue,
   resolveFreeChatFollowTurnEnd,
+  sessionRecoverAwaitingAnswer,
   sessionTurnStillAwaitingAssistant,
   shouldRunSilentAnswerFallback,
 } from '@/lib/free-chat-turn-policy'
@@ -36,6 +38,20 @@ describe('Chat click-test fixes', () => {
     expect(resolveFreeChatFollowTurnEnd(true, true)).toBe('consume_prior')
     expect(resolveFreeChatFollowTurnEnd(false, true)).toBe('complete')
     expect(resolveFreeChatFollowTurnEnd(false, false)).toBe('ignore')
+  })
+
+  it('early reload recovery waits before turn/start appears in the log', () => {
+    expect(sessionRecoverAwaitingAnswer([], false, false)).toBe(true)
+    expect(recoverWaitShouldContinue([], false, false, null)).toBe(true)
+    expect(recoverWaitShouldContinue([], false, true, null)).toBe(true)
+    const userOnly = [{ type: 'user/message', seq: 1 }]
+    expect(sessionRecoverAwaitingAnswer(userOnly, false, false)).toBe(true)
+    const done = [
+      { type: 'user/message', seq: 1 },
+      { type: 'assistant/message', seq: 2, assistantText: '212°F.' },
+    ]
+    expect(sessionRecoverAwaitingAnswer(done, false, false)).toBe(false)
+    expect(recoverWaitShouldContinue(done, false, false, '212°F.')).toBe(false)
   })
 
   it('recovery uses assistant text only for the latest customer user turn', () => {

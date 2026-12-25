@@ -34,7 +34,7 @@ export function SeoPane({ chat, app, version, running, onFix, onReport }: { chat
   }, [chat, app, onReport])
   useEffect(() => {
     void run()
-  }, [run, version])
+  }, [app, version])
   if (!app) return <div className="p-6 text-sm text-muted-foreground" data-builder="seo">The search and share check runs on the live site. It appears once your app has a live preview.</div>
   return (
     <div className="mx-auto flex max-w-2xl flex-col gap-3 p-4 text-sm" data-builder="seo">
@@ -42,7 +42,7 @@ export function SeoPane({ chat, app, version, running, onFix, onReport }: { chat
         <Search className="size-4 text-muted-foreground" />
         <span className="font-medium">Search and share check</span>
         {busy ? <HarborPulseDot /> : null}
-        <Button type="button" size="sm" variant="outline" className="ml-auto" onClick={() => void run()} disabled={busy} data-builder="seo-run">Check again</Button>
+        <Button type="button" size="sm" variant="outline" className="ml-auto" onClick={() => void run()} disabled={busy && !report} data-builder="seo-run">Check again</Button>
       </div>
       <p className="-mt-1.5 text-xs text-muted-foreground" data-builder="seo-teach">
         What Google and link previews read{report ? ` · ${report.bad.length} to fix` : ''}

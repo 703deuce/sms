@@ -39,7 +39,7 @@ describe('Pre-Launch Chat Back-End Fixes (BE-CHAT-01..04)', () => {
       expect(occs[2].claim).not.toContain('Nov. 15, 2024')
     })
 
-    it('allocates round-robin passage windows per claim in selectVerifierPassage for multi-citation sources', () => {
+    it('selectVerifierPassage includes document-order / embedding-ranked chunks for multi-citation sources', () => {
       const filler = 'Background context sentence about Fairfax County high school athletics and schedule details. '.repeat(45)
       const longDoc = [
         'The complaint stemmed from 14 transfers from Freedom and 17 other players totaling 31 new student-athletes.',
@@ -49,16 +49,14 @@ describe('Pre-Launch Chat Back-End Fixes (BE-CHAT-01..04)', () => {
         'Coach Darryl Overton denied illegally recruiting players and maintained that every athlete was cleared by the VHSL.',
       ].join(' ')
 
-      const selected = selectVerifierPassage(
-        [longDoc],
-        [
-          '14 transfers from Freedom and 17 from other schools totaled 31 new players',
-          'A judge paused the postseason ban on Nov. 15, 2024',
-          'Overton denied illegally recruiting and said every player was cleared by the VHSL',
-        ],
-        3200,
-      )
+      const selected = selectVerifierPassage([longDoc], [
+        '14 transfers from Freedom and 17 from other schools totaled 31 new players',
+        'A judge paused the postseason ban on Nov. 15, 2024',
+        'Overton denied illegally recruiting and said every player was cleared by the VHSL',
+      ])
 
+      expect(selected).toContain('document-order segment')
+      expect(selected).not.toContain('embedding rank')
       expect(selected).toContain('31 new student-athletes')
       expect(selected).toContain('temporary injunction pausing the VHSL postseason ban')
       expect(selected).toContain('denied illegally recruiting players')

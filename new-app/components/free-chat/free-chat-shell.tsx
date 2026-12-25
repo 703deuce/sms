@@ -155,6 +155,7 @@ type ChatMessage = {
   versions?: ChatMessage[]
   activeVersion?: number
   error?: string
+  stopped?: boolean
   imageProgress?: string
   generatedImage?: {
     id: string
@@ -756,18 +757,24 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
     const storedThread = getFreeChatThread(threadId)
     const firstUser = messages.find((m) => m.role === 'user')?.text?.trim() || 'New chat'
     const autoTitle = firstUser.length > 64 ? firstUser.slice(0, 64) + '…' : firstUser
-    const title = storedThread?.titleCustom && storedThread.title ? storedThread.title : autoTitle
+    const freshThread = getFreeChatThread(threadId)
+    const title =
+      freshThread?.titleCustom && freshThread.title
+        ? freshThread.title
+        : storedThread?.titleCustom && storedThread.title
+          ? storedThread.title
+          : autoTitle
     saveFreeChatThread({
       id: threadId,
       title,
-      titleCustom: storedThread?.titleCustom,
+      titleCustom: freshThread?.titleCustom ?? storedThread?.titleCustom,
       updatedAt: new Date().toISOString(),
       messages: messages.map((m) => ({
         id: m.id,
         role: m.role,
         text: m.text,
         attachments: m.attachments?.map(({ name, kind, sizeLabel }) => ({ name, kind, sizeLabel })),
-        answerPending: Boolean(m.streaming || (m.answerPending && !m.text?.trim())),
+        answerPending: Boolean(m.answerPending || m.streaming),
         activities: m.activities,
         sources: m.sources,
         citations: m.citations,
@@ -1041,6 +1048,8 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
   }, [autoResize, input])
 
   const handleStop = useCallback(() => {
+    recoverAbortRef.current?.abort()
+    recoverAbortRef.current = null
     const harnessChatId = serverChatIdRef.current
     if (harnessChatId) {
       void fetch('/api/free-chat/stop', {
@@ -1053,20 +1062,33 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
     abortRef.current = null
     setStreaming(false)
     setMessages((prev) =>
-      prev.map((m) =>
-        m.streaming
-          ? {
-              ...m,
-              streaming: false,
-              answerPending: false,
-              activities: undefined,
-              sources: undefined,
-              citations: undefined,
-              images: undefined,
-              videos: undefined,
-            }
-          : m,
-      ),
+      prev.flatMap((m) => {
+        if (!m.streaming && !m.answerPending) return [m]
+        const cleared = {
+          ...m,
+          streaming: false,
+          answerPending: false,
+          text: '',
+          activities: undefined,
+          sources: undefined,
+          citations: undefined,
+          images: undefined,
+          videos: undefined,
+          widget: undefined,
+          followUps: undefined,
+          imageProgress: undefined,
+          generatedImage: undefined,
+          error: undefined,
+          stopped: true as const,
+        }
+        const hasContent =
+          Boolean(cleared.text?.trim()) ||
+          Boolean(cleared.widget) ||
+          Boolean(cleared.generatedImage) ||
+          Boolean(cleared.error)
+        if (!hasContent) return []
+        return [cleared]
+      }),
     )
     setSelectedResearchMsgId(null)
     setFocusedSourceNumber(null)
@@ -1162,15 +1184,42 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
             else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim())
           }
           if (!dataLines.length) return
-          let payload: { text?: string; message?: string; stillRunning?: boolean }
+          let payload: {
+            text?: string
+            message?: string
+            stillRunning?: boolean
+            sources?: SourceItem[]
+            citations?: Record<string, import('@/lib/source-evidence').VerifiedCitation>
+          }
           try {
             payload = JSON.parse(dataLines.join('\n'))
           } catch {
             return
           }
-          if (eventName === 'delta' && typeof payload.text === 'string') {
+          if (eventName === 'sources' || eventName === 'source') {
+            const list: SourceItem[] = Array.isArray(payload.sources) ? payload.sources : []
+            const citations = payload.citations
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === assistantId ? { ...m, sources: list, citations: citations ?? m.citations } : m,
+              ),
+            )
+          } else if (eventName === 'delta' && typeof payload.text === 'string') {
             setMessages((prev) =>
               prev.map((m) => (m.id === assistantId ? { ...m, text: payload.text! } : m)),
+            )
+          } else if (eventName === 'activity' || eventName === 'progress') {
+            const raw = payload as Partial<ActivityStep> & { step?: string; label?: string }
+            const step: ActivityStep = {
+              id: typeof raw.id === 'string' && raw.id ? raw.id : `recover-${Date.now()}`,
+              kind: raw.kind ?? 'thinking',
+              label: raw.label ?? raw.step ?? 'Recovering answer…',
+              detail: raw.detail,
+              query: raw.query,
+              done: Boolean(raw.done),
+            }
+            setMessages((prev) =>
+              prev.map((m) => (m.id === assistantId ? { ...m, activities: [step] } : m)),
             )
           } else if (eventName === 'done') {
             if (payload.stillRunning) {
@@ -1195,6 +1244,8 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
                         answerPending: false,
                         activities: undefined,
                         error: undefined,
+                        sources: Array.isArray(payload.sources) ? payload.sources : m.sources,
+                        citations: payload.citations ?? m.citations,
                       }
                     : m,
                 ),
@@ -1234,7 +1285,10 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
             continue
           }
           recoverLeavePending = false
-          if (!ctrl.signal.aborted) finalizeRecoveredAssistant()
+          if (!ctrl.signal.aborted) {
+            const asst = messagesRef.current.find((m) => m.id === assistantId)
+            if (!asst?.text?.trim()) finalizeRecoveredAssistant()
+          }
           break
         }
       } catch (err: unknown) {
@@ -1267,7 +1321,7 @@ export function FreeChatShell({ userScope = 'guest' }: { userScope?: string }) {
     (restored: ChatMessage[], harnessChatId: string | undefined) => {
       if (!harnessChatId) return
       const last = restored[restored.length - 1]
-      if (last?.role !== 'assistant' || last.text?.trim() || !last.answerPending) return
+      if (last?.role !== 'assistant' || !last.answerPending) return
       void recoverAssistantAnswer(last.id, harnessChatId)
     },
     [recoverAssistantAnswer],

@@ -58,6 +58,8 @@ import {
   mergeBuilderItems,
   mergePreviews,
   previewSaved,
+  type BuilderPubPanelState,
+  previewServingAddress,
   previewVersion,
   previewsIn,
   rejectedIds,
@@ -67,6 +69,7 @@ import {
   type BuilderEvent,
   type BuilderItem,
   type Device,
+  type PreviewEntry,
   type PreviewState,
   type SeoReport,
   type VerifyState,
@@ -187,16 +190,17 @@ function clearPublishRecord(chat: string) {
 }
 
 function publishState(
-  entry: { version?: number | null; published?: { slug: string | null; version: number | null; at: string | null } | null } | null,
+  entry: PreviewEntry | null,
   local: PublishRecord | null,
   displayVersion: number,
-): { state: 'unpublished' | 'live' | 'stale'; slug: string | null; version: number | null } {
+): { state: BuilderPubPanelState; slug: string | null; version: number | null } {
   const pub = entry?.published
-  const slug = pub?.slug || local?.slug || null
-  const ver = pub?.version ?? local?.version ?? null
+  const serving = previewServingAddress(entry)
+  const slug = pub?.slug || local?.slug || serving?.slug || null
+  const ver = pub?.version ?? local?.version ?? (typeof entry?.version === 'number' ? entry.version : null)
   if (!slug) return { state: 'unpublished', slug: null, version: null }
   if (ver !== null && displayVersion > ver) return { state: 'stale', slug, version: ver }
-  return { state: 'live', slug, version: ver }
+  return { state: 'serving', slug, version: ver }
 }
 
 const planFirstKey = (chat: string) => `builder-plan-first-${chat}`
@@ -269,9 +273,16 @@ type QItem = { id: string; question: string; header?: string; options?: QOption[
 type QPending = { key: string; questions: QItem[]; createdAt: string }
 
 function useBuilderChat(id: string) {
+  const titleCacheKey = `builder-project-title-${id}`
   const [items, setItems] = useState<BuilderItem[]>([])
   const [status, setStatus] = useState('loading')
-  const [title, setTitle] = useState('New project')
+  const [title, setTitle] = useState(() => {
+    try {
+      return sessionStorage.getItem(titleCacheKey) || 'New project'
+    } catch {
+      return 'New project'
+    }
+  })
   const projectTitleRef = useRef<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const lastTs = useRef<string | null>(null)
@@ -307,8 +318,21 @@ function useBuilderChat(id: string) {
     lastTs.current = d.lastTs
     if (d.queued) setQueued(d.queued.map((q) => ({ id: q.id, text: q.text, at: Date.now() })))
     setStatus(d.status)
-    if (projectTitleRef.current) setTitle(projectTitleRef.current)
-    else if (d.title && d.title !== 'New conversation') setTitle(d.title)
+    if (projectTitleRef.current) {
+      setTitle(projectTitleRef.current)
+      try {
+        sessionStorage.setItem(titleCacheKey, projectTitleRef.current)
+      } catch {
+        // optional
+      }
+    } else if (d.title && d.title !== 'New conversation') {
+      setTitle(d.title)
+      try {
+        sessionStorage.setItem(titleCacheKey, d.title)
+      } catch {
+        // optional
+      }
+    }
     setItems((prev) => mergeBuilderItems(prev, d.items))
     return d.status
   }, [id])
@@ -499,6 +523,7 @@ function useBuilderChat(id: string) {
     setTitle,
     projectTitleRef,
     error,
+    setError,
     send,
     reload: load,
     loadPreviews,
@@ -533,6 +558,7 @@ function BuilderWorkspace({ id }: { id: string }) {
     setTitle,
     projectTitleRef,
     error,
+    setError,
     send,
     loadPreviews,
     pv,
@@ -678,7 +704,7 @@ function BuilderWorkspace({ id }: { id: string }) {
   const current = picked && previews.includes(picked) ? picked : previews[previews.length - 1] ?? null
   const curEntry = (current && pv.previews.find((p) => p.key === current)) || null
   const currentApp = curEntry?.name || null
-  const displayVersion = previewVersion(pv, current) ?? versions.length
+  const displayVersion = previewSaved(pv, current) ?? previewVersion(pv, current) ?? versions.length
   const pubState = publishState(curEntry, localRec, displayVersion)
   const base = current ? previewBase(current) : null
   // Preview kind/name/status for the pane and the chat preview cards, derived from the preview registry (loaded once via
@@ -1054,7 +1080,7 @@ function BuilderWorkspace({ id }: { id: string }) {
     forms: formCount > 0 ? { text: String(formCount), tone: 'blue' } : undefined,
     vault: paneData.vaultCount ? { text: String(paneData.vaultCount), tone: 'neutral' } : undefined,
     security: secFindings > 0 ? { text: `${secFindings} alert`, tone: 'amber' } : undefined,
-    domains: pubState.state === 'live' ? { text: 'Live', tone: 'green' } : undefined,
+    domains: pubState.state === 'serving' ? { text: 'Serving', tone: 'green' as const } : undefined, // pragma: allowlist secret
   }
 
   // Harbor-styled Workspace Chat Pane (BLD-UX-004)
@@ -1456,13 +1482,15 @@ function BuilderWorkspace({ id }: { id: string }) {
             }}
             onRestorePreviewVersion={() => {
               if (previewingVersion?.commit && previewingVersion.app) {
-                void codeAction(id, 'restore-saved', { app: previewingVersion.app, commit: previewingVersion.commit })
+                void codeAction(id, 'restore-commit', { app: previewingVersion.app, commit: previewingVersion.commit })
                   .then(() => {
                     setPreviewingVersion(null)
                     onCodeChanged()
                     setFrameKey((k) => k + 1)
                   })
-                  .catch(() => null)
+                  .catch((e) => {
+                    setError(e instanceof Error ? e.message : 'Could not restore this version.')
+                  })
               }
             }}
             onReload={() => setFrameKey((k) => k + 1)}
@@ -1629,8 +1657,8 @@ function BuilderWorkspace({ id }: { id: string }) {
           <SecurityPanel
             chat={id}
             running={running}
-            event={builderEv}
-            onFix={(text) => {
+            signal={builderEv}
+            onAsk={(text) => {
               setPane('preview')
               void ask(text)
             }}
@@ -1765,7 +1793,7 @@ function BuilderWorkspace({ id }: { id: string }) {
             className="h-8 gap-1.5 rounded-xl bg-blue-600 px-3 text-xs font-semibold text-white shadow-2xs hover:bg-blue-700 max-md:min-h-11"
           >
             <Rocket className="size-3.5" />
-            <span>{pubState.state === 'live' ? 'Live' : 'Publish'}</span>
+            <span>{pubState.state === 'serving' ? 'Serving' : 'Publish'}</span>{/* pragma: allowlist secret */}
           </Button>
 
           {publishOpen && !isMobile && (

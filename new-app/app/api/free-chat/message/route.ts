@@ -1,10 +1,5 @@
 import type { NextRequest } from 'next/server'
 import crypto from 'node:crypto'
-import { execFile } from 'node:child_process'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { promisify } from 'node:util'
 import {
   deriveScopedChatId,
   FREE_CHAT_MAX_CHARS,
@@ -19,11 +14,11 @@ import {
 } from '@/lib/server/free-chat'
 import type { PromptImage } from '@/lib/server/agent-lab-harness'
 import { normalizeFreeChatDepth, sanitizeSiteDomain, type FreeChatDepth, type FreeChatFocus } from '@/lib/free-chat-types'
+import { extractPdfText } from '@/lib/server/free-chat-pdf'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 180
 
-const execFileAsync = promisify(execFile)
 const ENC = new TextEncoder()
 const VALID_FOCUS = new Set<FreeChatFocus>(['web', 'discussions', 'academic', 'videos', 'site'])
 const VALID_DEPTH = new Set<FreeChatDepth>(['speed', 'standard', 'balanced', 'deep'])
@@ -49,41 +44,6 @@ function fileExt(name: string): string {
   return idx >= 0 ? name.slice(idx + 1).toLowerCase() : ''
 }
 
-function extractPdfTextFallback(buf: Buffer): string {
-  const latin = buf.toString('latin1')
-  const chunks: string[] = []
-  const re = /\(([^()\\]|\\.)*\)/g
-  let m: RegExpExecArray | null
-  while ((m = re.exec(latin)) !== null && chunks.length < 2000) {
-    const inner = m[0]
-      .slice(1, -1)
-      .replace(/\\n/g, '\n')
-      .replace(/\\r/g, '')
-      .replace(/\\t/g, ' ')
-      .replace(/\\([()\\])/g, '$1')
-    if (/[A-Za-z0-9]/.test(inner)) chunks.push(inner)
-  }
-  return chunks.join(' ').replace(/\s+/g, ' ').trim()
-}
-
-async function extractPdfText(buf: Buffer): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), 'fc-pdf-'))
-  try {
-    const pdfPath = join(dir, 'doc.pdf')
-    await writeFile(pdfPath, buf)
-    const { stdout } = await execFileAsync('pdftotext', ['-layout', pdfPath, '-'], {
-      timeout: 5000,
-      maxBuffer: 2 * 1024 * 1024,
-    })
-    const cleaned = stdout.trim()
-    if (cleaned) return cleaned
-  } catch {
-    // Fallback below if pdftotext is unavailable or PDF is unusual
-  } finally {
-    await rm(dir, { recursive: true, force: true }).catch(() => {})
-  }
-  return extractPdfTextFallback(buf)
-}
 
 export async function POST(request: NextRequest) {
   const { session, ip } = getOrCreateSession(request)
@@ -215,9 +175,8 @@ export async function POST(request: NextRequest) {
   const scopedHarnessChatId = deriveScopedChatId(updatedSession.vid, effectiveClientChatId)
   const boundedHistory = sanitizeHistory(body.history)
 
-  const streamAbort = new AbortController()
-  const onReqAbort = () => streamAbort.abort()
-  request.signal.addEventListener('abort', onReqAbort, { once: true })
+  // Harness turns are not tied to this HTTP connection (reload → /api/free-chat/recover). Stop uses /api/free-chat/stop.
+  const harnessTurnSignal = new AbortController().signal
 
   let cleanupTimers: (() => void) | null = null
 
@@ -229,12 +188,12 @@ export async function POST(request: NextRequest) {
         try {
           controller.enqueue(ENC.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`))
         } catch {
+          // Client disconnected — harness turn keeps running for /api/free-chat/recover.
           closed = true
-          streamAbort.abort()
         }
       }
 
-      const keepalive = setInterval(() => send('ping', {}), 10_000)
+      const pingInterval = setInterval(() => send('ping', {}), 10_000)
 
       let pendingDelta: string | null = null
       let deltaTimer: ReturnType<typeof setTimeout> | undefined
@@ -246,8 +205,14 @@ export async function POST(request: NextRequest) {
         }
       }
 
+      const onReqAbort = () => {
+        closed = true
+        cleanupTimers?.()
+      }
+      request.signal.addEventListener('abort', onReqAbort, { once: true })
+
       cleanupTimers = () => {
-        clearInterval(keepalive)
+        clearInterval(pingInterval)
         if (deltaTimer) clearTimeout(deltaTimer)
         request.signal.removeEventListener('abort', onReqAbort)
       }
@@ -281,7 +246,7 @@ export async function POST(request: NextRequest) {
         images: uploadedImages.length ? uploadedImages : undefined,
         media: uploadedMedia.length ? uploadedMedia : undefined,
         attachments: uploadedAttachments.length ? uploadedAttachments : undefined,
-        signal: streamAbort.signal,
+        signal: harnessTurnSignal,
         onActivity: (activity) => send('activity', activity),
         onSources: (sources, citations) => send('sources', citations ? { sources, citations } : { sources }),
         onImages: (images) => send('images', { images }),
@@ -313,7 +278,7 @@ export async function POST(request: NextRequest) {
         })
         .catch((err) => {
           flushDelta()
-          if (!streamAbort.signal.aborted) {
+          if (!closed) {
             const msg = err instanceof Error ? err.message : 'Something went wrong.'
             console.error('[free-chat] turn error:', msg)
             send('error', { message: 'Could not complete that answer right now. Please try again.' })
@@ -322,7 +287,6 @@ export async function POST(request: NextRequest) {
         })
     },
     cancel() {
-      streamAbort.abort()
       cleanupTimers?.()
     },
   })

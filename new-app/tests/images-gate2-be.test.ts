@@ -135,7 +135,7 @@ describe('DEF-09: createMonotonicProgressController (8x & 1x)', () => {
     // Simulate a long batch 1 (10 ticks — exceeds batch 1 step count)
     const tickResults1: string[] = []
     for (let i = 0; i < 10; i++) tickResults1.push(ctrl.tick())
-    expect(tickResults1).toContain('keepalive')
+    expect(tickResults1).toContain('idle')
     expect(ctrl.currentProgress()).toBeLessThanOrEqual(46)
 
     // Batch 1 complete

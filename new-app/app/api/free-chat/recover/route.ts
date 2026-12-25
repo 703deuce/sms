@@ -57,9 +57,15 @@ export async function POST(request: NextRequest) {
         signal: streamAbort.signal,
         onActivity: (activity) => send('activity', activity),
         onDelta: (fullText) => send('delta', { text: fullText }),
+        onSources: (sources, citations) => send('sources', { sources, citations }),
       })
         .then((result) => {
-          send('done', { text: result.text, stillRunning: result.stillRunning })
+          send('done', {
+            text: result.text,
+            stillRunning: result.stillRunning,
+            sources: result.sources,
+            citations: result.citations,
+          })
           close()
         })
         .catch(() => {

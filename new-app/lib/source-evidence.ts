@@ -741,6 +741,25 @@ export function claimKey(claim: string): string {
   return cleanPassageText(stripCitations(claim)).toLowerCase().replace(/[^a-z0-9%$.¢€£]+/g, ' ').trim().slice(0, 240)
 }
 
+/** Structural paragraph around a citation — no abbreviation/decimal sentence splitting. */
+export function paragraphTextForCitation(text: string, linkStart: number): string {
+  let start = 0
+  const paraBreak = text.lastIndexOf('\n\n', Math.max(0, linkStart - 1))
+  if (paraBreak >= 0) start = paraBreak + 2
+  else {
+    const lineBreak = text.lastIndexOf('\n', Math.max(0, linkStart - 1))
+    if (lineBreak >= 0) start = lineBreak + 1
+  }
+  let end = text.indexOf('\n\n', linkStart)
+  if (end < 0) end = text.length
+  let seg = text.slice(start, end).trim()
+  if (!seg) {
+    const after = text.slice(linkStart).split('\n')[0] ?? ''
+    seg = after
+  }
+  return cleanInlineMarkdown(seg)
+}
+
 function segmentClaimBefore(text: string, linkStart: number): string {
   // Walk back from the citation to the previous sentence terminator or line break.
   let i = linkStart - 1
@@ -861,7 +880,32 @@ function isResultStart(line: string): boolean {
 
 function isBoundaryLine(line: string): boolean {
   const t = line.trim()
-  return /^#{1,6}\s/.test(t) || /^(sources|results|citations|references)\s*:?\s*$/i.test(t) || /^query\s*:/i.test(t) || /^-{3,}$/.test(t)
+  return (
+    /^#{1,6}\s/.test(t) ||
+    /^(sources|results|citations|references)\s*:?\s*$/i.test(t) ||
+    /^query\s*:/i.test(t) ||
+    /^-{3,}$/.test(t) ||
+    /^\(Showing the first\s+\d+\s+sources/i.test(t) ||
+    /^Draw across multiple diverse sources above/i.test(t) ||
+    /^\[Budget\s/i.test(t)
+  )
+}
+
+/** Remove harness search-tool trailer lines accidentally captured into the last SERP result block. */
+export function stripSearchToolTrailerFromPassage(passage: string): string {
+  if (!passage) return passage
+  const markers = [
+    '(Showing the first ',
+    'Draw across multiple diverse sources above',
+    '[Budget ',
+    '[RESEARCH_BUDGET_REACHED]',
+  ]
+  let cut = passage.length
+  for (const m of markers) {
+    const i = passage.indexOf(m)
+    if (i >= 0 && i < cut) cut = i
+  }
+  return cut < passage.length ? passage.slice(0, cut).trimEnd() : passage
 }
 
 /**
@@ -895,7 +939,8 @@ export function extractSourcesWithSnippets(rawText: string, fetchedUrl?: string)
     const dom = domainOfUrl(cleanUrl)
     if (!dom || dom === '127.0.0.1' || dom === 'localhost') return
     const key = normalizeEvidenceUrl(cleanUrl)
-    const cleanPass = passage && passage.trim() ? passage.trim().slice(0, 60000) : undefined
+    const cleanPassRaw = passage && passage.trim() ? passage.trim().slice(0, 60000) : undefined
+    const cleanPass = cleanPassRaw ? stripSearchToolTrailerFromPassage(cleanPassRaw) : undefined
     const existing = byNorm.get(key)
     if (!existing) {
       const entry: ExtractedSourceSnippet = {
@@ -1004,6 +1049,21 @@ export function extractSourcesWithSnippets(rawText: string, fetchedUrl?: string)
   }
 
   return results
+}
+
+/**
+ * Split a pruned fetch body into embedding-ranked chunks (chatbudget rejoins with blank lines).
+ * When only one block remains, returns it unchanged.
+ */
+export function splitEmbeddingRankedPageChunks(text: string): string[] {
+  const t = text.trim()
+  if (!t) return []
+  const parts = t
+    .split(/\n\n+/)
+    .map((p) => p.trim())
+    .filter((p) => p.length >= 28)
+  if (parts.length >= 2) return parts
+  return [t]
 }
 
 /** Merge a new passage into a per-URL list of passages (dedupe; never mixes URLs). */
@@ -1733,6 +1793,24 @@ function extractTableContext(
   }
 }
 
+/** Prose segments plus inner bodies of report/markdown-report fences (citations inside reports must verify). */
+export function freeChatCitationScanBodies(answer: string): string[] {
+  if (!answer) return []
+  const bodies: string[] = []
+  const fenceParts = answer.split(/(```[\s\S]*?```)/g)
+  fenceParts.forEach((part, pi) => {
+    if (pi % 2 === 1) {
+      if (/^```(?:report|markdown-report)\b/i.test(part.trim())) {
+        const inner = part.replace(/^```[^\n]*\n?/, '').replace(/\n```\s*$/, '')
+        if (inner.trim()) bodies.push(inner)
+      }
+      return
+    }
+    if (part.length > 0) bodies.push(part)
+  })
+  return bodies
+}
+
 /**
  * Extract every inline markdown web citation occurrence (outside fenced code) in document order,
  * with full semantic context:
@@ -1742,12 +1820,10 @@ function extractTableContext(
 export function extractCitationOccurrences(answer: string): CitationOccurrence[] {
   if (!answer) return []
   const occurrences: CitationOccurrence[] = []
-  const parts = answer.split(/(^```[\s\S]*?```|```[\s\S]*?```)/gm)
-  const codeParts = answer.split(/(```[\s\S]*?```)/g)
+  const scanBodies = freeChatCitationScanBodies(answer)
   let occIdx = 0
 
-  codeParts.forEach((part, pi) => {
-    if (pi % 2 === 1) return
+  for (const part of scanBodies) {
     for (const m of scanMarkdownWebLinks(part)) {
       if (m.image) continue
       const url = m.url.replace(/[),.;\]]+$/, '')
@@ -1768,8 +1844,7 @@ export function extractCitationOccurrences(answer: string): CitationOccurrence[]
         continue
       }
 
-      const rawSeg = segmentClaimBefore(part, m.start)
-      const claim = cleanInlineMarkdown(rawSeg)
+      const claim = paragraphTextForCitation(part, m.start)
       const heading = findPrecedingHeading(part, m.start)
 
       // Preceding paragraph context (up to 320 chars before the citing sentence) to resolve pronouns
@@ -1802,7 +1877,7 @@ export function extractCitationOccurrences(answer: string): CitationOccurrence[]
         isTableCell: false,
       })
     }
-  })
+  }
 
   return occurrences
 }
@@ -2016,12 +2091,30 @@ export function applyVerifiedCitations<T extends StrictCitationSource>(
   }
   const decisions: OccDecision[] = []
   const keptOrder: string[] = []
-  const parts = answer.split(/(```[\s\S]*?```)/g)
+  type Segment = { body: string; wrap: (inner: string) => string }
+  const segments: Segment[] = []
+  const fenceParts = answer.split(/(```[\s\S]*?```)/g)
+  fenceParts.forEach((part, pi) => {
+    if (pi % 2 === 1) {
+      if (/^```(?:report|markdown-report)\b/i.test(part.trim())) {
+        const open = part.match(/^```[^\n]*\n?/)?.[0] ?? '```\n'
+        const inner = part.slice(open.length, part.endsWith('```') ? part.length - 3 : part.length)
+        segments.push({
+          body: inner,
+          wrap: (b) => `${open}${b}\n\`\`\``,
+        })
+      } else {
+        segments.push({ body: part, wrap: (b) => b })
+      }
+      return
+    }
+    segments.push({ body: part, wrap: (b) => b })
+  })
   let occIdx = 0
 
-  parts.forEach((part, pi) => {
-    if (pi % 2 === 1) return
-    for (const m of scanMarkdownWebLinks(part)) {
+  for (const seg of segments) {
+    if (/^```/.test(seg.body.trim()) && !/^```(?:report|markdown-report)/i.test(seg.body.trim())) continue
+    for (const m of scanMarkdownWebLinks(seg.body)) {
       if (m.image) continue
       const url = m.url.replace(/[),.;\]]+$/, '')
       const key = normalizeEvidenceUrl(url)
@@ -2030,7 +2123,7 @@ export function applyVerifiedCitations<T extends StrictCitationSource>(
       const keep = Boolean(src && ev && isVerifiedClaimEvidence(ev))
       decisions.push({ keep, key, evidence: keep ? ev : undefined })
     }
-  })
+  }
 
   for (const d of decisions) {
     if (d.keep && !keptOrder.includes(d.key)) keptOrder.push(d.key)
@@ -2081,9 +2174,11 @@ export function applyVerifiedCitations<T extends StrictCitationSource>(
   let di = 0
   let citeSeq = 0
 
-  const outParts = parts.map((part, pi) => {
-    if (pi % 2 === 1) return part
-    let out = replaceMarkdownWebLinks(part, (m, full) => {
+  const outParts = segments.map((seg) => {
+    const trimmed = seg.body.trim()
+    const isOtherFence = /^```/.test(trimmed) && !/^```(?:report|markdown-report)\b/i.test(trimmed)
+    if (isOtherFence) return seg.wrap(seg.body)
+    let out = replaceMarkdownWebLinks(seg.body, (m, full) => {
       if (m.image) return full
       const d = decisions[di++]
       const marker = isCitationMarkerLabel(m.label, m.url, titles)
@@ -2129,7 +2224,7 @@ export function applyVerifiedCitations<T extends StrictCitationSource>(
         return full
       })
     }
-    return tidyAfterCitationRemoval(out)
+    return seg.wrap(tidyAfterCitationRemoval(out))
   })
 
   const finalSources: T[] = finalKeys

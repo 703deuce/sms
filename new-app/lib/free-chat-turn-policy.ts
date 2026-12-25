@@ -72,3 +72,29 @@ export function sessionTurnStillAwaitingAssistant(events: FreeChatSessionLogEven
   if (lastUserSeq < 0) return false
   return !assistantTextAfterLastUserMessage(events)
 }
+
+/**
+ * Whether reload recovery should keep waiting (same SSE connection) instead of concluding "no answer."
+ * Covers early reload before turn/start is visible in the read log.
+ */
+export function sessionRecoverAwaitingAnswer(
+  events: FreeChatSessionLogEvent[],
+  logOpen: boolean,
+  harnessSessionRunning: boolean,
+): boolean {
+  if (assistantTextAfterLastUserMessage(events)) return false
+  if (logOpen || harnessSessionRunning) return true
+  if (events.length === 0) return true
+  if (lastCustomerUserMessageSeq(events) >= 0) return true
+  return false
+}
+
+export function recoverWaitShouldContinue(
+  events: FreeChatSessionLogEvent[],
+  logOpen: boolean,
+  harnessSessionRunning: boolean,
+  answer: string | null,
+): boolean {
+  if (answer?.trim()) return false
+  return sessionRecoverAwaitingAnswer(events, logOpen, harnessSessionRunning)
+}

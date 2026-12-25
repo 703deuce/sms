@@ -86,7 +86,7 @@ describe('Chat Citations Zero-Drift (RC-1..RC-6 + deterministic citationId contr
       'The IRS announced that for tax year 2026, the annual IRA contribution limit rises to $7,500 for savers under age 50, with an additional $1,100 catch-up contribution for those 50 and older.',
     )
 
-    const sources: StrictCitationSource[] = [{ title: '2026 IRA Limits', url, domain: 'finance.example' }]
+    const sources: StrictCitationSource[] = [{ title: '2026 IRA Limits', url }]
 
     const hallucinated = await verifyFreeChatCitations({
       answer,
@@ -165,9 +165,9 @@ describe('Chat Citations Zero-Drift (RC-1..RC-6 + deterministic citationId contr
     )
 
     const sources: StrictCitationSource[] = [
-      { title: 'Wi-Fi 7 Explained', url: urlA, domain: 'tech.example' },
-      { title: '2026 Buying Guide', url: urlB, domain: 'meta-only.example' },
-      { title: 'Lab Benchmarks', url: urlC, domain: 'lab.example' },
+      { title: 'Wi-Fi 7 Explained', url: urlA },
+      { title: '2026 Buying Guide', url: urlB },
+      { title: 'Lab Benchmarks', url: urlC },
     ]
 
     let capturedInput: VerifierBatchInput | null = null
@@ -215,13 +215,19 @@ describe('Chat Citations Zero-Drift (RC-1..RC-6 + deterministic citationId contr
     expect(Object.keys(res.sources[1].claims ?? {})).toEqual(['c3'])
   })
 
-  it('selectVerifierPassage locates relevant contiguous windows in long 20KB+ pages', () => {
-    const filler = 'General background paragraph about automotive manufacturing and dealership networks. '.repeat(220)
-    const needle = 'The 2026 Hyundai Santa Fe Hybrid achieves an EPA-estimated 34 MPG combined with front-wheel drive.'
-    const longPage = filler + '\n\n' + needle + '\n\n' + filler
-    const selected = selectVerifierPassage([longPage], ['Subject: 2026 Hyundai Santa Fe Hybrid | Claim: 34 MPG combined'], 3500)
-    expect(selected.length).toBeLessThanOrEqual(3600)
-    expect(selected).toContain(needle)
+  it('selectVerifierPassage includes embedding-ranked chunks from long pages (rank order, not keywords)', () => {
+    const filler = 'General background paragraph about automotive manufacturing and dealership networks. '.repeat(8)
+    const needle =
+      'The 2026 Hyundai Santa Fe Hybrid achieves an EPA-estimated 34 MPG combined with front-wheel drive.'
+    const rankedChunks = [filler, needle, filler]
+    const selected = selectVerifierPassage(
+      rankedChunks,
+      ['Subject: 2026 Hyundai Santa Fe Hybrid | Claim: 34 MPG combined'],
+      true,
+    )
+    expect(selected).toContain('34 MPG combined')
+    expect(selected).toContain('embedding rank 1')
+    expect(selected).toContain('embedding rank 2')
   })
 
   it('preserves fenced code blocks and strips unverified citations cleanly when verifier fails closed', async () => {
@@ -233,7 +239,7 @@ describe('Chat Citations Zero-Drift (RC-1..RC-6 + deterministic citationId contr
 
     const res = await verifyFreeChatCitations({
       answer,
-      candidateSources: [{ title: 'API Docs', url, domain: 'docs.example' }],
+      candidateSources: [{ title: 'API Docs', url }],
       rawPassagesByUrl: passages,
       maxSources: 8,
       skipBackfill: true,
@@ -249,10 +255,10 @@ describe('Chat Citations Zero-Drift (RC-1..RC-6 + deterministic citationId contr
     const answer =
       'Fact 1 [1](https://a.example/1). Fact 2 [2](https://a.example/2). Fact 3 [3](https://a.example/3). Fact 4 [4](https://b.example/1).'
     const sources: StrictCitationSource[] = [
-      { title: 'A1', url: 'https://a.example/1', domain: 'a.example' },
-      { title: 'A2', url: 'https://a.example/2', domain: 'a.example' },
-      { title: 'A3', url: 'https://a.example/3', domain: 'a.example' },
-      { title: 'B1', url: 'https://b.example/1', domain: 'b.example' },
+      { title: 'A1', url: 'https://a.example/1' },
+      { title: 'A2', url: 'https://a.example/2' },
+      { title: 'A3', url: 'https://a.example/3' },
+      { title: 'B1', url: 'https://b.example/1' },
     ]
     const ev = (url: string, h: string) => ({
       highlight: h,

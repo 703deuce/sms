@@ -43,6 +43,7 @@ import {
   type StoredCreation,
 } from '@/lib/image-gallery-db'
 import { CustomerSafeImageError, toCustomerSafeImageError } from '@/lib/image-error-copy'
+import { creationMatchesCreationsQuery } from '@/lib/images-creation-badge'
 import { cn } from '@/lib/utils'
 import {
   buildImageGeneratePayload,
@@ -180,6 +181,7 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
   const resultsRef = useRef<HTMLDivElement | null>(null)
   const styleStripRef = useRef<HTMLDivElement | null>(null)
   const abortRef = useRef<AbortController | null>(null)
+  const cancelRequestedRef = useRef(false)
   const transparentManuallyToggledRef = useRef(false)
   const creationsRef = useRef<StoredCreation[]>([])
   const activeResultsRef = useRef<StoredCreation[]>([])
@@ -213,12 +215,10 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
   }, [exploreFilter, showcaseQuery])
 
   const filteredCreations = useMemo(() => {
-    const q = creationsQuery.trim().toLowerCase()
+    const q = creationsQuery.trim()
     return creations.filter((item) => {
       if (creationsFilter === 'transparent' && !item.transparent) return false
-      if (!q) return true
-      const styleName = getStyleById(item.styleId)?.name.toLowerCase() ?? ''
-      return item.prompt.toLowerCase().includes(q) || styleName.includes(q)
+      return creationMatchesCreationsQuery(item, q)
     })
   }, [creations, creationsFilter, creationsQuery])
 
@@ -385,11 +385,14 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
   }, [])
 
   const handleCancelGeneration = useCallback(() => {
+    cancelRequestedRef.current = true
     abortRef.current?.abort()
     setGenerating(false)
     setPendingJob(null)
     setProgressPct(0)
     setProgressText('')
+    setErrorMsg(null)
+    toast.message('Generation cancelled')
   }, [])
 
   const handleGenerate = useCallback(
@@ -420,6 +423,7 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
       abortRef.current?.abort()
       const controller = new AbortController()
       abortRef.current = controller
+      cancelRequestedRef.current = false
 
       setErrorMsg(null)
       setGenerating(true)
@@ -522,11 +526,17 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
                 setActiveResults((prev) => [...merged.added, ...prev].slice(0, 12))
               }
               setProgressPct(100)
+            } else if (eventName === 'cancelled') {
+              cancelRequestedRef.current = true
+              throw new DOMException('Aborted', 'AbortError')
             } else if (eventName === 'error') {
+              const msg = typeof payload.error === 'string' ? payload.error : ''
+              if (msg.toLowerCase().includes('cancelled') || cancelRequestedRef.current) {
+                cancelRequestedRef.current = true
+                throw new DOMException('Aborted', 'AbortError')
+              }
               throw new CustomerSafeImageError(
-                typeof payload.error === 'string'
-                  ? payload.error
-                  : 'Unable to create your images right now. Please try again.',
+                msg || 'Unable to create your images right now. Please try again.',
               )
             }
           }
@@ -539,7 +549,10 @@ export function ImagesStudioShell({ userScope = 'guest' }: { userScope?: string 
         const updated = await saveCreations(receivedImages, userScope)
         setCreations(updated)
       } catch (err) {
-        if ((err as Error)?.name === 'AbortError') return
+        if ((err as Error)?.name === 'AbortError' || cancelRequestedRef.current) {
+          cancelRequestedRef.current = false
+          return
+        }
         setErrorMsg(toCustomerSafeImageError(err))
       } finally {
         setGenerating(false)

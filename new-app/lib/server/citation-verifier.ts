@@ -22,7 +22,9 @@ import {
   extractYoutubeVideoId,
   formatYoutubeTimestampLabel,
   normalizeEvidenceUrl,
+  splitEmbeddingRankedPageChunks,
   stripHtmlToText,
+  stripSearchToolTrailerFromPassage,
   verifyVerbatimQuoteInPassages,
   youtubeThumbnailUrl,
   type StrictCitationSource,
@@ -36,15 +38,26 @@ import {
 } from '@/lib/server/free-chat-videos'
 
 const VERIFIER_MODEL = 'muse-ember-1.1'
-const VERIFIER_TIMEOUT_MS = 25_000
-/** Max claims per Muse Ember 1.1 verifier call so the JSON response stays well under max_tokens: 4096. */
+const VERIFIER_TIMEOUT_MS = 45_000
+/** Max claims per Muse Ember 1.1 verifier call (parallel batches when exceeded). */
 export const VERIFIER_BATCH_SIZE = 12
+/**
+ * Muse Ember 1.1 bills reasoning tokens against max_tokens. A 4096 cap can yield finish_reason=length
+ * with zero message content (all budget spent on reasoning). Citation accuracy > speed — use a large cap.
+ */
+export const VERIFIER_MAX_COMPLETION_TOKENS = 32_768
 const BACKFILL_TIMEOUT_MS = 3_500
-const BACKFILL_MAX_URLS = 6
 const BACKFILL_SNIPPET_THRESHOLD = 600
 const BACKFILL_MAX_BYTES = 250_000
-const VERIFIER_MAX_PASSAGE_CHARS = 6_000
-const VERIFIER_MAX_TOTAL_SOURCE_CHARS = 52_000
+/** Neighboring chars around each chunk so the model can place it in the page. */
+const VERIFIER_CHUNK_CONTEXT_PAD = 280
+/** Fallback segment size when a URL has no embedding-delimited chunks (document order, overlapping). */
+const VERIFIER_FALLBACK_SEGMENT_CHARS = 1_200
+/**
+ * Soft limit per verifier HTTP payload passage field — split only on chunk boundaries (`---`),
+ * never drop text; oversized single chunks are sent whole.
+ */
+const VERIFIER_PASSAGE_SLICE_CHARS = 120_000
 
 export type VerifierPromptSource = {
   title: string
@@ -173,7 +186,6 @@ export async function backfillSnippetOnlyPassages(
     const longest = passages.reduce((m, p) => Math.max(m, p.length), 0)
     if (longest < BACKFILL_SNIPPET_THRESHOLD && isPublicHttpUrl(url)) {
       needsFetch.push({ key, url })
-      if (needsFetch.length >= BACKFILL_MAX_URLS) break
     }
   }
   if (!needsFetch.length || signal?.aborted) return 0
@@ -191,103 +203,198 @@ export async function backfillSnippetOnlyPassages(
   return fetched
 }
 
-/**
- * Select the most relevant verbatim contiguous windows of a source's passage(s) for the verifier
- * prompt so long 40KB+ pages stay fast and within token budget without breaking verbatim sentences.
- */
+/** Overlapping document-order segments when harness embedding chunks are unavailable. */
+function sequentialDocumentChunks(combined: string): string[] {
+  if (!combined.trim()) return []
+  const size = VERIFIER_FALLBACK_SEGMENT_CHARS
+  const overlap = VERIFIER_CHUNK_CONTEXT_PAD * 2
+  const step = Math.max(400, size - overlap)
+  const out: string[] = []
+  for (let start = 0; start < combined.length; start += step) {
+    const end = Math.min(combined.length, start + size)
+    const slice = combined.slice(start, end).trim()
+    if (slice.length >= 16) out.push(slice)
+    if (end >= combined.length) break
+  }
+  return out.length ? out : [combined.trim()]
+}
+
+function locateChunkInCombined(combined: string, chunk: string, searchFrom: number): number {
+  const exact = combined.indexOf(chunk, searchFrom)
+  if (exact >= 0) return exact
+  const head = chunk.slice(0, Math.min(80, chunk.length))
+  if (head.length >= 20) {
+    const approx = combined.indexOf(head, searchFrom)
+    if (approx >= 0) return approx
+  }
+  return searchFrom
+}
+
+function expandChunkWithNeighborContext(
+  combined: string,
+  coreStart: number,
+  coreEnd: number,
+): { start: number; end: number; text: string } {
+  let padStart = Math.max(0, coreStart - VERIFIER_CHUNK_CONTEXT_PAD)
+  let padEnd = Math.min(combined.length, coreEnd + VERIFIER_CHUNK_CONTEXT_PAD)
+  if (padStart > 0) {
+    const sp = combined.lastIndexOf(' ', padStart)
+    if (sp >= 0 && coreStart - sp < VERIFIER_CHUNK_CONTEXT_PAD + 48) padStart = sp + 1
+  }
+  if (padEnd < combined.length) {
+    const sp = combined.indexOf(' ', padEnd)
+    if (sp >= 0 && sp - coreEnd < VERIFIER_CHUNK_CONTEXT_PAD + 48) padEnd = sp
+  }
+  return { start: padStart, end: padEnd, text: combined.slice(padStart, padEnd).trim() }
+}
+
+export type VerifierPassageBuild = {
+  passage: string
+  /** Split at chunk boundaries for multiple verifier HTTP calls when needed (no text dropped). */
+  passageSlices: string[]
+  chunkCount: number
+  /** True only when chunks come from harness embedding-ranked storage or blank-line rejoin. */
+  isEmbeddingRankOrder: boolean
+}
+
+function chunkHeader(
+  index1: number,
+  total: number,
+  isEmbeddingRank: boolean,
+  expanded: { start: number; end: number },
+  fullLen: number,
+): string {
+  const rankLabel = isEmbeddingRank
+    ? `embedding rank ${index1}`
+    : `document-order segment ${index1}`
+  return `[Passage chunk ${index1}/${total} | ${rankLabel} | character offset ${expanded.start}-${expanded.end} of ${fullLen} in this source]`
+}
+
+/** All chunks for one cited URL with neighbor context — never truncated for token budget. */
+export function buildVerifierPassageParts(
+  passages: string[],
+  opts?: { embeddingRankOrder?: boolean },
+): VerifierPassageBuild {
+  const cleaned = [...passages]
+    .map((p) => stripSearchToolTrailerFromPassage(cleanPassageText(p)))
+    .filter((p) => p.length >= 16)
+
+  if (!cleaned.length) {
+    return { passage: '', passageSlices: [], chunkCount: 0, isEmbeddingRankOrder: false }
+  }
+
+  const harnessEmbeddingRank = Boolean(opts?.embeddingRankOrder)
+  let rankedChunks: string[] = []
+  let isEmbeddingRankOrder = false
+  if (cleaned.length > 1) {
+    rankedChunks = cleaned
+    isEmbeddingRankOrder = harnessEmbeddingRank
+  } else {
+    const split = splitEmbeddingRankedPageChunks(cleaned[0]!)
+    if (split.length > 1) {
+      rankedChunks = split
+      isEmbeddingRankOrder = harnessEmbeddingRank
+    } else {
+      rankedChunks = sequentialDocumentChunks(cleaned[0]!)
+      isEmbeddingRankOrder = false
+    }
+  }
+
+  const fullCombined = cleaned.join('\n\n')
+  const parts: string[] = []
+  let searchFrom = 0
+  const total = rankedChunks.length
+
+  for (let i = 0; i < rankedChunks.length; i++) {
+    const chunk = rankedChunks[i]!
+    const coreStart = locateChunkInCombined(fullCombined, chunk, searchFrom)
+    const coreEnd = Math.min(fullCombined.length, coreStart + chunk.length)
+    searchFrom = coreEnd
+    const expanded = expandChunkWithNeighborContext(fullCombined, coreStart, coreEnd)
+    const header = chunkHeader(i + 1, total, isEmbeddingRankOrder, expanded, fullCombined.length)
+    parts.push(`${header}\n${expanded.text}`)
+  }
+
+  const passage = parts.join('\n\n---\n\n')
+  const passageSlices = splitVerifierPassageSlices(passage)
+  return { passage, passageSlices, chunkCount: total, isEmbeddingRankOrder }
+}
+
+/** Split a full verifier passage at chunk `---` boundaries for multiple API calls; never drops a block. */
+export function splitVerifierPassageSlices(passage: string, maxSliceChars = VERIFIER_PASSAGE_SLICE_CHARS): string[] {
+  if (!passage) return []
+  if (passage.length <= maxSliceChars) return [passage]
+  const blocks = passage.split('\n\n---\n\n')
+  const slices: string[] = []
+  let current = ''
+  for (const block of blocks) {
+    const next = current ? `${current}\n\n---\n\n${block}` : block
+    if (next.length > maxSliceChars && current) {
+      slices.push(current)
+      current = block
+    } else if (next.length > maxSliceChars) {
+      slices.push(block)
+      current = ''
+    } else {
+      current = next
+    }
+  }
+  if (current) slices.push(current)
+  return slices.length ? slices : [passage]
+}
+
 export function selectVerifierPassage(
   passages: string[],
-  claimsForUrl: string[],
-  maxChars = VERIFIER_MAX_PASSAGE_CHARS,
+  _claimsForUrl: string[] = [],
+  embeddingRankOrder?: boolean,
 ): string {
-  const cleaned = [...passages]
-    .map((p) => cleanPassageText(p))
-    .filter((p) => p.length >= 16)
-    .sort((a, b) => b.length - a.length)
+  return buildVerifierPassageParts(passages, { embeddingRankOrder }).passage
+}
 
-  if (!cleaned.length) return ''
-  const combined = cleaned.join('\n\n')
-  if (combined.length <= maxChars) return combined
-
-  const perClaimTokens: Array<Set<string>> = claimsForUrl.map((c) => {
-    const set = new Set<string>()
-    for (const t of c.toLowerCase().match(/[a-z0-9][a-z0-9.%$-]{1,}/g) ?? []) {
-      if (t.length >= 3 || /\d/.test(t)) set.add(t)
-    }
-    return set
-  })
-  const allTokens = new Set<string>()
-  for (const set of perClaimTokens) for (const t of set) allTokens.add(t)
-
-  const winSize = 950
-  const step = 750
-  const windows: Array<{ idx: number; start: number; text: string; lower: string; globalScore: number }> = []
-  for (let start = 0; start < combined.length; start += step) {
-    let end = Math.min(combined.length, start + winSize)
-    if (end < combined.length) {
-      const sp = combined.indexOf(' ', end)
-      if (sp >= 0 && sp - end < 80) end = sp
-    }
-    let s = start
-    if (s > 0) {
-      const sp = combined.lastIndexOf(' ', s)
-      if (sp >= 0 && s - sp < 80) s = sp + 1
-    }
-    const text = combined.slice(s, end).trim()
-    if (!text) continue
-    const lower = text.toLowerCase()
-    let globalScore = start === 0 ? 1.5 : 0
-    for (const tok of allTokens) {
-      if (lower.includes(tok)) globalScore += /\d/.test(tok) ? 3 : 1
-    }
-    windows.push({ idx: windows.length, start: s, text, lower, globalScore })
-  }
-
-  const picked: typeof windows = []
-  const pickedIdx = new Set<number>()
-  let budget = maxChars
-
-  const tryPick = (w: (typeof windows)[number]): boolean => {
-    if (pickedIdx.has(w.idx)) return false
-    if (w.text.length + 6 > budget && picked.length > 0) return false
-    picked.push(w)
-    pickedIdx.add(w.idx)
-    budget -= w.text.length + 6
-    return true
-  }
-
-  // Round-robin per-claim window selection so multi-citation sources (e.g. [3] cited for 3 distinct claims)
-  // always get passage coverage for EVERY individual claim rather than one numeric-heavy claim crowding out others.
-  if (perClaimTokens.length > 1) {
-    const rankedPerClaim = perClaimTokens.map((toks) =>
-      [...windows]
-        .map((w) => {
-          let sc = 0
-          for (const tok of toks) {
-            if (w.lower.includes(tok)) sc += /\d/.test(tok) ? 3 : 1
-          }
-          return { w, sc }
-        })
-        .sort((a, b) => b.sc - a.sc),
-    )
-    const maxRounds = Math.min(3, windows.length)
-    for (let round = 0; round < maxRounds && budget >= 300; round++) {
-      for (const ranked of rankedPerClaim) {
-        if (budget < 300) break
-        const candidate = ranked.find((r) => r.sc > 0 && !pickedIdx.has(r.w.idx))
-        if (candidate) tryPick(candidate.w)
-      }
+function mergeVerifierDecisions(
+  merged: Map<number, VerifierBatchDecision>,
+  incoming: Map<number, VerifierBatchDecision>,
+): void {
+  for (const [id, d] of incoming) {
+    const prev = merged.get(id)
+    if (d.verified && d.verbatimQuote) {
+      merged.set(id, d)
+    } else if (!prev) {
+      merged.set(id, d)
     }
   }
+}
 
-  const rankedGlobal = [...windows].sort((a, b) => b.globalScore - a.globalScore)
-  for (const w of rankedGlobal) {
-    if (budget < 300) break
-    tryPick(w)
+async function verifyClaimsAcrossPassageSlices(
+  promptClaims: VerifierPromptClaim[],
+  promptSourcesMeta: Record<string, Pick<VerifierPromptSource, 'title' | 'url'>>,
+  passageSlicesBySourceKey: Map<string, string[]>,
+  verifier: CitationVerifierFn,
+  signal?: AbortSignal,
+): Promise<Map<number, VerifierBatchDecision>> {
+  const merged = new Map<number, VerifierBatchDecision>()
+  if (!promptClaims.length) return merged
+
+  const maxRounds = Math.max(
+    1,
+    ...[...passageSlicesBySourceKey.values()].map((s) => s.length),
+  )
+
+  for (let round = 0; round < maxRounds; round++) {
+    const sources: Record<string, VerifierPromptSource> = {}
+    for (const [sKey, meta] of Object.entries(promptSourcesMeta)) {
+      const slices = passageSlicesBySourceKey.get(sKey) ?? []
+      const passage = slices[round]
+      if (!passage) continue
+      sources[sKey] = { title: meta.title, url: meta.url, passage }
+    }
+    if (!Object.keys(sources).length) continue
+    const claims = promptClaims.filter((c) => sources[c.sourceKey])
+    if (!claims.length) continue
+    const roundDecisions = await verifier({ sources, claims }, signal)
+    mergeVerifierDecisions(merged, roundDecisions)
   }
-
-  picked.sort((a, b) => a.start - b.start)
-  return picked.map((w) => w.text).join('\n...\n')
+  return merged
 }
 
 const VERIFIER_SYSTEM_PROMPT = [
@@ -302,6 +409,7 @@ const VERIFIER_SYSTEM_PROMPT = [
   '{"results":[{"id":0,"verified":true,"verbatimQuote":"exact contiguous substring from passage"},{"id":1,"verified":false,"verbatimQuote":""}]}',
   '',
   'STRICT RULES:',
+  '0. PASSAGE CHUNKS: sources[sourceKey].passage may contain several labeled chunks from the SAME URL. Headers say "embedding rank N" only when chunks were ranked by the harness embedding pruner; otherwise they say "document-order segment N". Every chunk belongs to that source only. Neighbor padding may appear before/after the core segment. Use offsets and read the full passage; pick verbatimQuote from the matching chunk.',
   '1. VERIFY ONLY "claim" — NEVER verify a fact from "context". If "context" mentions Fact A (e.g. 31 transfers) and "claim" states Fact B (e.g. a judge paused a ban on Nov 15), you MUST verify Fact B ONLY. If the passage only proves Fact A and not Fact B, set verified: false.',
   '2. MULTI-CITATION INDEPENDENCE: When multiple claim IDs cite the same sourceKey for different claims, verify EACH claim ID independently against its OWN specific fact. NEVER reuse a quote that proves one claim to verify a different claim from the same source unless that exact quote explicitly states the second claim too.',
   '3. ENTITY & FACT MATCH: verified MUST be true ONLY when sources[sourceKey].passage explicitly states the specific fact/claim (entity name, product/model, date/year, number/metric, event, outcome, direction) for the EXACT SAME subject entity. NEVER verify Entity A using a sentence about Entity B.',
@@ -338,17 +446,11 @@ function parseVerifierJson(raw: string): ParsedVerifierJson {
       out.set(id, { verified: verified && verbatimQuote.length > 0, verbatimQuote })
     }
   } catch (err) {
-    // Fail-closed on malformed / truncated JSON, but never silently.
     return { decisions: out, parseError: err instanceof Error ? err.message : String(err) }
   }
   return { decisions: out, parseError: null }
 }
 
-/**
- * Split a verifier input into parallel batches of at most VERIFIER_BATCH_SIZE claims.
- * Each batch carries ONLY the sources referenced by its own claims, so every prompt and
- * every JSON response stays small (well under max_tokens: 4096) and fast.
- */
 export function splitVerifierBatches(
   input: VerifierBatchInput,
   batchSize = VERIFIER_BATCH_SIZE,
@@ -372,24 +474,24 @@ type VerifierTransport = {
   headers: Record<string, string>
 }
 
-/**
- * One structured JSON verification call to Muse Ember 1.1 for a single (<= 12 claim) batch.
- * Fail-closed per batch: on HTTP error, timeout, truncation or malformed JSON it logs a warning
- * and returns an empty map for THIS batch only; other batches keep their verified results.
- */
-async function callMuseEmberVerifierBatch(
+type VerifierHttpOutcome = {
+  decisions: Map<number, VerifierBatchDecision>
+  finishReason: string | null
+  contentChars: number
+  parseError: string | null
+  truncated: boolean
+}
+
+async function postMuseEmberVerifierJson(
   input: VerifierBatchInput,
   transport: VerifierTransport,
-  batchIndex: number,
-  batchCount: number,
+  tag: string,
   signal?: AbortSignal,
-): Promise<Map<number, VerifierBatchDecision>> {
-  const tag = `[free-chat] citation-verifier batch ${batchIndex + 1}/${batchCount} (${input.claims.length} claims)`
+): Promise<VerifierHttpOutcome> {
   const ctrl = new AbortController()
   const onParent = () => ctrl.abort()
   signal?.addEventListener('abort', onParent, { once: true })
   const timer = setTimeout(() => ctrl.abort(), VERIFIER_TIMEOUT_MS)
-
   try {
     const res = await fetch(transport.url, {
       method: 'POST',
@@ -397,9 +499,8 @@ async function callMuseEmberVerifierBatch(
       signal: ctrl.signal,
       body: JSON.stringify({
         model: VERIFIER_MODEL,
-        reasoning_effort: 'low',
         temperature: 0,
-        max_tokens: 4096,
+        max_tokens: VERIFIER_MAX_COMPLETION_TOKENS,
         response_format: { type: 'json_object' },
         messages: [
           { role: 'system', content: VERIFIER_SYSTEM_PROMPT },
@@ -409,7 +510,13 @@ async function callMuseEmberVerifierBatch(
     })
     if (!res.ok) {
       console.warn(`${tag} HTTP ${res.status}`)
-      return new Map()
+      return {
+        decisions: new Map(),
+        finishReason: null,
+        contentChars: 0,
+        parseError: `HTTP ${res.status}`,
+        truncated: false,
+      }
     }
     const data = (await res.json()) as {
       choices?: Array<{ finish_reason?: string | null; message?: { content?: string | null } }>
@@ -417,10 +524,11 @@ async function callMuseEmberVerifierBatch(
     const choice = data.choices?.[0]
     const finishReason = choice?.finish_reason ?? null
     const content = choice?.message?.content ?? ''
-    if (finishReason === 'length') {
+    const truncated = finishReason === 'length'
+    if (truncated) {
       console.warn(
         `${tag} response truncated by max_tokens`,
-        JSON.stringify({ finishReason, contentChars: content.length }),
+        JSON.stringify({ finishReason, contentChars: content.length, maxTokens: VERIFIER_MAX_COMPLETION_TOKENS }),
       )
     }
     const parsed = parseVerifierJson(content)
@@ -432,7 +540,13 @@ async function callMuseEmberVerifierBatch(
     } else if (finishReason && finishReason !== 'stop' && finishReason !== 'length') {
       console.warn(`${tag} unexpected finish_reason`, JSON.stringify({ finishReason }))
     }
-    return parsed.decisions
+    return {
+      decisions: parsed.decisions,
+      finishReason,
+      contentChars: content.length,
+      parseError: parsed.parseError,
+      truncated,
+    }
   } catch (err) {
     if (!signal?.aborted) {
       const timedOut = ctrl.signal.aborted
@@ -441,22 +555,75 @@ async function callMuseEmberVerifierBatch(
         err instanceof Error ? err.message : String(err),
       )
     }
-    return new Map()
+    return {
+      decisions: new Map(),
+      finishReason: null,
+      contentChars: 0,
+      parseError: 'transport_error',
+      truncated: false,
+    }
   } finally {
     clearTimeout(timer)
     signal?.removeEventListener('abort', onParent)
   }
 }
 
-/**
- * Batched structured JSON verification via Muse Ember 1.1.
- *
- * Claims are split into parallel batches of VERIFIER_BATCH_SIZE (12), each sent with only the
- * sources its claims reference, and the per-batch decisions are merged by claim id. A batch that
- * errors, times out, or returns truncated JSON drops only its own claims; verified claims from
- * every other batch are preserved. Fail-closed per batch: if the API key is missing, or a batch
- * fails, that batch contributes nothing, so zero unverified citations can ever slip through.
- */
+function verifierBatchNeedsRecovery(outcome: VerifierHttpOutcome): boolean {
+  return outcome.truncated && (outcome.contentChars === 0 || outcome.parseError != null)
+}
+
+async function callMuseEmberVerifierBatch(
+  input: VerifierBatchInput,
+  transport: VerifierTransport,
+  batchIndex: number,
+  batchCount: number,
+  signal?: AbortSignal,
+): Promise<Map<number, VerifierBatchDecision>> {
+  const tag = `[free-chat] citation-verifier batch ${batchIndex + 1}/${batchCount} (${input.claims.length} claims)`
+  const outcome = await postMuseEmberVerifierJson(input, transport, tag, signal)
+  if (
+    !verifierBatchNeedsRecovery(outcome) ||
+    input.claims.length <= 1 ||
+    signal?.aborted
+  ) {
+    return outcome.decisions
+  }
+  const mid = Math.ceil(input.claims.length / 2)
+  const leftClaims = input.claims.slice(0, mid)
+  const rightClaims = input.claims.slice(mid)
+  const subsetSources = (claims: VerifierPromptClaim[]) => {
+    const sources: Record<string, VerifierPromptSource> = {}
+    for (const c of claims) {
+      const src = input.sources[c.sourceKey]
+      if (src) sources[c.sourceKey] = src
+    }
+    return sources
+  }
+  console.warn(
+    `${tag} recovering from truncated empty verifier output by splitting ${input.claims.length} claims -> ${leftClaims.length}+${rightClaims.length}`,
+  )
+  const [left, right] = await Promise.all([
+    callMuseEmberVerifierBatch(
+      { sources: subsetSources(leftClaims), claims: leftClaims },
+      transport,
+      batchIndex,
+      batchCount,
+      signal,
+    ),
+    callMuseEmberVerifierBatch(
+      { sources: subsetSources(rightClaims), claims: rightClaims },
+      transport,
+      batchIndex,
+      batchCount,
+      signal,
+    ),
+  ])
+  const merged = new Map<number, VerifierBatchDecision>()
+  mergeVerifierDecisions(merged, left)
+  mergeVerifierDecisions(merged, right)
+  return merged
+}
+
 export async function callMuseEmberCitationVerifier(
   input: VerifierBatchInput,
   signal?: AbortSignal,
@@ -492,7 +659,6 @@ export async function callMuseEmberCitationVerifier(
     }
     const allowed = new Set(batches[i].claims.map((c) => c.id))
     for (const [id, decision] of result.value) {
-      // Only accept ids that belong to this batch so a stray id can never overwrite another batch.
       if (allowed.has(id)) merged.set(id, decision)
     }
   })
@@ -507,19 +673,11 @@ export type YoutubeTranscriptFetchCallback = (event: {
   found?: boolean
 }) => void
 
-/**
- * Attach verified YouTube timestamp metadata & ?v=<id>&t=<sec>s deep-link URL to an
- * already-verified verbatim highlight (Strict Citation Rule: only called after
- * verifyVerbatimQuoteInPassages succeeds).
- */
 export function attachYoutubeTranscriptMetadata(
   checked: VerbatimVerificationResult,
   transcript: YoutubeTranscriptData,
 ): VerbatimVerificationResult {
   const matched = matchQuoteToYoutubeTimestamp(checked.highlight, transcript.segments)
-  // Only a highlight that is actually located in a real transcript cue may be presented as a
-  // timestamped transcript citation. A quote verified against snippet/page text stays a web citation
-  // (never a fabricated 00:00 / &t=0s timestamp).
   if (!matched) return checked
   const timestampSec = matched.startSec
   const timestampLabel = matched.timestampLabel
@@ -547,6 +705,8 @@ export async function verifyFreeChatCitations<T extends StrictCitationSource>(op
   signal?: AbortSignal
   verifierFn?: CitationVerifierFn
   skipBackfill?: boolean
+  /** URLs whose passage list order is harness embedding rank (not multi-fetch / backfill page order). */
+  passageEmbeddingRankKeys?: ReadonlySet<string>
   youtubeTranscriptsByVideoId?: Map<string, YoutubeTranscriptData>
   fetchYoutubeTranscriptFn?: (videoId: string, signal?: AbortSignal) => Promise<YoutubeTranscriptData | null>
   onYoutubeTranscriptFetch?: YoutubeTranscriptFetchCallback
@@ -567,7 +727,6 @@ export async function verifyFreeChatCitations<T extends StrictCitationSource>(op
     if (!sourceByKey.has(k)) sourceByKey.set(k, s)
   }
 
-  // UX-005: resolve timed YouTube transcripts for any cited YouTube video URLs
   const youtubeTranscripts = new Map<string, YoutubeTranscriptData>(opts.youtubeTranscriptsByVideoId ?? [])
   const ytUrlKeysByVideoId = new Map<string, { url: string; keys: Set<string> }>()
   for (const occ of occurrences) {
@@ -587,9 +746,8 @@ export async function verifyFreeChatCitations<T extends StrictCitationSource>(op
     const ytFetcher =
       opts.fetchYoutubeTranscriptFn ??
       ((videoId: string, signal?: AbortSignal) => fetchYoutubeTranscript(videoId, { signal }))
-    const toFetch = [...ytUrlKeysByVideoId.entries()].slice(0, BACKFILL_MAX_URLS)
     await Promise.all(
-      toFetch.map(async ([videoId, info]) => {
+      [...ytUrlKeysByVideoId.entries()].map(async ([videoId, info]) => {
         let tr = youtubeTranscripts.get(videoId) ?? null
         if (!tr && shouldFetchYt && !opts.signal?.aborted) {
           opts.onYoutubeTranscriptFetch?.({ videoId, url: info.url, stage: 'start' })
@@ -631,8 +789,6 @@ export async function verifyFreeChatCitations<T extends StrictCitationSource>(op
     )
   }
 
-  // UX-006: report the real outcome of every cited YouTube transcript lookup (cached warm fetch or
-  // on-demand fetch); "found" is true only when timestamped cues were actually obtained.
   if (opts.onYoutubeTranscriptFetch) {
     for (const [videoId, info] of ytUrlKeysByVideoId) {
       const tr = youtubeTranscripts.get(videoId)
@@ -649,32 +805,27 @@ export async function verifyFreeChatCitations<T extends StrictCitationSource>(op
   }
 
   const sourceKeyMap = new Map<string, string>()
-  const promptSources: Record<string, VerifierPromptSource> = {}
+  const promptSourcesMeta: Record<string, Pick<VerifierPromptSource, 'title' | 'url'>> = {}
+  const passageSlicesBySourceKey = new Map<string, string[]>()
   const promptClaims: VerifierPromptClaim[] = []
   let sourceSeq = 0
-  let totalSourceChars = 0
 
   const uniqueKeys = [...claimsByUrlKey.keys()]
-  const perSourceBudget = Math.max(
-    1800,
-    Math.min(VERIFIER_MAX_PASSAGE_CHARS, Math.floor(VERIFIER_MAX_TOTAL_SOURCE_CHARS / Math.max(1, uniqueKeys.length))),
-  )
-
   for (const urlKey of uniqueKeys) {
     const src = sourceByKey.get(urlKey)
     const passages = opts.rawPassagesByUrl.get(urlKey) ?? []
     if (!src || !passages.length) continue
-    const passage = selectVerifierPassage(passages, claimsByUrlKey.get(urlKey) ?? [], perSourceBudget)
-    if (!passage) continue
-    if (totalSourceChars + passage.length > VERIFIER_MAX_TOTAL_SOURCE_CHARS && sourceSeq > 0) continue
+    const built = buildVerifierPassageParts(passages, {
+      embeddingRankOrder: opts.passageEmbeddingRankKeys?.has(urlKey) ?? false,
+    })
+    if (!built.passage) continue
     const sKey = `s${++sourceSeq}`
     sourceKeyMap.set(urlKey, sKey)
-    promptSources[sKey] = {
+    promptSourcesMeta[sKey] = {
       title: src.title || src.url,
       url: src.url,
-      passage,
     }
-    totalSourceChars += passage.length
+    passageSlicesBySourceKey.set(sKey, built.passageSlices.length ? built.passageSlices : [built.passage])
   }
 
   for (const occ of occurrences) {
@@ -690,7 +841,15 @@ export async function verifyFreeChatCitations<T extends StrictCitationSource>(op
 
   const verifier = opts.verifierFn ?? callMuseEmberCitationVerifier
   const aiDecisions =
-    promptClaims.length > 0 ? await verifier({ sources: promptSources, claims: promptClaims }, opts.signal) : new Map()
+    promptClaims.length > 0
+      ? await verifyClaimsAcrossPassageSlices(
+          promptClaims,
+          promptSourcesMeta,
+          passageSlicesBySourceKey,
+          verifier,
+          opts.signal,
+        )
+      : new Map()
 
   const verifiedByOccurrence = new Map<number, VerbatimVerificationResult>()
   let aiVerifiedCount = 0

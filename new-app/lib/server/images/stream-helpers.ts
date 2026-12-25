@@ -12,14 +12,22 @@ export interface ProgressStep {
 export interface MonotonicProgressController {
   emit: (stage: string, progress: number, message: string) => boolean
   setSteps: (steps: ProgressStep[]) => void
-  tick: () => 'progress' | 'keepalive'
+  tick: () => 'progress' | 'idle'
   currentProgress: () => number
+}
+
+export class ImageGenerationCancelledError extends Error {
+  constructor() {
+    super('Generation cancelled.')
+    this.name = 'ImageGenerationCancelledError'
+  }
 }
 
 const SAFE_CUSTOMER_MESSAGES = [
   'Our creative studio is warming up',
   'We ran into a hiccup creating your image',
   'No images were returned for this prompt',
+  'Generation cancelled.',
   'This creation took a little too long while the studio was busy',
   'Please send a valid image request',
   'Please describe the image you want to create',
@@ -37,9 +45,12 @@ const SAFE_CUSTOMER_MESSAGES = [
  * "ECONNRESET", "terminated", stack traces, etc.) never leak to the client UI.
  */
 export function sanitizeImageError(err: unknown): string {
+  if (err instanceof ImageGenerationCancelledError) {
+    return err.message
+  }
   if (err instanceof Error) {
     if (err.name === 'AbortError') {
-      return 'This creation took a little too long while the studio was busy. Please try again.'
+      return 'Generation cancelled.'
     }
     const msg = err.message.trim()
     if (SAFE_CUSTOMER_MESSAGES.some((prefix) => msg.startsWith(prefix))) {
@@ -124,7 +135,7 @@ export function buildBatchProgressSteps(params: {
  * Strictly monotonic progress controller:
  * - Never emits a lower progress value than previously emitted.
  * - Never emits duplicate (progress, message) frames.
- * - Returns 'keepalive' on tick() once the current batch step list is exhausted.
+ * - Returns 'idle' on tick() once the current batch step list is exhausted.
  */
 export function createMonotonicProgressController(
   onEmit: (payload: ProgressEventPayload) => void,
@@ -153,14 +164,14 @@ export function createMonotonicProgressController(
     }
   }
 
-  const tick = (): 'progress' | 'keepalive' => {
+  const tick = (): 'progress' | 'idle' => {
     if (stepIdx + 1 < steps.length) {
       stepIdx += 1
       const s = steps[stepIdx]
       const emitted = emit('working', s.progress, s.message)
-      return emitted ? 'progress' : 'keepalive'
+      return emitted ? 'progress' : 'idle'
     }
-    return 'keepalive'
+    return 'idle'
   }
 
   return {

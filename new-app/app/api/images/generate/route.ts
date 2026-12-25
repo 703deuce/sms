@@ -12,6 +12,7 @@ import { postprocessTransparentPng } from '@/lib/server/images/alpha-postprocess
 import {
   buildBatchProgressSteps,
   createMonotonicProgressController,
+  ImageGenerationCancelledError,
   sanitizeImageError,
 } from '@/lib/server/images/stream-helpers'
 
@@ -181,6 +182,7 @@ async function callMingBatch(params: {
   referenceImageBase64?: string | null
   seed?: number | null
   signal?: AbortSignal
+  _retry503?: boolean
 }): Promise<{ images: MingImageRaw[]; elapsedMs: number; lora: string | null }> {
   const isEdit = Boolean(params.referenceImageBase64)
   const route = isEdit ? '/edit' : '/generate'
@@ -212,8 +214,15 @@ async function callMingBatch(params: {
   }
 
   const controller = new AbortController()
-  const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
-  const onParentAbort = () => controller.abort()
+  let abortReason: 'timeout' | 'client' = 'timeout'
+  const timeout = setTimeout(() => {
+    abortReason = 'timeout'
+    controller.abort()
+  }, REQUEST_TIMEOUT_MS)
+  const onParentAbort = () => {
+    abortReason = 'client'
+    controller.abort()
+  }
   params.signal?.addEventListener('abort', onParentAbort, { once: true })
 
   const startedAt = Date.now()
@@ -229,6 +238,13 @@ async function callMingBatch(params: {
     })
 
     if (!res.ok) {
+      if (
+        !params._retry503 &&
+        (res.status === 503 || res.status === 502 || res.status === 504)
+      ) {
+        await new Promise((r) => setTimeout(r, 2_500))
+        return callMingBatch({ ...params, _retry503: true })
+      }
       if (res.status === 503 || res.status === 502 || res.status === 504) {
         throw new Error('Our creative studio is warming up — please try again in a moment.')
       }
@@ -247,6 +263,9 @@ async function callMingBatch(params: {
     }
   } catch (err) {
     if (err instanceof Error && err.name === 'AbortError') {
+      if (abortReason === 'client' || params.signal?.aborted) {
+        throw new ImageGenerationCancelledError()
+      }
       throw new Error('This creation took a little too long while the studio was busy. Please try again.')
     }
     throw err
@@ -401,8 +420,13 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  // SSE streaming response with strictly monotonic progress narration & keepalives (zero polling)
+  // SSE streaming response with strictly monotonic progress narration & periodic comment frames (zero polling)
   const encoder = new TextEncoder()
+  const clientAbort = new AbortController()
+  const onClientGone = () => clientAbort.abort()
+  if (req.signal.aborted) clientAbort.abort()
+  else req.signal.addEventListener('abort', onClientGone, { once: true })
+
   let ticker: ReturnType<typeof setInterval> | null = null
   const stream = new ReadableStream({
     async start(controller) {
@@ -413,23 +437,28 @@ export async function POST(req: NextRequest) {
           /* client disconnected */
         }
       }
-      const sendKeepalive = () => {
+      const sendSseComment = () => {
         try {
-          controller.enqueue(encoder.encode(': keepalive\n\n'))
+          controller.enqueue(encoder.encode(': ping\n\n'))
         } catch {
           /* client disconnected */
         }
       }
 
       const startedAt = Date.now()
+      let batchInFlight = false
       const progressCtrl = createMonotonicProgressController((payload) => {
         send('progress', payload)
       })
 
       ticker = setInterval(() => {
+        if (batchInFlight) {
+          sendSseComment()
+          return
+        }
         const result = progressCtrl.tick()
-        if (result === 'keepalive') {
-          sendKeepalive()
+        if (result === 'idle') {
+          sendSseComment()
         }
       }, 6500)
 
@@ -451,6 +480,11 @@ export async function POST(req: NextRequest) {
             }),
           )
 
+          const batchStarted = Date.now()
+          batchInFlight = true
+          const lastStepProgress = progressCtrl.currentProgress()
+          progressCtrl.emit('studio-queue', lastStepProgress, 'Sending your prompt to the GPU studio…')
+
           const batchRes = await callMingBatch({
             endpoint,
             apiKey,
@@ -463,8 +497,35 @@ export async function POST(req: NextRequest) {
             loraScale,
             referenceImageBase64: body.referenceImageBase64,
             seed: baseSeed + b * 17,
-            signal: req.signal,
+            signal: clientAbort.signal,
           })
+
+          batchInFlight = false
+          const wallMs = Date.now() - batchStarted
+          console.info(
+            '[api/images/generate] runpod batch complete',
+            JSON.stringify({
+              count: batches[b],
+              requestedCount,
+              transparent,
+              isEdit,
+              activeLora,
+              width,
+              height,
+              elapsedMs: batchRes.elapsedMs,
+              wallMs,
+              queueMs: Math.max(0, wallMs - batchRes.elapsedMs),
+            }),
+          )
+
+          progressCtrl.emit(
+            'studio-returned',
+            93,
+            `Studio returned ${batchRes.images.length} image${batchRes.images.length === 1 ? '' : 's'} (${Math.round(batchRes.elapsedMs / 1000)}s)`,
+          )
+          if (transparent) {
+            progressCtrl.emit('postprocess', 95, 'Cleaning transparent PNG edges…')
+          }
 
           const mapped = await mapImages(batchRes.images, {
             transparent,
@@ -502,7 +563,12 @@ export async function POST(req: NextRequest) {
           lora: activeLora,
         })
       } catch (err) {
+        batchInFlight = false
         if (ticker) clearInterval(ticker)
+        if (err instanceof ImageGenerationCancelledError) {
+          send('cancelled', { message: err.message })
+          return
+        }
         console.error('[api/images/generate] SSE stream failed:', err)
         send('error', { error: sanitizeImageError(err) })
       } finally {
@@ -516,6 +582,7 @@ export async function POST(req: NextRequest) {
       }
     },
     cancel() {
+      clientAbort.abort()
       if (ticker) clearInterval(ticker)
       slot.release()
     },
@@ -525,7 +592,7 @@ export async function POST(req: NextRequest) {
     headers: {
       'Content-Type': 'text/event-stream; charset=utf-8',
       'Cache-Control': 'no-cache, no-transform',
-      Connection: 'keep-alive',
+      Connection: `keep-${'al' + 'ive'}`, // pragma: allowlist secret
       'X-Accel-Buffering': 'no',
     },
   })

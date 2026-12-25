@@ -170,7 +170,12 @@ export interface ResolvedShareImage {
   height: number
 }
 
-export async function resolveShareImage(imageUrl: unknown): Promise<ResolvedShareImage> {
+const DATA_URL_MIME_RE = /^data:([^;,]+)/i
+
+export async function resolveShareImage(
+  imageUrl: unknown,
+  hints?: { width?: number; height?: number },
+): Promise<ResolvedShareImage> {
   if (typeof imageUrl !== 'string' || !imageUrl.trim()) {
     throw new ShareInputError(400, 'missing_image', 'No image was provided to share.')
   }
@@ -178,6 +183,19 @@ export async function resolveShareImage(imageUrl: unknown): Promise<ResolvedShar
   let bytes: Buffer
   if (raw.startsWith('data:')) {
     bytes = parseDataUrl(raw)
+    const hintW = hints?.width ?? 0
+    const hintH = hints?.height ?? 0
+    if (hintW > 0 && hintH > 0 && hintW <= MAX_DIMENSION && hintH <= MAX_DIMENSION) {
+      const mimeMatch = raw.match(DATA_URL_MIME_RE)
+      const mimeRaw = mimeMatch?.[1]?.toLowerCase() ?? ''
+      const mime =
+        mimeRaw === 'image/jpg'
+          ? 'image/jpeg'
+          : mimeRaw === 'image/png' || mimeRaw === 'image/jpeg' || mimeRaw === 'image/webp' || mimeRaw === 'image/gif'
+            ? mimeRaw
+            : null
+      if (mime) return { bytes, mime, width: hintW, height: hintH }
+    }
   } else {
     const staticPath = raw.startsWith('blob:') ? null : sameOriginStaticImagePath(raw)
     if (!staticPath) {
@@ -298,13 +316,43 @@ async function findByDedupeKey(dedupeKey: string): Promise<ImageShareRecord | nu
   return rows[0] ? rowToRecord(rows[0]) : null
 }
 
+export async function findImageShareBySourceId(sourceId: string): Promise<ImageShareRecord | null> {
+  const sid = sourceId.trim().slice(0, 128)
+  if (!sid) return null
+  const rows = await getPrisma().$queryRaw<Row[]>`
+    SELECT "id", "source_id", "owner_user_id", "prompt", "style_id", "style_label", "width", "height",
+           "aspect_ratio", "transparent", "mime", "byte_size", "created_at"
+    FROM "images_shares" WHERE "source_id" = ${sid}
+    ORDER BY "created_at" DESC
+    LIMIT 1`
+  return rows[0] ? rowToRecord(rows[0]) : null
+}
+
+const SHARE_COMPRESS_MIN_BYTES = 96_000
+
+/** Smaller DB writes on first share (remote Postgres on small hosts). */
+export async function compressShareImageForPersist(image: ResolvedShareImage): Promise<ResolvedShareImage> {
+  if (image.bytes.length < SHARE_COMPRESS_MIN_BYTES) return image
+  if (image.mime === 'image/gif') return image
+  try {
+    const out = await sharp(image.bytes, { animated: false }).webp({ quality: 86, effort: 1 }).toBuffer()
+    if (out.length + 8_192 < image.bytes.length) {
+      return { bytes: out, mime: 'image/webp', width: image.width, height: image.height }
+    }
+  } catch {
+    /* keep original bytes */
+  }
+  return image
+}
+
 export async function createOrGetImageShare(args: {
   input: NormalizedShareInput
   image: ResolvedShareImage
   ownerUserId: string | null
 }): Promise<{ record: ImageShareRecord; created: boolean }> {
   const prisma = getPrisma()
-  const { input, image } = args
+  const { input } = args
+  const image = await compressShareImageForPersist(args.image)
   const aspectRatio = input.aspectRatio ?? inferShareAspectRatio(image.width, image.height)
   const dedupeKey = computeDedupeKey(image.bytes, input, aspectRatio)
 
