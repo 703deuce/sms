@@ -1,3 +1,9 @@
+# Lockfile fix for Coolify web build
+
+Fri Dec 25, 2026, about 7:55 AM ET. Backup of the lockfile and package.json before the fix: `/workspace/menu-nav-dec24-notes/backup-lockfile-dec25/`.
+
+Coolify web deploys 6673 and 6674 failed because `new-app/package.json` lists `@xterm/xterm` 6.0.0 and `@xterm/addon-fit` 0.11.0, and `new-app/pnpm-lock.yaml` did not. To undo only this lockfile change: `git checkout 19f2926de -- new-app/pnpm-lock.yaml`. That puts the failed build back.
+
 # Code Screen Front-End Rollback Guide
 
 Updated Thu Dec 24, 2026 (ET) on local branch `cursor/menu-agents-back-dec24` in `/workspace/menu-nav-dec24`. Nothing has been pushed or deployed, `master` is untouched, and no agent server or Node/Python backend files were modified.
