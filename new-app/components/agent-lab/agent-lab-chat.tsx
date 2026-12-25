@@ -53,6 +53,7 @@ import { gbUrl } from '@/components/agent-lab/ops/gb14'
 import { LIVE_ACTIVITY } from '@/components/agent-lab/ops/use-ops-data'
 import { parseHandoff, parseRelayMessage, type Handoff, type TeamAgent } from '@/lib/agent-lab/team'
 import { conversationBelongsTo, resolveChatAddress, type OwnerContext } from '@/lib/agent-lab/conversation-owner'
+import { startLiveTranscribe, supportsLiveAudioCapture, type LiveTranscribeSession } from '@/lib/agent-lab/live-transcribe'
 import { DetailToggle, ProgressDock, TurnSummary, shortWorkingSubtitle, useAdminDetail, useNow } from '@/components/agent-lab/agent-lab-progress'
 import { deriveProgress } from '@/lib/agent-lab/progress'
 import { fmtClock, parseEventTime, splitTurns, summarizeTurn, turnEndedWithoutAnswer, visibleAgentMessageIds, type StepInfo } from '@/lib/agent-lab/progress'
@@ -395,18 +396,95 @@ const ChatMessage = memo(function ChatMessage({ item, waiting = false, sources }
 
 const MAX_RECORDING_SECS = 300
 
-export function VoiceButton({ onRecorded, onRecordingChange, stopRef, disabled, busy }: { onRecorded: (file: File) => void; onRecordingChange: (recording: boolean) => void; stopRef: { current: (() => void) | null }; disabled?: boolean; busy?: boolean }) {
+export function VoiceButton({
+  onRecorded,
+  onRecordingChange,
+  stopRef,
+  disabled,
+  busy,
+  liveTranscribe,
+  onLiveStart,
+  onLiveTranscript,
+  onLiveFinal,
+  onFinalizingChange,
+}: {
+  onRecorded: (file: File) => void
+  onRecordingChange: (recording: boolean) => void
+  stopRef: { current: (() => void) | null }
+  disabled?: boolean
+  busy?: boolean
+  liveTranscribe?: boolean
+  onLiveStart?: () => void
+  onLiveTranscript?: (text: string) => void
+  onLiveFinal?: (result: { text: string; error: string | null }) => void
+  onFinalizingChange?: (finalizing: boolean) => void
+}) {
   const [rec, setRec] = useState<MediaRecorder | null>(null)
+  const [liveActive, setLiveActive] = useState(false)
+  const liveSessionRef = useRef<LiveTranscribeSession | null>(null)
+  const stoppingLiveRef = useRef(false)
   const [secs, setSecs] = useState(0)
+  const isRecording = Boolean(rec) || liveActive
+
   useEffect(() => {
-    if (!rec) return
+    if (!isRecording) return
     const t = setInterval(() => setSecs((n) => n + 1), 1000)
     return () => clearInterval(t)
-  }, [rec])
+  }, [isRecording])
+
   useEffect(() => {
-    if (rec && secs >= MAX_RECORDING_SECS && rec.state === 'recording') rec.stop()
-  }, [rec, secs])
+    return () => {
+      liveSessionRef.current?.cancel()
+      liveSessionRef.current = null
+    }
+  }, [])
+
+  const stopLive = useCallback(async () => {
+    const session = liveSessionRef.current
+    if (!session || stoppingLiveRef.current) return
+    stoppingLiveRef.current = true
+    liveSessionRef.current = null
+    setLiveActive(false)
+    stopRef.current = null
+    onRecordingChange(false)
+    onFinalizingChange?.(true)
+    try {
+      const result = await session.stop()
+      onLiveFinal?.({ text: result.text, error: result.error })
+    } catch (e) {
+      console.error('[voice:live] stop failed', e)
+      onLiveFinal?.({ text: '', error: e instanceof Error ? e.message : String(e) })
+    } finally {
+      onFinalizingChange?.(false)
+      stoppingLiveRef.current = false
+    }
+  }, [onFinalizingChange, onLiveFinal, onRecordingChange, stopRef])
+
+  useEffect(() => {
+    if (secs < MAX_RECORDING_SECS) return
+    if (rec && rec.state === 'recording') rec.stop()
+    else if (liveActive) void stopLive()
+  }, [rec, liveActive, secs, stopLive])
+
   const start = async () => {
+    if (liveTranscribe && supportsLiveAudioCapture()) {
+      try {
+        onLiveStart?.()
+        const session = await startLiveTranscribe({
+          onTranscript: (text) => onLiveTranscript?.(text),
+        })
+        liveSessionRef.current = session
+        setSecs(0)
+        setLiveActive(true)
+        stopRef.current = () => { void stopLive() }
+        onRecordingChange(true)
+        return
+      } catch (e) {
+        console.error('[voice:live] record start failed', e)
+        alert('Microphone permission is needed to record your message.')
+        return
+      }
+    }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
       const type = ['audio/webm', 'audio/mp4', 'audio/ogg'].find((t) => typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(t)) ?? ''
@@ -437,8 +515,12 @@ export function VoiceButton({ onRecorded, onRecordingChange, stopRef, disabled, 
       alert('Microphone permission is needed to record your message.')
     }
   }
-  return rec ? (
-    <Button size="icon" variant="destructive" className="relative size-11 shrink-0 rounded-full" onClick={() => rec.stop()} aria-label="Stop recording" title="Recording — tap to stop and send what you said">
+  const stopCurrent = () => {
+    if (liveActive) void stopLive()
+    else rec?.stop()
+  }
+  return isRecording ? (
+    <Button size="icon" variant="destructive" className="relative size-11 shrink-0 rounded-full" onClick={stopCurrent} aria-label="Stop recording" title="Recording — tap to stop and send what you said">
       <span className="absolute inset-0 animate-ping rounded-full bg-destructive/30" aria-hidden />
       <span className="relative flex flex-col items-center leading-none">
         <span className="text-[10px] font-semibold tabular-nums">{secs}s</span>
@@ -2123,9 +2205,9 @@ export function AgentLabChat() {
     })
   }
 
-  function send(spoken?: string) {
+  function send(spoken?: string, opts?: { replaceDraft?: boolean }) {
     if (sendBusy.current) return
-    const message = spoken ? [draft.trim(), spoken.trim()].filter(Boolean).join('\n\n') : draft.trim()
+    const message = spoken ? (opts?.replaceDraft ? spoken.trim() : [draft.trim(), spoken.trim()].filter(Boolean).join('\n\n')) : draft.trim()
     if (!message && !attachments.length) return
     if (steerWorkerId && !attachments.length) {
       const targetWorker = bgWorkers.find((w) => w.job_id === steerWorkerId && (w.status === 'running' || w.status === 'queued'))
@@ -2248,6 +2330,43 @@ export function AgentLabChat() {
   const [transcribing, setTranscribing] = useState(false)
   const [recording, setRecording] = useState(false)
   const stopRecordingRef = useRef<(() => void) | null>(null)
+  const voiceChatAtStartRef = useRef<string | null>(null)
+  const voiceDraftBaseRef = useRef('')
+
+  const handleLiveVoiceStart = useCallback(() => {
+    voiceChatAtStartRef.current = activeIdRef.current
+    voiceDraftBaseRef.current = draft
+    setError(null)
+  }, [draft])
+
+  const handleLiveVoiceTranscript = useCallback((spokenSoFar: string) => {
+    if (activeIdRef.current !== voiceChatAtStartRef.current) return
+    const base = voiceDraftBaseRef.current.trim()
+    setDraft(base ? `${base}\n\n${spokenSoFar}` : spokenSoFar)
+  }, [])
+
+  const handleLiveVoiceFinal = useCallback(({ text, error: errMsg }: { text: string; error: string | null }) => {
+    const chatAtStart = voiceChatAtStartRef.current
+    const base = voiceDraftBaseRef.current.trim()
+    const words = text.trim()
+    if (!words) {
+      if (activeIdRef.current === chatAtStart) setDraft(voiceDraftBaseRef.current)
+      if (errMsg) {
+        setError(errMsg)
+      } else if (base && activeIdRef.current === chatAtStart) {
+        sendRef.current(base, { replaceDraft: true })
+      } else {
+        setError('No words were heard in that recording. Please try again or type your message.')
+      }
+      return
+    }
+    const combined = base ? `${base}\n\n${words}` : words
+    console.info('[voice:live] send', { chars: combined.length, sameChat: activeIdRef.current === chatAtStart })
+    // They moved to another chat while it was being transcribed: leave the words in the box instead of sending them there.
+    if (activeIdRef.current !== chatAtStart) setDraft((d) => (d.trim() ? `${d}\n\n${words}` : words))
+    else sendRef.current(combined, { replaceDraft: true })
+  }, [])
+
   async function sendRecording(file: File) {
     const chatAtStart = activeIdRef.current
     console.info('[voice] upload start', { bytes: file.size, type: file.type })
@@ -3697,7 +3816,7 @@ export function AgentLabChat() {
                 </Button>
               </div>
               <div className="flex items-center gap-1">
-                <VoiceButton disabled={sending || transcribing} busy={transcribing} onRecorded={(f) => void sendRecording(f)} onRecordingChange={setRecording} stopRef={stopRecordingRef} />
+                <VoiceButton disabled={sending || transcribing} busy={transcribing} liveTranscribe onLiveStart={handleLiveVoiceStart} onLiveTranscript={handleLiveVoiceTranscript} onLiveFinal={handleLiveVoiceFinal} onFinalizingChange={setTranscribing} onRecorded={(f) => void sendRecording(f)} onRecordingChange={setRecording} stopRef={stopRecordingRef} />
                 <Button
                   type="button"
                   size="icon-sm"
