@@ -8,7 +8,8 @@ import { Textarea } from '@/components/ui/textarea'
  * change history with Cursor-style restore. Self-contained and driven by props so it can be reused later; today only the Builder
  * mounts it. Live view = the harness's own edit tool calls as they stream; history/diffs = the harness's turn snapshots.
  */
-import { Check, ChevronDown, ChevronRight, Copy, Download, FileCode, FileJson, FilePlus2, FileText, Folder, FolderOpen, History, Image as ImageIcon, Pencil, RotateCcw, Save, Trash2, X } from 'lucide-react'
+import { Check, ChevronDown, ChevronRight, Copy, Download, ExternalLink, FileCode, FileJson, FilePlus2, FileText, Folder, FolderOpen, History, Image as ImageIcon, MessageSquarePlus, Pencil, RotateCcw, Save, Sparkles, Trash2, Undo2, X } from 'lucide-react'
+import { Badge } from '@/components/ui/badge'
 import { copyText } from '@/lib/copy'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
@@ -22,7 +23,7 @@ import { RedoNote, useRedo } from './redo'
 export type CodeFile = { id: string; url: string; name: string; path: string }
 
 export function CodePanel({
-  chat, files, running, live, changes, refreshChanges, onChanged, onAskAgent, explorer = false, bottomDock, mainOverride,
+  chat, files, running, live, changes, refreshChanges, onChanged, onAskAgent, explorer = false, bottomDock, mainOverride, sidePane, explorerFooter, editorDock, externalOpenFile, onOpenFileChange,
 }: {
   chat: string
   explorer?: boolean
@@ -30,6 +31,12 @@ export function CodePanel({
   bottomDock?: ReactNode
   /** Code screen only: replaces the editor column (Changes / Preview / GitHub) while the explorer stays on the left. */
   mainOverride?: ReactNode
+  /** Code screen only: companion pane (Preview / Browser / Overview) rendered beside the code editor so the code stays visible. */
+  sidePane?: ReactNode
+  /** Code screen only: shown under the file tree in the explorer column. */
+  explorerFooter?: ReactNode
+  /** Code screen only: shown under the editor/preview and above the terminal dock. */
+  editorDock?: ReactNode
   files: CodeFile[] | null
   running: boolean
   live: LiveEdit[]
@@ -37,8 +44,44 @@ export function CodePanel({
   refreshChanges: () => Promise<void>
   onChanged: () => void
   onAskAgent?: (prompt: string) => void
+  externalOpenFile?: string | null
+  onOpenFileChange?: (path: string | null) => void
 }) {
   const [open, setOpen] = useState<string | null>(null)
+  const [openTabs, setOpenTabs] = useState<string[]>([])
+  const [searchMode, setSearchMode] = useState<'name' | 'content'>('name')
+  const [inlineBusy, setInlineBusy] = useState(false)
+  const [pdfComment, setPdfComment] = useState('')
+  const loadedTextCache = useRef<Map<string, string>>(new Map())
+
+  const selectFile = (p: string) => {
+    setOpen(p)
+    setOpenTabs((prev) => (prev.includes(p) ? prev : [...prev.slice(-7), p]))
+    setTab('file')
+    setEditing(false)
+    setRenaming(false)
+    setConfirmDelete(false)
+    onOpenFileChange?.(p)
+  }
+
+  const closeTab = (p: string) => {
+    setOpenTabs((prev) => {
+      const next = prev.filter((x) => x !== p)
+      if (open === p) {
+        const fallback = next.at(-1) ?? null
+        setOpen(fallback)
+        onOpenFileChange?.(fallback)
+      }
+      return next
+    })
+  }
+
+  useEffect(() => {
+    if (externalOpenFile && byPath.has(externalOpenFile)) {
+      selectFile(externalOpenFile)
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [externalOpenFile])
   const [text, setText] = useState('')
   const [orig, setOrig] = useState('')
   const [editing, setEditing] = useState(false)
@@ -61,8 +104,15 @@ export function CodePanel({
   const tree = useMemo(() => {
     const paths = (files ?? []).map((f) => f.path)
     const q = explorer ? fileQuery.trim().toLowerCase() : ''
-    return buildTree(q ? paths.filter((x) => x.toLowerCase().includes(q)) : paths)
-  }, [files, explorer, fileQuery])
+    if (!q) return buildTree(paths)
+    if (searchMode === 'content') {
+      return buildTree(paths.filter((x) => {
+        const cached = loadedTextCache.current.get(x)
+        return x.toLowerCase().includes(q) || (cached ? cached.toLowerCase().includes(q) : false)
+      }))
+    }
+    return buildTree(paths.filter((x) => x.toLowerCase().includes(q)))
+  }, [files, explorer, fileQuery, searchMode])
   const current = live.at(-1)
   const editingPath = running && current ? norm(current.path) : null
 
@@ -202,18 +252,18 @@ export function CodePanel({
   if (files === null && !bottomDock && mainOverride === undefined) return <div className="p-4 text-sm text-muted-foreground"><HarborPulseDot />Loading files…</div>
   return (
     <div className="flex h-full min-h-0" data-builder="code-mode" data-explorer={explorer ? "1" : undefined}>
-      <div className={explorer ? "flex w-36 shrink-0 flex-col sm:w-52 lg:w-60 border-r border-[#e5edf5] bg-[#f6f9fc] text-[12px] dark:border-border dark:bg-background" : "flex w-60 shrink-0 flex-col border-r border-border bg-background text-xs max-md:w-40"}>
-        <div className="flex items-center justify-between border-b border-border px-2 py-1.5">
-          {explorer ? <span className="text-[10px] font-semibold tracking-[0.08em] text-slate-500 uppercase">Explorer</span> : <span className="font-medium text-muted-foreground">Files</span>}
+      <div className={explorer ? "flex w-[7.25rem] shrink-0 flex-col sm:w-52 lg:w-60 border-r border-[#e6edf6] bg-[#fbfcfe] text-[12px] dark:border-border dark:bg-none dark:bg-background" : "flex w-60 shrink-0 flex-col border-r border-border bg-background text-xs max-md:w-40"}>
+        <div className={explorer ? "flex h-8 items-center justify-between border-b border-[#e6edf6] bg-white px-2 py-1 sm:px-3 dark:border-border dark:bg-none" : "flex items-center justify-between border-b border-border px-2 py-1.5"}>
+          {explorer ? <span className="text-[11px] font-medium tracking-wide text-slate-500 uppercase">Explorer</span> : <span className="font-medium text-muted-foreground">Files</span>}
           <Button variant="ghost"
             type="button"
             disabled={running}
             onClick={() => { setCreating((v) => !v); setNewPath('') }}
-            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40 h-auto"
+            className="inline-flex h-6 min-h-0 min-w-0 shrink-0 items-center gap-1 rounded-lg border border-blue-200/70 bg-white/90 px-1.5 py-0 text-[11px] font-medium text-blue-700 shadow-[0_1px_2px_rgba(37,99,235,0.08)] hover:border-blue-300 hover:bg-blue-50 disabled:opacity-40 sm:rounded-full sm:px-2"
             title="New file"
             data-code-new-file
           >
-            <FilePlus2 className="size-3.5" /> New
+            <FilePlus2 className="size-3 text-blue-600" /><span className="hidden sm:inline">New</span>
           </Button>
         </div>
         {creating ? (
@@ -236,32 +286,69 @@ export function CodePanel({
           </form>
         ) : null}
         {explorer ? (
-          <div className="border-b border-[#e5edf5] px-2 py-1.5 dark:border-border">
+          <div className="border-b border-[#e6edf6] px-2 py-1.5 sm:px-2.5 dark:border-border">
             <Input
               value={fileQuery}
               onChange={(e) => setFileQuery(e.target.value)}
-              placeholder="Search files"
+              placeholder="Search files…"
               aria-label="Search files"
               data-testid="code-file-search"
-              className="h-7 rounded-md border-[#e5edf5] bg-white px-2 text-[12px] shadow-none"
+              className="h-7 rounded-md border-[#e1e8f2] bg-white px-2 text-[11px] shadow-none focus-visible:border-blue-300 sm:px-2.5 sm:text-xs"
             />
+            <div className="mt-1.5 hidden items-center gap-0.5 rounded-md border border-[#e6edf6] bg-[#f3f6fb] p-0.5 sm:flex">
+              <Button type="button" size="xs" variant={searchMode === 'name' ? 'secondary' : 'ghost'} className={searchMode === 'name' ? 'h-5 flex-1 rounded-[5px] bg-white px-2 text-[10.5px] font-medium text-blue-700 shadow-[0_1px_2px_rgba(37,99,235,0.10)] hover:bg-white' : 'h-5 flex-1 rounded-[5px] px-2 text-[10.5px] text-slate-500 hover:text-slate-800'} onClick={() => setSearchMode('name')}>By name</Button>
+              <Button type="button" size="xs" variant={searchMode === 'content' ? 'secondary' : 'ghost'} className={searchMode === 'content' ? 'h-5 flex-1 rounded-[5px] bg-white px-2 text-[10.5px] font-medium text-blue-700 shadow-[0_1px_2px_rgba(37,99,235,0.10)] hover:bg-white' : 'h-5 flex-1 rounded-[5px] px-2 text-[10.5px] text-slate-500 hover:text-slate-800'} onClick={() => setSearchMode('content')} title="Searches opened files; full-repo grep awaits Rust backend">In files</Button>
+            </div>
           </div>
         ) : null}
         <ScrollArea className="min-h-0 flex-1">
-        <div className="py-1">
-          {files === null ? <p className="flex items-center gap-1.5 p-3 text-muted-foreground"><HarborPulseDot />Loading files…</p> : tree.length ? tree.map((n) => <TreeItem key={n.path} node={n} open={open} hot={editingPath} explorer={explorer} onOpen={(p) => { setOpen(p); setTab('file'); setEditing(false); setRenaming(false); setConfirmDelete(false) }} />) : <p className="p-3 text-muted-foreground">No files yet.</p>}
+        <div className="py-1.5">
+          {files === null ? <p className="flex items-center gap-1.5 p-3 text-muted-foreground"><HarborPulseDot />Loading files…</p> : tree.length ? tree.map((n) => <TreeItem key={n.path} node={n} open={open} hot={editingPath} explorer={explorer} onOpen={selectFile} />) : explorer ? (
+            <div className="px-3 py-3 text-left" data-testid="code-explorer-empty">
+              <p className="text-xs font-medium text-slate-600">No files yet</p>
+              <p className="mt-0.5 hidden text-[11px] leading-relaxed text-slate-400 sm:block">Files appear here as the agent builds, or click New.</p>
+            </div>
+          ) : <div className="mx-2 my-2 overflow-hidden rounded-xl border border-blue-200/70 bg-white/95 text-center shadow-[0_1px_2px_rgba(15,23,42,0.04),0_10px_24px_-14px_rgba(37,99,235,0.22)]" data-testid="code-explorer-empty">
+            <div className="h-1 w-full bg-gradient-to-r from-[#2563EB] via-[#4F46E5] to-[#06B6D4]" />
+            <div className="px-2 py-2.5">
+              <span className="mx-auto mb-1.5 flex size-6 items-center justify-center rounded-lg bg-gradient-to-br from-[#2563EB] via-[#1D4ED8] to-[#06B6D4] text-white shadow-[0_6px_14px_-4px_rgba(37,99,235,0.5)]"><FolderOpen className="size-3.5" /></span>
+              <p className="text-[12px] font-semibold tracking-tight text-[#0b1f33]">No files yet</p>
+              <p className="mt-1 hidden text-[10.5px] leading-relaxed text-slate-500 sm:block">Files appear here as the agent builds, or click New.</p>
+            </div>
+          </div>}
         </div>
         </ScrollArea>
+        {explorer && explorerFooter ? explorerFooter : null}
       </div>
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div className={explorer ? "flex min-h-0 min-w-0 flex-1 flex-col" : "flex min-w-0 flex-1 flex-col"}>
        {mainOverride !== undefined ? (
         <div className="min-h-0 flex-1 overflow-hidden" data-code-main-override>{mainOverride}</div>
        ) : (
-       <div className="flex min-h-0 flex-1 flex-col">
-        <div className="flex items-center gap-1 border-b border-border bg-background px-2 py-1 text-xs">
-          <Button variant="ghost" type="button" className={cn('h-auto', 'rounded px-2 py-1', tab === 'file' ? 'bg-muted font-medium' : 'text-muted-foreground')} onClick={() => setTab('file')}>{open ? open.replace(/^out\//, '') : 'File'}</Button>
-          <Button variant="ghost" type="button" className={cn('h-auto', 'inline-flex items-center gap-1 rounded px-2 py-1', tab === 'history' ? 'bg-muted font-medium' : 'text-muted-foreground')} onClick={() => setTab('history')} data-code-tab="history">
-            <History className="size-3" /> Changes by turn
+       <div className="flex min-h-0 flex-1 overflow-hidden max-lg:flex-col">
+       <div className="flex min-h-0 min-w-0 flex-1 flex-col max-lg:min-h-[4.75rem] lg:min-w-[26rem]">
+        <div className={explorer ? "flex h-8 items-center gap-1 border-b border-[#e6edf6] bg-white px-2 text-xs dark:border-border dark:bg-none dark:bg-background" : "flex items-center gap-1 border-b border-border bg-background px-2 py-1 text-xs"}>
+          {openTabs.length > 0 ? (
+            <div className="flex min-w-0 items-center gap-0.5 overflow-x-auto" data-testid="code-editor-tabs">
+              {openTabs.map((p) => {
+                const active = tab === 'file' && open === p
+                const short = p.split('/').pop() || p
+                return (
+                  <div key={p} className={cn('inline-flex shrink-0 items-center rounded-md border text-xs', active ? 'border-[#d6e2fb] bg-[#eef4ff] font-medium text-[#0b1f33]' : 'border-transparent text-muted-foreground hover:bg-muted/70')}>
+                    <Button variant="ghost" type="button" className="h-6 rounded-md px-2 py-0 text-xs hover:bg-transparent" onClick={() => selectFile(p)} title={p.replace(/^out\//, '')}>
+                      {short}
+                    </Button>
+                    <Button variant="ghost" type="button" size="icon-xs" className="mr-0.5 size-4 rounded hover:bg-slate-200/70" aria-label={`Close ${short}`} onClick={() => closeTab(p)}>
+                      <X className="size-2.5" />
+                    </Button>
+                  </div>
+                )
+              })}
+            </div>
+          ) : (
+            <Button variant="ghost" type="button" className={cn('h-6 rounded-full px-2.5 py-0 text-[11.5px]', tab === 'file' ? 'min-h-0 min-w-0 border border-blue-200/80 bg-white font-semibold text-[#0b1f33] shadow-[0_1px_3px_rgba(37,99,235,0.12)] hover:bg-white' : 'min-h-0 min-w-0 text-slate-500 hover:bg-blue-50/60 hover:text-slate-900')} onClick={() => setTab('file')}>{open ? open.replace(/^out\//, '') : 'File'}</Button>
+          )}
+          <Button variant="ghost" type="button" className={cn('h-6 inline-flex items-center gap-1 rounded-full px-2.5 py-0 text-[11.5px]', tab === 'history' ? 'border border-blue-200/80 bg-white font-semibold text-[#0b1f33] shadow-[0_1px_3px_rgba(37,99,235,0.12)] hover:bg-white' : 'text-slate-500 hover:bg-blue-50/60 hover:text-slate-900')} onClick={() => setTab('history')} data-code-tab="history">
+            <History className="size-3 text-blue-600/80" /> Changes by turn
           </Button>
           {editingPath ? (
             <span className="ml-auto inline-flex items-center gap-1 text-primary" data-builder="agent-editing">
@@ -279,6 +366,37 @@ export function CodePanel({
                 </>
               ) : (
                 <>
+                  {onAskAgent ? (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="h-7 gap-1 px-2 text-blue-700 hover:bg-blue-50"
+                      title="Send selected lines (or current file) to agent chat"
+                      data-testid="code-send-selection"
+                      onClick={() => {
+                        const sel = typeof window !== 'undefined' ? window.getSelection()?.toString().trim() : ''
+                        const cleanPath = open.replace(/^out\//, '')
+                        if (sel) {
+                          onAskAgent(`Regarding @${cleanPath}:\n\`\`\`\n${sel.slice(0, 1200)}\n\`\`\`\n`)
+                        } else {
+                          onAskAgent(`Look at @${cleanPath}: `)
+                        }
+                      }}
+                    >
+                      <MessageSquarePlus className="size-3.5" /> <span className="max-lg:hidden">Ask agent</span>
+                    </Button>
+                  ) : null}
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="h-7 px-2"
+                    title="Open in VS Code"
+                    onClick={() => {
+                      if (typeof window !== 'undefined') window.open(`vscode://file/${encodeURI(open)}`, '_blank')
+                    }}
+                  >
+                    <ExternalLink className="size-3.5" /> <span className="max-xl:hidden">VS Code</span>
+                  </Button>
                   <Button size="sm" variant="ghost" className="h-7 px-2" onClick={() => void copyOpenFile()} title="Copy file contents" data-code-copy>
                     {copied ? <Check className="size-3.5 text-emerald-600" /> : <Copy className="size-3.5" />} <span className="max-sm:hidden">{copied ? 'Copied' : 'Copy'}</span>
                   </Button>
@@ -327,20 +445,115 @@ export function CodePanel({
                 <pre className="whitespace-pre-wrap bg-emerald-500/10 px-2 font-mono text-[11px] text-emerald-800 dark:text-emerald-300">{clip(current.new)}</pre>
               </div>
             ) : null}
+            {(() => {
+              const latest = changes?.turns?.at(-1)
+              const matchIdx = latest && open ? latest.files.findIndex((f) => norm(f.path) === norm(open)) : -1
+              if (!latest || matchIdx < 0) return null
+              const act = async (op: 'keep' | 'undo') => {
+                setInlineBusy(true)
+                try {
+                  await codeAction(chat, op, { seq: latest.seq, index: matchIdx })
+                  await refreshChanges()
+                  onChanged()
+                } finally {
+                  setInlineBusy(false)
+                }
+              }
+              return (
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-blue-200/80 bg-blue-50/70 px-3 py-1.5 text-xs dark:border-blue-500/20 dark:bg-blue-500/10" data-testid="code-inline-accept-reject">
+                  <span className="font-medium text-blue-900 dark:text-blue-200">Pending agent edit on this file</span>
+                  <div className="flex items-center gap-1.5">
+                    <Button size="xs" variant="default" className="h-6 gap-1 px-2 text-[11px]" disabled={inlineBusy || running} onClick={() => void act('keep')}>
+                      <Check className="size-3" /> Accept
+                    </Button>
+                    <Button size="xs" variant="outline" className="h-6 gap-1 px-2 text-[11px]" disabled={inlineBusy || running} onClick={() => void act('undo')}>
+                      <Undo2 className="size-3" /> Reject
+                    </Button>
+                  </div>
+                </div>
+              )
+            })()}
             {editing ? (
-              <Textarea value={text} onChange={(e) => { setText(e.target.value); if (open) drafts.current.set(open, { text: e.target.value, base: orig }) }} spellCheck={false} className="min-h-0 flex-1 resize-none bg-background p-3 font-mono text-xs leading-relaxed outline-none" data-code-editor />
+              <div className="flex min-h-0 flex-1 flex-col">
+                <div className="flex items-center justify-between border-b border-[#e5edf5] bg-[#fbfcfe] px-3 py-1 text-[11px] text-slate-500">
+                  <span>Editing {open?.replace(/^out\//, '')}</span>
+                  <Badge variant="outline" className="h-4 gap-1 text-[10px] font-normal text-slate-500"><Sparkles className="size-2.5 text-blue-600" /> AI Tab completion · Rust pending</Badge>
+                </div>
+                <HighlightedEditor value={text} filename={open ?? ''} onChange={(v) => { setText(v); if (open) drafts.current.set(open, { text: v, base: orig }) }} />
+              </div>
+            ) : open && /\.pdf$/i.test(open) ? (
+              <div className="flex min-h-0 flex-1 flex-col bg-[#fbfcfe]" data-testid="code-pdf-viewer">
+                <iframe src={byPath.get(open)?.url} title={open} className="min-h-0 flex-1 w-full border-0 bg-white" />
+                {onAskAgent ? (
+                  <form
+                    className="flex items-center gap-2 border-t border-[#e5edf5] bg-white px-3 py-2"
+                    onSubmit={(e) => {
+                      e.preventDefault()
+                      if (!pdfComment.trim()) return
+                      onAskAgent(`Comment on PDF @${open.replace(/^out\//, '')}: ${pdfComment.trim()}`)
+                      setPdfComment('')
+                    }}
+                  >
+                    <Input value={pdfComment} onChange={(e) => setPdfComment(e.target.value)} placeholder="Comment on this PDF for the agent…" className="h-7 flex-1 text-xs" />
+                    <Button type="submit" size="xs" variant="secondary" className="h-7">Send</Button>
+                  </form>
+                ) : null}
+              </div>
+            ) : open && /\.ipynb$/i.test(open) ? (
+              <div className="min-h-0 flex-1 overflow-auto bg-[#fbfcfe] p-4" data-testid="code-notebook-viewer">
+                <NotebookViewer raw={text} filename={open} onComment={onAskAgent} />
+              </div>
             ) : (
-              <div className="min-h-0 flex-1 overflow-auto bg-background p-3 font-mono text-xs leading-relaxed" data-code-viewer>
-                {open ? <HighlightedCode code={text} filename={open} /> : <span className="text-muted-foreground">Pick a file to read it.</span>}
+              <div className={explorer ? (open ? "min-h-0 flex-1 overflow-auto bg-white px-4 py-3 font-mono text-xs leading-relaxed" : "min-h-0 flex-1 overflow-hidden bg-white font-mono text-xs leading-relaxed") : "min-h-0 flex-1 overflow-auto bg-background p-3 font-mono text-xs leading-relaxed"} data-code-viewer>
+                {open ? <HighlightedCode code={text} filename={open} /> : explorer ? (
+                    <div className="flex h-full min-h-0 items-center justify-center px-3" data-testid="code-editor-empty">
+                      <div className="flex w-full max-w-[18rem] flex-col items-center px-2 py-2 text-center">
+                        <p className="font-sans text-[13px] font-medium tracking-tight text-slate-700 max-sm:text-[12.5px] dark:text-foreground">Pick a file to read it</p>
+                        <p className="mt-1 font-sans text-xs leading-relaxed text-slate-500 max-sm:text-[11px]">Choose a file in the Explorer, or press ⌘K to search.</p>
+                        <span className="mt-2 inline-flex items-center gap-1.5 font-sans text-[11px] text-slate-400 max-sm:mt-1.5" aria-hidden="true">
+                          <span className="inline-flex h-[18px] items-center rounded border border-[#e1e8f2] bg-[#f8fafd] px-1 font-mono text-[10.5px] font-medium text-slate-600">⌘K</span>
+                          <span>Search files</span>
+                        </span>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex h-full min-h-0 items-center justify-center bg-[radial-gradient(rgba(37,99,235,0.12)_1px,transparent_1px)] px-3 [background-size:20px_20px]" data-testid="code-editor-empty">
+                      <div className="flex w-full max-w-[18rem] flex-col items-center overflow-hidden rounded-xl border border-blue-200/75 bg-white/95 text-center shadow-[0_1px_2px_rgba(15,23,42,0.04),0_20px_44px_-20px_rgba(37,99,235,0.28)] backdrop-blur-sm dark:border-border dark:bg-card">
+                        <div className="h-1 w-full bg-gradient-to-r from-[#2563EB] via-[#4F46E5] to-[#06B6D4] max-sm:hidden" />
+                        <div className="flex flex-col items-center px-4 py-3 sm:px-5 sm:py-4">
+                          <span className="mb-2 hidden size-8 items-center justify-center rounded-lg bg-gradient-to-br from-[#2563EB] via-[#1D4ED8] to-[#06B6D4] text-white shadow-[0_6px_16px_-6px_rgba(37,99,235,0.5)] sm:flex">
+                            <FileCode className="size-4" />
+                          </span>
+                          <span className="mb-1.5 hidden rounded-full border border-blue-100 bg-blue-50/80 px-2.5 py-0.5 font-sans text-[10px] font-semibold tracking-wide text-blue-700 uppercase sm:inline-block">Workspace Editor</span>
+                          <p className="font-sans text-[13px] font-semibold tracking-tight text-[#0b1f33] max-sm:text-[12.5px] dark:text-foreground">Pick a file to read it</p>
+                          <p className="mt-1 font-sans text-[12px] leading-relaxed text-slate-500 max-sm:text-[11px]">Choose a file in the Explorer, or press ⌘K to search.</p>
+                          <span className="mt-2 inline-flex items-center gap-1.5 font-sans text-[10.5px] text-slate-400 max-sm:mt-1.5" aria-hidden="true">
+                            <span className="inline-flex h-5 items-center rounded-md border border-blue-200/80 bg-blue-50/60 px-1.5 font-mono text-[10.5px] font-semibold text-blue-700 shadow-[0_1px_0_rgba(37,99,235,0.12)]">⌘K</span>
+                            <span>Search files</span>
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  )}
               </div>
             )}
           </div>
         ) : (
-          <TurnHistory chat={chat} changes={changes} running={running} refresh={refreshChanges} onRestored={() => { setReload((r) => r + 1); onChanged() }} />
+          <TurnHistory chat={chat} changes={changes} running={running} refresh={refreshChanges} onRestored={() => { setReload((r) => r + 1); onChanged() }} onCommentDiff={onAskAgent} />
         )}
+       {editorDock}
+       {bottomDock}
+       </div>
+       {sidePane ? (
+        <div
+          className="flex min-h-0 w-[34%] min-w-[220px] max-w-[272px] shrink flex-col overflow-hidden border-l border-[#e5edf5] bg-white max-lg:h-[38%] max-lg:min-h-0 max-lg:w-full max-lg:min-w-0 max-lg:max-w-none max-lg:shrink-0 max-lg:border-t max-lg:border-l-0 dark:border-border dark:bg-card"
+          data-testid="code-companion-pane"
+        >
+          {sidePane}
+        </div>
+       ) : null}
        </div>
        )}
-       {bottomDock}
       </div>
     </div>
   )
@@ -362,7 +575,7 @@ function fileTypeIcon(name: string) {
 
 function TreeItem({ node, open, hot, onOpen, depth = 0, explorer = false }: { node: TreeNode; open: string | null; hot: string | null; onOpen: (p: string) => void; depth?: number; explorer?: boolean }) {
   const [expanded, setExpanded] = useState(depth < 2)
-  const pad = { paddingLeft: (explorer ? 4 : 8) + depth * (explorer ? 12 : 12) }
+  const pad = { paddingLeft: (explorer ? 12 : 8) + depth * 12 }
   if (node.children) {
     return (
       <div>
@@ -374,12 +587,12 @@ function TreeItem({ node, open, hot, onOpen, depth = 0, explorer = false }: { no
           <span className="truncate">{node.name}</span>
         </Button>
         ) : (
-        <button type="button" style={pad} className={explorer ? "relative flex h-[22px] w-full items-center gap-1 rounded-none pr-2 text-left text-[12px] leading-none text-slate-700 hover:bg-slate-200/70 dark:text-foreground dark:hover:bg-muted" : "flex w-full items-center gap-1 py-1 pr-2 text-left hover:bg-muted"} onClick={() => setExpanded((e) => !e)}>
+        <Button variant="ghost" type="button" style={pad} className={explorer ? "relative flex h-[22px] w-full items-center gap-1 rounded-none pr-2 text-left text-[12px] leading-none text-slate-700 hover:bg-slate-200/70 dark:text-foreground dark:hover:bg-muted" : "flex h-auto w-full justify-start gap-1 rounded-none px-0 py-1 pr-2 text-left text-xs font-normal hover:bg-muted"} onClick={() => setExpanded((e) => !e)}>
           {explorer && depth > 0 ? <span aria-hidden className="pointer-events-none absolute inset-y-0 border-l border-slate-200" style={{ left: 10 + (depth - 1) * 12 }} /> : null}
           {expanded ? <ChevronDown className="size-3 shrink-0 text-slate-500" /> : <ChevronRight className="size-3 shrink-0 text-slate-500" />}
           {expanded ? <FolderOpen className="size-3.5 shrink-0 text-amber-600/90" /> : <Folder className="size-3.5 shrink-0 text-amber-600/90" />}
           <span className="truncate">{node.name}</span>
-        </button>
+        </Button>
         )}
         {expanded ? node.children.map((c) => <TreeItem key={c.path} node={c} open={open} hot={hot} onOpen={onOpen} depth={depth + 1} explorer={explorer} />) : null}
       </div>
@@ -396,19 +609,21 @@ function TreeItem({ node, open, hot, onOpen, depth = 0, explorer = false }: { no
       {hot === node.path ? <span className="ml-auto size-1.5 shrink-0 animate-pulse rounded-full bg-primary" aria-label="Agent is editing" /> : null}
     </Button>
     ) : (
-    <button type="button" style={pad} onClick={() => onOpen(node.path)} title={node.path} className={explorer ? cn('relative flex h-[22px] w-full items-center gap-1 rounded-none pr-2 text-left text-[12px] leading-none hover:bg-slate-200/70 dark:hover:bg-muted', selected && 'bg-[#cfe3fb] text-slate-900 dark:bg-blue-500/25') : cn('flex w-full items-center gap-1.5 py-1 pr-2 text-left hover:bg-muted', selected && 'bg-muted font-medium')} data-file={node.path}>
+    <Button variant="ghost" type="button" style={pad} onClick={() => onOpen(node.path)} title={node.path} className={explorer ? cn('relative flex h-[22px] w-full items-center gap-1 rounded-none pr-2 text-left text-[12px] leading-none hover:bg-slate-200/70 dark:hover:bg-muted', selected && 'bg-[#cfe3fb] text-slate-900 dark:bg-blue-500/25') : cn('flex h-auto w-full justify-start gap-1.5 rounded-none px-0 py-1 pr-2 text-left text-xs font-normal hover:bg-muted', selected && 'bg-muted font-medium')} data-file={node.path}>
       {explorer && depth > 0 ? <span aria-hidden className="pointer-events-none absolute inset-y-0 border-l border-slate-200" style={{ left: 10 + (depth - 1) * 12 }} /> : null}
       {explorer ? <span className="inline-block w-3 shrink-0" /> : null}
       {explorer ? fileTypeIcon(node.name) : <FileCode className="size-3.5 shrink-0 text-muted-foreground" />}
       <span className="truncate">{node.name}</span>
       {hot === node.path ? <span className="ml-auto size-1.5 shrink-0 animate-pulse rounded-full bg-primary" aria-label="Agent is editing" /> : null}
-    </button>
+    </Button>
     )
   )
 }
 
 /** Per-turn checkpoints: each agent turn's files with their diffs, and "Restore to before this turn" (code only). */
-function TurnHistory({ chat, changes, running, refresh, onRestored }: { chat: string; changes: ChangesState | null; running: boolean; refresh: () => Promise<void>; onRestored: () => void }) {
+function TurnHistory({ chat, changes, running, refresh, onRestored, onCommentDiff }: { chat: string; changes: ChangesState | null; running: boolean; refresh: () => Promise<void>; onRestored: () => void; onCommentDiff?: (prompt: string) => void }) {
+  const [commentTarget, setCommentTarget] = useState<string | null>(null)
+  const [commentText, setCommentText] = useState('')
   const [openKey, setOpenKey] = useState<string | null>(null)
   const [confirm, setConfirm] = useState<number | null>(null)
   const [busy, setBusy] = useState(false)
@@ -500,7 +715,35 @@ function TurnHistory({ chat, changes, running, refresh, onRestored }: { chat: st
                     <span className="text-emerald-600">+{f.added ?? 0}</span>
                     <span className="text-red-600">−{f.deleted ?? 0}</span>
                   </Button>
-                  {openKey === k ? <div className="px-2 pb-2"><DiffView chat={chat} seq={t.seq} index={i} state={changes} /></div> : null}
+                  {openKey === k ? (
+                    <div className="px-2 pb-2">
+                      <DiffView chat={chat} seq={t.seq} index={i} state={changes} />
+                      {onCommentDiff ? (
+                        <div className="mt-1.5 flex items-center gap-1.5">
+                          {commentTarget === k ? (
+                            <form
+                              className="flex flex-1 items-center gap-1.5"
+                              onSubmit={(e) => {
+                                e.preventDefault()
+                                if (!commentText.trim()) return
+                                onCommentDiff(`Diff line comment on @${(f.display || f.path).replace(/^out\//, '')}: ${commentText.trim()}`)
+                                setCommentText('')
+                                setCommentTarget(null)
+                              }}
+                            >
+                              <Input value={commentText} onChange={(e) => setCommentText(e.target.value)} placeholder="Add a line comment on this diff…" className="h-7 flex-1 text-xs" autoFocus />
+                              <Button type="submit" size="xs" className="h-7">Add</Button>
+                              <Button type="button" size="xs" variant="ghost" className="h-7" onClick={() => setCommentTarget(null)}>Cancel</Button>
+                            </form>
+                          ) : (
+                            <Button type="button" size="xs" variant="outline" className="h-6 gap-1 text-[11px]" onClick={() => setCommentTarget(k)}>
+                              <MessageSquarePlus className="size-3" /> Add diff comment
+                            </Button>
+                          )}
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : null}
                 </li>
               )
             })}
@@ -652,6 +895,42 @@ function tokenizeCodeLine(line: string): Array<{ text: string; cls?: string }> {
   return tokens
 }
 
+/** Edit mode with the same front-end tokenizer as the read view, drawn behind a transparent textarea. */
+function HighlightedEditor({ value, filename, onChange }: { value: string; filename: string; onChange: (v: string) => void }) {
+  const preRef = useRef<HTMLPreElement>(null)
+  const highlight = /\.(tsx?|jsx?|css|scss|html?|json|mjs|cjs)$/i.test(filename)
+  const lines = useMemo(() => value.split('\n'), [value])
+  const sync = (el: HTMLTextAreaElement) => {
+    if (!preRef.current) return
+    preRef.current.scrollTop = el.scrollTop
+    preRef.current.scrollLeft = el.scrollLeft
+  }
+  return (
+    <div className="relative min-h-0 flex-1 overflow-hidden bg-background" data-testid="code-editor-highlighted">
+      <pre ref={preRef} aria-hidden className="pointer-events-none absolute inset-0 m-0 overflow-hidden p-3 font-mono text-xs leading-relaxed whitespace-pre text-foreground" data-syntax-highlighted={highlight ? '1' : '0'}>
+        {lines.map((line, idx) => (
+          <div key={idx} className="whitespace-pre">
+            {highlight
+              ? tokenizeCodeLine(line).map((t, ti) => (t.cls ? <span key={ti} className={t.cls}>{t.text}</span> : <span key={ti}>{t.text}</span>))
+              : line}
+            {line.length === 0 ? ' ' : ''}
+          </div>
+        ))}
+      </pre>
+      <Textarea
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        onScroll={(e) => sync(e.currentTarget)}
+        spellCheck={false}
+        wrap="off"
+        data-code-editor
+        style={{ backgroundColor: "transparent" }}
+        className="absolute inset-0 field-sizing-fixed h-full min-h-0 w-full resize-none overflow-auto rounded-none border-0 bg-transparent p-3 font-mono text-xs leading-relaxed whitespace-pre text-transparent caret-[#0b1f33] shadow-none outline-none selection:bg-blue-200/60 focus-visible:border-0 focus-visible:ring-0 md:text-xs dark:bg-transparent"
+      />
+    </div>
+  )
+}
+
 function HighlightedCode({ code, filename }: { code: string; filename: string }) {
   const lines = useMemo(() => code.split('\n'), [code])
   const highlight = /\.(tsx?|jsx?|css|scss|html?|json|mjs|cjs)$/i.test(filename)
@@ -670,5 +949,42 @@ function HighlightedCode({ code, filename }: { code: string; filename: string })
         ))}
       </code>
     </pre>
+  )
+}
+
+
+function NotebookViewer({ raw, filename, onComment }: { raw: string; filename: string; onComment?: (prompt: string) => void }) {
+  let cells: Array<{ cell_type?: string; source?: string[] | string }> = []
+  try {
+    const parsed = JSON.parse(raw)
+    if (Array.isArray(parsed?.cells)) cells = parsed.cells
+  } catch {
+    return <HighlightedCode code={raw} filename={filename} />
+  }
+  return (
+    <div className="mx-auto max-w-3xl space-y-3">
+      <div className="flex items-center justify-between text-xs text-slate-500">
+        <span className="font-medium text-[#0b1f33]">Jupyter Notebook · {cells.length} cells</span>
+      </div>
+      {cells.map((c, idx) => {
+        const src = Array.isArray(c.source) ? c.source.join('') : String(c.source ?? '')
+        const isCode = c.cell_type === 'code'
+        return (
+          <div key={idx} className="overflow-hidden rounded-xl border border-[#e5edf5] bg-white shadow-2xs">
+            <div className="flex items-center justify-between border-b border-[#e5edf5] bg-[#fbfcfe] px-3 py-1 text-[11px] text-slate-500">
+              <span>{isCode ? `Code [${idx + 1}]` : `Markdown [${idx + 1}]`}</span>
+              {onComment ? (
+                <Button size="xs" variant="ghost" className="h-5 px-1.5 text-[10.5px]" onClick={() => onComment(`Regarding cell ${idx + 1} in @${filename.replace(/^out\//, '')}: `)}>
+                  Comment
+                </Button>
+              ) : null}
+            </div>
+            <div className="p-3">
+              {isCode ? <HighlightedCode code={src} filename="cell.py" /> : <p className="whitespace-pre-wrap font-sans text-xs leading-relaxed text-slate-700">{src}</p>}
+            </div>
+          </div>
+        )
+      })}
+    </div>
   )
 }

@@ -28,7 +28,7 @@ use tokio_stream::{Stream, StreamExt};
 const JOBS_ROOT: &str = "/opt/agent/workspace/jobs";
 const CUSTOMERS_ROOT: &str = "/opt/agentlab-clean/chats/customers";
 const MAX_SESSIONS: usize = 12;
-const REPLAY_LIMIT: usize = 240_000;
+const REPLAY_LIMIT: usize = 64_000;
 const OUTPUT_CAP: usize = 48_000;
 
 #[derive(Clone)]
@@ -45,6 +45,7 @@ struct Session {
     child: Mutex<libc::pid_t>,
     replay: Mutex<Vec<u8>>,
     tx: broadcast::Sender<Vec<u8>>,
+    size: Mutex<(u16, u16)>,
     alive: Mutex<bool>,
     last_used: Mutex<Instant>,
 }
@@ -114,6 +115,7 @@ struct OpenBody {
     project: String,
     cols: Option<u16>,
     rows: Option<u16>,
+    fresh: Option<bool>,
 }
 
 fn valid_project_id(id: &str) -> bool {
@@ -167,26 +169,42 @@ async fn open_session(State(app): State<App>, headers: HeaderMap, Json(body): Js
         Err(e) => return (StatusCode::FORBIDDEN, Json(json!({"error": e}))).into_response(),
     };
 
+    let cols = body.cols.unwrap_or(100).clamp(20, 400);
+    let rows = body.rows.unwrap_or(30).clamp(8, 200);
+    let want_fresh = body.fresh.unwrap_or(false);
+
     {
         let mut sessions = app.sessions.lock().unwrap();
         sessions.retain(|_, s| *s.alive.lock().unwrap());
-        if let Some(existing) = sessions.values().find(|s| s.project == body.project && *s.alive.lock().unwrap()) {
-            *existing.last_used.lock().unwrap() = Instant::now();
-            return Json(json!({
-                "session": existing.id,
-                "project": existing.project,
-                "cwd": dir.to_string_lossy(),
-                "reused": true
-            }))
-            .into_response();
+        if !want_fresh {
+            if let Some(existing) = sessions.values().find(|s| s.project == body.project && *s.alive.lock().unwrap()) {
+                *existing.last_used.lock().unwrap() = Instant::now();
+                let mut sz = existing.size.lock().unwrap();
+                if *sz != (cols, rows) {
+                    let ws = libc::winsize {
+                        ws_row: rows,
+                        ws_col: cols,
+                        ws_xpixel: 0,
+                        ws_ypixel: 0,
+                    };
+                    let file = existing.writer.lock().unwrap();
+                    if unsafe { libc::ioctl(file.as_raw_fd(), libc::TIOCSWINSZ, &ws) } == 0 {
+                        *sz = (cols, rows);
+                    }
+                }
+                return Json(json!({
+                    "session": existing.id,
+                    "project": existing.project,
+                    "cwd": dir.to_string_lossy(),
+                    "reused": true
+                }))
+                .into_response();
+            }
         }
         if sessions.len() >= MAX_SESSIONS {
             return (StatusCode::TOO_MANY_REQUESTS, Json(json!({"error": "too many terminals"}))).into_response();
         }
     }
-
-    let cols = body.cols.unwrap_or(100).clamp(20, 400);
-    let rows = body.rows.unwrap_or(30).clamp(8, 200);
     match spawn_pty(&dir, uid, gid, cols, rows) {
         Ok((master, writer, child)) => {
             let id = new_id();
@@ -199,6 +217,7 @@ async fn open_session(State(app): State<App>, headers: HeaderMap, Json(body): Js
                 child: Mutex::new(child),
                 replay: Mutex::new(Vec::new()),
                 tx,
+                size: Mutex::new((cols, rows)),
                 alive: Mutex::new(true),
                 last_used: Mutex::new(Instant::now()),
             });
@@ -415,9 +434,17 @@ async fn resize_session(
     let Some(session) = lookup(&app, &id) else {
         return (StatusCode::NOT_FOUND, Json(json!({"error": "unknown terminal"}))).into_response();
     };
+    let cols = body.cols.clamp(20, 400);
+    let rows = body.rows.clamp(8, 200);
+    {
+        let sz = session.size.lock().unwrap();
+        if *sz == (cols, rows) {
+            return Json(json!({"ok": true, "unchanged": true})).into_response();
+        }
+    }
     let ws = libc::winsize {
-        ws_row: body.rows.clamp(8, 200),
-        ws_col: body.cols.clamp(20, 400),
+        ws_row: rows,
+        ws_col: cols,
         ws_xpixel: 0,
         ws_ypixel: 0,
     };
@@ -426,6 +453,7 @@ async fn resize_session(
     if rc != 0 {
         return (StatusCode::BAD_GATEWAY, Json(json!({"error": "resize failed"}))).into_response();
     }
+    *session.size.lock().unwrap() = (cols, rows);
     Json(json!({"ok": true})).into_response()
 }
 
@@ -461,7 +489,11 @@ fn async_stream(
     replay: Vec<u8>,
     rx: broadcast::Receiver<Vec<u8>>,
 ) -> impl Stream<Item = Result<Event, Infallible>> {
-    let first = tokio_stream::once(Ok(Event::default().event("out").data(b64(&replay))));
+    let first = tokio_stream::iter(if replay.is_empty() {
+        Vec::new()
+    } else {
+        vec![Ok(Event::default().event("replay").data(b64(&replay)))]
+    });
     let rest = BroadcastStream::new(rx).filter_map(|item| match item {
         Ok(chunk) => Some(Ok(Event::default().event("out").data(b64(&chunk)))),
         Err(_) => None,
@@ -499,7 +531,7 @@ fn reap(app: &App) {
     let stale: Vec<String> = sessions
         .iter()
         .filter(|(_, s)| {
-            !*s.alive.lock().unwrap() || s.last_used.lock().unwrap().elapsed() > Duration::from_secs(60 * 60 * 6)
+            !*s.alive.lock().unwrap() || s.last_used.lock().unwrap().elapsed() > Duration::from_secs(60 * 30)
         })
         .map(|(id, _)| id.clone())
         .collect();

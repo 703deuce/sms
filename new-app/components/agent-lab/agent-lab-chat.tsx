@@ -1,7 +1,7 @@
 'use client'
 import { agentFileUrl } from '@/lib/agent-lab/file-url'
 
-import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, Fragment, useState, type ReactNode } from 'react'
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import { ArrowDown, ArrowUp, Bot, Check, CheckCircle2, ChevronDown, ChevronRight, Compass, Copy, FileText, Flag, Folder, KeyRound, Loader2, Menu, MessageSquare, MessagesSquare, Monitor, Mic, MoreHorizontal, Paperclip, Plug, Plus, RefreshCw, Send, Settings2, ShieldCheck, SkipForward, Sparkles, Square, SquarePen, Terminal, User, X } from 'lucide-react'
@@ -277,7 +277,8 @@ function CopyButton({ text }: { text: string }) {
     if (timer.current) clearTimeout(timer.current)
   }, [])
   return (
-    <button
+    <Button
+      variant="ghost"
       type="button"
       aria-label={copied ? 'Copied' : 'Copy message'}
       title={copied ? 'Copied' : 'Copy message'}
@@ -289,10 +290,10 @@ function CopyButton({ text }: { text: string }) {
           timer.current = setTimeout(() => setCopied(false), 1600)
         })
       }}
-      className="inline-flex size-11 items-center justify-center rounded text-muted-foreground transition hover:bg-muted hover:text-foreground md:size-5 lg:opacity-0 lg:group-hover:opacity-100 lg:focus-visible:opacity-100"
+      className="inline-flex size-11 items-center justify-center rounded border-0 bg-transparent p-0 text-muted-foreground shadow-none transition hover:bg-muted hover:text-foreground md:size-5 lg:opacity-0 lg:group-hover:opacity-100 lg:focus-visible:opacity-100"
     >
       {copied ? <Check className="size-5 text-success md:size-3" /> : <Copy className="size-5 md:size-3" />}
-    </button>
+    </Button>
   )
 }
 
@@ -607,7 +608,7 @@ const PLAIN_ERROR = 'Something went wrong on our side; please try again'
  * The customer's thread: their messages, the agent's answers, and nothing in between. Tool calls and the agent's step-by-step
  * narration are not rows here; they feed the one status line (ProgressDock). A finished turn gets a small "What I did" summary.
  */
-export function CustomerThread({ items, live = false, endedBadly = false, onMakeReusable }: { items: Item[]; live?: boolean; endedBadly?: boolean; onMakeReusable?: (lines: string[]) => void }) {
+export function CustomerThread({ items, live = false, endedBadly = false, onMakeReusable, renderAction, renderHiddenMessage }: { items: Item[]; live?: boolean; endedBadly?: boolean; onMakeReusable?: (lines: string[]) => void; renderAction?: (item: Item) => ReactNode; renderHiddenMessage?: (item: Item) => ReactNode }) {
   const [shown, setShown] = useState(THREAD_WINDOW)
   const turns = splitTurns(items)
   const out: ReactNode[] = []
@@ -620,10 +621,21 @@ export function CustomerThread({ items, live = false, endedBadly = false, onMake
           out.push(<SystemNote key={item.id} text={item.text} />)
           return
         }
-        if (item.role === 'agent' && !keep.has(item.id)) return
+        if (item.role === 'agent' && !keep.has(item.id)) {
+          if (renderHiddenMessage) {
+            const note = renderHiddenMessage(item)
+            if (note) out.push(<Fragment key={`hidden-${item.id}`}>{note}</Fragment>)
+          }
+          return
+        }
         const waiting = turnLive && item === items[items.length - 1] && item.role === 'user' && !item.pending && items.some((x, j) => j < items.length - 1 && (x.type !== 'message' || x.role === 'agent'))
         const turnSources = item.role === 'agent' ? extractTurnEvidence(turn, item.text) : undefined
         out.push(<ChatMessage key={item.id} item={item} waiting={waiting} sources={turnSources} />)
+        return
+      }
+      if (item.type === 'action' && renderAction) {
+        const extra = renderAction(item)
+        if (extra) out.push(<Fragment key={`action-${item.id}`}>{extra}</Fragment>)
         return
       }
       if (item.type === 'files') {
@@ -649,9 +661,9 @@ export function CustomerThread({ items, live = false, endedBadly = false, onMake
   return (
     <>
       {hidden ? (
-        <button type="button" className="self-center rounded-md border border-border px-3 py-1 text-xs text-muted-foreground hover:bg-muted" onClick={() => setShown((n) => n + THREAD_WINDOW)}>
+        <Button variant="outline" type="button" className="h-auto self-center rounded-md border border-border bg-transparent px-3 py-1 text-xs font-normal text-muted-foreground shadow-none hover:bg-muted" onClick={() => setShown((n) => n + THREAD_WINDOW)}>
           Show earlier ({hidden})
-        </button>
+        </Button>
       ) : null}
       {hidden ? out.slice(hidden) : out}
     </>

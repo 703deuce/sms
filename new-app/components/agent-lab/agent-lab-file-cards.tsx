@@ -1,6 +1,7 @@
 'use client'
 
 import { useState } from 'react'
+import { Button } from '@/components/ui/button'
 import { Download, ExternalLink, FileText, Film } from 'lucide-react'
 import { DocPreview, docPreviewKind } from '@/components/agent-lab/agent-lab-doc-preview'
 
@@ -22,9 +23,9 @@ export function VideoPlayer({ url, downloadUrl, title, className, inline }: { ur
       <div className="flex items-center gap-3 rounded-lg bg-muted px-3 py-3 text-xs">
         <Film className="size-4 shrink-0 text-muted-foreground" />
         <span className="min-w-0 flex-1">Full-quality video. Download it to watch.</span>
-        <a className="flex items-center gap-1 rounded-md bg-primary px-2.5 py-1.5 font-medium text-primary-foreground" href={downloadUrl}>
+        <Button render={<a href={downloadUrl} />} nativeButton={false} className="flex h-auto items-center gap-1 rounded-md bg-primary px-2.5 py-1.5 text-xs font-medium text-primary-foreground shadow-none">
           <Download className="size-3" /> Download
-        </a>
+        </Button>
       </div>
     )
   }
@@ -71,13 +72,13 @@ function FileCard({ f }: { f: DeliveredFile }) {
         </div>
         <div className="grid grid-flow-col auto-cols-fr gap-2 sm:flex sm:shrink-0">
           {f.kind === 'other' ? (
-            <a href={f.url} target="_blank" rel="noopener" className="flex h-11 items-center justify-center gap-1.5 rounded-xl border border-border px-3 text-sm font-medium hover:bg-muted/60 sm:h-8 sm:rounded-lg sm:px-2.5 sm:text-xs sm:font-normal">
+            <Button variant="outline" render={<a href={f.url} target="_blank" rel="noopener" />} nativeButton={false} className="flex h-11 items-center justify-center gap-1.5 rounded-xl border border-border bg-transparent px-3 text-sm font-medium shadow-none hover:bg-muted/60 sm:h-8 sm:rounded-lg sm:px-2.5 sm:text-xs sm:font-normal">
               Open <ExternalLink className="size-3.5 sm:size-3" />
-            </a>
+            </Button>
           ) : null}
-          <a href={f.downloadUrl} className="flex h-11 items-center justify-center gap-1.5 rounded-xl bg-primary px-3 text-sm font-medium text-primary-foreground sm:h-8 sm:rounded-lg sm:px-2.5 sm:text-xs">
+          <Button render={<a href={f.downloadUrl} />} nativeButton={false} className="flex h-11 items-center justify-center gap-1.5 rounded-xl bg-primary px-3 text-sm font-medium text-primary-foreground shadow-none sm:h-8 sm:rounded-lg sm:px-2.5 sm:text-xs">
             <Download className="size-3.5 sm:size-3" /> Download
-          </a>
+          </Button>
         </div>
       </div>
     </div>

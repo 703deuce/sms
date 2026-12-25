@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import { Loader2, Send } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
 
 export type QuestionOption = { label: string; description?: string }
@@ -60,30 +61,32 @@ export function AgentQuestionCard({ chat, pending, className }: { chat: string; 
                 {q.options.map((o) => {
                   const on = (picks[q.id] ?? []).includes(o.label)
                   return (
-                    <button
+                    <Button
+                      variant="outline"
                       key={o.label}
                       type="button"
                       disabled={busy}
                       title={o.description}
                       onClick={() => (plan || (!q.multiSelect && pending.questions.length === 1 && !custom[q.id]?.trim()) ? void send({ [q.id]: [o.label] }) : toggle(q, o.label))}
-                      className={cn('rounded-full border px-3 py-1 text-left text-xs', on ? 'border-primary bg-primary text-primary-foreground' : 'border-border bg-background hover:bg-muted')}
+                      className={cn('h-auto rounded-full border px-3 py-1 text-left text-xs font-normal whitespace-normal shadow-none', on ? 'border-primary bg-primary text-primary-foreground hover:bg-primary hover:text-primary-foreground' : 'border-border bg-background hover:bg-muted')}
                       data-option={o.label}
+                      aria-pressed={on}
                     >
                       {o.label}
                       {o.description ? <span className="block text-[11px] opacity-70">{o.description}</span> : null}
-                    </button>
+                    </Button>
                   )
                 })}
               </div>
             ) : null}
-            <input
+            <Input
               value={custom[q.id] ?? ''}
               onChange={(e) => setCustom((m) => ({ ...m, [q.id]: e.target.value }))}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !busy && ready) void send()
               }}
               placeholder={plan ? 'Or say what to change…' : q.options?.length ? 'Or type your own answer…' : 'Type your answer…'}
-              className="rounded-lg border border-border bg-background px-2 py-1.5 text-sm"
+              className="h-auto rounded-lg border border-border bg-background px-2 py-1.5 text-sm shadow-none md:text-sm dark:bg-background"
               data-question-input={q.id}
             />
           </div>

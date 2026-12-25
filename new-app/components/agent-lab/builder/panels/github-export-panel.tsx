@@ -4,7 +4,9 @@ import { useCallback, useEffect, useState } from 'react'
 import { Check, CheckCircle2, Download, ExternalLink, GitBranch, GitCommit, Lock, Plus, RefreshCw, Upload } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
-import { HarborCheckbox, HarborShimmer } from '../harbor-ui'
+import { HarborShimmer } from '../harbor-ui'
+import { Checkbox } from '@/components/ui/checkbox'
+import { Label } from '@/components/ui/label'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 
@@ -347,9 +349,10 @@ export function GitHubExportPanel({
                   placeholder="my-project"
                   className="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-xs outline-none focus:border-blue-400 max-md:h-11"
                 />
-                <HarborCheckbox checked={isPrivate} onChange={setIsPrivate}>
+                <Label className="inline-flex cursor-pointer items-center gap-2 text-xs font-normal text-slate-600 max-md:min-h-11">
+                  <Checkbox checked={isPrivate} onCheckedChange={(v) => setIsPrivate(Boolean(v))} className="border-slate-300 bg-white data-checked:border-blue-600 data-checked:bg-blue-600" />
                   <Lock className="size-3 text-slate-400" /> Private repository
-                </HarborCheckbox>
+                </Label>
                 <Button type="submit" size="sm" disabled={busy || !newRepoName.trim()} className="w-full bg-blue-600 text-xs text-white hover:bg-blue-700 max-md:h-11">
                   Create & Link Repo
                 </Button>
@@ -403,9 +406,10 @@ export function GitHubExportPanel({
                     {status.linkedRepo.branch || 'main'}
                   </span>
                 </div>
-                <HarborCheckbox checked={autoPush} onChange={setAutoPush}>
+                <Label className="inline-flex cursor-pointer items-center gap-2 text-xs font-normal text-slate-600 max-md:min-h-11">
+                  <Checkbox checked={autoPush} onCheckedChange={(v) => setAutoPush(Boolean(v))} className="border-slate-300 bg-white data-checked:border-blue-600 data-checked:bg-blue-600" />
                   Auto-Push on Every Publish
-                </HarborCheckbox>
+                </Label>
               </div>
 
               <div className="flex flex-wrap gap-2">

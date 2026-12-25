@@ -7,6 +7,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Check, ChevronRight, Circle, Loader2, Sparkles, Square, Terminal } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { Button } from '@/components/ui/button'
 import { deriveProgress, fmtClock, narrationLine, parseEventTime, type PlanStep, type ProgressItem } from '@/lib/agent-lab/progress'
 import { AgentAvatar } from '@/components/agent-lab/team/agent-avatar'
 
@@ -315,18 +316,18 @@ export function TurnSummary({ lines, onMakeReusable }: { lines: string[]; onMake
   if (!lines.length) return null
   return (
     <div className="-mt-2 flex max-w-full flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground/90 md:ml-9 md:max-w-[80%]" data-testid="turn-summary">
-      <button type="button" className="flex items-center gap-1 hover:text-foreground" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+      <Button variant="ghost" type="button" className="flex h-auto items-center gap-1 rounded-none border-0 bg-transparent p-0 text-xs font-normal text-muted-foreground/90 shadow-none hover:bg-transparent hover:text-foreground" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
         <ChevronRight className={cn('size-3 transition-transform', open && 'rotate-90')} /> What I did
-      </button>
+      </Button>
       {open ? (
         <ul className="mt-1 flex basis-full flex-col gap-0.5 border-l border-border pl-3">
           {lines.map((l, i) => <li key={i}>{l}</li>)}
         </ul>
       ) : null}
       {onMakeReusable ? (
-        <button type="button" className="flex items-center gap-1 transition-colors hover:text-foreground" onClick={onMakeReusable} title="Ask the agent to save this job as a skill it can run again">
+        <Button variant="ghost" type="button" className="flex h-auto items-center gap-1 rounded-none border-0 bg-transparent p-0 text-xs font-normal text-muted-foreground/90 shadow-none transition-colors hover:bg-transparent hover:text-foreground" onClick={onMakeReusable} title="Ask the agent to save this job as a skill it can run again">
           <Sparkles className="size-3" /> Turn this into a reusable skill
-        </button>
+        </Button>
       ) : null}
     </div>
   )

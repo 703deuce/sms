@@ -3,6 +3,7 @@
 import { useSyncExternalStore } from 'react'
 import { Loader2, Square, Volume2 } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { Button } from '@/components/ui/button'
 
 /**
  * Read one chat bubble aloud (Kokoro, voice af_heart, on the agent server via /api/agent-lab/voice/speak).
@@ -131,15 +132,16 @@ export function ReadAloudButton({ id, text, className }: { id: string; text: str
   const label = busy ? 'Stop reading aloud' : 'Read aloud'
   return (
     <span className={cn('inline-flex items-center gap-1', className)}>
-      <button
+      <Button
+        variant="ghost"
         type="button"
         aria-label={label}
         title={phase === 'error' ? s.error : label}
         onClick={() => (busy ? stop() : void play(id, text))}
-        className={cn("inline-flex size-11 items-center justify-center rounded-md text-muted-foreground transition hover:bg-muted hover:text-foreground md:size-6", !busy && "lg:opacity-0 lg:group-hover:opacity-100 lg:focus-visible:opacity-100")}
+        className={cn("inline-flex size-11 items-center justify-center rounded-md border-0 bg-transparent p-0 text-muted-foreground shadow-none transition hover:bg-muted hover:text-foreground md:size-6", !busy && "lg:opacity-0 lg:group-hover:opacity-100 lg:focus-visible:opacity-100")}
       >
         {phase === 'loading' ? <Loader2 className="size-5 animate-spin md:size-3" /> : phase === 'playing' ? <Square className="size-5 md:size-3" /> : <Volume2 className="size-5 md:size-3" />}
-      </button>
+      </Button>
       {phase === 'error' ? <span className="text-[10px] text-destructive">{s.error}</span> : null}
     </span>
   )

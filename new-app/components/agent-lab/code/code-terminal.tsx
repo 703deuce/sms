@@ -1,19 +1,15 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import { X } from 'lucide-react'
+import { Layers, Maximize2, Minimize2, Plus, Shield, Terminal as TerminalIcon, X } from 'lucide-react'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { Switch } from '@/components/ui/switch'
+import { cn } from '@/lib/utils'
 import { Terminal as XTerm } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
-
-type AgentCommand = {
-  id: string
-  command: string
-  output: string
-  failed?: boolean
-  hasOutput?: boolean
-}
 
 function decodeBase64(data: string): Uint8Array {
   const bin = atob(data)
@@ -22,20 +18,28 @@ function decodeBase64(data: string): Uint8Array {
   return out
 }
 
-function agentBlock(cmd: AgentCommand): string {
-  const command = cmd.command.replace(/\r?\n/g, '\r\n')
-  const output = (cmd.output || '').replace(/\r?\n/g, '\r\n')
-  const head = `\x1b[90m── agent ──\x1b[0m\r\n\x1b[34m$ \x1b[0m${command}\r\n`
-  if (!cmd.hasOutput) return head + '\x1b[90m(still running)\x1b[0m\r\n'
-  if (!output.trim()) return head + '\x1b[90m(no output)\x1b[0m\r\n'
-  return head + output + (output.endsWith('\n') ? '' : '\r\n')
-}
-
-export function CodeTerminal({ projectId, activityKey, onClose }: { projectId: string; activityKey: string; onClose?: () => void }) {
+export function CodeTerminal({
+  projectId,
+  activityKey: _activityKey,
+  onClose,
+  minimized = false,
+  onToggleMinimize,
+}: {
+  projectId: string
+  activityKey: string
+  onClose?: () => void
+  minimized?: boolean
+  onToggleMinimize?: () => void
+}) {
+  void _activityKey
+  const [tabs, setTabs] = useState<{ id: string; label: string; live: boolean }[]>([{ id: 'shell-1', label: 'Shell 1', live: true }])
+  const [activeTab, setActiveTab] = useState('shell-1')
+  const [shellMode, setShellMode] = useState(false)
+  const [sandboxEnabled, setSandboxEnabled] = useState(true)
   const hostRef = useRef<HTMLDivElement>(null)
   const termRef = useRef<XTerm | null>(null)
+  const fitRef = useRef<FitAddon | null>(null)
   const sessionRef = useRef<string>('')
-  const seenAgent = useRef<Set<string>>(new Set())
   const [status, setStatus] = useState('Connecting…')
   const [cwd, setCwd] = useState('')
 
@@ -79,19 +83,27 @@ export function CodeTerminal({ projectId, activityKey, onClose }: { projectId: s
     term.loadAddon(fit)
     term.open(host)
     termRef.current = term
-    seenAgent.current = new Set()
+    fitRef.current = fit
     let closed = false
     let source: EventSource | null = null
-    let inputChain = Promise.resolve()
+    let lastCols = 0
+    let lastRows = 0
+    let resizeTimer: number | null = null
+    let pendingInput = ''
+    let flushing = false
 
-    const resize = () => {
+    const syncSize = () => {
+      if (closed || host.offsetWidth === 0 || host.offsetHeight === 0) return
       try {
         fit.fit()
       } catch {
         return
       }
       const session = sessionRef.current
-      if (!session) return
+      if (!session || term.cols <= 0 || term.rows <= 0) return
+      if (term.cols === lastCols && term.rows === lastRows) return
+      lastCols = term.cols
+      lastRows = term.rows
       void fetch(
         `/api/agent-lab/code/terminal/${session}/resize?project=${encodeURIComponent(projectId)}`,
         {
@@ -102,33 +114,57 @@ export function CodeTerminal({ projectId, activityKey, onClose }: { projectId: s
       ).catch(() => null)
     }
 
-    const observer = new ResizeObserver(() => resize())
+    const scheduleResize = () => {
+      if (resizeTimer !== null) window.clearTimeout(resizeTimer)
+      resizeTimer = window.setTimeout(() => {
+        resizeTimer = null
+        syncSize()
+      }, 50)
+    }
+
+    const observer = new ResizeObserver(() => scheduleResize())
     observer.observe(host)
 
-    const onData = term.onData((data) => {
+    const flushInput = async () => {
+      if (flushing || closed) return
       const session = sessionRef.current
-      if (!session) return
-      inputChain = inputChain
-        .then(async () => {
+      if (!session || !pendingInput) return
+      flushing = true
+      try {
+        while (!closed && pendingInput) {
+          const chunk = pendingInput
+          pendingInput = ''
           await fetch(`/api/agent-lab/code/terminal/${session}/input?project=${encodeURIComponent(projectId)}`, {
             method: 'POST',
             headers: { 'content-type': 'application/octet-stream' },
-            body: data,
+            body: chunk,
           })
-        })
-        .catch(() => null)
+        }
+      } catch {
+        /* transient write error */
+      } finally {
+        flushing = false
+      }
+    }
+
+    const onData = term.onData((data) => {
+      if (!sessionRef.current) return
+      pendingInput += data
+      void flushInput()
     })
 
     async function start() {
       try {
-        fit.fit()
+        if (host.offsetWidth > 0 && host.offsetHeight > 0) fit.fit()
       } catch {
         /* first layout */
       }
+      const initCols = term.cols || 100
+      const initRows = term.rows || 30
       const res = await fetch('/api/agent-lab/code/terminal', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ project: projectId, cols: term.cols, rows: term.rows }),
+        body: JSON.stringify({ project: projectId, cols: initCols, rows: initRows }),
       })
       const data = (await res.json().catch(() => ({}))) as { session?: string; cwd?: string; error?: string }
       if (!res.ok || !data.session) {
@@ -138,64 +174,186 @@ export function CodeTerminal({ projectId, activityKey, onClose }: { projectId: s
       }
       if (closed) return
       sessionRef.current = data.session
+      lastCols = initCols
+      lastRows = initRows
       setCwd(data.cwd || '')
       setStatus('Connected')
       source = new EventSource(
         `/api/agent-lab/code/terminal/${data.session}/stream?project=${encodeURIComponent(projectId)}`,
       )
+      source.onopen = () => {
+        if (!closed) setStatus('Connected')
+      }
+      source.addEventListener('replay', (ev) => {
+        const payload = (ev as MessageEvent).data
+        if (typeof payload === 'string' && payload.length) {
+          term.reset()
+          term.write(decodeBase64(payload))
+        }
+      })
       source.addEventListener('out', (ev) => {
         const payload = (ev as MessageEvent).data
         if (typeof payload === 'string' && payload.length) term.write(decodeBase64(payload))
       })
       source.onerror = () => {
-        if (!closed) setStatus('Terminal connection lost')
+        if (!closed) setStatus('Reconnecting…')
       }
       term.focus()
-      resize()
+      syncSize()
     }
 
     void start()
     return () => {
       closed = true
+      if (resizeTimer !== null) window.clearTimeout(resizeTimer)
       observer.disconnect()
       onData.dispose()
       source?.close()
       term.dispose()
       termRef.current = null
+      fitRef.current = null
       sessionRef.current = ''
     }
   }, [projectId])
 
   useEffect(() => {
-    if (!projectId) return
-    let cancelled = false
-    fetch(`/api/agent-lab/code/terminal/agent-log?project=${encodeURIComponent(projectId)}`, { cache: 'no-store' })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data: { commands?: AgentCommand[] } | null) => {
-        if (cancelled || !data || !Array.isArray(data.commands)) return
-        const term = termRef.current
-        if (!term) return
-        for (const cmd of data.commands) {
-          const key = `${cmd.id}:${cmd.hasOutput ? 'done' : 'run'}:${(cmd.output || '').length}`
-          if (seenAgent.current.has(cmd.id) && seenAgent.current.has(key)) continue
-          if (seenAgent.current.has(cmd.id) && !cmd.hasOutput) continue
-          seenAgent.current.add(cmd.id)
-          seenAgent.current.add(key)
-          term.write(agentBlock(cmd))
-        }
-      })
-      .catch(() => null)
-    return () => {
-      cancelled = true
-    }
-  }, [projectId, activityKey])
+    if (minimized || activeTab !== 'shell-1') return
+    const timer = window.setTimeout(() => {
+      try {
+        fitRef.current?.fit()
+      } catch {
+        /* ignore */
+      }
+      termRef.current?.focus()
+    }, 30)
+    return () => window.clearTimeout(timer)
+  }, [minimized, activeTab])
+
+  const addTab = () => {
+    const nextNum = tabs.length + 1
+    const id = `shell-${Date.now()}`
+    setTabs((prev) => [...prev, { id, label: `Shell ${nextNum}`, live: false }])
+    setActiveTab(id)
+  }
+  const closeTab = (id: string) => {
+    if (id === 'shell-1') return
+    setTabs((prev) => prev.filter((t) => t.id !== id))
+    if (activeTab === id) setActiveTab('shell-1')
+  }
+  const currentTab = tabs.find((t) => t.id === activeTab) ?? tabs[0]
+  const showLiveScreen = Boolean(projectId) && !minimized && currentTab.live
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-[#fbfcfe] text-[#0b1f33] dark:bg-card dark:text-foreground" data-testid="code-terminal">
-      <div className="flex items-center justify-between gap-2 border-b border-[#e5edf5] bg-white px-3 py-1.5 text-xs text-[#0b1f33] dark:border-border">
-        <span className="font-medium">Terminal</span>
-        <span className="flex min-w-0 items-center gap-2">
-          <span className="truncate font-mono text-[11px] text-slate-500">{cwd || status}</span>
+    <div className="flex h-full min-h-0 flex-col overflow-hidden bg-[#fafcff] text-[#0b1f33] dark:bg-card dark:text-foreground" data-testid="code-terminal">
+      <div className="flex items-center justify-between gap-2 border-b border-blue-100/90 bg-gradient-to-r from-[#eef4ff] via-[#f6f9ff] to-[#edf4ff] px-3 py-1.5 text-xs text-[#0b1f33] shadow-[inset_0_1px_0_rgba(255,255,255,0.85)] md:px-4 dark:border-border dark:from-card dark:via-card dark:to-card">
+        <div className="flex min-w-0 shrink-0 items-center gap-1.5 overflow-x-auto">
+          <span className="mr-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-[#2563EB] via-[#1D4ED8] to-[#06B6D4] text-white shadow-[0_2px_8px_-2px_rgba(37,99,235,0.55)]">
+            <TerminalIcon className="size-3" />
+          </span>
+          <span className="mr-1 hidden shrink-0 text-[11.5px] font-semibold tracking-tight text-[#0b1f33] sm:inline dark:text-foreground">Terminal</span>
+          {tabs.map((t) => (
+            <div key={t.id} className="inline-flex items-center">
+              <Button
+                type="button"
+                size="xs"
+                variant={activeTab === t.id ? 'secondary' : 'ghost'}
+                className={activeTab === t.id
+                  ? 'h-6 gap-1.5 rounded-lg border border-blue-200/80 bg-white px-2.5 text-[11px] font-semibold text-[#0b1f33] shadow-[0_1px_3px_rgba(37,99,235,0.12)] hover:bg-white'
+                  : 'h-6 gap-1.5 rounded-lg px-2 text-[11px] text-slate-600 hover:bg-white/70 hover:text-[#0b1f33]'}
+                onClick={() => setActiveTab(t.id)}
+              >
+                {activeTab === t.id ? <span className="size-1.5 rounded-full bg-emerald-500 shadow-[0_0_6px_rgba(16,185,129,0.65)]" /> : null}
+                <span>{t.label}</span>
+                {!t.live ? (
+                  <Button
+                    variant="ghost"
+                    size="icon-xs"
+                    nativeButton={false}
+                    render={<span role="button" tabIndex={0} />}
+                    aria-label={`Close ${t.label}`}
+                    className="ml-0.5 size-4 rounded p-0 hover:bg-slate-200/70"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      closeTab(t.id)
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.stopPropagation()
+                        closeTab(t.id)
+                      }
+                    }}
+                  >
+                    <X className="size-2.5" />
+                  </Button>
+                ) : null}
+              </Button>
+            </div>
+          ))}
+          <Button
+            type="button"
+            size="icon-xs"
+            variant="ghost"
+            className="size-6 text-slate-500 hover:text-blue-600"
+            aria-label="New terminal tab"
+            title="New terminal tab"
+            onClick={addTab}
+          >
+            <Plus className="size-3" />
+          </Button>
+        </div>
+
+        <span className="flex shrink-0 items-center gap-1.5">
+          <Button
+            type="button"
+            size="xs"
+            variant={shellMode ? 'secondary' : 'ghost'}
+            className="hidden h-6 rounded-lg border border-blue-100/80 bg-white/80 px-2.5 text-[11px] font-medium text-slate-700 shadow-[0_1px_2px_rgba(15,23,42,0.03)] hover:border-blue-200 hover:bg-white hover:text-blue-700 sm:inline-flex"
+            onClick={() => setShellMode((v) => !v)}
+            title="Toggle direct shell mode"
+          >
+            {shellMode ? 'Shell mode: On' : 'Shell mode'}
+          </Button>
+          <Popover>
+            <PopoverTrigger
+              render={
+                <Button type="button" size="xs" variant="ghost" className="hidden h-6 gap-1 rounded-lg border border-blue-100/80 bg-white/80 px-2.5 text-[11px] font-medium text-slate-700 shadow-[0_1px_2px_rgba(15,23,42,0.03)] hover:border-blue-200 hover:bg-white hover:text-blue-700 md:inline-flex" />
+              }
+            >
+              <Shield className="size-3 text-blue-600" /> Sandbox
+            </PopoverTrigger>
+            <PopoverContent align="end" side="top" className="w-72 space-y-3 p-3 text-xs">
+              <div className="flex items-center justify-between">
+                <div>
+                  <p className="font-semibold text-[#0b1f33]">Terminal Sandbox</p>
+                  <p className="text-[11px] text-slate-500">Cloud container isolation (Rust toggle pending).</p>
+                </div>
+                <Switch checked={sandboxEnabled} onCheckedChange={setSandboxEnabled} aria-label="Terminal sandbox" />
+              </div>
+              <div className="rounded-lg border border-[#e5edf5] bg-[#fbfcfe] p-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="flex items-center gap-1.5 font-medium text-slate-700"><Layers className="size-3.5 text-blue-600" /> Background commands</span>
+                  <Badge variant="outline" className="h-4 text-[10px]">Rust pending</Badge>
+                </div>
+                <p className="mt-1 text-[11px] text-slate-500">Long-running dev servers and background watchers will appear here once connected.</p>
+              </div>
+            </PopoverContent>
+          </Popover>
+          <span className="hidden max-w-[14rem] min-w-0 truncate font-mono text-[11px] text-slate-500 lg:inline" title={cwd || status} data-testid="code-terminal-cwd">
+            {cwd || status}
+          </span>
+          {onToggleMinimize ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              onClick={onToggleMinimize}
+              aria-label={minimized ? 'Restore terminal' : 'Minimize terminal'}
+              data-testid="code-terminal-minimize"
+              className="text-slate-500 hover:text-[#0b1f33]"
+            >
+              {minimized ? <Maximize2 className="size-3.5" /> : <Minimize2 className="size-3.5" />}
+            </Button>
+          ) : null}
           {onClose ? (
             <Button
               type="button"
@@ -211,11 +369,28 @@ export function CodeTerminal({ projectId, activityKey, onClose }: { projectId: s
           ) : null}
         </span>
       </div>
-      {!projectId ? (
+      {!minimized && cwd ? (
+        <p className="hidden truncate border-b border-[#e5edf5] bg-white px-3 pb-1.5 font-mono text-[10px] leading-snug text-slate-500 sm:block md:hidden dark:border-border" title={cwd} data-testid="code-terminal-cwd-phone">{cwd}</p>
+      ) : null}
+      {!minimized && !projectId ? (
         <p className="p-3 font-mono text-xs text-slate-500">Open a project to use the terminal.</p>
-      ) : (
-        <div ref={hostRef} className="min-h-0 flex-1 overflow-hidden p-1" data-testid="code-terminal-screen" />
-      )}
+      ) : null}
+      {!minimized && projectId && !currentTab.live ? (
+        <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 p-4 text-center text-xs text-slate-500">
+          <Badge variant="outline" className="text-[10.5px]">Multi-tab PTY · Rust backend pending</Badge>
+          <p className="max-w-sm">Shell 1 runs the live interactive terminal. Additional simultaneous terminal tabs will connect when the Rust terminal multiplexer is wired.</p>
+          <Button size="xs" variant="outline" onClick={() => setActiveTab('shell-1')}>Return to Shell 1</Button>
+        </div>
+      ) : null}
+      <div
+        className={cn(
+          'flex min-h-0 flex-1 flex-col overflow-hidden px-3 py-2.5 md:px-4',
+          !showLiveScreen && 'hidden',
+        )}
+        data-testid="code-terminal-screen"
+      >
+        <div ref={hostRef} className="min-h-0 w-full flex-1 overflow-hidden" />
+      </div>
     </div>
   )
 }
