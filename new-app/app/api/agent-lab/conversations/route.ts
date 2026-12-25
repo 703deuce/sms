@@ -1,7 +1,7 @@
-import { harnessChats, harnessPrompt, harnessUploadFile, promptImages, reasonStatus } from '@/lib/server/agent-lab-harness'
+import { harnessChats, harnessPrompt, harnessUploadFile, invalidateHarnessChatsCache, promptImages, reasonStatus } from '@/lib/server/agent-lab-harness'
 import { buildIsolatedAgentPrefix } from '@/lib/server/agent-lab-agents'
 import { cleanThreadTitle } from '@/lib/agent-lab/strip-agent-identity'
-import { agentLabErrorResponse, agentLabJson, attachmentNote, readMessageRequest, redactSecrets, runnerJson, saveAttachments } from '@/lib/server/agent-lab'
+import { agentLabErrorResponse, attachmentNote, readMessageRequest, redactSecrets, runnerJson, saveAttachments } from '@/lib/server/agent-lab'
 import { agentChatOwnedByPrincipal, requireAgentPrincipal } from '@/lib/server/agent-lab-workers'
 export const dynamic = 'force-dynamic'
 
@@ -44,34 +44,34 @@ export async function GET(request: Request) {
     // Dec 11 2026 (Contabo cutover): chats run on the stock harness (launcher :6190). The legacy agent server (:8000) and
     // its run daemon (:8010) are retired and absent on the new server, so their lists are optional: when they are not
     // there the history is the harness list alone, never an error for the whole page.
-    const [page, runs, harnessList] = await Promise.all([
-      agentLabJson<{ items: ConvInfo[] }>('/api/conversations/search?limit=100&sort_order=CREATED_AT_DESC', { timeoutMs: 4_000 }).catch(
-        (): { items: ConvInfo[] } => ({ items: [] }),
-      ),
-      runnerJson<{ items: QueuedRun[] }>('/runs', { timeoutMs: 4_000 }).catch(() => null),
+    const url = new URL(request.url)
+    const limitRaw = Number(url.searchParams.get('limit') ?? '')
+    // Default to the last 5 chats; Load more fetches 5 more each time (?offset=&limit=5). Older chats can be found with ?q=.
+    const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(Math.floor(limitRaw), 50) : 5
+    const offsetRaw = Number(url.searchParams.get('offset') ?? '')
+    const offset = Number.isFinite(offsetRaw) && offsetRaw > 0 ? Math.floor(offsetRaw) : 0
+    const q = (url.searchParams.get('q') ?? '').trim().toLowerCase()
+    // Legacy agent server (:8000) is retired and absent; do not burn latency attempting to connect to it.
+    const [runs, harnessList] = await Promise.all([
+      runnerJson<{ items: QueuedRun[] }>('/runs', { timeoutMs: 3_000 }).catch(() => null),
       harnessChats().catch(() => []),
     ])
-    const listed = page.items
-      .filter((c) => String(c.tags?.source ?? '') !== 'runner-helper')
-      .map((c) => ({
-        id: c.id,
-        title: redactSecrets(cleanThreadTitle(c.title)),
-        status: c.execution_status ?? 'idle',
-        createdAt: c.created_at ?? null,
-        updatedAt: c.updated_at ?? null,
-      }))
-    const starting = startingChats(new Set(page.items.map((c) => c.id.replace(/-/g, '').toLowerCase())), runs)
-    // Chats on the stock harness (since Dec 4 2026), newest first, then the older chats.
     const harness = harnessList
       // Builder projects (chats started on the Builder page, with a profile) are listed on the Builder page, not in this chat history.
       .filter((c) => !c.profile && agentChatOwnedByPrincipal(c, auth.principal))
       // Titles and state come from each chat's own session log (the harness's own title events), read by the launcher.
       .map((c) => ({ id: c.id, title: redactSecrets(cleanThreadTitle(c.title)), status: reasonStatus(c.turn), createdAt: c.createdAt ?? null, updatedAt: c.updatedAt ?? c.createdAt ?? null }))
       .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
-    // No truncation here: the chat page derives each agent's thread count from this list, so a cap
-    // silently drops the oldest conversations and the counts stop matching the lists they label.
-    const conversations = [...harness, ...starting, ...listed]
-    return Response.json({ conversations })
+    const starting = startingChats(new Set(harness.map((c) => c.id.replace(/-/g, '').toLowerCase())), runs)
+    const combined = [...starting, ...harness]
+    const allConversations = q ? combined.filter((c) => (c.title || '').toLowerCase().includes(q)) : combined
+    const slice = allConversations.slice(offset, offset + limit)
+    return Response.json({
+      conversations: slice,
+      total: allConversations.length,
+      hasMore: offset + slice.length < allConversations.length,
+      nextOffset: offset + slice.length,
+    })
   } catch (err) {
     return agentLabErrorResponse(err)
   }
@@ -98,6 +98,7 @@ export async function POST(request: Request) {
     // (team hand-offs go to the customer's main agent, not to a project).
     const agentPrefix = profile === 'builder' ? '' : await buildIsolatedAgentPrefix(id, agentId).catch(() => '')
     await harnessPrompt(id, agentPrefix + message, { agentId, main: profile === 'builder' ? false : agentMain !== false, profile, timezone, requestId: crypto.randomUUID(), images, plan: profile === 'builder' && plan === true })
+    invalidateHarnessChatsCache()
     return Response.json({ id, runId: null })
   } catch (err) {
     return agentLabErrorResponse(err)

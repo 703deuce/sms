@@ -231,11 +231,6 @@ export function ProgressDock({
             >
               {shownLine}
             </span>
-            {(live || workerActive) && clockFrom ? (
-              <span className="shrink-0 text-xs tabular-nums text-muted-foreground/80" data-testid="elapsed">
-                · {fmtElapsedShort(secs)}
-              </span>
-            ) : null}
           </span>
           <div className="ml-auto flex shrink-0 items-center gap-1">
             {onStopWorker ? (

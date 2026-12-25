@@ -87,13 +87,15 @@ type Chat = HarnessChatSummary
 
 let chatsCache: { at: number; ids: Set<string>; chats: Chat[] } | null = null
 let chatsInflight: Promise<Chat[]> | null = null
-export async function harnessChats(fresh = false): Promise<Chat[]> {
-  if (!fresh && chatsCache && Date.now() - chatsCache.at <= 5_000) {
-    return chatsCache.chats
-  }
-  if (!fresh && chatsInflight) {
-    return chatsInflight
-  }
+const CHATS_FRESH_MS = 10_000
+const CHATS_STALE_MS = 60_000
+
+export function invalidateHarnessChatsCache() {
+  chatsCache = null
+}
+
+function refreshHarnessChats(): Promise<Chat[]> {
+  if (chatsInflight) return chatsInflight
   // Singleflight deduplication: under 100-1,000 concurrent users, collapse simultaneous cache misses into 1 upstream call.
   const work = (async () => {
     // Dec 6 2026: the same list from the Rust read service (one log read per changed chat, no Python round trip); the
@@ -106,6 +108,19 @@ export async function harnessChats(fresh = false): Promise<Chat[]> {
   })
   chatsInflight = work
   return work
+}
+
+export async function harnessChats(fresh = false): Promise<Chat[]> {
+  if (!fresh && chatsCache) {
+    const age = Date.now() - chatsCache.at
+    if (age <= CHATS_FRESH_MS) return chatsCache.chats
+    if (age <= CHATS_STALE_MS) {
+      // Stale-while-revalidate: serve immediately and refresh in background so page loads never block on /v1/chats (~1.5s).
+      void refreshHarnessChats().catch(() => {})
+      return chatsCache.chats
+    }
+  }
+  return refreshHarnessChats()
 }
 
 /** Single-chat lookup via agentread (/v1/chats/:id, ~170 ms) instead of scanning all chats (/v1/chats, ~3.4 s). */
@@ -711,46 +726,71 @@ export async function harnessFileBytes(id: string, pagePath: string, signal?: Ab
 }
 
 /** Default page window for chat history (~15-25 visible bubbles / ~100 KB instead of 4,000 events / 1.9 MB). */
-export const HISTORY_PAGE_LIMIT = 250
+/** Initial load shows only the last 6 visible bubbles; each scroll-up loads a small batch of 8 older bubbles. */
+export const INITIAL_HISTORY_LIMIT = 18
+export const HISTORY_PAGE_LIMIT = 24
+export const INITIAL_VISIBLE_BUBBLES = 6
+export const SCROLL_VISIBLE_BUBBLES = 8
 const HISTORY_PAGE_MAX_BYTES = 512 * 1024
 
 /** Paginated history plus status, for the conversation route. Pass `beforeSeq` to load older messages on scroll-up. */
-export async function harnessHistory(id: string, opts: { limit?: number; beforeSeq?: number } = {}) {
+export async function harnessHistory(id: string, opts: { limit?: number; beforeSeq?: number; chat?: Chat | null } = {}) {
   // Dec 6 2026: the events the page shows, straight from the session log (Rust read service): no host start, no host
-  // socket, no multi-MB page transfer. Only the latest window of a chat with an open turn asks its host for live state.
-  const limit = opts.limit && opts.limit > 0 ? Math.min(Math.floor(opts.limit), 1000) : HISTORY_PAGE_LIMIT
+  // socket, no multi-MB page transfer. Never block initial page load on a host socket handshake.
+  const defaultLim = opts.beforeSeq ? HISTORY_PAGE_LIMIT : INITIAL_HISTORY_LIMIT
+  const limit = opts.limit && opts.limit > 0 ? Math.min(Math.floor(opts.limit), 1000) : defaultLim
   const beforeSeq = opts.beforeSeq && opts.beforeSeq > 0 ? Math.floor(opts.beforeSeq) : undefined
   let [log, chat] = await Promise.all([
     sessionLog(id, HISTORY_TYPES, { customerOnly: true, stripStream: true, limit, beforeSeq, maxBytes: HISTORY_PAGE_MAX_BYTES }),
-    harnessChat(id),
+    opts.chat !== undefined ? Promise.resolve(opts.chat ?? undefined) : harnessChat(id),
   ])
   if (log) {
     let events = log.events
     let mappedItems = harnessItems(events, chat?.limit as OurLimit)
-    // If the user clicked "Load older messages" and this raw window held only internal/filtered events,
-    // keep stepping backward up to 4 windows so the UI receives actual older bubbles or knows history ended.
-    if (beforeSeq && mappedItems.length === 0 && log.hasMore && typeof log.firstSeq === 'number') {
+    const isVisibleBubble = (i: Record<string, any>) => i.type === 'message' || i.type === 'files' || i.type === 'error'
+    const targetBubbles = beforeSeq ? SCROLL_VISIBLE_BUBBLES : INITIAL_VISIBLE_BUBBLES
+    // If the fetched raw window had mostly tool/result events and fewer than targetBubbles visible bubbles,
+    // step back up to 2 small windows so the user gets a consistent bubble batch (6 on first open, 8 on scroll-up).
+    if (mappedItems.filter(isVisibleBubble).length < targetBubbles && log.hasMore && typeof log.firstSeq === 'number') {
       let cursor: number | undefined = log.firstSeq
-      for (let hop = 0; hop < 4 && mappedItems.length === 0 && log?.hasMore && cursor; hop++) {
-        const nextLog = await sessionLog(id, HISTORY_TYPES, { customerOnly: true, stripStream: true, limit, beforeSeq: cursor, maxBytes: HISTORY_PAGE_MAX_BYTES })
-        if (!nextLog) break
-        log = nextLog
-        events = nextLog.events
+      for (let hop = 0; hop < 2 && mappedItems.filter(isVisibleBubble).length < targetBubbles && log?.hasMore && cursor; hop++) {
+        const olderLog = await sessionLog(id, HISTORY_TYPES, { customerOnly: true, stripStream: true, limit: HISTORY_PAGE_LIMIT, beforeSeq: cursor, maxBytes: HISTORY_PAGE_MAX_BYTES })
+        if (!olderLog) break
+        events = [...olderLog.events, ...events]
         mappedItems = harnessItems(events, chat?.limit as OurLimit)
-        cursor = typeof nextLog.firstSeq === 'number' && nextLog.firstSeq < cursor ? nextLog.firstSeq : undefined
+        log = { ...log, hasMore: olderLog.hasMore, firstSeq: olderLog.firstSeq }
+        cursor = typeof olderLog.firstSeq === 'number' && olderLog.firstSeq < cursor ? olderLog.firstSeq : undefined
       }
     }
-    let state: any = null
-    if (log.open && !beforeSeq) {
-      // Optional live-queue lookup: never block initial history / SSE open if the host socket is busy or reconnecting.
-      state = await withTimeout(
-        harness(id).then((c) => c.remote.session.state({ sessionId: c.sessionId })),
-        2_500,
-        'Reading chat state',
-      ).catch(() => null)
+    // Count visible bubbles (not raw events): trim to the newest targetBubbles in this window (6 on first open, 8 on scroll-up)
+    // and set effectiveFirstSeq right at the first kept item so the next scroll-up continues seamlessly with zero gaps.
+    let effectiveHasMore = Boolean(log.hasMore)
+    let effectiveFirstSeq: number | null = typeof log.firstSeq === 'number' ? log.firstSeq : null
+    if (mappedItems.length > 0) {
+      let bubbleCount = 0
+      let cutIdx = 0
+      for (let i = mappedItems.length - 1; i >= 0; i--) {
+        if (isVisibleBubble(mappedItems[i])) {
+          bubbleCount++
+          if (bubbleCount >= targetBubbles) {
+            cutIdx = i
+            break
+          }
+        }
+      }
+      if (cutIdx > 0) {
+        mappedItems = mappedItems.slice(cutIdx)
+        effectiveHasMore = true
+        const firstId = String(mappedItems[0]?.id ?? '')
+        if (firstId.startsWith('h-')) {
+          const parsedSeq = Number(firstId.slice(2).split('-')[0])
+          if (Number.isFinite(parsedSeq) && parsedSeq > 0) effectiveFirstSeq = parsedSeq
+        }
+      }
     }
+    const state: any = null
     const lastEnd = [...events].reverse().find((e) => e.type === 'turn/end')
-    const status = state?.ok
+    let status = state?.ok
       ? state.value.running
         ? 'running'
         : lastEnd
@@ -761,6 +801,7 @@ export async function harnessHistory(id: string, opts: { limit?: number; beforeS
         : lastEnd
           ? turnEndStatus(lastEnd)
           : 'idle'
+    if (status !== 'running' && (await frontDeskBackgroundActive(id))) status = 'running'
     const title = [...events].reverse().find((e) => e.type === 'session/title')?.data?.title
     return {
       status,
@@ -768,8 +809,8 @@ export async function harnessHistory(id: string, opts: { limit?: number; beforeS
       items: mappedItems,
       lastTs: log.last ? new Date(log.last.time).toISOString() : null,
       queued: queuedOf(state),
-      hasMore: Boolean(log.hasMore),
-      firstSeq: typeof log.firstSeq === 'number' ? log.firstSeq : null,
+      hasMore: effectiveHasMore,
+      firstSeq: effectiveFirstSeq,
     }
   }
   // GB-210: no whole-Session fallback. Pulling every event over the host socket into this process (multi-MB JSON, several
@@ -780,6 +821,54 @@ export async function harnessHistory(id: string, opts: { limit?: number; beforeS
 
 /** The Session event types the history needs: what harnessItems shows, the title, the finish check's records (LC11), and tool/result — the step end states the live progress line closes on. */
 export const HISTORY_TYPES = ['user/message', 'assistant/message', 'deliverables/presented', 'turn/end', 'session/title', 'plugin:agentlab/builder', 'tool/result']
+
+/** True while a front-desk background worker is still running after the acknowledgement turn ended. */
+export async function frontDeskBackgroundActive(id: string): Promise<boolean> {
+  try {
+    const log = await sessionLog(id, ['plugin:agentlab/frontdesk', 'subagent/catalog', 'user/message'], { limit: 120 })
+    if (!log?.events?.length) return false
+    const nameToChild = new Map<string, string>()
+    const started = new Set<string>()
+    const pendingNames = new Set<string>()
+    const done = new Set<string>()
+    for (const e of log.events) {
+      const d = e?.data ?? {}
+      if (e?.type === 'subagent/catalog') {
+        const name = typeof d.name === 'string' ? d.name : ''
+        const child = typeof d.childId === 'string' ? d.childId : ''
+        if (name && child) {
+          nameToChild.set(name, child)
+          if (pendingNames.has(name)) started.add(child)
+        }
+        continue
+      }
+      if (e?.type === 'plugin:agentlab/frontdesk' && d.kind === 'frontdesk-worker-spawned') {
+        const name = typeof d.worker === 'string' ? d.worker : ''
+        if (!name) continue
+        const child = nameToChild.get(name)
+        if (child) started.add(child)
+        else pendingNames.add(name)
+        continue
+      }
+      if (e?.type === 'user/message') {
+        const src = d.source ?? d.message?.source ?? {}
+        const kind = src?.kind
+        const sender = typeof src?.senderSessionId === 'string' ? src.senderSessionId : ''
+        if ((kind === 'agent-message' || kind === 'subagent-settled') && sender) done.add(sender)
+      }
+    }
+    for (const child of started) {
+      if (!done.has(child)) return true
+    }
+    // Spawn recorded before its catalog entry, and the catalog never arrived: still treat an unmatched spawn as working
+    // only when no later worker result exists at all.
+    if (pendingNames.size > 0 && done.size === 0) return true
+    return false
+  } catch {
+    return false
+  }
+}
+
 
 /** Item 8: the customer's "after this run" messages still waiting (stock queue state; the request id the page sent is the rpcId). */
 function queuedOf(state: any): Array<{ id: string; text: string }> {

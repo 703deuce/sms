@@ -1,4 +1,4 @@
-import { harnessHistory, isHarnessChat } from '@/lib/server/agent-lab-harness'
+import { HISTORY_PAGE_LIMIT, INITIAL_HISTORY_LIMIT, harnessHistory, isHarnessChat } from '@/lib/server/agent-lab-harness'
 import { cleanThreadTitle } from '@/lib/agent-lab/strip-agent-identity'
 import { AgentLabError, agentLabErrorResponse, agentLabJson, listConversationEvents, redactSecrets, runnerJson, toAgentLabItems } from '@/lib/server/agent-lab'
 import { conversationModel } from '@/lib/server/agent-lab-models'
@@ -44,9 +44,10 @@ export async function GET(request: Request, ctx: { params: Promise<{ id: string 
     const beforeSeqRaw = Number(url.searchParams.get('beforeSeq') ?? '')
     const beforeSeq = Number.isFinite(beforeSeqRaw) && beforeSeqRaw > 0 ? Math.floor(beforeSeqRaw) : undefined
     const limitRaw = Number(url.searchParams.get('limit') ?? '')
-    const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(Math.floor(limitRaw), 1000) : undefined
-    if (await isHarnessChat(id).catch(() => false)) {
-      const h = await harnessHistory(id, { limit, beforeSeq })
+    const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(Math.floor(limitRaw), 1000) : (beforeSeq ? HISTORY_PAGE_LIMIT : INITIAL_HISTORY_LIMIT)
+    // Reuse access.chat already fetched by requireAgentConversationAccess instead of doing duplicate harnessChatById/isHarnessChat lookups.
+    if (access.chat || (await isHarnessChat(id).catch(() => false))) {
+      const h = await harnessHistory(id, { limit, beforeSeq, chat: access.chat })
       // Files the agent made arrive as `files` items from its own `present` calls (see harnessItems); reply text is not rewritten.
       return Response.json({
         id,

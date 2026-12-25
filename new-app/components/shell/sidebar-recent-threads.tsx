@@ -108,6 +108,9 @@ export function SidebarRecentThreads() {
   const [freeThreads, setFreeThreads] = useState<FreeChatThread[]>([])
   const [activeFreeId, setActiveFreeId] = useState<string | null>(null)
   const [agentThreads, setAgentThreads] = useState<AgentConv[]>([])
+  const [agentThreadsHasMore, setAgentThreadsHasMore] = useState(false)
+  const [agentThreadsLoadingMore, setAgentThreadsLoadingMore] = useState(false)
+  const agentThreadsOffsetRef = useRef(0)
   const [allOpen, setAllOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
   const [menuOpenId, setMenuOpenId] = useState<string | null>(null)
@@ -209,22 +212,26 @@ export function SidebarRecentThreads() {
   const visibleGroups = useMemo(() => groupThreads(freeThreads.slice(0, 8)), [freeThreads])
   const modalGroups = useMemo(() => groupThreads(filteredModalThreads), [filteredModalThreads])
 
-  // Sync /app/agent-lab threads for the active agent (event-driven, zero polling)
+  // Sync /app/agent-lab last 5 chats only (event-driven, zero polling; Load more fetches 5 more each time)
+  const agentMapRef = useRef<{ map: Record<string, string>; default_id: string }>({ map: {}, default_id: '' })
   const refreshAgentThreads = useCallback(async () => {
     try {
       const [convRes, mapRes] = await Promise.all([
-        fetch('/api/agent-lab/conversations', { cache: 'no-store' }),
+        fetch('/api/agent-lab/conversations?limit=5', { cache: 'no-store' }),
         fetch('/api/agent-lab/gb14/agents/conversation-map', { cache: 'no-store' }),
       ])
       if (!convRes.ok) return
-      const convData = (await convRes.json()) as { conversations?: AgentConv[] }
+      const convData = (await convRes.json()) as { conversations?: AgentConv[]; hasMore?: boolean; nextOffset?: number }
       const mapData = mapRes.ok
         ? ((await mapRes.json()) as { map?: Record<string, string>; default_id?: string })
         : { map: {}, default_id: '' }
-      const targetAgent = currentAgentId || mapData.default_id || ''
       const cmap = mapData.map || {}
       const defId = mapData.default_id || ''
+      agentMapRef.current = { map: cmap, default_id: defId }
+      const targetAgent = currentAgentId || defId || ''
       const allConvs = convData.conversations ?? []
+      agentThreadsOffsetRef.current = typeof convData.nextOffset === 'number' ? convData.nextOffset : allConvs.length
+      setAgentThreadsHasMore(Boolean(convData.hasMore))
       const filtered = targetAgent
         ? allConvs.filter((c) => (cmap[c.id] ?? defId) === targetAgent)
         : allConvs
@@ -234,12 +241,43 @@ export function SidebarRecentThreads() {
     }
   }, [currentAgentId])
 
+  const loadMoreAgentThreads = useCallback(async () => {
+    if (agentThreadsLoadingMore || !agentThreadsHasMore) return
+    setAgentThreadsLoadingMore(true)
+    try {
+      const offset = agentThreadsOffsetRef.current
+      const convRes = await fetch(`/api/agent-lab/conversations?limit=5&offset=${offset}`, { cache: 'no-store' })
+      if (!convRes.ok) return
+      const convData = (await convRes.json()) as { conversations?: AgentConv[]; hasMore?: boolean; nextOffset?: number }
+      const nextSlice = convData.conversations ?? []
+      agentThreadsOffsetRef.current = typeof convData.nextOffset === 'number' ? convData.nextOffset : offset + nextSlice.length
+      setAgentThreadsHasMore(Boolean(convData.hasMore))
+      const { map: cmap, default_id: defId } = agentMapRef.current
+      const targetAgent = currentAgentId || defId || ''
+      const filtered = targetAgent ? nextSlice.filter((c) => (cmap[c.id] ?? defId) === targetAgent) : nextSlice
+      const additions = filtered.length > 0 || currentAgentId ? filtered : nextSlice
+      setAgentThreads((prev) => {
+        const seen = new Set(prev.map((c) => c.id))
+        const fresh = additions.filter((c) => !seen.has(c.id))
+        return fresh.length ? [...prev, ...fresh] : prev
+      })
+    } catch {
+      /* ignore network hiccups */
+    } finally {
+      setAgentThreadsLoadingMore(false)
+    }
+  }, [agentThreadsLoadingMore, agentThreadsHasMore, currentAgentId])
+
   useEffect(() => {
     if (!onAgentLab) return
-    void refreshAgentThreads()
+    // Defer slightly so the sidebar recent-threads request never competes with the open chat's first paint.
+    const timer = window.setTimeout(() => void refreshAgentThreads(), 150)
     const onChanged = () => void refreshAgentThreads()
     window.addEventListener(AGENT_THREADS_CHANGED_EVENT, onChanged)
-    return () => window.removeEventListener(AGENT_THREADS_CHANGED_EVENT, onChanged)
+    return () => {
+      window.clearTimeout(timer)
+      window.removeEventListener(AGENT_THREADS_CHANGED_EVENT, onChanged)
+    }
   }, [onAgentLab, refreshAgentThreads])
 
   if (!onFreeChat && !onAgentLab) return null
@@ -547,8 +585,8 @@ export function SidebarRecentThreads() {
     )
   }
 
-  // /app/agent-lab contextual threads for the active agent
-  const visibleAgent = agentThreads.slice(0, 6)
+  // /app/agent-lab contextual threads for the active agent (starts with 5; Load more adds 5 each time)
+  const visibleAgent = agentThreads
   return (
     <>
       <SidebarGroup data-nav-group="recent-agent-threads" className="group-data-[collapsible=icon]:hidden">
@@ -598,14 +636,15 @@ export function SidebarRecentThreads() {
               )
             })
           )}
-          {agentThreads.length > 6 ? (
+          {agentThreadsHasMore ? (
             <SidebarMenuItem>
               <Button variant="ghost" size="sm"
                 type="button"
-                onClick={() => setAllOpen(true)}
+                disabled={agentThreadsLoadingMore}
+                onClick={() => void loadMoreAgentThreads()}
                 className="flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-xs font-medium text-primary hover:bg-sidebar-accent h-auto"
               >
-                <span>See all ({agentThreads.length})</span>
+                <span>{agentThreadsLoadingMore ? 'Loading…' : 'Load more'}</span>
                 <ChevronRight className="size-3.5" />
               </Button>
             </SidebarMenuItem>

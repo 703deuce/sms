@@ -926,6 +926,9 @@ function TaskChecklist({ task }: { task: TaskRecord }) {
 
 export function AgentLabChat() {
   const [conversations, setConversations] = useState<Conversation[]>([])
+  const [conversationsHasMore, setConversationsHasMore] = useState(false)
+  const [loadingMoreConvs, setLoadingMoreConvs] = useState(false)
+  const convNextOffsetRef = useRef(0)
   const [activeId, setActiveId] = useState<string | null>(null)
   const [items, setItems] = useState<Item[]>([])
   const [status, setStatus] = useState<string>('idle')
@@ -1119,6 +1122,8 @@ export function AgentLabChat() {
   const loadingOlderRef = useRef(false)
   const prependSnapRef = useRef<{ height: number; top: number } | null>(null)
   const skipBottomScrollRef = useRef(false)
+  const instantBottomScrollRef = useRef(false)
+  const liveOpenedForRef = useRef<string | null>(null)
   const jobsPollGenRef = useRef(0)
   const jobsAbortRef = useRef<AbortController | null>(null)
 
@@ -1223,6 +1228,8 @@ export function AgentLabChat() {
       } else if (seen.data !== agentsQ.data) missingForGood = true
       if (agentWaitExpired === agentParam) missingForGood = true
     }
+    // Wait until agentsQ.data has loaded so defaultAgentId is the real server default (e.g. 'admin'), not the fallback 'agent-lab' — prevents show -> flash -> reload on ?c= URLs.
+    if (!agentsQ.data) return
     const decision = resolveChatAddress({
       agentParam,
       cParam: validC,
@@ -1333,7 +1340,7 @@ export function AgentLabChat() {
   const ownerCtxRef = useRef(ownerCtx)
   ownerCtxRef.current = ownerCtx
   useEffect(() => {
-    if (!activeId || !agentId || !convMapLoaded) return
+    if (!activeId || !agentId || !convMapLoaded || !agentsQ.data) return
     if (conversationBelongsTo(activeId, agentId, ownerCtxRef.current)) return
     let cancelled = false
     void (async () => {
@@ -1468,14 +1475,47 @@ export function AgentLabChat() {
 
   const loadConversations = useCallback(async () => {
     try {
-      const data = await api<{ conversations: Conversation[] }>('/api/agent-lab/conversations')
+      const data = await api<{ conversations: Conversation[]; hasMore?: boolean; nextOffset?: number }>('/api/agent-lab/conversations?limit=5')
       const cleaned = (data.conversations ?? []).map((c) => ({ ...c, title: cleanThreadTitle(c.title) }))
-      setConversations((prev) => (JSON.stringify(prev) === JSON.stringify(cleaned) ? prev : cleaned))
+      convNextOffsetRef.current = typeof data.nextOffset === 'number' ? data.nextOffset : cleaned.length
+      setConversationsHasMore(Boolean(data.hasMore))
+      setConversations((prev) => {
+        if (prev.length > cleaned.length) {
+          // Preserve any extra pages the user already loaded via "Load more", updating the top slice in place.
+          const topIds = new Set(cleaned.map((c) => c.id))
+          const rest = prev.filter((c) => !topIds.has(c.id))
+          const merged = [...cleaned, ...rest]
+          return JSON.stringify(prev) === JSON.stringify(merged) ? prev : merged
+        }
+        return JSON.stringify(prev) === JSON.stringify(cleaned) ? prev : cleaned
+      })
     } catch {
-      // chattest-batch: the chat list is refreshed again shortly; a single slow answer (the agent server pauses up to
-      // ~45 s while it condenses a long chat) is not an outage, so it no longer raises the "unreachable" banner.
+      // chattest-batch: the chat list is refreshed again shortly; a single slow answer is not an outage.
     }
   }, [])
+
+  const loadMoreConversations = useCallback(async () => {
+    if (loadingMoreConvs || !conversationsHasMore) return
+    setLoadingMoreConvs(true)
+    try {
+      const offset = convNextOffsetRef.current || conversations.length
+      const data = await api<{ conversations: Conversation[]; hasMore?: boolean; nextOffset?: number }>(
+        `/api/agent-lab/conversations?limit=5&offset=${offset}`,
+      )
+      const cleaned = (data.conversations ?? []).map((c) => ({ ...c, title: cleanThreadTitle(c.title) }))
+      convNextOffsetRef.current = typeof data.nextOffset === 'number' ? data.nextOffset : offset + cleaned.length
+      setConversationsHasMore(Boolean(data.hasMore))
+      setConversations((prev) => {
+        const seen = new Set(prev.map((c) => c.id))
+        const fresh = cleaned.filter((c) => !seen.has(c.id))
+        return fresh.length ? [...prev, ...fresh] : prev
+      })
+    } catch {
+      /* ignore; user can retry */
+    } finally {
+      setLoadingMoreConvs(false)
+    }
+  }, [loadingMoreConvs, conversationsHasMore, conversations.length])
 
   // The checklist is the agent's task record (log/task.json): milestones, each with its success criteria.
   const loadTask = useCallback(async () => {
@@ -1583,16 +1623,18 @@ export function AgentLabChat() {
     })
   }, [])
 
-  /** One history load (latest window; older messages lazy-load on scroll-up); the live stream takes over after it. */
+  /** One history load (only the last couple of bubbles on initial open; older messages lazy-load on scroll-up); the live stream takes over after it. */
   const loadHistory = useCallback(async (id: string, opts: { reset?: boolean } = {}) => {
     const reset = opts.reset !== false
-    const data = await api<{ items: Item[]; status: string; lastTs: string | null; hasMore?: boolean; firstSeq?: number | null }>(`/api/agent-lab/conversations/${id}`)
+    const url = reset ? `/api/agent-lab/conversations/${encodeURIComponent(id)}` : `/api/agent-lab/conversations/${encodeURIComponent(id)}?limit=20`
+    const data = await api<{ items: Item[]; status: string; lastTs: string | null; hasMore?: boolean; firstSeq?: number | null }>(url)
     // BT-33: they switched chats (or agents) while this loaded: its items must not appear in the chat that is open now.
     if (activeIdRef.current !== id) return data.status
     lastTs.current = data.lastTs
     noteSeqs(data.items)
     applyStatus(id, data.status)
     if (reset) {
+      instantBottomScrollRef.current = true
       setHasMore(Boolean(data.hasMore))
       firstSeqRef.current = typeof data.firstSeq === 'number' ? data.firstSeq : null
     }
@@ -1629,9 +1671,17 @@ export function AgentLabChat() {
   }, [prependItems])
 
   useEffect(() => {
-    void loadConversations()
     void loadFiles()
-  }, [loadConversations, loadFiles])
+  }, [loadFiles])
+
+  // Defer the recent-chats list fetch until after first paint / active chat load so the upstream chat index never delays the open chat.
+  useEffect(() => {
+    if (!agentsQ.data) return
+    const timer = window.setTimeout(() => {
+      void loadConversations()
+    }, activeId ? 150 : 0)
+    return () => window.clearTimeout(timer)
+  }, [agentsQ.data, activeId, loadConversations])
 
   const pollJobs = useCallback(async (id: string, signal?: AbortSignal): Promise<JobsPollResult> => {
     const gen = jobsPollGenRef.current
@@ -1835,8 +1885,14 @@ export function AgentLabChat() {
   //    EventSource and reconnects.
   // Every reconnect first reloads the history (the same load as opening the chat), so whatever happened while the stream
   // was down (replies, the turn ending) shows, then follows live again from the newest event.
+  const liveCallbacksRef = useRef({ loadFiles, loadConversations, loadTurnExtras, reloadDesk })
+  liveCallbacksRef.current = { loadFiles, loadConversations, loadTurnExtras, reloadDesk }
+
   useEffect(() => {
-    if (!activeId) return
+    if (!activeId) {
+      liveOpenedForRef.current = null
+      return
+    }
     let stopped = false
     let es: EventSource | null = null
     let wasRunning = false
@@ -1859,14 +1915,14 @@ export function AgentLabChat() {
       const isRunning = RUNNING.has(s)
       if (wasRunning && !isRunning) {
         setStreamText('')
-        void loadFiles()
-        void loadConversations()
+        void liveCallbacksRef.current.loadFiles()
+        void liveCallbacksRef.current.loadConversations()
         if (catchUp) void loadHistory(activeId, { reset: false }).catch(() => {})
       }
       if (wasRunning !== isRunning) {
         // Other parts of the page (notifications, agent list, desktop notice) refresh once on a turn change.
         window.dispatchEvent(new Event(LIVE_ACTIVITY))
-        loadTurnExtras(activeId)
+        liveCallbacksRef.current.loadTurnExtras(activeId)
       }
       wasRunning = isRunning
     }
@@ -1947,10 +2003,10 @@ export function AgentLabChat() {
         if (d.items.some((i) => i.role === 'agent' || i.type === 'action')) setStreamText('')
         mergeItems(d.items)
         // The agent just presented files (stock `present`): refresh the Files panel now, not only when the turn ends.
-        if (d.items.some((i) => i.type === 'files')) void loadFiles()
+        if (d.items.some((i) => i.type === 'files')) void liveCallbacksRef.current.loadFiles()
         // A sign-in hand-off (the agent waiting on its screen) starts mid-turn: check the desktop notice when the
         // agent runs `handoff`, not on every event.
-        if (d.items.some((i) => i.type === 'action' && /(?:^|[\s;&|/])handoff(?:\s|$)/.test(i.text))) void reloadDesk()
+        if (d.items.some((i) => i.type === 'action' && /(?:^|[\s;&|/])handoff(?:\s|$)/.test(i.text))) void liveCallbacksRef.current.reloadDesk()
         // Takeover state is re-read on live events (no polling): browser steps and turn messages can start or end a hand-off.
         if (d.items.some((i) => i.type === 'message' || /browser|takeover|handoff/i.test(`${i.tool ?? ''} ${i.title ?? ''}`))) void reloadTakeover()
       })
@@ -2025,28 +2081,45 @@ export function AgentLabChat() {
         reconnect(es ? 'stalled (tab shown)' : 'not connected (tab shown)', true)
       }
     }
-    lastTs.current = null
-    lastSeq.current = 0
-    draftAttempt.current = null
-    firstSeqRef.current = null
-    loadingOlderRef.current = false
-    prependSnapRef.current = null
-    skipBottomScrollRef.current = false
-    setHasMore(false)
-    setLoadingOlder(false)
-    setStreamText('')
-    const keep = keepPendingRef.current
-    keepPendingRef.current = false
-    setItems((prev) => (keep ? prev.filter((i) => i.pending) : []))
-    void loadHistory(activeId)
-      .then((s) => {
-        wasRunning = RUNNING.has(s)
-      })
-      .catch((e) => setError(e instanceof Error ? e.message : String(e)))
-      .finally(() => {
-        ready = true
-        openLive()
-      })
+    const sameConversation = liveOpenedForRef.current === activeId
+    liveOpenedForRef.current = activeId
+    if (!sameConversation) {
+      lastTs.current = null
+      lastSeq.current = 0
+      draftAttempt.current = null
+      firstSeqRef.current = null
+      loadingOlderRef.current = false
+      prependSnapRef.current = null
+      skipBottomScrollRef.current = false
+      setHasMore(false)
+      setLoadingOlder(false)
+      setStreamText('')
+      const keep = keepPendingRef.current
+      keepPendingRef.current = false
+      setItems((prev) => (keep ? prev.filter((i) => i.pending) : []))
+      void loadHistory(activeId)
+        .then((s) => {
+          wasRunning = RUNNING.has(s)
+        })
+        .catch((e) => setError(e instanceof Error ? e.message : String(e)))
+        .finally(() => {
+          ready = true
+          openLive()
+        })
+    } else {
+      // Same chat: keep the messages on screen. Clearing them here jumped the view to the top,
+      // and the history reload then scrolled back to the bottom.
+      keepPendingRef.current = false
+      void loadHistory(activeId, { reset: false })
+        .then((s) => {
+          wasRunning = RUNNING.has(s)
+        })
+        .catch((e) => setError(e instanceof Error ? e.message : String(e)))
+        .finally(() => {
+          ready = true
+          openLive()
+        })
+    }
     document.addEventListener('visibilitychange', onVisible)
     window.addEventListener('focus', onVisible)
     return () => {
@@ -2057,7 +2130,7 @@ export function AgentLabChat() {
       document.removeEventListener('visibilitychange', onVisible)
       window.removeEventListener('focus', onVisible)
     }
-  }, [activeId, loadHistory, applyStatus, mergeItems, loadFiles, loadConversations, loadTurnExtras, reloadDesk])
+  }, [activeId, loadHistory, applyStatus, mergeItems])
 
   useLayoutEffect(() => {
     const snap = prependSnapRef.current
@@ -2072,7 +2145,9 @@ export function AgentLabChat() {
       skipBottomScrollRef.current = false
       return
     }
-    endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
+    instantBottomScrollRef.current = false
+    const pane = scrollRef.current
+    if (pane) pane.scrollTop = pane.scrollHeight
   }, [items.length])
 
   function clearAcceptTimer(pendingId?: string) {
@@ -2806,6 +2881,18 @@ export function AgentLabChat() {
             </div>
           )
         })}
+        {conversationsHasMore ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            disabled={loadingMoreConvs}
+            onClick={() => void loadMoreConversations()}
+            className="mt-1 h-7 w-full justify-center rounded-lg text-[11px] font-medium text-muted-foreground hover:bg-muted/70 hover:text-foreground"
+          >
+            {loadingMoreConvs ? 'Loading…' : 'Load more chats'}
+          </Button>
+        ) : null}
         {!filteredThreads.length ? (
           <p className="px-2.5 py-2 text-[11.5px] leading-relaxed text-muted-foreground">
             {normalizedSearch ? 'No matching chats.' : 'No threads yet. Click + to start a focused topic lane.'}
@@ -3460,7 +3547,7 @@ export function AgentLabChat() {
               const y = el.scrollTop
               const dy = y - lastScrollY.current
               lastScrollY.current = y
-              if (dy < 0 && y < 140 && hasMore && !loadingOlderRef.current) void loadOlder()
+              if (dy < 0 && y < 180 && hasMore && !loadingOlderRef.current) void loadOlder()
               const bottom = el.scrollHeight - y - el.clientHeight < 120
               setAtBottom((v) => (v === bottom ? v : bottom))
               if (!isMobile) return
@@ -3473,7 +3560,7 @@ export function AgentLabChat() {
           >
             <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-3.5 py-4 sm:py-6">
               {items.length === 0 ? (
-                activeId ? (
+                activeId || (!agentsQ.data && !freshThread) ? (
                   <div className="m-auto flex w-full max-w-2xl flex-col gap-3 px-2 py-8" aria-label="Loading conversation">
                     <div className="flex items-start gap-3">
                       <HarborShimmer className="size-8 shrink-0 rounded-full" />
@@ -3671,7 +3758,7 @@ export function AgentLabChat() {
                 <Button variant="ghost"
                   type="button"
                   aria-label="Jump to latest"
-                  onClick={() => endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })}
+                  onClick={() => { const pane = scrollRef.current; if (pane) pane.scrollTop = pane.scrollHeight }}
                   className="pointer-events-auto inline-flex h-10 items-center gap-1.5 rounded-full border border-border bg-card/95 px-4 text-xs font-medium shadow-lg backdrop-blur transition active:scale-95"
                   data-testid="jump-latest"
                 >

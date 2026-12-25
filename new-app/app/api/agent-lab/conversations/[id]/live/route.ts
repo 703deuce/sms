@@ -1,7 +1,7 @@
 import { agentEmberGwBase, agentEmberGwHeaders } from '@/lib/server/agent-ember-gw'
 import { chatOwnedByPrincipal, resolveBuilderPrincipal } from '@/lib/server/builder-auth'
 import { harnessChatById } from '@/lib/server/agent-lab-harness'
-import { BUILDER_RECORD, HISTORY_TYPES, harnessChat, harnessDrafts, harnessItems, isHarnessChat, turnEndStatus, type OurLimit } from '@/lib/server/agent-lab-harness'
+import { BUILDER_RECORD, HISTORY_TYPES, frontDeskBackgroundActive, harnessChat, harnessDrafts, harnessItems, isHarnessChat, turnEndStatus, type OurLimit } from '@/lib/server/agent-lab-harness'
 import { createLiveHold, seqOfItemId } from '@/lib/agent-lab/delivery'
 import { onQuestionsChange, pendingQuestions } from '@/lib/server/agent-lab-questions'
 import { isConversationId, redactSecrets, runnerJson, toAgentLabItems, type RawEvent } from '@/lib/server/agent-lab'
@@ -107,7 +107,7 @@ export async function GET(request: Request, ctx: { params: Promise<{ id: string 
   }
   const { id } = await ctx.params
   if (!isConversationId(id)) return Response.json({ error: 'Unknown conversation' }, { status: 404 })
-  if (await isHarnessChat(id).catch(() => false)) return harnessLive(id, request)
+  if (_liveChat || (await isHarnessChat(id).catch(() => false))) return harnessLive(id, request)
   const url = new URL(request.url)
   // Browser auto-reconnect carries the last id we sent; a fresh open carries ?after= from the history load.
   const resumeFrom = request.headers.get('last-event-id') || url.searchParams.get('after') || null
@@ -346,7 +346,8 @@ function harnessLive(id: string, request: Request) {
       let lastGoodReasoning = ''
       let reasoningBurstDone = false
       let reasoningSuppressed = false
-      const setStatus = (s: string) => {
+      let statusGen = 0
+      const publishStatus = (s: string) => {
         if (s !== status) {
           if (s === 'running') {
             reasoningBuf = ''
@@ -357,6 +358,20 @@ function harnessLive(id: string, request: Request) {
           }
           send('status', { status: (status = s) })
         }
+      }
+      const setStatus = (s: string) => {
+        const gen = ++statusGen
+        if (s === 'running') {
+          publishStatus(s)
+          return
+        }
+        void frontDeskBackgroundActive(id).then((busy) => {
+          if (closed || gen !== statusGen) return
+          publishStatus(busy ? 'running' : s)
+        }).catch(() => {
+          if (closed || gen !== statusGen) return
+          publishStatus(s)
+        })
       }
       // Subscribe to the 6100 gateway live reasoning.summary SSE stream for this chat (with reconnect so later turns keep streaming).
       void (async () => {
@@ -498,7 +513,7 @@ function harnessLive(id: string, request: Request) {
         draft = t
         if (meta) draftMeta = { attemptId: meta.attemptId, revision: meta.revision }
         if (!t) flushDraft()
-        else if (!draftTimer) draftTimer = setTimeout(flushDraft, 100)
+        else if (!draftTimer) draftTimer = setTimeout(flushDraft, 50)
       }
       // GB-210: no whole-Session host follow as a fallback (its opening snapshot is the entire Session, parsed in this
       // process). The read feed being briefly down ends the stream; the browser reconnects after `retry`.
