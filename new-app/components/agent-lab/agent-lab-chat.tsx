@@ -43,7 +43,7 @@ import { AgentVoiceCallDialog } from '@/components/agent-lab/agent-voice-call-di
 import { AgentMeetingsSheet } from '@/components/agent-lab/agent-meetings-sheet'
 import { AgentGroupChatDialog, type AgentGroupRoom } from '@/components/agent-lab/agent-group-chat-dialog'
 import { AgentWorkspaceDock, type WorkspaceDockTab, type WorkspaceTaskItem } from '@/components/agent-lab/agent-workspace-dock'
-import { AgentFileCodeViewer } from '@/components/agent-lab/agent-file-code-viewer'
+import { AgentFileCodeViewer, isCodeFile } from '@/components/agent-lab/agent-file-code-viewer'
 import type { ActivityEntry } from '@/components/agent-lab/agent-activity-panel'
 import { AGENT_THREADS_CHANGED_EVENT } from '@/components/shell/sidebar-recent-threads'
 import { AgentList, markAgentSeen } from '@/components/agent-lab/team/agent-list'
