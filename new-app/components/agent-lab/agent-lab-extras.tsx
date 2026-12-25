@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowLeft, Bell, CheckCircle2, CornerDownLeft, CreditCard, Globe, KeyRound, Monitor, Trash2, X } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
+import { DesktopVideo } from '@/components/agent-lab/desktop-video'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
@@ -201,48 +202,19 @@ export function HandoffNotice({ message, onOpenScreen, onDone }: { message: stri
   )
 }
 
-/** Live view of the agent's desktop (1920x1080), with click / type / key control. Not on a refresh timer. */
+/** Live video of the agent's desktop (noVNC over the existing desktop service), with click / type / key control. */
 export function LiveScreen({ onClose, running = false }: { onClose: () => void; running?: boolean }) {
-  const [tick, setTick] = useState(0)
   const [showIdleDesktop, setShowIdleDesktop] = useState(false)
   const [text, setText] = useState('')
   const [err, setErr] = useState<string | null>(null)
-  const imgRef = useRef<HTMLImageElement>(null)
-
-  // No timer. The picture loads when this view opens, then again when a chat on this page reports
-  // agent activity, when the tab comes back, and right after the customer's own click or type.
-  useEffect(() => {
-    const bump = () => setTick((n) => n + 1)
-    const onVis = () => {
-      if (document.visibilityState === 'visible') bump()
-    }
-    window.addEventListener(LIVE_ACTIVITY, bump)
-    window.addEventListener('focus', bump)
-    document.addEventListener('visibilitychange', onVis)
-    return () => {
-      window.removeEventListener(LIVE_ACTIVITY, bump)
-      window.removeEventListener('focus', bump)
-      document.removeEventListener('visibilitychange', onVis)
-    }
-  }, [])
 
   async function post(action: string, body: Record<string, unknown>) {
     try {
       setErr(null)
       await call(`/api/agent-lab/desktop/${action}`, { method: 'POST', body: JSON.stringify(body) })
-      setTick((n) => n + 1)
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e))
     }
-  }
-
-  function click(e: React.MouseEvent<HTMLImageElement>, double = false) {
-    const img = imgRef.current
-    if (!img) return
-    const r = img.getBoundingClientRect()
-    const x = Math.round(((e.clientX - r.left) / r.width) * 1920)
-    const y = Math.round(((e.clientY - r.top) / r.height) * 1080)
-    void post('click', { x, y, double })
   }
 
   return (
@@ -273,15 +245,7 @@ export function LiveScreen({ onClose, running = false }: { onClose: () => void; 
           </div>
         </div>
       ) : (
-        /* eslint-disable-next-line @next/next/no-img-element */
-        <img
-          ref={imgRef}
-          src={`/api/agent-lab/desktop/live?t=${tick}`}
-          alt="Agent desktop"
-          className="w-full cursor-crosshair rounded border border-border bg-black"
-          onClick={(e) => click(e)}
-          onDoubleClick={(e) => click(e, true)}
-        />
+        <DesktopVideo />
       )}
       <div className="mt-2 flex items-center gap-2">
         <Input
@@ -324,7 +288,7 @@ export function LiveScreen({ onClose, running = false }: { onClose: () => void; 
           </Button>
         ))}
       </div>
-      <p className="mt-1 text-[11px] text-muted-foreground">Click the picture to click on the agent&apos;s screen (double-click works too).</p>
+      <p className="mt-1 text-[11px] text-muted-foreground">Click or type straight on the live video to use the agent&apos;s computer. The controls below work too.</p>
       {err ? <p className="mt-1 text-xs text-destructive">{err}</p> : null}
     </div>
   )

@@ -7,8 +7,17 @@
 import { emitTrace, TRACE_HEADER } from './lib/trace/core'
 import { endAllSseStreams } from './lib/server/sse-relay'
 
-export function register(): void {
+export async function register(): Promise<void> {
   // nothing to set up; rows go to stdout
+  // Live desktop video: forward the noVNC websocket upgrade on this same server to the existing desktop service.
+  if (process.env.NEXT_RUNTIME === 'nodejs') {
+    try {
+      const { installDesktopVideoUpgrade } = await import('./lib/server/desktop-video-upgrade')
+      installDesktopVideoUpgrade()
+    } catch (err) {
+      console.error('[desktop-video] upgrade hook not installed', err instanceof Error ? err.message : err)
+    }
+  }
   // CR3 (test pass Dec 6 2026): a container swap used to kill open SSE streams mid-chunk, and Traefik then reset
   // the HTTP/2 stream (ERR_HTTP2_PROTOCOL_ERROR). sse-relay keeps a registry so a shutting-down server can end
   // each stream cleanly first; this is the caller. The wrapper (scripts/start-production.mjs) forwards SIGTERM to

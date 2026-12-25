@@ -13,7 +13,8 @@ import { MODE_BLURB, MODE_LABEL, fromUnix, gbPost, gbUrl, money, type HistoryRow
 import { AgentTag, inAgentScope, useAgentScope } from './agent-scope'
 import { Drawer, Panel, PropList, SearchBox, Segmented, Toolbar, isOpaqueId } from './ops-kit'
 import { OpsCard, OpsEmpty, OpsError, OpsLoading, OpsPage, Pill, SectionHeading } from './ops-ui'
-import { LIVE_ACTIVITY, usePolled } from './use-ops-data'
+import { usePolled } from './use-ops-data'
+import { DesktopVideo } from '@/components/agent-lab/desktop-video'
 
 // ---------------- Permissions ----------------
 
@@ -354,27 +355,9 @@ type DesktopStatus = { status?: string | null; message?: string | null; kind?: s
 export function ComputerPage() {
   const { data, error } = usePolled<DesktopStatus>('/api/agent-lab/desktop/status', 10_000)
   const jobs = usePolled<{ items: { run_id?: string; title?: string | null; status?: string; started_at?: number | null }[] }>(gbUrl('assignments'), 15_000)
-  const [tick, setTick] = useState(0)
-  const [imgFailed, setImgFailed] = useState(false)
   const [showIdleDesktop, setShowIdleDesktop] = useState(false)
-  // No timer. The picture loads when the page opens, then again when a chat reports agent activity
-  // or the tab comes back (same rules as usePolled). usePolled already listens for those.
-  useEffect(() => {
-    const bump = () => setTick((n) => n + 1)
-    const onVis = () => {
-      if (document.visibilityState === 'visible') bump()
-    }
-    window.addEventListener(LIVE_ACTIVITY, bump)
-    window.addEventListener('focus', bump)
-    document.addEventListener('visibilitychange', onVis)
-    return () => {
-      window.removeEventListener(LIVE_ACTIVITY, bump)
-      window.removeEventListener('focus', bump)
-      document.removeEventListener('visibilitychange', onVis)
-    }
-  }, [])
   const working = jobs.data?.items ?? []
-  const live = !imgFailed && (working.length > 0 || showIdleDesktop)
+  const live = working.length > 0 || showIdleDesktop
   return (
     <OpsPage icon={Monitor} title="Computer" description="Watch your agent's own computer while it works. To take control, ask in chat and you'll get a live session.">
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-[1fr_20rem]">
@@ -382,7 +365,7 @@ export function ComputerPage() {
           <div className="flex items-center gap-2 border-b border-border px-4 py-2.5 text-xs">
             <span className={cn('size-2 rounded-full', live ? 'bg-success shadow-[0_0_0_3px] shadow-success/20' : 'bg-muted-foreground/50')} />
             <span className="font-medium">{live ? 'Live' : 'Not live'}</span>
-            <span className="text-muted-foreground">· updates when the agent is working, or when you come back to this page</span>
+            <span className="text-muted-foreground">· live video of your agent's computer</span>
           </div>
           {working.length === 0 && !showIdleDesktop ? (
             <div className="grid aspect-video w-full place-items-center bg-muted/30 p-6 text-center">
@@ -401,23 +384,8 @@ export function ComputerPage() {
                 </button>
               </div>
             </div>
-          ) : imgFailed ? (
-            <div className="grid aspect-video w-full place-items-center bg-muted/40 p-6 text-center">
-              <div>
-                <Monitor className="mx-auto size-8 text-muted-foreground" />
-                <p className="mt-3 text-sm font-medium">The screen isn&apos;t live right now</p>
-                <p className="mt-1 text-sm text-muted-foreground">It appears here while your agent is using its browser or desktop.</p>
-              </div>
-            </div>
           ) : (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
-              src={`/api/agent-lab/desktop/live?t=${tick}`}
-              alt="Your agent's screen"
-              className="block aspect-video w-full bg-muted object-contain"
-              onError={() => setImgFailed(true)}
-              onLoad={() => setImgFailed(false)}
-            />
+            <DesktopVideo className="block aspect-video w-full bg-black" />
           )}
         </div>
         <div className="flex flex-col gap-4">
