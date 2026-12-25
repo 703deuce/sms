@@ -8,7 +8,7 @@ import { Textarea } from '@/components/ui/textarea'
  * change history with Cursor-style restore. Self-contained and driven by props so it can be reused later; today only the Builder
  * mounts it. Live view = the harness's own edit tool calls as they stream; history/diffs = the harness's turn snapshots.
  */
-import { Check, ChevronDown, ChevronRight, Copy, Download, FileCode, FilePlus2, Folder, FolderOpen, History, Pencil, RotateCcw, Save, Trash2, X } from 'lucide-react'
+import { Check, ChevronDown, ChevronRight, Copy, Download, FileCode, FileJson, FilePlus2, FileText, Folder, FolderOpen, History, Image as ImageIcon, Pencil, RotateCcw, Save, Trash2, X } from 'lucide-react'
 import { copyText } from '@/lib/copy'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
@@ -21,9 +21,10 @@ import { RedoNote, useRedo } from './redo'
 export type CodeFile = { id: string; url: string; name: string; path: string }
 
 export function CodePanel({
-  chat, files, running, live, changes, refreshChanges, onChanged, onAskAgent,
+  chat, files, running, live, changes, refreshChanges, onChanged, onAskAgent, explorer = false,
 }: {
   chat: string
+  explorer?: boolean
   files: CodeFile[] | null
   running: boolean
   live: LiveEdit[]
@@ -190,10 +191,10 @@ export function CodePanel({
 
   if (files === null) return <div className="p-4 text-sm text-muted-foreground"><HarborPulseDot />Loading files…</div>
   return (
-    <div className="flex h-full min-h-0" data-builder="code-mode">
-      <div className="flex w-60 shrink-0 flex-col border-r border-border bg-background text-xs max-md:w-40">
+    <div className="flex h-full min-h-0" data-builder="code-mode" data-explorer={explorer ? "1" : undefined}>
+      <div className={explorer ? "flex w-64 shrink-0 flex-col border-r border-slate-200 bg-[#f7f8fa] text-[12px] dark:border-border dark:bg-background" : "flex w-60 shrink-0 flex-col border-r border-border bg-background text-xs max-md:w-40"}>
         <div className="flex items-center justify-between border-b border-border px-2 py-1.5">
-          <span className="font-medium text-muted-foreground">Files</span>
+          {explorer ? <span className="text-[10px] font-semibold tracking-[0.08em] text-slate-500 uppercase">Explorer</span> : <span className="font-medium text-muted-foreground">Files</span>}
           <Button variant="ghost"
             type="button"
             disabled={running}
@@ -225,7 +226,7 @@ export function CodePanel({
           </form>
         ) : null}
         <div className="min-h-0 flex-1 overflow-y-auto py-1">
-          {tree.length ? tree.map((n) => <TreeItem key={n.path} node={n} open={open} hot={editingPath} onOpen={(p) => { setOpen(p); setTab('file'); setEditing(false); setRenaming(false); setConfirmDelete(false) }} />) : <p className="p-3 text-muted-foreground">No files yet.</p>}
+          {tree.length ? tree.map((n) => <TreeItem key={n.path} node={n} open={open} hot={editingPath} explorer={explorer} onOpen={(p) => { setOpen(p); setTab('file'); setEditing(false); setRenaming(false); setConfirmDelete(false) }} />) : <p className="p-3 text-muted-foreground">No files yet.</p>}
         </div>
       </div>
       <div className="flex min-w-0 flex-1 flex-col">
@@ -317,27 +318,42 @@ export function CodePanel({
 const norm = (p: string) => p.replace(/^\/workspace\/jobs\/[^/]+\//, '').replace(/^\/opt\/agent\/workspace\/jobs\/[^/]+\//, '').replace(/^\.\//, '')
 const clip = (s: string) => (s.length > 4000 ? `${s.slice(0, 4000)}\n…` : s)
 
-function TreeItem({ node, open, hot, onOpen, depth = 0 }: { node: TreeNode; open: string | null; hot: string | null; onOpen: (p: string) => void; depth?: number }) {
+function fileTypeIcon(name: string) {
+  const lower = name.toLowerCase()
+  if (lower.endsWith('.json')) return <FileJson className="size-3.5 shrink-0 text-amber-600" />
+  if (lower.endsWith('.css') || lower.endsWith('.scss')) return <FileCode className="size-3.5 shrink-0 text-sky-600" />
+  if (lower.endsWith('.html') || lower.endsWith('.htm')) return <FileCode className="size-3.5 shrink-0 text-orange-600" />
+  if (/\.(tsx|ts|jsx|js|mjs|cjs)$/.test(lower)) return <FileCode className="size-3.5 shrink-0 text-blue-600" />
+  if (/\.(png|jpe?g|gif|webp|svg)$/.test(lower)) return <ImageIcon className="size-3.5 shrink-0 text-violet-600" />
+  if (lower.endsWith('.md')) return <FileText className="size-3.5 shrink-0 text-slate-500" />
+  return <FileText className="size-3.5 shrink-0 text-slate-400" />
+}
+
+function TreeItem({ node, open, hot, onOpen, depth = 0, explorer = false }: { node: TreeNode; open: string | null; hot: string | null; onOpen: (p: string) => void; depth?: number; explorer?: boolean }) {
   const [expanded, setExpanded] = useState(depth < 2)
-  const pad = { paddingLeft: 8 + depth * 12 }
+  const pad = { paddingLeft: (explorer ? 4 : 8) + depth * (explorer ? 12 : 12) }
   if (node.children) {
     return (
       <div>
-        <Button variant="ghost" type="button" style={pad} className="flex w-full items-center gap-1 py-1 pr-2 text-left hover:bg-muted h-auto whitespace-normal" onClick={() => setExpanded((e) => !e)}>
-          {expanded ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
-          {expanded ? <FolderOpen className="size-3.5 text-muted-foreground" /> : <Folder className="size-3.5 text-muted-foreground" />}
+        <button type="button" style={pad} className={explorer ? "relative flex h-[22px] w-full items-center gap-1 rounded-none pr-2 text-left text-[12px] leading-none text-slate-700 hover:bg-slate-200/70 dark:text-foreground dark:hover:bg-muted" : "flex w-full items-center gap-1 py-1 pr-2 text-left hover:bg-muted"} onClick={() => setExpanded((e) => !e)}>
+          {explorer && depth > 0 ? <span aria-hidden className="pointer-events-none absolute inset-y-0 border-l border-slate-200" style={{ left: 10 + (depth - 1) * 12 }} /> : null}
+          {expanded ? <ChevronDown className="size-3 shrink-0 text-slate-500" /> : <ChevronRight className="size-3 shrink-0 text-slate-500" />}
+          {expanded ? <FolderOpen className="size-3.5 shrink-0 text-amber-600/90" /> : <Folder className="size-3.5 shrink-0 text-amber-600/90" />}
           <span className="truncate">{node.name}</span>
-        </Button>
-        {expanded ? node.children.map((c) => <TreeItem key={c.path} node={c} open={open} hot={hot} onOpen={onOpen} depth={depth + 1} />) : null}
+        </button>
+        {expanded ? node.children.map((c) => <TreeItem key={c.path} node={c} open={open} hot={hot} onOpen={onOpen} depth={depth + 1} explorer={explorer} />) : null}
       </div>
     )
   }
+  const selected = open === node.path
   return (
-    <Button variant="ghost" type="button" style={pad} onClick={() => onOpen(node.path)} title={node.path} className={cn('h-auto whitespace-normal', 'flex w-full items-center gap-1.5 py-1 pr-2 text-left hover:bg-muted', open === node.path && 'bg-muted font-medium')} data-file={node.path}>
-      <FileCode className="size-3.5 shrink-0 text-muted-foreground" />
+    <button type="button" style={pad} onClick={() => onOpen(node.path)} title={node.path} className={explorer ? cn('relative flex h-[22px] w-full items-center gap-1 rounded-none pr-2 text-left text-[12px] leading-none hover:bg-slate-200/70 dark:hover:bg-muted', selected && 'bg-[#cfe3fb] text-slate-900 dark:bg-blue-500/25') : cn('flex w-full items-center gap-1.5 py-1 pr-2 text-left hover:bg-muted', selected && 'bg-muted font-medium')} data-file={node.path}>
+      {explorer && depth > 0 ? <span aria-hidden className="pointer-events-none absolute inset-y-0 border-l border-slate-200" style={{ left: 10 + (depth - 1) * 12 }} /> : null}
+      {explorer ? <span className="inline-block w-3 shrink-0" /> : null}
+      {explorer ? fileTypeIcon(node.name) : <FileCode className="size-3.5 shrink-0 text-muted-foreground" />}
       <span className="truncate">{node.name}</span>
       {hot === node.path ? <span className="ml-auto size-1.5 shrink-0 animate-pulse rounded-full bg-primary" aria-label="Agent is editing" /> : null}
-    </Button>
+    </button>
   )
 }
 

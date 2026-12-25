@@ -27,3 +27,27 @@ export function cleanThreadTitle(title: string | null | undefined, fallback = 'N
   if (t) return t
   return title && String(title).includes(START) ? fallback : String(title ?? '') || fallback
 }
+
+/**
+ * Free Chat prepends internal instructions (mode meta, clock, math rule, search rules) to the stored user turn.
+ * The customer should only see what they typed. Plain string scanning only.
+ */
+export function stripFreeChatPreamble(text: string | null | undefined): string {
+  if (text == null) return ''
+  let s = String(text)
+  if (!s.startsWith('[free-chat-meta:')) return s
+  const follow = s.lastIndexOf('<!-- followups:')
+  if (follow >= 0) {
+    const end = s.indexOf('-->]', follow)
+    if (end >= 0) return s.slice(end + 4).trim()
+  }
+  const attached = s.lastIndexOf('</attached_file>')
+  if (attached >= 0) return s.slice(attached + '</attached_file>'.length).trim()
+  const math = s.lastIndexOf('Not mental math.]')
+  if (math >= 0) return s.slice(math + 'Not mental math.]'.length).trim()
+  return s
+}
+
+export function stripInternalUserText(text: string | null | undefined): string {
+  return stripFreeChatPreamble(stripAgentIdentity(text))
+}

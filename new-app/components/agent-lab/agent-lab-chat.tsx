@@ -25,7 +25,7 @@ import {
 } from '@/components/agent-lab/agent-lab-extras'
 import { displayName, formatWhen } from '@/lib/agent-lab/ops'
 import { FILES_ONLY_TEXT, duplicateAgentReplyReason, messageKey, withAttachmentLine } from '@/lib/agent-lab/repeat'
-import { cleanThreadTitle, stripAgentIdentity } from '@/lib/agent-lab/strip-agent-identity'
+import { cleanThreadTitle, stripAgentIdentity, stripInternalUserText } from '@/lib/agent-lab/strip-agent-identity'
 import { Badge } from '@/components/ui/badge'
 import { GradientIcon } from '@/components/agent-lab/ops/agent-hero'
 import { HarborShimmer } from '@/components/agent-lab/builder/harbor-ui'
@@ -208,8 +208,8 @@ function cleanIdentityItems(list: Item[]): Item[] {
   if (!Array.isArray(list)) return list
   const out: Item[] = []
   for (const i of list) {
-    if (i && i.type === 'message' && i.role === 'user' && typeof i.text === 'string' && i.text.includes('[AGENT IDENTITY & ISOLATED CONTEXT')) {
-      const text = stripAgentIdentity(i.text)
+    if (i && i.type === 'message' && i.role === 'user' && typeof i.text === 'string' && (i.text.includes('[AGENT IDENTITY & ISOLATED CONTEXT') || i.text.startsWith('[free-chat-meta:'))) {
+      const text = stripInternalUserText(i.text)
       if (!text) continue
       out.push({ ...i, text })
     } else out.push(i)
@@ -354,7 +354,7 @@ const ChatMessage = memo(function ChatMessage({ item, waiting = false, sources }
             }
           }}
         >
-          {mine ? stripAgentIdentity(item.text) : <AgentMarkdown text={item.text} sources={sources} />}
+          {mine ? stripInternalUserText(item.text) : <AgentMarkdown text={item.text} sources={sources} />}
           {pressCopied ? (
             <span className="absolute -top-7 left-1/2 z-10 -translate-x-1/2 rounded-full bg-foreground px-2 py-0.5 text-[10px] font-medium whitespace-nowrap text-background shadow">Copied</span>
           ) : null}
@@ -1297,7 +1297,7 @@ export function AgentLabChat() {
       setFilesOpen(false)
       return
     }
-    if (!filesUserClosed.current) setFilesOpen(true)
+    if (!filesUserClosed.current && window.matchMedia('(max-width: 767px)').matches) setFilesOpen(true)
   }, [files.length])
 
   const loadConversations = useCallback(async () => {
@@ -2287,7 +2287,14 @@ export function AgentLabChat() {
   // primary; threads are separate lanes for topics, all sharing the agent's memory and business knowledge.
   const threadsBody = (
     <>
-      {task ? <TaskChecklist task={task} /> : null}
+      {task ? (
+        <details className="mx-2 rounded-xl border border-slate-200/80 bg-slate-50/70 px-2 py-1.5 dark:border-border dark:bg-muted/40">
+          <summary className="cursor-pointer text-xs font-medium text-slate-600 dark:text-muted-foreground">Checklist{task.phase ? ` · ${task.phase}` : ''}</summary>
+          <div className="mt-1 max-h-48 overflow-y-auto">
+            <TaskChecklist task={task} />
+          </div>
+        </details>
+      ) : null}
       <div className="flex items-center gap-3 px-3">
         {currentAgent ? <AgentAvatar avatar={currentAgent.avatar} name={currentAgent.name} color={currentAgent.color} agentId={currentAgent.id} isDefault={currentAgent.is_default} running={currentAgent.running} /> : null}
         <div className="min-w-0 flex-1">
@@ -2299,7 +2306,7 @@ export function AgentLabChat() {
         <Button className="w-full" onClick={startNewThread}>
           <Plus /> New thread
         </Button>
-        <p className="pt-2 text-xs leading-relaxed text-muted-foreground">
+        <p className="agent-thread-help pt-2 text-xs leading-relaxed text-muted-foreground">
           A thread is a separate lane for one topic. {agentName} keeps the same memory and business knowledge in every thread — threads only keep topics apart.
         </p>
       </div>
@@ -2605,6 +2612,15 @@ export function AgentLabChat() {
       />
 
       <div className="flex min-h-0 flex-1">
+        <aside
+          data-testid="agent-threads-pane"
+          className="hidden w-72 shrink-0 flex-col gap-2 overflow-hidden border-r border-slate-200/80 bg-white/85 px-2 py-3 backdrop-blur-sm md:flex dark:border-border dark:bg-card/80 [&_.agent-thread-help]:hidden"
+        >
+          <div className="flex items-center justify-between px-2">
+            <span className="text-xs font-semibold tracking-wider text-slate-500 uppercase dark:text-muted-foreground">Threads</span>
+          </div>
+          {threadsBody}
+        </aside>
         <section className="relative flex min-h-0 min-w-0 flex-1 flex-col">
           {/* Phone: one compact bar (menu · agent + status · new chat · more). It slides away while reading or typing. */}
           <div className={cn('shrink-0 overflow-hidden transition-[max-height,opacity] duration-200 ease-out md:hidden', isMobile && (barHidden || composerFocused) ? 'max-h-0 opacity-0' : 'max-h-36 opacity-100')} data-testid="agent-mobile-bar">
@@ -2622,7 +2638,7 @@ export function AgentLabChat() {
                 data-testid="mobile-agent-header"
                 onClick={() => setMobileAgents(true)}
               >
-                {currentAgent ? <AgentAvatar avatar={currentAgent.avatar} name={currentAgent.name} color={currentAgent.color} agentId={currentAgent.id} isDefault={currentAgent.is_default} size="lg" working={headerBusy} running={currentAgent.running} className="size-[54px]" /> : <span className="size-[54px]" />}
+                <AgentAvatar avatar={currentAgent?.avatar} name={agentName} color={currentAgent?.color} agentId={currentAgent?.id} isDefault={currentAgent?.is_default ?? true} size="lg" working={headerBusy} running={currentAgent?.running} className="size-[54px]" />
                 <span className="-mt-1.5 flex max-w-full flex-col items-center rounded-2xl border border-white/80 bg-white/75 px-3 py-0.5 shadow-[0_1px_2px_rgba(11,31,51,0.06),0_6px_18px_-10px_rgba(15,63,196,0.35)] backdrop-blur-md">
                   <span className="flex max-w-full items-center gap-0.5 text-[13px] leading-tight font-semibold tracking-[-0.01em] text-foreground">
                     <span className="truncate">{agentName}</span>
@@ -2660,11 +2676,10 @@ export function AgentLabChat() {
               </Button>
             </div>
           </div>
-          <div className="relative z-30 flex h-16 shrink-0 items-center gap-2 border-b border-slate-200/80 bg-white/85 px-3 backdrop-blur-md max-md:hidden md:px-4 dark:border-border dark:bg-background/90">
-            <div className="flex shrink-0 items-center gap-1.5">
-              <SidebarTrigger className="size-8 rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-muted-foreground dark:hover:bg-muted" />
+          <div className="relative z-30 flex h-[4.25rem] shrink-0 items-center justify-between gap-4 border-b border-slate-200/80 bg-white/85 px-4 backdrop-blur-md max-md:hidden md:px-5 dark:border-border dark:bg-background/90">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <SidebarTrigger className="size-8 shrink-0 rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-muted-foreground dark:hover:bg-muted" />
               <AgentSwitcher
-                iconOnly
                 agents={agents}
                 currentAgent={currentAgent}
                 onSelectAgent={(a) => switchToAgent(a)}
@@ -2675,59 +2690,58 @@ export function AgentLabChat() {
                 working={running || backgroundActive || sending}
                 statusLine={running || backgroundActive || sending ? `${agentName} is working` : null}
               />
-            </div>
-            {/* Hero top-center active bot (John, Dec 18 2026): ~52px Tovo Cube + agent name + live status; click opens the agent switcher. */}
-            <div className="flex min-w-0 flex-1 items-center justify-center px-1">
-            <button
-              type="button"
-              className="flex min-w-0 max-w-full items-center gap-3 rounded-2xl px-2 py-0.5 text-left transition-colors hover:bg-muted/50"
-              aria-label={`Switch agent (currently ${agentName})`}
-              aria-haspopup="menu"
-              data-testid="desktop-agent-header"
-              onClick={() => window.dispatchEvent(new CustomEvent(AGENT_SWITCHER_OPEN_EVENT))}
-            >
-              {currentAgent ? <AgentAvatar avatar={currentAgent.avatar} name={currentAgent.name} color={currentAgent.color} agentId={currentAgent.id} isDefault={currentAgent.is_default} size="lg" working={headerBusy} running={currentAgent.running} className="size-[52px]" /> : null}
-              <span className="flex min-w-0 flex-col">
-                <span className="flex min-w-0 items-center gap-1 text-[18px] leading-tight font-semibold tracking-[-0.015em] text-foreground">
-                  <span className="truncate">{agentName}</span>
-                  <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
-                </span>
-                <span
-                  className={cn('flex min-w-0 items-center gap-1.5 text-xs leading-tight font-medium', headerSubtitle ? (headerSubtitle === 'Needs you' ? 'text-amber-600' : 'live-status-shimmer') : 'text-emerald-600')}
-                  data-testid="desktop-agent-header-status"
-                  aria-live="polite"
-                >
-                  {headerSubtitle ? null : <span className="inline-block size-1.5 shrink-0 rounded-full bg-emerald-500" aria-hidden />}
-                  <span className="truncate">{headerSubtitle ?? (activeId && !isMainChat ? displayName(conversations.find((c) => c.id === activeId)?.title) || 'Thread' : 'Ready')}</span>
-                </span>
+              <span
+                className={cn(
+                  'hidden items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium sm:inline-flex',
+                  headerSubtitle === 'Needs you'
+                    ? 'border-amber-200 bg-amber-50 text-amber-700'
+                    : headerSubtitle
+                      ? 'border-blue-200/80 bg-blue-50/80 text-blue-700'
+                      : 'border-emerald-200/80 bg-emerald-50/80 text-emerald-700',
+                )}
+                data-testid="desktop-agent-header-status"
+                aria-live="polite"
+              >
+                {headerSubtitle ? null : <span className="inline-block size-1.5 shrink-0 rounded-full bg-emerald-500" aria-hidden />}
+                <span className="truncate">{headerSubtitle ?? 'Ready'}</span>
               </span>
-            </button>
+              <button
+                type="button"
+                className="sr-only"
+                aria-label={`Switch agent (currently ${agentName})`}
+                data-testid="desktop-agent-header"
+                onClick={() => window.dispatchEvent(new CustomEvent(AGENT_SWITCHER_OPEN_EVENT))}
+              >
+                {agentName}
+              </button>
             </div>
-            <div className="flex shrink-0 items-center justify-end gap-1.5 md:flex-nowrap">
+            <div className="flex shrink-0 items-center justify-end gap-2">
               {activeId && !isMainChat && currentAgent?.conversation_id ? (
-                <Button size="sm" variant="outline" className="h-8 shrink-0 rounded-xl border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-border dark:bg-card dark:text-foreground" onClick={openMainChat} title={`Back to chat with ${agentName}`}>
-                  <span className="xl:hidden">Main chat</span><span className="hidden xl:inline">Back to {agentName}</span>
+                <Button size="sm" variant="outline" className="h-9 shrink-0 rounded-xl border-slate-200 bg-white px-3 text-[13px] font-medium text-slate-700 hover:bg-slate-50 dark:border-border dark:bg-card dark:text-foreground" onClick={openMainChat} title={`Back to chat with ${agentName}`}>
+                  <span>Main chat</span>
                 </Button>
               ) : null}
-              <Button size="sm" variant="ghost" className="h-8 shrink-0 gap-1.5 rounded-xl px-2.5 text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-muted-foreground dark:hover:bg-muted" aria-label="Start a new chat" onClick={() => setPickerOpen(true)}>
-                <Plus className="size-3.5" /> <span className="hidden lg:inline">New</span>
-              </Button>
-              <Button size="sm" variant="ghost" className="h-8 shrink-0 gap-1.5 rounded-xl px-2.5 text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-muted-foreground dark:hover:bg-muted" aria-label={`${agentName} threads`} onClick={() => setMobileList(true)}>
-                <MessagesSquare className="size-3.5" /> <span className="hidden lg:inline">Threads</span>
-                {earlierConversations.length ? <Badge variant="secondary" className="h-4 rounded-full bg-slate-100 px-1.5 text-[10px] font-semibold text-slate-600 dark:bg-muted dark:text-muted-foreground">{earlierConversations.length}</Badge> : null}
-              </Button>
+              <div className="flex items-center gap-1 rounded-xl border border-slate-200/80 bg-slate-50/80 p-0.5 dark:border-border dark:bg-muted/50">
+                <Button size="sm" variant="ghost" className="h-8 shrink-0 gap-1.5 rounded-lg px-2.5 text-[13px] font-medium text-slate-600 hover:bg-white hover:text-slate-900 dark:text-muted-foreground dark:hover:bg-card" aria-label="Start a new chat" onClick={() => setPickerOpen(true)}>
+                  <Plus className="size-3.5" /> <span>New</span>
+                </Button>
+                <Button size="sm" variant="ghost" className="hidden h-8 shrink-0 gap-1.5 rounded-lg px-2.5 text-[13px] font-medium text-slate-600 hover:bg-white hover:text-slate-900 dark:text-muted-foreground dark:hover:bg-card" aria-label={`${agentName} threads`} onClick={() => setMobileList(true)}>
+                  <MessagesSquare className="size-3.5" /> <span>Threads</span>
+                  {earlierConversations.length ? <Badge variant="secondary" className="h-4 rounded-full bg-white px-1.5 text-[10px] font-semibold text-slate-600 dark:bg-card dark:text-muted-foreground">{earlierConversations.length}</Badge> : null}
+                </Button>
+              </div>
               <Button
                 size="sm"
                 variant="outline"
                 data-testid="agent-connections-btn"
-                className="h-8 shrink-0 gap-1.5 rounded-xl border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 shadow-2xs hover:border-blue-200 hover:bg-blue-50/60 hover:text-blue-700 dark:border-border dark:bg-card dark:text-foreground"
+                className="h-9 shrink-0 gap-1.5 rounded-xl border-slate-200 bg-white px-3 text-[13px] font-medium text-slate-700 shadow-2xs hover:border-blue-200 hover:bg-blue-50/60 hover:text-blue-700 dark:border-border dark:bg-card dark:text-foreground"
                 onClick={() => {
                   setSettingsTab('connections')
                   setSettingsOpen(true)
                 }}
               >
                 <Plug className="size-3.5 text-blue-600" />
-                <span className="hidden xl:inline">Connections</span>
+                <span>Connections</span>
                 {connectedCount !== null && connectedCount > 0 ? (
                   <Badge variant="secondary" className="h-4 rounded-full bg-blue-50 px-1.5 text-[10px] font-semibold text-blue-700 dark:bg-blue-500/20 dark:text-blue-300">{connectedCount}</Badge>
                 ) : null}
@@ -2736,59 +2750,61 @@ export function AgentLabChat() {
                 size="sm"
                 variant="outline"
                 data-testid="agent-settings-btn"
-                className="h-8 shrink-0 gap-1.5 rounded-xl border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 shadow-2xs hover:bg-slate-50 dark:border-border dark:bg-card dark:text-foreground"
+                className="h-9 shrink-0 gap-1.5 rounded-xl border-slate-200 bg-white px-3 text-[13px] font-medium text-slate-700 shadow-2xs hover:bg-slate-50 dark:border-border dark:bg-card dark:text-foreground"
                 onClick={() => {
                   setSettingsTab('soul')
                   setSettingsOpen(true)
                 }}
               >
                 <Settings2 className="size-3.5" />
-                <span className="hidden xl:inline">Settings</span>
+                <span>Settings</span>
               </Button>
               {adminView.isAdmin ? <DetailToggle detail={adminView.detail} onChange={adminView.setDetail} /> : null}
               {running ? (
                 <>
-                  <Button size="sm" variant="outline" className="h-8 shrink-0 gap-1 rounded-xl border-slate-200 bg-white px-2.5 text-xs font-medium" disabled={sending} title="Finish now: stop the current sub-task, deliver the best current result and list open issues" onClick={() => steer(WRAP_UP)}>
+                  <Button size="sm" variant="outline" className="h-9 shrink-0 gap-1 rounded-xl border-slate-200 bg-white px-3 text-[13px] font-medium" disabled={sending} title="Finish now: stop the current sub-task, deliver the best current result and list open issues" onClick={() => steer(WRAP_UP)}>
                     <Flag className="size-3.5" /> Wrap up
                   </Button>
-                  <Button size="sm" variant="outline" className="h-8 shrink-0 gap-1 rounded-xl border-slate-200 bg-white px-2.5 text-xs font-medium" disabled={sending} title="Drop the part it is working on and continue with the rest" onClick={() => steer(SKIP)}>
+                  <Button size="sm" variant="outline" className="h-9 shrink-0 gap-1 rounded-xl border-slate-200 bg-white px-3 text-[13px] font-medium" disabled={sending} title="Drop the part it is working on and continue with the rest" onClick={() => steer(SKIP)}>
                     <SkipForward className="size-3.5" /> Skip
                   </Button>
                 </>
               ) : null}
-              <Button
-                size="sm"
-                variant={showScreen ? 'default' : 'outline'}
-                className={cn(
-                  'h-8 shrink-0 gap-1.5 rounded-xl px-2.5 text-xs font-medium shadow-2xs',
-                  showScreen ? 'bg-blue-600 text-white hover:bg-blue-700' : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-border dark:bg-card dark:text-foreground',
-                )}
-                title="Live screen"
-                onClick={() => setShowScreen((v) => !v)}
-              >
-                <Monitor className="size-3.5" /> <span className="hidden xl:inline">Live screen</span>
-              </Button>
-              <Button
-                size="sm"
-                variant={filesOpen || mobileFiles ? 'default' : 'outline'}
-                className={cn(
-                  'h-8 shrink-0 gap-1.5 rounded-xl px-2.5 text-xs font-medium shadow-2xs',
-                  filesOpen || mobileFiles ? 'bg-blue-600 text-white hover:bg-blue-700' : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-border dark:bg-card dark:text-foreground',
-                )}
-                title="Files in this chat"
-                onClick={() => {
-                  if (typeof window !== 'undefined' && window.matchMedia('(max-width: 767px)').matches) {
-                    setMobileFiles((v) => !v)
-                    return
-                  }
-                  const next = !filesOpen
-                  filesUserClosed.current = !next
-                  setFilesOpen(next)
-                }}
-              >
-                <Folder className="size-3.5" /> <span className="hidden xl:inline">Files</span>
-                {files.length > 0 ? <Badge variant="secondary" className="h-4 rounded-full bg-blue-50 px-1.5 text-[10px] font-semibold text-blue-700 dark:bg-muted dark:text-foreground">{files.length}</Badge> : null}
-              </Button>
+              <div className="flex items-center gap-1 rounded-xl border border-slate-200/80 bg-slate-50/80 p-0.5 dark:border-border dark:bg-muted/50">
+                <Button
+                  size="sm"
+                  variant={showScreen ? 'default' : 'ghost'}
+                  className={cn(
+                    'h-8 shrink-0 gap-1.5 rounded-lg px-2.5 text-[13px] font-medium',
+                    showScreen ? 'bg-blue-600 text-white hover:bg-blue-700' : 'text-slate-600 hover:bg-white hover:text-slate-900 dark:text-muted-foreground dark:hover:bg-card',
+                  )}
+                  title="Live screen"
+                  onClick={() => setShowScreen((v) => !v)}
+                >
+                  <Monitor className="size-3.5" /> <span className="hidden xl:inline">Live screen</span>
+                </Button>
+                <Button
+                  size="sm"
+                  variant={filesOpen || mobileFiles ? 'default' : 'ghost'}
+                  className={cn(
+                    'h-8 shrink-0 gap-1.5 rounded-lg px-2.5 text-[13px] font-medium',
+                    filesOpen || mobileFiles ? 'bg-blue-600 text-white hover:bg-blue-700' : 'text-slate-600 hover:bg-white hover:text-slate-900 dark:text-muted-foreground dark:hover:bg-card',
+                  )}
+                  title="Files in this chat"
+                  onClick={() => {
+                    if (typeof window !== 'undefined' && window.matchMedia('(max-width: 767px)').matches) {
+                      setMobileFiles((v) => !v)
+                      return
+                    }
+                    const next = !filesOpen
+                    filesUserClosed.current = !next
+                    setFilesOpen(next)
+                  }}
+                >
+                  <Folder className="size-3.5" /> <span className="hidden xl:inline">Files</span>
+                  {files.length > 0 ? <Badge variant="secondary" className="h-4 rounded-full bg-blue-50 px-1.5 text-[10px] font-semibold text-blue-700 dark:bg-muted dark:text-foreground">{files.length}</Badge> : null}
+                </Button>
+              </div>
             </div>
           </div>
           <WorkingOnCard conversationId={activeId} />
@@ -2832,29 +2848,29 @@ export function AgentLabChat() {
                     </div>
                   </div>
                 ) : (
-                  <div className="m-auto flex w-full max-w-xl flex-col items-center px-2 py-6 text-center">
-                    <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-blue-200/80 bg-white/90 px-3 py-1 text-xs font-medium text-slate-700 shadow-2xs dark:border-blue-500/30 dark:bg-card dark:text-foreground">
+                  <div className="m-auto flex w-full max-w-2xl flex-col items-center px-4 pt-8 pb-10 text-center">
+                    <div className="mb-5 inline-flex items-center gap-2 rounded-full border border-blue-200/80 bg-white/90 px-3.5 py-1.5 text-xs font-medium text-slate-700 shadow-2xs dark:border-blue-500/30 dark:bg-card dark:text-foreground">
                       <span className="inline-flex size-4 items-center justify-center rounded-full bg-gradient-to-br from-blue-600 to-sky-500 text-white">
                         <Sparkles className="size-2.5" />
                       </span>
                       Autonomous Assistant
                     </div>
-                    <GradientIcon icon={MessageSquare} size="lg" className="mb-4 shadow-sm" />
-                    <h1 className="mb-2 text-3xl font-semibold tracking-[-0.025em] text-slate-900 dark:text-foreground">
+                    <GradientIcon icon={MessageSquare} size="lg" className="mb-5 shadow-sm" />
+                    <h1 className="mb-2.5 text-3xl font-semibold tracking-tight text-slate-950 sm:text-4xl sm:leading-[1.15] dark:text-foreground">
                       {freshThread && currentAgent ? `New thread with ${currentAgent.name}` : currentAgent ? `How can ${currentAgent.name} help?` : 'How can I help today?'}
                     </h1>
-                    <p className="max-w-md text-sm leading-relaxed text-slate-500 dark:text-muted-foreground">
+                    <p className="max-w-xl text-[15px] leading-relaxed text-slate-600 dark:text-muted-foreground">
                       {freshThread && currentAgent
                         ? `A fresh lane for one topic. ${currentAgent.name} remembers everything from your other conversations.`
                         : currentAgent
                           ? `Direct chat with ${currentAgent.name}${currentAgent.role ? ` — ${currentAgent.role.replace(/\.$/, '')}` : ''}. Research, operate your browser, manage connected apps, or collaborate with your team.`
                           : 'Ask for anything — research, browser work, files, or connected apps.'}
                     </p>
-                    <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+                    <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
                       <Button
                         size="sm"
                         variant="outline"
-                        className="h-8 rounded-full border-slate-200 bg-white px-3.5 text-xs font-medium text-slate-700 shadow-2xs hover:border-blue-200 hover:bg-blue-50/60 hover:text-blue-700 dark:border-border dark:bg-card dark:text-foreground"
+                        className="h-9 rounded-full border-slate-200 bg-white px-4 text-[13px] font-medium text-slate-700 shadow-2xs hover:border-blue-200 hover:bg-blue-50/60 hover:text-blue-700 dark:border-border dark:bg-card dark:text-foreground"
                         onClick={() => {
                           setSettingsTab('connections')
                           setSettingsOpen(true)
@@ -2866,7 +2882,7 @@ export function AgentLabChat() {
                       <Button
                         size="sm"
                         variant="outline"
-                        className="h-8 rounded-full border-slate-200 bg-white px-3.5 text-xs font-medium text-slate-700 shadow-2xs hover:bg-slate-50 dark:border-border dark:bg-card dark:text-foreground"
+                        className="h-9 rounded-full border-slate-200 bg-white px-4 text-[13px] font-medium text-slate-700 shadow-2xs hover:bg-slate-50 dark:border-border dark:bg-card dark:text-foreground"
                         onClick={() => setShowScreen(true)}
                       >
                         <Monitor className="size-3.5 text-slate-500" />

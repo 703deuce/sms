@@ -136,21 +136,19 @@ export function AgentSwitcher({
             compact ? 'h-10 px-2' : 'h-9',
           )}
         >
-          {currentAgent ? (
-            <AgentAvatar
-              avatar={currentAgent.avatar}
-              name={currentAgent.name}
-              color={currentAgent.color}
-              agentId={currentAgent.id}
-              isDefault={currentAgent.is_default}
-              size="sm"
-              working={working}
-              running={currentAgent.running}
-            />
-          ) : null}
+          <AgentAvatar
+            avatar={currentAgent?.avatar}
+            name={currentAgent?.name ?? 'your agent'}
+            color={currentAgent?.color}
+            agentId={currentAgent?.id}
+            isDefault={currentAgent?.is_default ?? true}
+            size="sm"
+            working={working}
+            running={currentAgent?.running}
+          />
           <span className={cn('min-w-0 flex-1', iconOnly && 'hidden')}>
             <span className="block truncate text-sm font-semibold leading-tight text-foreground">
-              {currentAgent?.name ?? 'Chief of Staff'}
+              {currentAgent?.name ?? 'your agent'}
             </span>
             {working ? (
               <span className="block max-w-[11rem] truncate text-[11px] leading-tight text-primary sm:max-w-[16rem]" data-testid="agent-working-status" aria-live="polite">

@@ -12,7 +12,6 @@
  * - In-thread questions / approvals: /api/agent-lab/builder/questions
  */
 
-import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -30,7 +29,6 @@ import {
   ListChecks,
   Loader2,
   Menu,
-  MessageSquare,
   Monitor,
   Paperclip,
   Plus,
@@ -38,6 +36,7 @@ import {
   Search,
   Sparkles,
   Square,
+  Terminal,
   Undo2,
   X,
 } from 'lucide-react'
@@ -67,6 +66,7 @@ import {
   visibleBuilderItems,
   type BuilderItem,
 } from '@/lib/agent-lab/builder'
+import { previewBase } from '@/components/agent-lab/agent-lab-preview-card'
 import { latestTurn, liveEdits, pendingFiles } from '@/lib/agent-lab/builder-code'
 import { deriveProgress } from '@/lib/agent-lab/progress'
 
@@ -77,11 +77,13 @@ type CodeProject = {
   status?: string
   updated_at?: string
   created_at?: string
+  updatedAt?: string
+  createdAt?: string
   preview_url?: string | null
   published_url?: string | null
 }
 
-type RightTab = 'files' | 'changes' | 'preview' | 'github'
+type RightTab = 'files' | 'changes' | 'preview' | 'terminal' | 'github'
 
 const STARTER_PROMPTS = [
   {
@@ -159,6 +161,7 @@ export function CodeWorkspace() {
 
   // Projects & GitHub status
   const [projects, setProjects] = useState<CodeProject[]>([])
+  const [projectsError, setProjectsError] = useState<string | null>(null)
   const [loadingProjects, setLoadingProjects] = useState(true)
   const [projectQuery, setProjectQuery] = useState('')
   const [mobileProjectsOpen, setMobileProjectsOpen] = useState(false)
@@ -172,6 +175,7 @@ export function CodeWorkspace() {
   const [error, setError] = useState<string | null>(null)
   const [questions, setQuestions] = useState<QuestionPending[]>([])
   const [pv, setPv] = useState<string[]>([])
+  const [previewNames, setPreviewNames] = useState<Record<string, string>>({})
   const [codeFiles, setCodeFiles] = useState<CodeFile[] | null>(null)
   const lastTs = useRef<string | null>(null)
 
@@ -188,7 +192,8 @@ export function CodeWorkspace() {
   const endRef = useRef<HTMLDivElement>(null)
 
   // Right panel state (Files, Changes, Preview, GitHub)
-  const [rightOpen, setRightOpen] = useState(() => Boolean(projectId))
+  const [rightOpen, setRightOpen] = useState(true)
+  const [projectsOpen, setProjectsOpen] = useState(false)
   const [rightTab, setRightTab] = useState<RightTab>('files')
   const [mobileRightOpen, setMobileRightOpen] = useState(false)
   const [previewMode, setPreviewMode] = useState<'app' | 'browser'>('app')
@@ -196,17 +201,30 @@ export function CodeWorkspace() {
   const [diffBusy, setDiffBusy] = useState(false)
 
   const running = status === 'running' || status === 'starting' || status === 'queued'
+  const terminalCommands = useMemo(() => {
+    const out: { id: string; command: string }[] = []
+    for (const item of items) {
+      if (item.type === 'action' && item.tool === 'bash' && typeof item.text === 'string' && item.text.trim()) {
+        out.push({ id: item.id, command: item.text.trim() })
+      }
+    }
+    return out
+  }, [items])
   const changes = useChanges(projectId, running, Boolean(projectId))
   const live = useMemo(() => liveEdits(items), [items])
   const visibleItems = useMemo(() => visibleBuilderItems(items, { running, hidden: new Set<string>() }).items, [items, running])
   const pending = useMemo(() => pendingFiles(changes.state), [changes.state])
   const latestChangeTurn = useMemo(() => (changes.state ? latestTurn(changes.state.turns) : null), [changes.state])
-  const activePreviewUrl = pv[0] ?? null
+  // Newest registered preview, turned into the real site URL. pv holds preview keys, not addresses.
+  const activePreviewKey = pv.length ? pv[pv.length - 1] : null
+  const activePreviewUrl = activePreviewKey ? previewBase(activePreviewKey) : null
   const activeAppName = useMemo(() => {
+    if (!activePreviewKey) return null
+    if (previewNames[activePreviewKey]) return previewNames[activePreviewKey]
     if (!activePreviewUrl) return null
     const m = /\/preview\/[^/]+\/([^/?#]+)/.exec(activePreviewUrl)
     return m ? m[1] : null
-  }, [activePreviewUrl])
+  }, [activePreviewKey, activePreviewUrl, previewNames])
 
   // Load projects list + GitHub status once
   const loadProjects = useCallback(async () => {
@@ -215,8 +233,10 @@ export function CodeWorkspace() {
       const data = await apiJson<{ projects?: CodeProject[]; items?: CodeProject[] }>('/api/agent-lab/builder/projects')
       const list = Array.isArray(data.projects) ? data.projects : Array.isArray(data.items) ? data.items : []
       setProjects(list)
-    } catch {
+      setProjectsError(null)
+    } catch (err) {
       setProjects([])
+      setProjectsError(err instanceof Error ? err.message : 'Could not load projects')
     } finally {
       setLoadingProjects(false)
     }
@@ -224,13 +244,14 @@ export function CodeWorkspace() {
 
   useEffect(() => {
     void loadProjects()
-    fetch('/api/agent-lab/builder/github/status', { cache: 'no-store' })
+    const ghQuery = projectId ? `?chat=${encodeURIComponent(projectId)}` : ''
+    fetch(`/api/agent-lab/builder/github/status${ghQuery}`, { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : null))
       .then((d: { connected?: boolean; username?: string | null } | null) => {
         if (d?.connected && d.username) setGhUser(d.username)
       })
       .catch(() => null)
-  }, [loadProjects])
+  }, [loadProjects, projectId])
 
   // Load files for active project
   const loadFiles = useCallback(async (id: string) => {
@@ -254,6 +275,7 @@ export function CodeWorkspace() {
       setTitle('New coding project')
       setQuestions([])
       setPv([])
+      setPreviewNames({})
       setCodeFiles(null)
       setSelectedDiff(null)
       setError(null)
@@ -292,6 +314,20 @@ export function CodeWorkspace() {
 
       if (!alive) return
       void loadFiles(projectId)
+      try {
+        const reg = await apiJson<{ previews?: { key?: string }[] }>(`/api/agent-lab/builder/previews?chat=${encodeURIComponent(projectId)}`)
+        if (alive && Array.isArray(reg.previews)) {
+          const keys = reg.previews.map((p) => p.key).filter((k): k is string => typeof k === 'string' && k.length > 0)
+          if (keys.length) setPv((prev) => mergePreviews(keys, prev))
+          const names: Record<string, string> = {}
+          for (const p of reg.previews) {
+            if (typeof p.key === 'string' && typeof (p as { name?: string }).name === 'string') names[p.key] = (p as { name?: string }).name as string
+          }
+          if (Object.keys(names).length) setPreviewNames(names)
+        }
+      } catch {
+        /* chat links remain the fallback */
+      }
 
       const after = lastTs.current
       es = new EventSource(
@@ -482,14 +518,17 @@ export function CodeWorkspace() {
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex items-center justify-between gap-2 border-b border-slate-200/80 px-3 py-2.5 dark:border-border">
         <span className="text-xs font-semibold tracking-wider text-slate-500 uppercase dark:text-muted-foreground">Projects</span>
-        <Button
-          size="sm"
-          variant="outline"
-          onClick={startNewProject}
-          className="h-7 gap-1 rounded-lg border-slate-200 bg-white px-2 text-xs font-medium text-slate-700 hover:border-blue-200 hover:bg-blue-50/60 hover:text-blue-700 dark:border-border dark:bg-card dark:text-foreground"
-        >
-          <Plus className="size-3.5" /> New
-        </Button>
+        <div className="flex items-center gap-1">
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={startNewProject}
+            className="h-7 gap-1 rounded-lg border-slate-200 bg-white px-2 text-xs font-medium text-slate-700 hover:border-blue-200 hover:bg-blue-50/60 hover:text-blue-700 dark:border-border dark:bg-card dark:text-foreground"
+          >
+            <Plus className="size-3.5" /> New
+          </Button>
+          <button type="button" className="hidden rounded px-1 py-0.5 text-[11px] text-slate-500 hover:bg-slate-100 md:inline" onClick={() => setProjectsOpen(false)} aria-label="Collapse projects">Hide</button>
+        </div>
       </div>
       <div className="p-2.5">
         <div className="relative">
@@ -513,12 +552,12 @@ export function CodeWorkspace() {
           <div className="rounded-xl border border-dashed border-slate-200 px-3 py-6 text-center dark:border-border">
             <FolderOpen className="mx-auto mb-2 size-5 text-slate-400" />
             <p className="text-xs font-medium text-slate-600 dark:text-muted-foreground">
-              {projectQuery ? 'No matching projects' : 'No coding projects yet'}
+              {projectQuery ? 'No matching projects' : projectsError ? 'Could not load projects' : 'No coding projects yet'}
             </p>
-            <p className="mt-0.5 text-[11px] text-slate-400">Start a prompt in the center to create one.</p>
+            <p className="mt-0.5 text-[11px] text-slate-400">{projectsError && !projectQuery ? 'The project list did not load. Try again in a moment.' : 'Start a prompt in the center to create one.'}</p>
           </div>
         ) : (
-          <div className="flex flex-col gap-1">
+          <div className="flex flex-col">
             {filteredProjects.map((p) => {
               const active = p.id === projectId
               const label = p.title || p.name || 'Untitled project'
@@ -528,25 +567,16 @@ export function CodeWorkspace() {
                   type="button"
                   onClick={() => openProject(p.id)}
                   className={cn(
-                    'group flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition',
+                    'group flex h-7 w-full items-center gap-1.5 rounded-none px-2 text-left transition',
                     active
                       ? 'bg-blue-50/90 text-blue-900 ring-1 ring-blue-200/80 dark:bg-blue-500/15 dark:text-blue-100 dark:ring-blue-500/30'
                       : 'text-slate-700 hover:bg-slate-100/80 dark:text-foreground/85 dark:hover:bg-muted/60',
                   )}
                 >
-                  <span
-                    className={cn(
-                      'inline-flex size-7 shrink-0 items-center justify-center rounded-lg text-xs',
-                      active ? 'bg-blue-600 text-white shadow-2xs' : 'bg-slate-100 text-slate-500 group-hover:bg-white dark:bg-muted dark:text-muted-foreground',
-                    )}
-                  >
-                    <FolderGit2 className="size-3.5" />
-                  </span>
+                  <FolderGit2 className={cn('size-3.5 shrink-0', active ? 'text-blue-600' : 'text-slate-400')} />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-xs font-medium">{label}</span>
-                    <span className="block truncate text-[11px] text-slate-400 dark:text-muted-foreground">
-                      {formatShortWhen(p.updated_at || p.created_at) || 'Project'}
-                    </span>
+
                   </span>
                 </button>
               )
@@ -579,6 +609,7 @@ export function CodeWorkspace() {
               { id: 'files', label: 'Files', icon: FileCode2, count: codeFiles?.length ?? 0 },
               { id: 'changes', label: 'Changes', icon: FileDiff, count: pending.length },
               { id: 'preview', label: 'Preview', icon: Eye, count: 0 },
+              { id: 'terminal', label: 'Terminal', icon: Terminal, count: 0 },
               { id: 'github', label: 'GitHub', icon: GitBranch, count: 0 },
             ] as const
           ).map((t) => {
@@ -626,7 +657,9 @@ export function CodeWorkspace() {
             </p>
           </div>
         ) : rightTab === 'files' ? (
+          <div className="h-full min-h-0 [&_[data-builder=code-mode]]:min-w-0 [&_pre]:overflow-x-auto">
           <CodePanel
+            explorer
             chat={projectId}
             files={codeFiles}
             running={running}
@@ -641,6 +674,7 @@ export function CodeWorkspace() {
               setDraft(prompt)
             }}
           />
+          </div>
         ) : rightTab === 'changes' ? (
           <div className="flex h-full min-h-0 flex-col">
             {!latestChangeTurn || latestChangeTurn.files.length === 0 ? (
@@ -705,9 +739,10 @@ export function CodeWorkspace() {
                     )
                   })}
                 </div>
-                <div className="min-h-0 flex-1 overflow-y-auto p-2">
+                <div className="min-h-0 flex-1 overflow-auto p-2">
                   {selectedDiff ? (
                     <DiffView
+                      readable
                       chat={projectId}
                       seq={selectedDiff.seq}
                       index={selectedDiff.index}
@@ -779,6 +814,28 @@ export function CodeWorkspace() {
               )}
             </div>
           </div>
+        ) : rightTab === 'terminal' ? (
+          <div className="flex h-full min-h-0 flex-col bg-[#0f172a] text-slate-100">
+            <div className="flex items-center justify-between border-b border-white/10 px-3 py-2 text-xs text-slate-300">
+              <span className="inline-flex items-center gap-1.5 font-medium"><Terminal className="size-3.5" /> Terminal</span>
+              <span>Commands this coding run actually executed</span>
+            </div>
+            <div className="min-h-0 flex-1 overflow-auto p-3 font-mono text-[12px] leading-5">
+              {terminalCommands.length === 0 ? (
+                <p className="text-slate-400">No shell commands in this run yet.</p>
+              ) : (
+                terminalCommands.map((cmd) => (
+                  <div key={cmd.id} className="mb-3">
+                    <div className="text-emerald-300">$ {cmd.command}</div>
+                    <div className="text-slate-500">Output is not included in the conversation data for this command.</div>
+                  </div>
+                ))
+              )}
+              <p className="mt-4 border-t border-white/10 pt-3 text-[11px] leading-relaxed text-slate-400">
+                This panel is a read-only log of the agent&apos;s real shell commands. There is no interactive terminal endpoint, and successful command output is not sent to the page, so nothing here is typed or invented.
+              </p>
+            </div>
+          </div>
         ) : (
           <div className="h-full overflow-y-auto p-3">
             <GitHubExportPanel
@@ -815,19 +872,6 @@ export function CodeWorkspace() {
           <div className="inline-flex items-center gap-2 rounded-full border border-slate-200/90 bg-white py-1 pr-3 pl-1 shadow-2xs dark:border-border dark:bg-card">
             <CodeBrandMark className="size-6 rounded-full" />
             <span className="whitespace-nowrap text-xs font-semibold tracking-tight text-slate-900 dark:text-foreground"><span className="hidden sm:inline">Transovo </span>Code</span>
-          </div>
-
-          {/* Code | Chat workspace switch (Freebuff desktop pattern: lives on Code workspace, not on Agents) */}
-          <div className="hidden items-center rounded-xl border border-slate-200/80 bg-slate-100/80 p-0.5 sm:inline-flex dark:border-border dark:bg-muted">
-            <span className="inline-flex items-center gap-1.5 rounded-lg bg-white px-2.5 py-1 text-xs font-semibold text-slate-900 shadow-2xs dark:bg-card dark:text-foreground">
-              <Code2 className="size-3.5 text-blue-600" /> Code
-            </span>
-            <Link
-              href="/chat"
-              className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium text-slate-600 transition hover:text-slate-900 dark:text-muted-foreground dark:hover:text-foreground"
-            >
-              <MessageSquare className="size-3.5" /> Chat
-            </Link>
           </div>
 
           {projectId ? (
@@ -922,12 +966,24 @@ export function CodeWorkspace() {
       {/* Main 3-pane workspace */}
       <div className="relative z-10 flex min-h-0 flex-1 overflow-hidden">
         {/* Left pane: Projects list (desktop) */}
-        <aside className="hidden w-64 shrink-0 flex-col border-r border-slate-200/80 bg-white/80 backdrop-blur-sm md:flex dark:border-border dark:bg-card/80">
+        {projectsOpen ? (
+        <aside className="hidden w-44 shrink-0 flex-col border-r border-slate-200/80 bg-white md:flex dark:border-border dark:bg-card">
           {projectsSidebarBody}
         </aside>
+        ) : (
+          <button type="button" className="hidden w-9 shrink-0 flex-col items-center gap-2 border-r border-slate-200/80 bg-[#f8fafc] pt-3 text-slate-500 hover:bg-slate-100 md:flex dark:border-border dark:bg-card" onClick={() => setProjectsOpen(true)} aria-label="Show projects" title="Show projects">
+            <FolderGit2 className="size-4" />
+          </button>
+        )}
 
-        {/* Center pane: Coding chat & run */}
-        <section className="flex min-h-0 min-w-0 flex-1 flex-col">
+        {/* Workbench: files, editor, diffs, preview, terminal. Larger than the chat. */}
+        {!isMobile && rightOpen ? (
+          <aside className="hidden min-w-0 flex-1 flex-col border-l border-slate-200/80 bg-white md:flex dark:border-border dark:bg-card">
+            {rightPanelBody}
+          </aside>
+        ) : null}
+        {/* Chat pane: smaller column on the right, like Cursor and Claude Code */}
+        <section className="flex min-h-0 min-w-0 flex-1 flex-col border-l border-slate-200/80 md:w-[26rem] md:flex-none md:shrink-0 xl:w-[28rem] dark:border-border">
           {error ? (
             <div className="shrink-0 px-4 pt-3">
               <div className="mx-auto flex max-w-3xl items-center justify-between gap-2 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2 text-xs text-red-700">
@@ -1191,12 +1247,6 @@ export function CodeWorkspace() {
           ) : null}
         </section>
 
-        {/* Right pane: Files / Changes / Preview / GitHub (desktop) */}
-        {!isMobile && rightOpen ? (
-          <aside className="hidden w-[28rem] shrink-0 flex-col border-l border-slate-200/80 bg-white lg:w-[32rem] md:flex dark:border-border dark:bg-card">
-            {rightPanelBody}
-          </aside>
-        ) : null}
       </div>
 
       {/* Shared hidden file input */}

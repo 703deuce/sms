@@ -8,9 +8,23 @@ import { hunkSettled, type ChangesState, type FileDiff } from '@/lib/agent-lab/b
 import { commitDiff, fileDiff } from './api'
 import { Button } from '@/components/ui/button'
 
+
+function expandDiffLine(line: string): string[] {
+  const mark = line.startsWith('+') || line.startsWith('-') ? line[0] : ''
+  const body = mark ? line.slice(1) : line.startsWith(' ') ? line.slice(1) : line
+  const trimmed = body.trim()
+  if (!(trimmed.startsWith('{') || trimmed.startsWith('[')) || trimmed.length < 120) return [line]
+  try {
+    const pretty = JSON.stringify(JSON.parse(trimmed), null, 2)
+    return pretty.split('\n').map((part) => (mark || ' ') + part)
+  } catch {
+    return [line]
+  }
+}
+
 /** One file's change (from the harness's real before/after snapshots), with Keep/Undo per hunk when `onHunk` is given. */
 export function DiffView({
-  chat, seq = 0, index = 0, commit, state, busy, onHunk,
+  chat, seq = 0, index = 0, commit, state, busy, onHunk, readable,
 }: {
   chat: string
   seq?: number
@@ -20,6 +34,8 @@ export function DiffView({
   state?: Pick<ChangesState, 'kept' | 'undone'> | null
   busy?: boolean
   onHunk?: (op: 'keep' | 'undo', hunk: number) => void
+  /** Code screen: pretty-print minified JSON lines and show line numbers. */
+  readable?: boolean
 }) {
   const [diff, setDiff] = useState<FileDiff | null>(null)
   const [err, setErr] = useState<string | null>(null)
@@ -55,12 +71,38 @@ export function DiffView({
                 </span>
               ) : null}
             </div>
-            <pre className="overflow-x-auto font-mono text-[11px] leading-5">
-              {h.lines.map((l, j) => (
-                <div key={j} className={cn('whitespace-pre px-2', l.startsWith('+') && 'bg-emerald-500/10 text-emerald-800 dark:text-emerald-300', l.startsWith('-') && 'bg-red-500/10 text-red-800 dark:text-red-300')}>
-                  {l || ' '}
-                </div>
-              ))}
+            <pre className="overflow-x-auto font-mono text-[12px] leading-5">
+              {(() => {
+                let oldNo = h.oldStart
+                let newNo = h.newStart
+                const rows: { key: string; text: string; oldNo: string; newNo: string; mark: string }[] = []
+                h.lines.forEach((l, j) => {
+                  const expanded = readable ? expandDiffLine(l) : [l]
+                  expanded.forEach((piece, k) => {
+                    const mark = piece.startsWith('+') ? '+' : piece.startsWith('-') ? '-' : ' '
+                    const showOld = mark !== '+'
+                    const showNew = mark !== '-'
+                    rows.push({
+                      key: `${j}-${k}`,
+                      text: piece || ' ',
+                      oldNo: readable && showOld ? String(oldNo) : '',
+                      newNo: readable && showNew ? String(newNo) : '',
+                      mark,
+                    })
+                    if (k === expanded.length - 1) {
+                      if (showOld) oldNo += 1
+                      if (showNew) newNo += 1
+                    }
+                  })
+                })
+                return rows.map((row) => (
+                  <div key={row.key} className={cn('flex whitespace-pre', row.mark === '+' && 'bg-emerald-500/10 text-emerald-800 dark:text-emerald-300', row.mark === '-' && 'bg-red-500/10 text-red-800 dark:text-red-300')}>
+                    {readable ? <span className="w-10 shrink-0 select-none px-1 text-right text-slate-400">{row.oldNo}</span> : null}
+                    {readable ? <span className="w-10 shrink-0 select-none px-1 text-right text-slate-400">{row.newNo}</span> : null}
+                    <span className="px-2">{row.text}</span>
+                  </div>
+                ))
+              })()}
             </pre>
           </div>
         )
