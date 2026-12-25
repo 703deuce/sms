@@ -51,7 +51,6 @@ import { Textarea } from '@/components/ui/textarea'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { cn } from '@/lib/utils'
 import { CustomerThread, VoiceButton } from '@/components/agent-lab/agent-lab-chat'
-import { LiveScreen } from '@/components/agent-lab/agent-lab-extras'
 import { ProgressDock } from '@/components/agent-lab/agent-lab-progress'
 import { AgentQuestionCard, type QuestionPending } from '@/components/agent-lab/agent-lab-question-card'
 import { HarborPulseDot, HarborShimmer } from '@/components/agent-lab/builder/harbor-ui'
@@ -61,12 +60,18 @@ import { CodePanel, type CodeFile } from '@/components/agent-lab/builder/code-mo
 import { DiffView } from '@/components/agent-lab/builder/code-mode/diff-view'
 import { GitHubExportPanel } from '@/components/agent-lab/builder/panels/github-export-panel'
 import {
+  applyBuilderEvent,
+  EMPTY_PREVIEW_STATE,
   mergeBuilderItems,
   mergePreviews,
   previewsIn,
   visibleBuilderItems,
+  type BuilderEvent,
   type BuilderItem,
+  type PreviewState,
 } from '@/lib/agent-lab/builder'
+import type { RuntimeErrorItem } from '@/lib/agent-lab/builder-ux'
+import { CodePreview } from '@/components/agent-lab/code/code-preview'
 import { previewBase } from '@/components/agent-lab/agent-lab-preview-card'
 import { latestTurn, liveEdits, pendingFiles } from '@/lib/agent-lab/builder-code'
 import { deriveProgress } from '@/lib/agent-lab/progress'
@@ -85,7 +90,7 @@ type CodeProject = {
   published_url?: string | null
 }
 
-type RightTab = 'files' | 'changes' | 'preview' | 'terminal' | 'github'
+type RightTab = 'files' | 'changes' | 'preview' | 'github'
 
 const STARTER_PROMPTS = [
   {
@@ -178,6 +183,9 @@ export function CodeWorkspace() {
   const [questions, setQuestions] = useState<QuestionPending[]>([])
   const [pv, setPv] = useState<string[]>([])
   const [previewNames, setPreviewNames] = useState<Record<string, string>>({})
+  const [previewState, setPreviewState] = useState<PreviewState>(EMPTY_PREVIEW_STATE)
+  const [runtimeErrors, setRuntimeErrors] = useState<RuntimeErrorItem[]>([])
+  const [terminalOpen, setTerminalOpen] = useState(true)
   const [codeFiles, setCodeFiles] = useState<CodeFile[] | null>(null)
   const lastTs = useRef<string | null>(null)
 
@@ -197,7 +205,6 @@ export function CodeWorkspace() {
   const [rightOpen, setRightOpen] = useState(true)
   const [rightTab, setRightTab] = useState<RightTab>('files')
   const [mobileRightOpen, setMobileRightOpen] = useState(false)
-  const [previewMode, setPreviewMode] = useState<'app' | 'browser'>('app')
   const [selectedDiff, setSelectedDiff] = useState<{ seq: number; index: number; path: string } | null>(null)
   const [diffBusy, setDiffBusy] = useState(false)
 
@@ -219,6 +226,7 @@ export function CodeWorkspace() {
   // Newest registered preview, turned into the real site URL. pv holds preview keys, not addresses.
   const activePreviewKey = pv.length ? pv[pv.length - 1] : null
   const activePreviewUrl = activePreviewKey ? previewBase(activePreviewKey) : null
+  const activePreviewEntry = activePreviewKey ? previewState.previews.find((p) => p.key === activePreviewKey) ?? null : null
   const activeAppName = useMemo(() => {
     if (!activePreviewKey) return null
     if (previewNames[activePreviewKey]) return previewNames[activePreviewKey]
@@ -277,6 +285,8 @@ export function CodeWorkspace() {
       setQuestions([])
       setPv([])
       setPreviewNames({})
+      setPreviewState(EMPTY_PREVIEW_STATE)
+      setRuntimeErrors([])
       setCodeFiles(null)
       setSelectedDiff(null)
       setError(null)
@@ -316,15 +326,21 @@ export function CodeWorkspace() {
       if (!alive) return
       void loadFiles(projectId)
       try {
-        const reg = await apiJson<{ previews?: { key?: string }[] }>(`/api/agent-lab/builder/previews?chat=${encodeURIComponent(projectId)}`)
+        const reg = await apiJson<Omit<BuilderEvent, 'kind'> & { runtimeErrors?: unknown }>(`/api/agent-lab/builder/previews?chat=${encodeURIComponent(projectId)}`)
         if (alive && Array.isArray(reg.previews)) {
-          const keys = reg.previews.map((p) => p.key).filter((k): k is string => typeof k === 'string' && k.length > 0)
+          setPreviewState((prev) => applyBuilderEvent(prev, { ...reg, kind: 'previews' }))
+          const keys = reg.previews.map((p) => (p && typeof p === 'object' && 'key' in p ? (p as { key?: string }).key : undefined)).filter((k): k is string => typeof k === 'string' && k.length > 0)
           if (keys.length) setPv((prev) => mergePreviews(keys, prev))
           const names: Record<string, string> = {}
           for (const p of reg.previews) {
-            if (typeof p.key === 'string' && typeof (p as { name?: string }).name === 'string') names[p.key] = (p as { name?: string }).name as string
+            if (p && typeof p === 'object' && typeof (p as { key?: string }).key === 'string' && typeof (p as { name?: string }).name === 'string') {
+              names[(p as { key: string }).key] = (p as { name: string }).name
+            }
           }
           if (Object.keys(names).length) setPreviewNames(names)
+        }
+        if (alive && Array.isArray(reg.runtimeErrors)) {
+          setRuntimeErrors(reg.runtimeErrors.filter((e): e is RuntimeErrorItem => !!e && typeof e === 'object' && typeof (e as RuntimeErrorItem).summary === 'string'))
         }
       } catch {
         /* chat links remain the fallback */
@@ -362,6 +378,21 @@ export function CodeWorkspace() {
           /* ignore malformed frame */
         }
       }
+      es.addEventListener('builder', (ev) => {
+        if (!alive) return
+        try {
+          const d = JSON.parse((ev as MessageEvent<string>).data) as BuilderEvent
+          setPreviewState((prev) => applyBuilderEvent(prev, d))
+          if (d.kind === 'previews' && Array.isArray(d.previews)) {
+            const keys = d.previews
+              .map((p) => (p && typeof p === 'object' && 'key' in p ? (p as { key?: string }).key : undefined))
+              .filter((k): k is string => typeof k === 'string' && k.length > 0)
+            if (keys.length) setPv((prev) => mergePreviews(keys, prev))
+          }
+        } catch {
+          /* ignore malformed builder frame */
+        }
+      })
       es.onerror = () => {
         /* EventSource auto-reconnects */
       }
@@ -616,7 +647,6 @@ export function CodeWorkspace() {
               { id: 'files', label: 'Files', icon: FileCode2, count: codeFiles?.length ?? 0 },
               { id: 'changes', label: 'Changes', icon: FileDiff, count: pending.length },
               { id: 'preview', label: 'Preview', icon: Eye, count: 0 },
-              { id: 'terminal', label: 'Terminal', icon: Terminal, count: 0 },
               { id: 'github', label: 'GitHub', icon: GitBranch, count: 0 },
             ] as const
           ).map((t) => {
@@ -645,11 +675,28 @@ export function CodeWorkspace() {
             )
           })}
         </div>
-        {!isMobile ? (
-          <Button size="icon-xs" variant="ghost" aria-label="Close inspector" onClick={() => setRightOpen(false)}>
-            <X className="size-3.5" />
-          </Button>
-        ) : null}
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            data-testid="code-terminal-toggle"
+            aria-pressed={terminalOpen}
+            onClick={() => setTerminalOpen((v) => !v)}
+            className={cn(
+              'inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition',
+              terminalOpen
+                ? 'bg-white text-slate-900 shadow-2xs dark:bg-card dark:text-foreground'
+                : 'text-slate-600 hover:text-slate-900 dark:text-muted-foreground',
+            )}
+          >
+            <Terminal className={cn('size-3.5', terminalOpen && 'text-blue-600')} />
+            <span>Terminal</span>
+          </button>
+          {!isMobile ? (
+            <Button size="icon-xs" variant="ghost" aria-label="Close inspector" onClick={() => setRightOpen(false)}>
+              <X className="size-3.5" />
+            </Button>
+          ) : null}
+        </div>
       </div>
 
       <div className="min-h-0 flex-1 overflow-hidden">
@@ -763,68 +810,13 @@ export function CodeWorkspace() {
             )}
           </div>
         ) : rightTab === 'preview' ? (
-          <div className="flex h-full min-h-0 flex-col">
-            <div className="flex items-center justify-between gap-2 border-b border-slate-200/80 px-3 py-2 dark:border-border">
-              <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-0.5 dark:bg-muted">
-                <button
-                  type="button"
-                  onClick={() => setPreviewMode('app')}
-                  className={cn(
-                    'inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium',
-                    previewMode === 'app' ? 'bg-white text-slate-900 shadow-2xs dark:bg-card dark:text-foreground' : 'text-slate-600',
-                  )}
-                >
-                  <Eye className="size-3.5" /> App preview
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPreviewMode('browser')}
-                  className={cn(
-                    'inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium',
-                    previewMode === 'browser' ? 'bg-white text-slate-900 shadow-2xs dark:bg-card dark:text-foreground' : 'text-slate-600',
-                  )}
-                >
-                  <Monitor className="size-3.5" /> Live screen
-                </button>
-              </div>
-              {activePreviewUrl ? (
-                <a
-                  href={activePreviewUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-xs font-medium text-blue-600 hover:underline"
-                >
-                  Open tab ↗
-                </a>
-              ) : null}
-            </div>
-            <div className="min-h-0 flex-1 overflow-y-auto">
-              {previewMode === 'browser' ? (
-                <LiveScreen onClose={() => setPreviewMode('app')} />
-              ) : activePreviewUrl ? (
-                <iframe
-                  src={activePreviewUrl}
-                  title={`Preview of ${title}`}
-                  className="h-full w-full border-0 bg-white"
-                />
-              ) : (
-                <div className="flex h-full flex-col items-center justify-center p-6 text-center">
-                  <Eye className="mb-2.5 size-6 text-slate-400" />
-                  <p className="text-sm font-semibold text-slate-800 dark:text-foreground">No app preview yet</p>
-                  <p className="mt-1 max-w-xs text-xs text-slate-500 dark:text-muted-foreground">
-                    Once the coding agent builds a runnable web preview, it renders here automatically. You can also inspect the agent&apos;s live browser.
-                  </p>
-                  <Button size="sm" variant="outline" className="mt-3 rounded-xl" onClick={() => setPreviewMode('browser')}>
-                    <Monitor className="size-3.5" /> Open live screen
-                  </Button>
-                </div>
-              )}
-            </div>
-          </div>
-        ) : rightTab === 'terminal' ? (
-          <CodeTerminal
-            projectId={projectId}
-            activityKey={`${terminalCommands.length}:${terminalCommands.at(-1)?.id ?? ''}:${items.length}`}
+          <CodePreview
+            previewKey={activePreviewKey}
+            entry={activePreviewEntry}
+            title={title}
+            running={running}
+            errors={runtimeErrors}
+            buildErrors={previewState.errors}
           />
         ) : (
           <div className="h-full overflow-y-auto p-3">
@@ -837,6 +829,22 @@ export function CodeWorkspace() {
           </div>
         )}
       </div>
+      {projectId ? (
+        <div
+          className={cn(
+            'flex shrink-0 flex-col border-t border-slate-200/80 dark:border-border',
+            terminalOpen ? 'h-[34%] min-h-[160px]' : 'hidden',
+          )}
+          data-testid="code-terminal-dock"
+          hidden={!terminalOpen}
+        >
+          <CodeTerminal
+            projectId={projectId}
+            activityKey={`${terminalCommands.length}:${terminalCommands.at(-1)?.id ?? ''}:${items.length}`}
+            onClose={() => setTerminalOpen(false)}
+          />
+        </div>
+      ) : null}
     </div>
   )
 

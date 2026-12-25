@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
+import { X } from 'lucide-react'
 import { Terminal as XTerm } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
@@ -29,7 +30,7 @@ function agentBlock(cmd: AgentCommand): string {
   return head + output + (output.endsWith('\n') ? '' : '\r\n')
 }
 
-export function CodeTerminal({ projectId, activityKey }: { projectId: string; activityKey: string }) {
+export function CodeTerminal({ projectId, activityKey, onClose }: { projectId: string; activityKey: string; onClose?: () => void }) {
   const hostRef = useRef<HTMLDivElement>(null)
   const termRef = useRef<XTerm | null>(null)
   const sessionRef = useRef<string>('')
@@ -170,7 +171,20 @@ export function CodeTerminal({ projectId, activityKey }: { projectId: string; ac
     <div className="flex h-full min-h-0 flex-col bg-[#0f172a] text-slate-100" data-testid="code-terminal">
       <div className="flex items-center justify-between gap-2 border-b border-white/10 px-3 py-2 text-xs text-slate-300">
         <span className="font-medium">Terminal</span>
-        <span className="truncate text-slate-400">{cwd || status}</span>
+        <span className="flex min-w-0 items-center gap-2">
+          <span className="truncate text-slate-400">{cwd || status}</span>
+          {onClose ? (
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close terminal"
+              data-testid="code-terminal-close"
+              className="inline-flex size-6 items-center justify-center rounded text-slate-400 hover:bg-white/10 hover:text-white"
+            >
+              <X className="size-3.5" />
+            </button>
+          ) : null}
+        </span>
       </div>
       {!projectId ? (
         <p className="p-3 font-mono text-xs text-slate-400">Open a project to use the terminal.</p>
