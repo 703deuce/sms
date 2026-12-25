@@ -9,6 +9,7 @@
 import { useState } from 'react'
 import { Monitor, Terminal } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { PreviewPane } from '@/components/agent-lab/builder/preview-pane'
 import type { PreviewEntry } from '@/lib/agent-lab/builder'
 import type { RuntimeErrorItem } from '@/lib/agent-lab/builder-ux'
@@ -63,28 +64,24 @@ export function CodePreview({
   return (
     <div className="flex h-full min-h-0 flex-col" data-testid="code-preview">
       <div className="flex items-center justify-between gap-2 border-b border-slate-200/80 px-3 py-1.5 dark:border-border">
-        <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-0.5 dark:bg-muted">
-          <button
-            type="button"
-            onClick={() => setMode('app')}
-            className={cn(
-              'inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium',
-              mode === 'app' ? 'bg-white text-slate-900 shadow-2xs dark:bg-card dark:text-foreground' : 'text-slate-600',
-            )}
-          >
+        <ToggleGroup
+          value={[mode]}
+          onValueChange={(v) => {
+            const next = Array.isArray(v) ? v[0] : v
+            if (next === 'app' || next === 'browser') setMode(next)
+          }}
+          variant="outline"
+          size="sm"
+          spacing={0}
+          aria-label="Preview mode"
+        >
+          <ToggleGroupItem value="app" className="h-7 px-2 text-xs">
             {showWeb ? kindLabel : 'Preview'}
-          </button>
-          <button
-            type="button"
-            onClick={() => setMode('browser')}
-            className={cn(
-              'inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium',
-              mode === 'browser' ? 'bg-white text-slate-900 shadow-2xs dark:bg-card dark:text-foreground' : 'text-slate-600',
-            )}
-          >
+          </ToggleGroupItem>
+          <ToggleGroupItem value="browser" className="h-7 gap-1 px-2 text-xs">
             <Monitor className="size-3.5" /> Live screen
-          </button>
-        </div>
+          </ToggleGroupItem>
+        </ToggleGroup>
         {base ? (
           <a href={base} target="_blank" rel="noopener noreferrer" className="text-xs font-medium text-blue-600 hover:underline">
             Open tab ↗

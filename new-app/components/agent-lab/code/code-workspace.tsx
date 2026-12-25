@@ -32,9 +32,13 @@ import {
   Menu,
   Monitor,
   Paperclip,
+  Pencil,
+  FilePlus2,
+  FileText,
   Plus,
   RefreshCw,
   Search,
+  Slash,
   Sparkles,
   Square,
   Terminal,
@@ -42,8 +46,13 @@ import {
   X,
 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { BottomSheet } from '@/components/ui/bottom-sheet'
 import { Button } from '@/components/ui/button'
+import { Separator } from '@/components/ui/separator'
+import { Kbd } from '@/components/ui/kbd'
+import { ScrollArea } from '@/components/ui/scroll-area'
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Input } from '@/components/ui/input'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { SidebarTrigger, useSidebar } from '@/components/ui/sidebar'
@@ -55,7 +64,6 @@ import { ProgressDock } from '@/components/agent-lab/agent-lab-progress'
 import { AgentQuestionCard, type QuestionPending } from '@/components/agent-lab/agent-lab-question-card'
 import { HarborPulseDot, HarborShimmer } from '@/components/agent-lab/builder/harbor-ui'
 import { codeAction, useChanges } from '@/components/agent-lab/builder/code-mode/api'
-import { ChangedFilesBar } from '@/components/agent-lab/builder/code-mode/changed-files-bar'
 import { CodePanel, type CodeFile } from '@/components/agent-lab/builder/code-mode/code-panel'
 import { DiffView } from '@/components/agent-lab/builder/code-mode/diff-view'
 import { GitHubExportPanel } from '@/components/agent-lab/builder/panels/github-export-panel'
@@ -88,9 +96,10 @@ type CodeProject = {
   createdAt?: string
   preview_url?: string | null
   published_url?: string | null
+  publishedUrl?: string | null
 }
 
-type RightTab = 'files' | 'changes' | 'preview' | 'github'
+type RightTab = 'files' | 'changes' | 'preview' | 'tasks' | 'github'
 
 const STARTER_PROMPTS = [
   {
@@ -159,6 +168,57 @@ async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
   return data
 }
 
+
+/** Projects saved without a name all read "New project"; tell them apart by their published site or created date. */
+function projectMeta(p: CodeProject): string {
+  const when = p.updatedAt || p.updated_at || p.createdAt || p.created_at
+  const d = when ? new Date(when) : null
+  const date = d && !Number.isNaN(d.getTime())
+    ? `${d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}, ${d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}`
+    : ''
+  const state = p.publishedUrl || p.published_url ? 'Published' : 'Draft'
+  return [date, state, `#${p.id.slice(0, 6)}`].filter(Boolean).join(' · ')
+}
+
+function projectLabel(p: CodeProject): string {
+  const raw = (p.title || p.name || '').trim()
+  if (raw && raw !== 'New project' && raw !== 'Untitled project') return raw
+  const site = p.publishedUrl || p.published_url
+  if (site) {
+    try {
+      const host = new URL(site).hostname.split('.')[0]
+      if (host) return host.replace(/-[a-z0-9]{4}$/i, '').replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
+    } catch {
+      /* fall through to the date */
+    }
+  }
+  const when = p.createdAt || p.created_at || p.updatedAt || p.updated_at
+  const d = when ? new Date(when) : null
+  if (d && !Number.isNaN(d.getTime())) {
+    return `Untitled project`
+  }
+  return raw || 'Untitled project'
+}
+
+
+const SLASH_COMMANDS = [
+  { cmd: '/files', hint: 'Show the file explorer and editor' },
+  { cmd: '/changes', hint: 'Review changes with diffs' },
+  { cmd: '/preview', hint: 'Show the running app preview' },
+  { cmd: '/tasks', hint: 'Show the plan and activity trail' },
+  { cmd: '/terminal', hint: 'Show or hide the terminal' },
+  { cmd: '/github', hint: 'GitHub connect, push, and pull request' },
+  { cmd: '/plan', hint: 'Ask before edits: plan first' },
+] as const
+
+const ACTIVITY_ICON: Record<string, typeof Terminal> = {
+  Run: Terminal,
+  Edit: Pencil,
+  Write: FilePlus2,
+  Read: FileText,
+  Look: Eye,
+}
+
 export function CodeWorkspace() {
   const router = useRouter()
   const searchParams = useSearchParams()
@@ -173,6 +233,7 @@ export function CodeWorkspace() {
   const [projectQuery, setProjectQuery] = useState('')
   const [projectsMenuOpen, setProjectsMenuOpen] = useState(false)
   const [ghUser, setGhUser] = useState<string | null>(null)
+  const [ghBranch, setGhBranch] = useState<string | null>(null)
 
   // Active conversation / run state
   const [items, setItems] = useState<BuilderItem[]>([])
@@ -218,6 +279,20 @@ export function CodeWorkspace() {
     }
     return out
   }, [items])
+  const activity = useMemo(() => {
+    const verbs: Record<string, string> = { bash: 'Run', edit: 'Edit', write: 'Write', read: 'Read', read_image: 'Look', skill: 'Skill' }
+    const out: { id: string; verb: string; label: string }[] = []
+    for (const item of items) {
+      if (item.type !== 'action') continue
+      const tool = typeof item.tool === 'string' ? item.tool : ''
+      const step = item.step && typeof item.step === 'object' ? (item.step as { label?: string; quiet?: boolean }) : null
+      if (step?.quiet) continue
+      const label = (typeof item.title === 'string' && item.title !== tool ? item.title : '') || step?.label || (typeof item.text === 'string' ? item.text.split('\n')[0] : '') || tool
+      out.push({ id: item.id, verb: verbs[tool] || tool || 'Step', label })
+    }
+    return out.slice(-60).reverse()
+  }, [items])
+  const planSteps = useMemo(() => deriveProgress(items as never, running).plan, [items, running])
   const changes = useChanges(projectId, running, Boolean(projectId))
   const live = useMemo(() => liveEdits(items), [items])
   const visibleItems = useMemo(() => visibleBuilderItems(items, { running, hidden: new Set<string>() }).items, [items, running])
@@ -256,8 +331,9 @@ export function CodeWorkspace() {
     const ghQuery = projectId ? `?chat=${encodeURIComponent(projectId)}` : ''
     fetch(`/api/agent-lab/builder/github/status${ghQuery}`, { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : null))
-      .then((d: { connected?: boolean; username?: string | null } | null) => {
+      .then((d: { connected?: boolean; username?: string | null; branch?: string | null } | null) => {
         if (d?.connected && d.username) setGhUser(d.username)
+        if (d?.branch) setGhBranch(d.branch)
       })
       .catch(() => null)
   }, [loadProjects, projectId])
@@ -435,7 +511,7 @@ export function CodeWorkspace() {
   const filteredProjects = useMemo(() => {
     const q = projectQuery.trim().toLowerCase()
     if (!q) return projects
-    return projects.filter((p) => (p.title || p.name || p.id).toLowerCase().includes(q))
+    return projects.filter((p) => `${projectLabel(p)} ${p.title || ''} ${p.name || ''} ${p.id}`.toLowerCase().includes(q))
   }, [projects, projectQuery])
 
   const openProject = (id: string) => {
@@ -540,6 +616,22 @@ export function CodeWorkspace() {
     }
   }
 
+  const runSlashCommand = (cmd: string) => {
+    setDraft('')
+    if (cmd === '/terminal') {
+      setTerminalOpen((v) => !v)
+      if (isMobile) setMobileRightOpen(true)
+      else setRightOpen(true)
+      return
+    }
+    if (cmd === '/plan') {
+      setPlanFirst((v) => !v)
+      return
+    }
+    const tab = cmd.slice(1) as RightTab
+    openPanelTab(tab)
+  }
+
   const openPanelTab = (tab: RightTab) => {
     setRightTab(tab)
     if (isMobile) setMobileRightOpen(true)
@@ -547,7 +639,7 @@ export function CodeWorkspace() {
   }
 
   const showProjectFilter = projects.length > 6 || projectQuery.length > 0
-  const projectsMenuLabel = projectId ? title : 'Projects'
+  const projectsMenuLabel = 'Projects'
 
   const projectsMenuBody = (
     <div className="flex max-h-[min(28rem,70dvh)] min-h-0 flex-col" data-testid="code-projects-menu">
@@ -595,32 +687,37 @@ export function CodeWorkspace() {
           <div className="flex flex-col" role="listbox" aria-label="Projects">
             {filteredProjects.map((p) => {
               const active = p.id === projectId
-              const label = p.title || p.name || 'Untitled project'
+              const label = projectLabel(p)
               return (
-                <button
+                <Button
+                  variant="ghost"
                   key={p.id}
                   type="button"
                   role="option"
                   aria-selected={active}
                   onClick={() => openProject(p.id)}
                   className={cn(
-                    'group flex h-8 w-full items-center gap-1.5 rounded-lg px-2 text-left transition',
+                    'group flex h-auto w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left transition',
                     active
                       ? 'bg-blue-50/90 text-blue-900 dark:bg-blue-500/15 dark:text-blue-100'
                       : 'text-slate-700 hover:bg-slate-100/80 dark:text-foreground/85 dark:hover:bg-muted/60',
                   )}
                 >
                   <FolderGit2 className={cn('size-3.5 shrink-0', active ? 'text-blue-600' : 'text-slate-400')} />
-                  <span className="min-w-0 flex-1 truncate text-xs font-medium">{label}</span>
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <span className="truncate text-xs font-medium">{label}</span>
+                    <span className="truncate text-[10.5px] font-normal text-slate-500 dark:text-muted-foreground">{projectMeta(p)}</span>
+                  </span>
                   {active ? <Check className="size-3.5 shrink-0 text-blue-600" /> : null}
-                </button>
+                </Button>
               )
             })}
           </div>
         )}
       </div>
       <div className="border-t border-slate-200/80 p-2 dark:border-border">
-        <button
+        <Button
+          variant="outline"
           type="button"
           onClick={() => {
             setProjectsMenuOpen(false)
@@ -633,72 +730,13 @@ export function CodeWorkspace() {
           <Badge variant="secondary" className="h-4 rounded-full px-1.5 text-[10px]">
             {ghUser ? 'Linked' : 'Setup'}
           </Badge>
-        </button>
+        </Button>
       </div>
     </div>
   )
 
   const rightPanelBody = (
     <div className="flex h-full min-h-0 flex-col bg-white dark:bg-card">
-      <div className="flex items-center justify-between gap-2 border-b border-slate-200/80 px-3 py-2 dark:border-border">
-        <div className="flex items-center gap-0.5 rounded-xl bg-slate-100/90 p-0.5 dark:bg-muted">
-          {(
-            [
-              { id: 'files', label: 'Files', icon: FileCode2, count: codeFiles?.length ?? 0 },
-              { id: 'changes', label: 'Changes', icon: FileDiff, count: pending.length },
-              { id: 'preview', label: 'Preview', icon: Eye, count: 0 },
-              { id: 'github', label: 'GitHub', icon: GitBranch, count: 0 },
-            ] as const
-          ).map((t) => {
-            const Icon = t.icon
-            const active = rightTab === t.id
-            return (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => setRightTab(t.id)}
-                className={cn(
-                  'inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition',
-                  active
-                    ? 'bg-white text-slate-900 shadow-2xs dark:bg-card dark:text-foreground'
-                    : 'text-slate-600 hover:text-slate-900 dark:text-muted-foreground dark:hover:text-foreground',
-                )}
-              >
-                <Icon className={cn('size-3.5', active && 'text-blue-600')} />
-                <span>{t.label}</span>
-                {t.count > 0 ? (
-                  <span className="rounded-full bg-blue-50 px-1.5 text-[10px] font-semibold text-blue-700 dark:bg-blue-500/20 dark:text-blue-300">
-                    {t.count}
-                  </span>
-                ) : null}
-              </button>
-            )
-          })}
-        </div>
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            data-testid="code-terminal-toggle"
-            aria-pressed={terminalOpen}
-            onClick={() => setTerminalOpen((v) => !v)}
-            className={cn(
-              'inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition',
-              terminalOpen
-                ? 'bg-white text-slate-900 shadow-2xs dark:bg-card dark:text-foreground'
-                : 'text-slate-600 hover:text-slate-900 dark:text-muted-foreground',
-            )}
-          >
-            <Terminal className={cn('size-3.5', terminalOpen && 'text-blue-600')} />
-            <span>Terminal</span>
-          </button>
-          {!isMobile ? (
-            <Button size="icon-xs" variant="ghost" aria-label="Close inspector" onClick={() => setRightOpen(false)}>
-              <X className="size-3.5" />
-            </Button>
-          ) : null}
-        </div>
-      </div>
-
       <div className="min-h-0 flex-1 overflow-hidden">
         {!projectId ? (
           <div className="flex h-full flex-col items-center justify-center p-6 text-center">
@@ -710,26 +748,64 @@ export function CodeWorkspace() {
               Open the Projects menu or send a coding prompt to inspect files, review diffs, preview the app, or push to GitHub.
             </p>
           </div>
-        ) : rightTab === 'files' ? (
+        ) : (
           <div className="h-full min-h-0 [&_[data-builder=code-mode]]:min-w-0 [&_pre]:overflow-x-auto">
-          <CodePanel
-            explorer
-            chat={projectId}
-            files={codeFiles}
-            running={running}
-            live={live}
-            changes={changes.state}
-            refreshChanges={changes.refresh}
-            onChanged={() => {
-              void loadFiles(projectId)
-              void changes.refresh()
-            }}
-            onAskAgent={(prompt) => {
-              setDraft(prompt)
-            }}
+            <CodePanel
+              explorer
+              chat={projectId}
+              files={codeFiles}
+              running={running}
+              live={live}
+              changes={changes.state}
+              refreshChanges={changes.refresh}
+              onChanged={() => {
+                void loadFiles(projectId)
+                void changes.refresh()
+              }}
+              onAskAgent={(prompt) => {
+                setDraft(prompt)
+              }}
+              bottomDock={<>
+        <div
+          className={cn(
+            'flex shrink-0 flex-col border-t border-slate-200/80 dark:border-border',
+            terminalOpen ? 'h-[38%] min-h-[150px]' : 'hidden',
+          )}
+          data-testid="code-terminal-dock"
+          hidden={!terminalOpen}
+        >
+          <CodeTerminal
+            projectId={projectId}
+            activityKey={`${terminalCommands.length}:${terminalCommands.at(-1)?.id ?? ''}:${items.length}`}
+            onClose={() => setTerminalOpen(false)}
           />
-          </div>
-        ) : rightTab === 'changes' ? (
+        </div>
+      
+              <div
+                className="flex h-6 shrink-0 items-center gap-3 border-t border-[#e5edf5] bg-white px-3 text-[11px] text-slate-600 dark:border-border dark:bg-card dark:text-muted-foreground"
+                data-testid="code-status-bar"
+              >
+                <span className="inline-flex items-center gap-1"><GitBranch className="size-3" /> {ghBranch || 'main'}</span>
+                <span>{codeFiles?.length ?? 0} files</span>
+                {pending.length > 0 ? (
+                  <Button variant="link" size="xs" type="button" className="h-5 px-0 text-[11px]" onClick={() => openPanelTab('changes')}>
+                    {pending.length} to review
+                  </Button>
+                ) : null}
+                {activePreviewUrl ? (
+                  <Button variant="link" size="xs" type="button" className="h-5 px-0 text-[11px]" onClick={() => openPanelTab('preview')}>
+                    Preview running
+                  </Button>
+                ) : null}
+                <span className="ml-auto inline-flex items-center gap-1">
+                  {running ? <><HarborPulseDot /> Working</> : 'Ready'}
+                </span>
+              </div></>}
+              mainOverride={
+                rightTab === 'files'
+                  ? undefined
+                  :
+          rightTab === 'changes' ? (
           <div className="flex h-full min-h-0 flex-col">
             {!latestChangeTurn || latestChangeTurn.files.length === 0 ? (
               <div className="flex h-full flex-col items-center justify-center p-6 text-center">
@@ -775,7 +851,8 @@ export function CodeWorkspace() {
                     const display = f.display || f.path
                     const active = selectedDiff?.seq === latestChangeTurn.seq && selectedDiff?.index === idx
                     return (
-                      <button
+                      <Button
+                        variant="ghost"
                         key={`${latestChangeTurn.seq}-${idx}`}
                         type="button"
                         onClick={() => setSelectedDiff({ seq: latestChangeTurn.seq, index: idx, path: display })}
@@ -789,7 +866,7 @@ export function CodeWorkspace() {
                           {f.added ? <span className="text-emerald-600">+{f.added}</span> : null}
                           {f.deleted ? <span className="text-rose-600">-{f.deleted}</span> : null}
                         </span>
-                      </button>
+                      </Button>
                     )
                   })}
                 </div>
@@ -818,6 +895,74 @@ export function CodeWorkspace() {
             errors={runtimeErrors}
             buildErrors={previewState.errors}
           />
+        ) : rightTab === 'tasks' ? (
+          <ScrollArea className="h-full bg-[#fbfcfe] dark:bg-background" data-testid="code-tasks">
+            <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4 text-sm">
+              <Card className="gap-0 rounded-lg border-[#e5edf5] py-0 shadow-[0_1px_2px_rgba(11,31,51,0.04)]">
+                <CardHeader className="flex flex-row items-center justify-between gap-2 border-b border-[#e5edf5] px-4 py-2.5">
+                  <CardTitle className="flex items-center gap-2 text-[13px] font-semibold text-[#0b1f33] dark:text-foreground">
+                    <ListChecks className="size-4 text-primary" /> Plan
+                  </CardTitle>
+                  {planSteps.length ? (
+                    <Badge variant="secondary" className="h-5 px-1.5 text-[10px] font-medium">
+                      {planSteps.filter((st) => st.status === 'done').length} of {planSteps.length} done
+                    </Badge>
+                  ) : null}
+                </CardHeader>
+                <CardContent className="px-4 py-3">
+                  {planSteps.length ? (
+                    <ol className="flex flex-col gap-2">
+                      {planSteps.map((st, i) => (
+                        <li key={`${i}-${st.text}`} className="flex items-start gap-2.5 text-[13px]">
+                          {st.status === 'done' ? (
+                            <span className="mt-0.5 inline-flex size-4 shrink-0 items-center justify-center rounded-full bg-emerald-50 text-emerald-600"><Check className="size-3" /></span>
+                          ) : st.status === 'active' ? (
+                            <span className="mt-1 inline-flex size-4 shrink-0 items-center justify-center"><HarborPulseDot /></span>
+                          ) : (
+                            <span className="mt-1 size-3.5 shrink-0 rounded-full border border-slate-300" />
+                          )}
+                          <span className={cn('min-w-0 flex-1 text-slate-700 dark:text-foreground', st.status === 'done' && 'text-slate-400 line-through')}>{st.text}</span>
+                        </li>
+                      ))}
+                    </ol>
+                  ) : (
+                    <p className="text-[13px] leading-relaxed text-slate-500">No plan yet. Turn on <span className="font-medium text-slate-700">Ask before edits</span> in the chat and the agent writes a plan before changing files.</p>
+                  )}
+                </CardContent>
+              </Card>
+
+              <Card className="gap-0 rounded-lg border-[#e5edf5] py-0 shadow-[0_1px_2px_rgba(11,31,51,0.04)]">
+                <CardHeader className="flex flex-row items-center justify-between gap-2 border-b border-[#e5edf5] px-4 py-2.5">
+                  <CardTitle className="flex items-center gap-2 text-[13px] font-semibold text-[#0b1f33] dark:text-foreground">
+                    <History className="size-4 text-primary" /> Activity
+                  </CardTitle>
+                  {activity.length ? (
+                    <Badge variant="secondary" className="h-5 px-1.5 text-[10px] font-medium">{activity.length} steps</Badge>
+                  ) : null}
+                </CardHeader>
+                <CardContent className="px-2 py-1.5">
+                  {activity.length ? (
+                    <ol className="flex flex-col">
+                      {activity.map((a) => {
+                        const Icon = ACTIVITY_ICON[a.verb] || Sparkles
+                        return (
+                          <li key={a.id} className="flex items-center gap-2.5 rounded-md px-2 py-1.5 text-[13px] hover:bg-slate-50 dark:hover:bg-muted/40">
+                            <span className="inline-flex size-6 shrink-0 items-center justify-center rounded-md bg-blue-50 text-primary dark:bg-blue-500/15">
+                              <Icon className="size-3.5" />
+                            </span>
+                            <span className="w-12 shrink-0 text-xs font-medium text-slate-500">{a.verb}</span>
+                            <span className="min-w-0 flex-1 truncate text-slate-700 dark:text-foreground" title={a.label}>{a.label}</span>
+                          </li>
+                        )
+                      })}
+                    </ol>
+                  ) : (
+                    <p className="px-2 py-2 text-[13px] text-slate-500">The agent&apos;s commands and edits show up here as it works.</p>
+                  )}
+                </CardContent>
+              </Card>
+            </div>
+          </ScrollArea>
         ) : (
           <div className="h-full overflow-y-auto p-3">
             <GitHubExportPanel
@@ -828,28 +973,64 @@ export function CodeWorkspace() {
             />
           </div>
         )}
+            />
+          </div>
+        )}
       </div>
-      {projectId ? (
-        <div
-          className={cn(
-            'flex shrink-0 flex-col border-t border-slate-200/80 dark:border-border',
-            terminalOpen ? 'h-[34%] min-h-[160px]' : 'hidden',
-          )}
-          data-testid="code-terminal-dock"
-          hidden={!terminalOpen}
-        >
-          <CodeTerminal
-            projectId={projectId}
-            activityKey={`${terminalCommands.length}:${terminalCommands.at(-1)?.id ?? ''}:${items.length}`}
-            onClose={() => setTerminalOpen(false)}
-          />
-        </div>
-      ) : null}
     </div>
   )
 
   return (
-    <div className="relative flex h-full min-h-0 flex-col bg-[#fbfcfe] dark:bg-background">
+    <div data-code-screen className="relative flex h-full min-h-0 flex-col bg-[#f6f9fc] dark:bg-background">
+      <style>{`
+        [data-code-chat] [data-preview-id] { display: none; }
+        /* Harbor finish: pale blue-grey panels, soft navy-tinted depth, accent used sparingly */
+        [data-code-screen] header {
+          background: rgba(255,255,255,0.92);
+          border-bottom-color: #e5edf5;
+          box-shadow: 0 1px 0 rgba(11,31,51,0.02), 0 6px 18px -12px rgba(11,31,51,0.18);
+        }
+        [data-code-screen] aside { background: #ffffff; }
+        [data-code-screen] [data-builder="code-mode"] > div:first-child {
+          background: #f6f9fc;
+          border-right-color: #e5edf5;
+        }
+        [data-code-screen] [data-builder="code-mode"] > div:nth-child(2) {
+          background: #ffffff;
+          box-shadow: inset 1px 0 0 #eef3f8;
+        }
+        [data-code-screen] [data-code-editor],
+        [data-code-screen] [data-code-viewer] { background: #ffffff; }
+        [data-code-screen] [data-testid="code-terminal"] {
+          background: #f8fafd;
+          box-shadow: inset 0 1px 0 #ffffff, 0 -8px 20px -18px rgba(11,31,51,0.35);
+        }
+        [data-code-screen] [data-testid="code-terminal"] .xterm-viewport,
+        [data-code-screen] [data-testid="code-terminal"] .xterm { background: #f8fafd !important; }
+        [data-code-screen] [data-testid="code-status-bar"] {
+          background: #f6f9fc;
+          border-top-color: #e5edf5;
+          color: #4a5d73;
+        }
+        [data-code-screen] [data-code-chat] {
+          background: linear-gradient(180deg, #f8fafd 0%, #f6f9fc 100%);
+          border-left-color: #e5edf5;
+          box-shadow: -10px 0 24px -22px rgba(11,31,51,0.35);
+        }
+        [data-code-screen] [data-code-chat] .agent-bubble-agent {
+          background: #ffffff;
+          border-color: #e5edf5;
+          box-shadow: 0 1px 2px rgba(11,31,51,0.04), 0 6px 16px -12px rgba(11,31,51,0.18);
+        }
+        [data-code-chat] [data-role="agent"] > :first-child:not(:only-child) { display: none; }
+        [data-code-chat] .agent-bubble-user {
+          background: #eef3fb;
+          color: #0b1f33;
+          border: 1px solid #e5edf5;
+          box-shadow: none;
+        }
+        .dark [data-code-chat] .agent-bubble-user { background: rgba(22, 82, 240, 0.16); color: inherit; }
+      `}</style>
       {/* Subtle Harbor Light top ambient radial mist */}
       <div
         aria-hidden
@@ -875,7 +1056,9 @@ export function CodeWorkspace() {
           <Popover open={projectsMenuOpen} onOpenChange={setProjectsMenuOpen}>
             <PopoverTrigger
               render={
-                <button
+                <Button
+                  variant="outline"
+                  size="sm"
                   type="button"
                   data-testid="code-projects-dropdown"
                   aria-label="Projects"
@@ -895,10 +1078,8 @@ export function CodeWorkspace() {
           </Popover>
 
 
-          {projectId ? (
-            <div className="hidden min-w-0 items-center gap-2 lg:flex">
-              <span className="text-slate-300 dark:text-border">/</span>
-              <span className="max-w-[14rem] truncate text-xs font-medium text-slate-700 dark:text-foreground">{title}</span>
+          {projectId && running ? (
+            <div className="hidden min-w-0 items-center gap-2 md:flex">
               {running ? (
                 <Badge className="gap-1.5 rounded-full bg-blue-50 text-[11px] font-medium text-blue-700 hover:bg-blue-50 dark:bg-blue-500/20 dark:text-blue-300">
                   <HarborPulseDot /> Working
@@ -909,66 +1090,54 @@ export function CodeWorkspace() {
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
+          <Tabs
+            value={rightTab}
+            onValueChange={(v) => openPanelTab(v as RightTab)}
+            className="gap-0"
+          >
+            <TabsList aria-label="Code views" className="h-8">
+              <TabsTrigger value="files" aria-label="Files" className="gap-1.5 px-2 text-xs">
+                <FileCode2 className="size-3.5" />
+                <span className="hidden md:inline">Files</span>
+              </TabsTrigger>
+              <TabsTrigger value="changes" aria-label="Changes" className="gap-1.5 px-2 text-xs">
+                <FileDiff className="size-3.5" />
+                <span className="hidden md:inline">Changes</span>
+                {pending.length > 0 ? (
+                  <Badge variant="secondary" className="h-4 px-1.5 text-[10px] font-semibold text-primary">
+                    {pending.length}
+                  </Badge>
+                ) : null}
+              </TabsTrigger>
+              <TabsTrigger value="preview" aria-label="Preview" className="gap-1.5 px-2 text-xs">
+                <Eye className="size-3.5" />
+                <span className="hidden lg:inline">Preview</span>
+              </TabsTrigger>
+              <TabsTrigger value="tasks" aria-label="Tasks" className="gap-1.5 px-2 text-xs">
+                <ListChecks className="size-3.5" />
+                <span className="hidden lg:inline">Tasks</span>
+              </TabsTrigger>
+              <TabsTrigger value="github" aria-label="Github" className="gap-1.5 px-2 text-xs">
+                <GitBranch className="size-3.5" />
+                <span className="hidden xl:inline">GitHub</span>
+              </TabsTrigger>
+            </TabsList>
+          </Tabs>
+          <Separator orientation="vertical" className="mx-0.5 hidden h-5 sm:block" />
           <Button
             size="sm"
-            variant={rightOpen && rightTab === 'files' && !isMobile ? 'default' : 'outline'}
-            onClick={() => openPanelTab('files')}
-            className={cn(
-              'h-8 gap-1.5 rounded-xl px-2.5 text-xs font-medium shadow-2xs',
-              rightOpen && rightTab === 'files' && !isMobile
-                ? 'bg-blue-600 text-white hover:bg-blue-700'
-                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-border dark:bg-card dark:text-foreground',
-            )}
+            variant={terminalOpen && projectId ? 'secondary' : 'ghost'}
+            data-testid="code-terminal-toggle"
+            aria-pressed={terminalOpen}
+            disabled={!projectId}
+            onClick={() => {
+              setTerminalOpen((v) => !v)
+              if (isMobile) setMobileRightOpen(true)
+              else setRightOpen(true)
+            }}
           >
-            <FileCode2 className="size-3.5" />
-            <span className="hidden md:inline">Files</span>
-          </Button>
-          <Button
-            size="sm"
-            variant={rightOpen && rightTab === 'changes' && !isMobile ? 'default' : 'outline'}
-            onClick={() => openPanelTab('changes')}
-            className={cn(
-              'h-8 gap-1.5 rounded-xl px-2.5 text-xs font-medium shadow-2xs',
-              rightOpen && rightTab === 'changes' && !isMobile
-                ? 'bg-blue-600 text-white hover:bg-blue-700'
-                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-border dark:bg-card dark:text-foreground',
-            )}
-          >
-            <FileDiff className="size-3.5" />
-            <span className="hidden md:inline">Changes</span>
-            {pending.length > 0 ? (
-              <Badge variant="secondary" className="h-4 rounded-full bg-blue-50 px-1.5 text-[10px] font-semibold text-blue-700">
-                {pending.length}
-              </Badge>
-            ) : null}
-          </Button>
-          <Button
-            size="sm"
-            variant={rightOpen && rightTab === 'preview' && !isMobile ? 'default' : 'outline'}
-            onClick={() => openPanelTab('preview')}
-            className={cn(
-              'hidden h-8 gap-1.5 rounded-xl px-2.5 text-xs font-medium shadow-2xs sm:inline-flex',
-              rightOpen && rightTab === 'preview' && !isMobile
-                ? 'bg-blue-600 text-white hover:bg-blue-700'
-                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-border dark:bg-card dark:text-foreground',
-            )}
-          >
-            <Eye className="size-3.5" />
-            <span className="hidden lg:inline">Preview</span>
-          </Button>
-          <Button
-            size="sm"
-            variant={rightOpen && rightTab === 'github' && !isMobile ? 'default' : 'outline'}
-            onClick={() => openPanelTab('github')}
-            className={cn(
-              'hidden h-8 gap-1.5 rounded-xl px-2.5 text-xs font-medium shadow-2xs sm:inline-flex',
-              rightOpen && rightTab === 'github' && !isMobile
-                ? 'bg-blue-600 text-white hover:bg-blue-700'
-                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-border dark:bg-card dark:text-foreground',
-            )}
-          >
-            <GitBranch className="size-3.5" />
-            <span className="hidden xl:inline">GitHub</span>
+            <Terminal className="size-3.5" />
+            <span className="hidden md:inline">Terminal</span>
           </Button>
         </div>
       </header>
@@ -982,14 +1151,14 @@ export function CodeWorkspace() {
           </aside>
         ) : null}
         {/* Chat pane: smaller column on the right, like Cursor and Claude Code */}
-        <section className="flex min-h-0 min-w-0 flex-1 flex-col border-l border-slate-200/80 md:w-[26rem] md:flex-none md:shrink-0 xl:w-[28rem] dark:border-border">
+        <section data-code-chat className="flex min-h-0 min-w-0 flex-1 flex-col border-l border-slate-200/80 md:w-[clamp(26rem,36vw,34rem)] md:flex-none md:shrink-0 dark:border-border">
           {error ? (
             <div className="shrink-0 px-4 pt-3">
               <div className="mx-auto flex max-w-3xl items-center justify-between gap-2 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2 text-xs text-red-700">
                 <span>{error}</span>
-                <button type="button" className="font-semibold underline" onClick={() => setError(null)}>
+                <Button variant="link" size="xs" type="button" className="font-semibold" onClick={() => setError(null)}>
                   Dismiss
-                </button>
+                </Button>
               </div>
             </div>
           ) : null}
@@ -1020,9 +1189,9 @@ export function CodeWorkspace() {
                       {attachments.map((f, idx) => (
                         <span key={`${f.name}-${idx}`} className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 text-xs text-slate-700 dark:bg-muted dark:text-foreground">
                           <Paperclip className="size-3" /> {f.name}
-                          <button type="button" aria-label={`Remove ${f.name}`} onClick={() => setAttachments((a) => a.filter((_, i) => i !== idx))}>
+                          <Button variant="ghost" size="icon-xs" type="button" aria-label={`Remove ${f.name}`} className="size-4" onClick={() => setAttachments((a) => a.filter((_, i) => i !== idx))}>
                             <X className="size-3" />
-                          </button>
+                          </Button>
                         </span>
                       ))}
                     </div>
@@ -1091,7 +1260,8 @@ export function CodeWorkspace() {
                 {/* Quick coding starter cards (matches Chat's 2x2 crisp starter grid) */}
                 <div className="mt-5 grid gap-2.5 sm:grid-cols-2">
                   {STARTER_PROMPTS.map((s) => (
-                    <button
+                    <Button
+                      variant="outline"
                       key={s.label}
                       type="button"
                       disabled={sending}
@@ -1105,7 +1275,7 @@ export function CodeWorkspace() {
                         {s.label}
                       </span>
                       <ArrowRight className="size-3.5 shrink-0 text-slate-400 transition-transform group-hover:translate-x-0.5 group-hover:text-blue-600" />
-                    </button>
+                    </Button>
                   ))}
                 </div>
               </div>
@@ -1143,27 +1313,35 @@ export function CodeWorkspace() {
           {projectId ? (
             <div className="shrink-0 border-t border-slate-200/70 bg-white/80 px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur-sm sm:px-4 dark:border-border dark:bg-background/90">
               <div className="mx-auto w-full max-w-3xl space-y-2">
-                {pending.length > 0 ? (
-                  <ChangedFilesBar
-                    chat={projectId}
-                    state={changes.state}
-                    running={running}
-                    refresh={changes.refresh}
-                    onChanged={() => void loadFiles(projectId)}
-                  />
-                ) : null}
-
                 <ProgressDock items={visibleItems} live={running || sending} stats={false} />
 
-                <div className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-[0_4px_20px_rgba(15,23,42,0.05)] focus-within:border-blue-300 focus-within:ring-2 focus-within:ring-blue-100 dark:border-border dark:bg-card">
+
+                {projectId && draft.startsWith('/') ? (
+                  <div className="overflow-hidden rounded-lg border border-border bg-popover p-1 shadow-md" role="listbox" aria-label="Slash commands" data-testid="code-slash-menu">
+                    {SLASH_COMMANDS.filter((c) => c.cmd.startsWith(draft.trim().split(' ')[0].toLowerCase())).map((c) => (
+                      <Button
+                        key={c.cmd}
+                        type="button"
+                        variant="ghost"
+                        role="option"
+                        className="h-8 w-full justify-start gap-2 px-2 text-xs font-normal"
+                        onClick={() => runSlashCommand(c.cmd)}
+                      >
+                        <Kbd>{c.cmd}</Kbd>
+                        <span className="truncate text-slate-600 dark:text-muted-foreground">{c.hint}</span>
+                      </Button>
+                    ))}
+                  </div>
+                ) : null}
+                <div className="overflow-hidden rounded-2xl border border-[#e5edf5] bg-white shadow-[0_1px_2px_rgba(11,31,51,0.04),0_10px_28px_-16px_rgba(11,31,51,0.22)] focus-within:border-[#b9cdf7] focus-within:ring-4 focus-within:ring-[#1652f0]/10 dark:border-border dark:bg-card">
                   {attachments.length > 0 ? (
                     <div className="flex flex-wrap gap-1.5 border-b border-slate-100 px-3 pt-2 pb-1.5 dark:border-border">
                       {attachments.map((f, idx) => (
                         <span key={`${f.name}-${idx}`} className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] text-slate-700 dark:bg-muted dark:text-foreground">
                           <Paperclip className="size-3" /> {f.name}
-                          <button type="button" aria-label={`Remove ${f.name}`} onClick={() => setAttachments((a) => a.filter((_, i) => i !== idx))}>
+                          <Button variant="ghost" size="icon-xs" type="button" aria-label={`Remove ${f.name}`} className="size-4" onClick={() => setAttachments((a) => a.filter((_, i) => i !== idx))}>
                             <X className="size-3" />
-                          </button>
+                          </Button>
                         </span>
                       ))}
                     </div>
@@ -1183,6 +1361,17 @@ export function CodeWorkspace() {
                   />
                   <div className="flex items-center justify-between gap-2 border-t border-slate-100 bg-slate-50/50 px-2.5 py-1.5 dark:border-border dark:bg-muted/30">
                     <div className="flex items-center gap-1">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        type="button"
+                        aria-label="Slash commands"
+                        data-testid="code-slash-button"
+                        onClick={() => setDraft((d) => (d.startsWith('/') ? '' : '/'))}
+                        className="h-8 gap-1 px-2 text-xs font-medium text-slate-600"
+                      >
+                        <Slash className="size-3.5" />
+                      </Button>
                       <Button
                         size="sm"
                         variant="ghost"
