@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { createElement } from 'react'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -6,7 +8,7 @@ import { resolveWorkspaceFileLink, workspaceFileUrl } from '@/lib/agent-lab/file
 import { splitDisplayedAttachments } from '@/lib/agent-lab/repeat'
 import { formatActivityTime } from '@/lib/agent-lab/activity-time'
 import { classifyPreviewUrl } from '@/lib/agent-lab/preview-url'
-import { AgentApiError, isTerminalThreadError } from '@/lib/agent-lab/live-availability'
+import { AgentApiError, THREAD_UNAVAILABLE, isTerminalThreadError } from '@/lib/agent-lab/live-availability'
 import { applyTheme, readLocalPreferences, sanitizePreferences, savePreferences } from '@/lib/agent-lab/preferences'
 import { isBlankDesktop } from '@/components/agent-lab/desktop-video'
 
@@ -188,5 +190,208 @@ describe('FE-275-07 voice picker focus', () => {
       popup.remove()
       outside.remove()
     }
+  })
+})
+
+describe('Stage-3 remaining live failures', () => {
+  const originalFetch = globalThis.fetch
+
+  afterEach(() => {
+    cleanup()
+    globalThis.fetch = originalFetch
+    window.sessionStorage.clear()
+  })
+
+  class FakeEvents {
+    static CONNECTING = 0
+    static OPEN = 1
+    static CLOSED = 2
+    readyState = 1
+    url: string
+    constructor(url: string) { this.url = url }
+    addEventListener() {}
+    removeEventListener() {}
+    close() { this.readyState = 2 }
+  }
+
+  const json = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+
+  function setupBrowser() {
+    vi.stubGlobal('EventSource', FakeEvents)
+    window.EventSource = FakeEvents as unknown as typeof EventSource
+    Element.prototype.scrollIntoView = function () {}
+    class Observer {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    vi.stubGlobal('ResizeObserver', Observer)
+  }
+
+  it('#13 exits the loading skeleton as soon as an empty conversation resolves', async () => {
+    setupBrowser()
+    vi.doMock('next/navigation', () => ({
+      useSearchParams: () => new URLSearchParams('c=' + id),
+      useRouter: () => ({ push: () => {}, replace: () => {}, refresh: () => {} }),
+      usePathname: () => '/app/agent-lab',
+    }))
+    let resolveHistory!: (r: Response) => void
+    const history = new Promise<Response>((resolve) => { resolveHistory = resolve })
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url === '/api/agent-lab/conversations/' + id || url === '/api/agent-lab/conversations/' + id + '?limit=20') return history.then((r) => r.clone())
+      if (url.includes('working-on') || url.includes('/jobs')) return json({ jobs: [], active: 0 })
+      if (url.includes('/tasks')) return json({ task: null })
+      if (url.includes('conversation-map')) return json({ map: { [id]: 'agent-lab' } })
+      if (url.includes('/api/agent-lab/conversations')) return json({ conversations: [{ id, status: 'finished', title: 'New conversation' }], hasMore: false })
+      if (url.includes('/agents')) return json({ items: [{ id: 'agent-lab', name: 'AgentLab', is_default: true, conversation_id: id }], default_id: 'agent-lab' })
+      return json({ items: [], files: [], handoffs: [], map: {}, workers: [], jobs: [] })
+    }))
+    const { AgentLabChat } = await import('@/components/agent-lab/agent-lab-chat')
+    const { SidebarProvider } = await import('@/components/ui/sidebar')
+    render(createElement(SidebarProvider, null, createElement(AgentLabChat)))
+    await waitFor(() => expect(document.querySelector('[aria-label="Loading conversation"]')).not.toBeNull())
+    await act(async () => {
+      resolveHistory(json({ items: [], status: 'finished', lastTs: null, hasMore: false }))
+    })
+    await waitFor(() => {
+      expect(document.querySelector('[aria-label="Loading conversation"]')).toBeNull()
+      expect(document.querySelector('[data-testid="agent-empty-action-cards"]')).not.toBeNull()
+    })
+    expect(document.body.textContent).not.toContain(THREAD_UNAVAILABLE)
+    expect(document.body.textContent).not.toContain('Could not load this chat.')
+  }, 20000)
+
+  async function terminalSetup() {
+    setupBrowser()
+    vi.doMock('@xterm/xterm', () => ({
+      Terminal: class {
+        cols = 100
+        rows = 30
+        loadAddon() {}
+        open(host: HTMLElement) { host.textContent = 'shell' }
+        onData() { return { dispose() {} } }
+        focus() {}
+        reset() {}
+        write() {}
+        writeln() {}
+        dispose() {}
+      },
+    }))
+    vi.doMock('@xterm/addon-fit', () => ({ FitAddon: class { fit() {} } }))
+    let enabled = true
+    let failSave = false
+    let count = 0
+    const calls: { url: string; method: string; body: any }[] = []
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const method = init?.method || 'GET'
+      const body = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined
+      calls.push({ url, method, body })
+      if (url === '/api/agent-lab/code/terminal/sandbox') {
+        if (method === 'POST') {
+          if (failSave) return json({ error: 'failed' }, 500)
+          enabled = body.enabled
+        }
+        return json({ ok: true, enabled, sandbox: enabled })
+      }
+      if (url === '/api/agent-lab/code/terminal') return json({ session: 'session-' + (++count), cwd: '/workspace' })
+      return json({ ok: true })
+    }))
+    const { CodeTerminal } = await import('@/components/agent-lab/code/code-terminal')
+    return { CodeTerminal, calls, fail: () => { failSave = true } }
+  }
+
+  it('#103 creates independent fresh terminal tabs and preserves them when switching', async () => {
+    const { CodeTerminal, calls } = await terminalSetup()
+    render(createElement(CodeTerminal, { projectId: id, activityKey: id }))
+    const starts = () => calls.filter((c) => c.url === '/api/agent-lab/code/terminal')
+    await waitFor(() => expect(starts()).toHaveLength(1))
+    expect(starts()[0].body.fresh).toBeUndefined()
+    fireEvent.click(screen.getByRole('button', { name: 'New terminal tab' }))
+    await waitFor(() => expect(starts()).toHaveLength(2))
+    expect(starts()[1].body).toMatchObject({ project: id, fresh: true })
+    const second = screen.getByRole('tabpanel', { name: 'Shell 2' })
+    expect(second.classList.contains('hidden')).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: 'Shell 1' }))
+    expect(second.classList.contains('hidden')).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Shell 2' }))
+    expect(second.classList.contains('hidden')).toBe(false)
+    expect(starts()).toHaveLength(2)
+    expect(document.body.textContent).not.toContain('Rust backend pending')
+    fireEvent.click(screen.getByRole('button', { name: 'Close Shell 2' }))
+    expect(screen.queryByRole('tabpanel', { name: 'Shell 2' })).toBeNull()
+  })
+
+  it('#107 loads and persists the terminal sandbox and rolls back failed saves', async () => {
+    const { CodeTerminal, calls, fail } = await terminalSetup()
+    const first = render(createElement(CodeTerminal, { projectId: id, activityKey: id }))
+    fireEvent.click(screen.getByRole('button', { name: 'Sandbox' }))
+    const toggle = await screen.findByRole('switch', { name: 'Terminal sandbox' })
+    await waitFor(() => expect(toggle.getAttribute('aria-disabled') === 'true' || toggle.hasAttribute('data-disabled')).toBe(false))
+    expect(calls.filter((c) => c.url.endsWith('/terminal/sandbox') && c.method === 'GET')).toHaveLength(1)
+    fireEvent.click(toggle)
+    await waitFor(() => expect(calls.some((c) => c.url.endsWith('/terminal/sandbox') && c.method === 'POST' && c.body.enabled === false)).toBe(true))
+    await waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('false'))
+    expect(document.body.textContent).not.toContain('Rust toggle pending')
+    first.unmount()
+
+    render(createElement(CodeTerminal, { projectId: id, activityKey: id }))
+    fireEvent.click(screen.getByRole('button', { name: 'Sandbox' }))
+    const restored = await screen.findByRole('switch', { name: 'Terminal sandbox' })
+    await waitFor(() => expect(restored.getAttribute('aria-checked')).toBe('false'))
+    fail()
+    fireEvent.click(restored)
+    await screen.findByText('Could not save the sandbox setting. Your previous setting has been restored.')
+    expect(restored.getAttribute('aria-checked')).toBe('false')
+  })
+
+  it('#141 renders and posts to the selected group room and reloads its history', async () => {
+    setupBrowser()
+    const messages: any[] = []
+    const calls: { url: string; method: string; body: any }[] = []
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const method = init?.method || 'GET'
+      const body = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined
+      calls.push({ url, method, body })
+      if (url === '/api/agent-lab/gb14/groups/group-1' && method === 'GET') {
+        return json({ id: 'group-1', name: 'Launch team', member_ids: ['agent-lab'], conversation_id: '', messages })
+      }
+      if (url === '/api/agent-lab/gb14/groups/group-1/messages' && method === 'POST') {
+        const message = { id: 'm1', room_id: 'group-1', ...body, created_at: 1798285405 }
+        messages.push(message)
+        return json({ ok: true, message })
+      }
+      return json({ error: 'not found' }, 404)
+    }))
+    const { AgentGroupRoomView } = await import('@/components/agent-lab/agent-group-room')
+    const onBack = vi.fn()
+    const props = {
+      room: { id: 'group-1', name: 'Launch team', agentIds: ['agent-lab'], agentNames: ['Research Agent'], createdAt: '' },
+      agents: [],
+      onBack,
+      onDeleted: vi.fn(),
+    }
+    const view = render(createElement(AgentGroupRoomView, props))
+    const input = await screen.findByPlaceholderText('Message Launch team…') as HTMLTextAreaElement
+    await waitFor(() => expect(input.disabled).toBe(false))
+    expect(screen.getByRole('heading', { level: 1, name: 'Launch team' })).toBeTruthy()
+    expect(screen.getByText('Research Agent')).toBeTruthy()
+    fireEvent.change(input, { target: { value: 'Hello group' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send group message' }))
+    await screen.findByText('Hello group')
+    expect(calls.find((c) => c.method === 'POST')).toMatchObject({
+      url: '/api/agent-lab/gb14/groups/group-1/messages',
+      body: { text: 'Hello group', role: 'user' },
+    })
+    view.unmount()
+    render(createElement(AgentGroupRoomView, props))
+    await screen.findByText('Hello group')
+    fireEvent.click(screen.getByRole('button', { name: 'Back to agent chat' }))
+    expect(onBack).toHaveBeenCalledOnce()
+    expect(chat).toContain('<AgentGroupRoomView')
+    expect(chat).toContain("className={activeGroupId ? 'hidden' : 'contents'}")
   })
 })

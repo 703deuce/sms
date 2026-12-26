@@ -53,6 +53,7 @@ import type { AgentSettingsTab } from '@/components/agent-lab/agent-settings-dra
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import type { AgentGroupRoom } from '@/components/agent-lab/agent-group-chat-dialog'
+import { rememberSyncedGroups, saveGroupRoom, syncedGroupIds } from '@/lib/agent-lab/group-room-save'
 import type { WorkspaceDockTab, WorkspaceTaskItem } from '@/components/agent-lab/agent-workspace-dock'
 
 // Lazy-load heavy on-demand drawers, dialogs, terminal, and workspace dock to keep initial /app/agent-lab cold load lean.
@@ -60,6 +61,7 @@ const AgentSettingsDrawer = dynamic(() => import('@/components/agent-lab/agent-s
 const CodeTerminal = dynamic(() => import('@/components/agent-lab/code/code-terminal').then((m) => m.CodeTerminal), { ssr: false })
 const AgentVoiceCallDialog = dynamic(() => import('@/components/agent-lab/agent-voice-call-dialog').then((m) => m.AgentVoiceCallDialog), { ssr: false })
 const AgentMeetingsSheet = dynamic(() => import('@/components/agent-lab/agent-meetings-sheet').then((m) => m.AgentMeetingsSheet), { ssr: false })
+const AgentGroupRoomView = dynamic(() => import('@/components/agent-lab/agent-group-room').then((m) => m.AgentGroupRoomView), { ssr: false })
 const AgentGroupChatDialog = dynamic(() => import('@/components/agent-lab/agent-group-chat-dialog').then((m) => m.AgentGroupChatDialog), { ssr: false })
 const AgentWorkspaceDock = dynamic(() => import('@/components/agent-lab/agent-workspace-dock').then((m) => m.AgentWorkspaceDock), { ssr: false })
 import { AgentFileCodeViewer, isCodeFile } from '@/components/agent-lab/agent-file-code-viewer'
@@ -936,6 +938,7 @@ export function AgentLabChat() {
   const [loadingMoreConvs, setLoadingMoreConvs] = useState(false)
   const convNextOffsetRef = useRef(0)
   const [activeId, setActiveId] = useState<string | null>(null)
+  const [loadedHistoryId, setLoadedHistoryId] = useState<string | null>(null)
   const [items, setItems] = useState<Item[]>([])
   const [status, setStatus] = useState<string>('idle')
   const [jobs, setJobs] = useState<BackgroundJob[]>([])
@@ -1039,13 +1042,7 @@ export function AgentLabChat() {
       return next
     })
     setActiveGroupId(room.id)
-    void fetch('/api/agent-lab/gb14/groups', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id: room.id, name: room.name, member_ids: room.agentIds }),
-    }).then((r) => {
-      if (!r.ok) throw new Error('Group save failed')
-    }).catch(() => setError('This group was saved on this device, but could not be saved to your workspace. Please try again.'))
+    void saveGroupRoom(room).catch(() => setError('This group was saved on this device, but could not be saved to your workspace. Please try again.'))
   }, [])
 
   const openDockTab = useCallback((tab: WorkspaceDockTab) => {
@@ -1060,6 +1057,38 @@ export function AgentLabChat() {
   }, [])
 
   const activeGroupRoom = groupRooms.find((g) => g.id === activeGroupId) ?? null
+  useEffect(() => {
+    if (!activeGroupId) return
+    const onLink = (event: MouseEvent) => {
+      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+      const link = (event.target as HTMLElement | null)?.closest?.('a[href]') as HTMLAnchorElement | null
+      if (!link || link.target === '_blank') return
+      const url = new URL(link.href, window.location.href)
+      if (url.origin === window.location.origin && url.pathname === '/app/agent-lab' &&
+          (url.searchParams.has('agent') || url.searchParams.has('c') || url.searchParams.has('new'))) {
+        setActiveGroupId(null)
+      }
+    }
+    document.addEventListener('click', onLink, true)
+    return () => document.removeEventListener('click', onLink, true)
+  }, [activeGroupId])
+  const groupRestored = useRef(false)
+  useEffect(() => {
+    if (!groupRestored.current) {
+      groupRestored.current = true
+      try {
+        const saved = window.sessionStorage.getItem('transovo:active-agent-group')
+        if (saved) {
+          setActiveGroupId((current) => current ?? saved)
+          return
+        }
+      } catch { /* storage unavailable */ }
+    }
+    try {
+      if (activeGroupId) window.sessionStorage.setItem('transovo:active-agent-group', activeGroupId)
+      else window.sessionStorage.removeItem('transovo:active-agent-group')
+    } catch { /* storage unavailable */ }
+  }, [activeGroupId])
   useEffect(() => {
     let alive = true
     fetch('/api/agent-lab/connections/connected', { cache: 'no-store' })
@@ -1183,14 +1212,19 @@ export function AgentLabChat() {
           if (Array.isArray(raw)) local = raw
         } catch { /* storage unavailable */ }
         // Upload groups created before group chats were stored on the server.
+        // A previously synced group missing from the server was deleted; do not recreate it.
+        const synced = syncedGroupIds()
+        const deleted = new Set(local.filter((g) => synced.has(g.id) && !server.some((s) => s.id === g.id)).map((g) => g.id))
+        rememberSyncedGroups(server.map((g) => g.id))
         for (const g of local) {
-          if (server.some((s) => s.id === g.id)) continue
+          if (server.some((s) => s.id === g.id) || deleted.has(g.id)) continue
           await fetch('/api/agent-lab/gb14/groups', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ id: g.id, name: g.name, member_ids: g.agentIds }),
-          })
+          }).then((uploaded) => { if (uploaded.ok) rememberSyncedGroups([g.id]) })
         }
+        setActiveGroupId((current) => current && deleted.has(current) ? null : current)
         const mapped: AgentGroupRoom[] = server.map((s) => {
           const prev = local.find((g) => g.id === s.id)
           const ids = Array.isArray(s.member_ids) ? s.member_ids : []
@@ -1204,7 +1238,7 @@ export function AgentLabChat() {
           }
         })
         setGroupRooms((prev) => {
-          const merged = [...prev.filter((g) => !mapped.some((m) => m.id === g.id)), ...mapped]
+          const merged = [...prev.filter((g) => !deleted.has(g.id) && !mapped.some((m) => m.id === g.id)), ...mapped]
           try { window.localStorage.setItem('transovo:agent-group-rooms', JSON.stringify(merged)) } catch { /* storage unavailable */ }
           return merged
         })
@@ -1733,6 +1767,7 @@ export function AgentLabChat() {
       firstSeqRef.current = typeof data.firstSeq === 'number' ? data.firstSeq : null
     }
     mergeItems(data.items, reset)
+    setLoadedHistoryId(id)
     return data.status
   }, [applyStatus, mergeItems])
 
@@ -2019,7 +2054,7 @@ export function AgentLabChat() {
       es = null
       clearTimeout(reconnectTimer)
       reconnectTimer = undefined
-      if (activeIdRef.current === activeId) setError(THREAD_UNAVAILABLE)
+      if (activeIdRef.current === activeId) { setError(THREAD_UNAVAILABLE); setLoadedHistoryId(activeId) }
     }
     /** Drop the current stream (if any) and follow again after a backoff wait, catching up from the history first. */
     const reconnect = (why: string, immediate = false) => {
@@ -2210,6 +2245,7 @@ export function AgentLabChat() {
       if (keep) {
         // Brand-new chat just created by send(): there is no prior history, so attach /live immediately
         // instead of blocking SSE behind a GET /conversations/[id] round-trip.
+        setLoadedHistoryId(activeId)
         wasRunning = true
         ready = true
         openLive()
@@ -2221,7 +2257,7 @@ export function AgentLabChat() {
           .catch((e) => {
             if (stopped || activeIdRef.current !== activeId) return
             if (isTerminalThreadError(e)) stopUnavailable()
-            else setError('Could not load this chat. Please try again.')
+            else { setError('Could not load this chat. Please try again.'); setLoadedHistoryId(activeId) }
           })
           .finally(() => {
             ready = true
@@ -2239,7 +2275,7 @@ export function AgentLabChat() {
         .catch((e) => {
           if (stopped || activeIdRef.current !== activeId) return
           if (isTerminalThreadError(e)) stopUnavailable()
-          else setError('Could not load this chat. Please try again.')
+          else { setError('Could not load this chat. Please try again.'); setLoadedHistoryId(activeId) }
         })
         .finally(() => {
           ready = true
@@ -2647,6 +2683,7 @@ export function AgentLabChat() {
   }, [agentId, conversations.length])
 
   function switchToAgent(a: TeamAgent) {
+    setActiveGroupId(null)
     setAgentId(a.id)
     setActiveId(a.conversation_id ?? null)
     setItems([])
@@ -2673,6 +2710,7 @@ export function AgentLabChat() {
   const earlierConversations = agentConversations.filter((c) => c.id !== currentAgent?.conversation_id)
 
   function startNewConversation() {
+    setActiveGroupId(null)
     setActiveId(null)
     setItems([])
     setStatus('idle')
@@ -2701,6 +2739,7 @@ export function AgentLabChat() {
 
   /** New chat picker: start a fresh thread with the picked agent (switching agents first when it is not the open one). */
   function pickAgent(a: TeamAgent) {
+    setActiveGroupId(null)
     setPickerOpen(false)
     if (a.id === agentId) {
       startNewThread()
@@ -2714,6 +2753,7 @@ export function AgentLabChat() {
   }
 
   function openMainChat() {
+    setActiveGroupId(null)
     freshChat.current = false
     setActiveId(currentAgent?.conversation_id ?? null)
     if (!currentAgent?.conversation_id) startNewConversation()
@@ -3185,6 +3225,7 @@ export function AgentLabChat() {
 
   const handleSelectProject = useCallback(
     (project: AgentLabProjectItem | null) => {
+      setActiveGroupId(null)
       setActiveProjectSlug(project?.slug ?? null)
       if (project?.chat_id && project.chat_id !== activeId) {
         freshChat.current = false
@@ -3345,7 +3386,7 @@ export function AgentLabChat() {
 
       <BottomSheet open={mobileAgents && isMobile} onClose={() => setMobileAgents(false)} title="Switch agent" subtitle="Each agent keeps a main chat plus threads for topics" testId="agents">
         <div className="flex min-h-[40dvh] flex-col">
-          <div className="min-h-0 flex-1" onClick={(e) => { if ((e.target as HTMLElement).closest('a[data-agent-row]')) setMobileAgents(false) }}>
+          <div className="min-h-0 flex-1" onClick={(e) => { if ((e.target as HTMLElement).closest('a[data-agent-row]')) { setActiveGroupId(null); setMobileAgents(false) } }}>
             <AgentList currentId={currentAgent?.id} className="w-full" />
           </div>
           <div className="sticky bottom-0 border-t border-border/70 bg-background px-3 pt-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
@@ -3556,7 +3597,7 @@ export function AgentLabChat() {
                 <AgentAvatar avatar={currentAgent?.avatar} name={agentName} color={currentAgent?.color} agentId={currentAgent?.id} isDefault={currentAgent?.is_default ?? true} size="sm" working={headerBusy} running={currentAgent?.running} className="size-8 shrink-0" />
                 <span className="flex min-w-0 flex-col items-start">
                   <span className="flex max-w-full items-center gap-0.5 text-[13px] leading-tight font-semibold text-foreground">
-                    <span className="truncate">{agentName}</span>
+                    <span className="truncate">{activeGroupRoom?.name ?? agentName}</span>
                     <ChevronDown className="size-3 shrink-0 text-muted-foreground" />
                   </span>
                   <span
@@ -3565,7 +3606,7 @@ export function AgentLabChat() {
                     aria-live="polite"
                   >
                     {headerSubtitle ? null : <span className="inline-block size-1.5 shrink-0 rounded-full bg-emerald-500" aria-hidden />}
-                    <span className="truncate">{headerSubtitle ?? 'Ready'}</span>
+                    <span className="truncate">{activeGroupRoom ? 'Group chat' : headerSubtitle ?? 'Ready'}</span>
                   </span>
                 </span>
               </Button>
@@ -3829,6 +3870,23 @@ export function AgentLabChat() {
               </Button>
             </div>
           </div>
+          {activeGroupId ? (
+            <AgentGroupRoomView
+              key={activeGroupId}
+              room={activeGroupRoom ?? { id: activeGroupId, name: 'Group chat', agentIds: [], agentNames: [], createdAt: '' }}
+              agents={agents}
+              onBack={() => setActiveGroupId(null)}
+              onDeleted={(deletedId) => {
+                setGroupRooms((prev) => {
+                  const next = prev.filter((g) => g.id !== deletedId)
+                  try { window.localStorage.setItem('transovo:agent-group-rooms', JSON.stringify(next)) } catch { /* storage unavailable */ }
+                  return next
+                })
+                setActiveGroupId(null)
+              }}
+            />
+          ) : null}
+          <div className={activeGroupId ? 'hidden' : 'contents'} inert={Boolean(activeGroupId)}>
           <WorkingOnCard conversationId={activeId} />
           <JobsStrip jobs={jobs} />
           {activeId ? <HandoffStrip items={handoffs} conversationId={activeId} agents={agents} /> : null}
@@ -3856,7 +3914,7 @@ export function AgentLabChat() {
           >
             <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-3.5 py-4 sm:py-6">
               {items.length === 0 ? (
-                activeId || (!agentsQ.data && !freshThread) ? (
+                (activeId && loadedHistoryId !== activeId) || (!activeId && !agentsQ.data && !freshThread) ? (
                   <div className="m-auto flex w-full max-w-2xl flex-col gap-3 px-2 py-8" aria-label="Loading conversation">
                     <div className="flex items-start gap-3">
                       <HarborShimmer className="size-8 shrink-0 rounded-full" />
@@ -4211,6 +4269,7 @@ export function AgentLabChat() {
                 )}
               </div>
             </div>
+          </div>
           </div>
           </div>
           {terminalOpen ? (
