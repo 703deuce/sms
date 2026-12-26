@@ -5,7 +5,8 @@ import { BUILDER_RECORD, HISTORY_TYPES, frontDeskBackgroundActive, harnessChat, 
 import { createLiveHold, seqOfItemId } from '@/lib/agent-lab/delivery'
 import { onQuestionsChange, pendingQuestions } from '@/lib/server/agent-lab-questions'
 import { isConversationId, redactSecrets, runnerJson, toAgentLabItems, type RawEvent } from '@/lib/server/agent-lab'
-import { feedFrames, openLiveFeed } from '@/lib/server/agent-lab-read'
+import { feedFrames, openLiveFeed, sessionLog } from '@/lib/server/agent-lab-read'
+import { chatRecentlyPrompted, onChatPrompt } from '@/lib/server/agent-lab-live-wake'
 import { linkifyAgentFiles } from '@/lib/server/agent-lab-files'
 import { openConversationEvents, statusFromEvent } from '@/lib/server/agent-lab-live'
 import { earlier, reminderItems } from '@/lib/server/agent-lab-reminders'
@@ -550,7 +551,47 @@ function harnessLive(id: string, request: Request) {
         }
       })()
       void (async () => {
-        const reader = await openLiveFeed(id, afterMs, HISTORY_TYPES, abort.signal, afterSeq)
+        let prompted = false
+        let wake: (() => void) | null = null
+        const offPrompt = onChatPrompt(id, () => {
+          prompted = true
+          wake?.()
+        })
+        abort.signal.addEventListener('abort', () => {
+          offPrompt()
+          wake?.()
+        }, { once: true })
+        let reader = await openLiveFeed(id, afterMs, HISTORY_TYPES, abort.signal, afterSeq)
+        if (!reader && !closed) {
+          // A new chat has no session log until its first message. Keep this stream open and attach when one arrives.
+          const log = await sessionLog(id, HISTORY_TYPES, { limit: 1 })
+          const empty = Boolean(log && log.events.length === 0 && !log.last && !log.open)
+          if (!closed && (empty || chatRecentlyPrompted(id))) {
+            if (!prompted && !chatRecentlyPrompted(id)) {
+              clearTimeout(firstFrameTimer)
+              setStatus('idle')
+              await new Promise<void>((resolve) => {
+                wake = resolve
+                if (prompted || closed) resolve()
+              })
+              wake = null
+            }
+            // The feed starts shortly after the host accepts the first message.
+            const delays = [0, 250, 500, 1000, 2000, 3000, 5000, 8000, 10000]
+            for (const delay of delays) {
+              if (closed) break
+              if (delay) await new Promise((r) => setTimeout(r, delay))
+              if (closed) break
+              reader = await openLiveFeed(id, afterMs, HISTORY_TYPES, abort.signal, afterSeq)
+              if (reader) break
+            }
+          }
+        }
+        offPrompt()
+        if (closed) {
+          await reader?.cancel().catch(() => {})
+          return
+        }
         if (!reader) return viaHost()
         try {
           for await (const f of feedFrames(reader)) {

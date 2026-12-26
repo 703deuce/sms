@@ -57,13 +57,14 @@ export function DesktopVideo({ className }: { className?: string }) {
     const observer = new MutationObserver(scrub)
     observer.observe(d.documentElement, { childList: true, subtree: true, characterData: true })
 
+    const startedAt = Date.now()
     const sample = document.createElement('canvas')
     sample.width = 32
     sample.height = 18
     const check = () => {
       const canvas = d.querySelector('canvas')
       if (!canvas || !canvas.width || !canvas.height) {
-        setState((s) => (s === 'starting' ? 'starting' : 'idle'))
+        setState((s) => (s === 'starting' && Date.now() - startedAt < 3000 ? 'starting' : 'idle'))
         return
       }
       try {
@@ -91,7 +92,24 @@ export function DesktopVideo({ className }: { className?: string }) {
     }
   }, [])
 
-  useEffect(() => () => cleanupRef.current?.(), [])
+  useEffect(() => {
+    // If the frame never finishes loading, stop showing the opening message.
+    const fallback = window.setTimeout(() => {
+      if (!cleanupRef.current) {
+        let ready = false
+        try {
+          const d = frameRef.current?.contentDocument
+          ready = Boolean(d && d.URL !== 'about:blank' && d.body)
+        } catch { /* cross-origin frame */ }
+        if (ready) inspect()
+        else setState((s) => (s === 'starting' ? 'idle' : s))
+      }
+    }, 4000)
+    return () => {
+      window.clearTimeout(fallback)
+      cleanupRef.current?.()
+    }
+  }, [inspect])
 
   return (
     <div className={cn('relative aspect-video w-full overflow-hidden rounded-lg border border-border bg-[#f5f8ff] dark:bg-muted', className)} data-testid="desktop-video" data-state={state}>

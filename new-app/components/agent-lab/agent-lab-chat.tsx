@@ -2079,9 +2079,11 @@ export function AgentLabChat() {
         // Clear only the stream's own reconnecting notice: a send error (e.g. the chat limit) must stay on screen.
         setError((e) => (e === LIVE_RECONNECTING ? null : e))
       })
+      const openedAt = Date.now()
       es.addEventListener('ping', () => {
         alive()
-        reconnectAttempts = 0
+        // Only a stream that stayed connected resets the reconnect budget.
+        if (Date.now() - openedAt >= 10_000) reconnectAttempts = 0
       })
       es.addEventListener('questions', (m) => {
         alive()

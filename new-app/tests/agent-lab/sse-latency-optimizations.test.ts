@@ -67,7 +67,7 @@ describe('Agent Lab SSE & send latency optimizations', () => {
   it('starts harnessDrafts in parallel with openLiveFeed in /live route', () => {
     const src = readFileSync(join(ROOT, 'app/api/agent-lab/conversations/[id]/live/route.ts'), 'utf8')
     const draftIdx = src.indexOf('await harnessDrafts(id, abort.signal')
-    const feedIdx = src.indexOf('const reader = await openLiveFeed(id, afterMs')
+    const feedIdx = src.indexOf('let reader = await openLiveFeed(id, afterMs')
     expect(draftIdx).toBeGreaterThan(-1)
     expect(feedIdx).toBeGreaterThan(-1)
     expect(draftIdx).toBeLessThan(feedIdx)

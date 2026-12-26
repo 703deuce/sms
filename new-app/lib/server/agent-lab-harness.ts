@@ -18,6 +18,7 @@ import { stepFromHarnessTool } from '@/lib/agent-lab/progress'
 import { cleanThreadTitle, stripAgentIdentity } from '@/lib/agent-lab/strip-agent-identity'
 import { formatUserAttachmentText } from '@/lib/agent-lab/repeat'
 import { fileLink, friendlyFileTitle, sentAttachmentLinks } from '@/lib/server/agent-lab-files'
+import { wakeChatLive } from '@/lib/server/agent-lab-live-wake'
 import { HostFileError, listChatFiles, readChatFileBytes, streamChatFile } from '@/lib/server/agent-lab-host-files'
 import { watchSocketLiveness } from '@/lib/server/agent-lab-socket-liveness'
 import { holdApproval, holdQuestion } from '@/lib/server/agent-lab-questions'
@@ -517,6 +518,7 @@ export async function harnessPrompt(id: string, text: string, opts: { agentId?: 
     const freshClient = await harness(id, { agentId: opts.agentId, main: opts.main, profile: opts.profile, reuseWarm: false })
     await sendWith(freshClient)
   }
+  wakeChatLive(id)
 }
 
 /**
