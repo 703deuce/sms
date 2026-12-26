@@ -23,6 +23,7 @@ import { AgentAvatar } from './agent-avatar'
 import { CapabilitiesShowcase } from './capabilities'
 import { CreateAgentDialog } from './create-agent-dialog'
 import { teamChanged, useAgents } from './use-team'
+import { NativeSelect } from '@/components/ui/native-select'
 
 const when = (t: number | null | undefined) => (t ? formatWhen(fromUnix(t)) : '—')
 const MODES: Mode[] = ['supervised', 'selective', 'full']
@@ -169,7 +170,7 @@ export function TeamPage() {
               </div>
             </article>
           ))}
-          <button
+          <Button variant="custom"
             type="button"
             onClick={() => setCreating(true)}
             className="flex min-h-56 flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-primary/30 bg-surface-raised px-6 text-sm text-muted-foreground transition-colors duration-300 hover:border-primary hover:bg-accent/50 hover:text-foreground"
@@ -177,7 +178,7 @@ export function TeamPage() {
             <GradientIcon icon={Plus} size="lg" />
             <span className="text-[15px] font-medium text-foreground">Add an agent</span>
             <span className="max-w-64 text-center text-xs leading-relaxed">Marketing, sales, research… give it a role and it gets its own chat.</span>
-          </button>
+          </Button>
         </div>
       )}
 
@@ -362,27 +363,27 @@ function AgentDrawer({ id, onClose, onChanged }: { id: string | null; onClose: (
               <Field label="Avatar">
                 <div className="flex flex-wrap gap-1.5">
                   {AVATARS.map((x) => (
-                    <button
+                    <Button variant="custom"
                       key={x}
                       type="button"
                       onClick={() => setForm({ ...form, avatar: x })}
                       className={cn('grid size-10 place-items-center rounded-lg border text-lg transition-colors duration-300', form.avatar === x ? 'border-primary bg-accent shadow-glow' : 'border-border hover:bg-muted')}
                     >
                       {x}
-                    </button>
+                    </Button>
                   ))}
                 </div>
               </Field>
               <h3 className="mt-2 border-t border-border pt-6 text-section-title font-semibold">Model and phone</h3>
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <Field label="Model">
-                  <select className={fieldCls} value={form.model} onChange={(e) => setForm({ ...form, model: e.target.value })}>
+                  <NativeSelect className={fieldCls} value={form.model} onChange={(e) => setForm({ ...form, model: e.target.value })}>
                     {MODELS.map((m) => (
                       <option key={m.value} value={m.value}>
                         {m.label}
                       </option>
                     ))}
-                  </select>
+                  </NativeSelect>
                 </Field>
                 <Field label="Phone number" hint="Leave empty to share your main number.">
                   <Input value={form.phone_number} placeholder="Shared main number" onChange={(e) => setForm({ ...form, phone_number: e.target.value })} />
@@ -400,7 +401,7 @@ function AgentDrawer({ id, onClose, onChanged }: { id: string | null; onClose: (
                 <p className="text-xs text-muted-foreground">How much this agent may do on its own with your apps. Default follows your workspace setting on Permissions.</p>
                 <div className="mt-1 flex flex-col gap-1.5" role="radiogroup" aria-label="Autonomy">
                   {[null, ...MODES].map((m) => (
-                    <button
+                    <Button variant="custom"
                       key={m ?? 'default'}
                       type="button"
                       role="radio"
@@ -416,7 +417,7 @@ function AgentDrawer({ id, onClose, onChanged }: { id: string | null; onClose: (
                       <span className="text-xs leading-relaxed text-muted-foreground">
                         {m ? MODE_BLURB[m] : 'Follows your workspace setting on Permissions — or pick a level just for this agent.'}
                       </span>
-                    </button>
+                    </Button>
                   ))}
                 </div>
               </div>
@@ -724,14 +725,14 @@ export function GoalsPage() {
       >
         <div className="flex flex-col gap-4">
           <Field label="Agent">
-            <select className={fieldCls} value={form.agent_id || agents.data?.default_id || ''} onChange={(e) => setForm({ ...form, agent_id: e.target.value })}>
+            <NativeSelect className={fieldCls} value={form.agent_id || agents.data?.default_id || ''} onChange={(e) => setForm({ ...form, agent_id: e.target.value })}>
               {team.map((a) => (
                 <option key={a.id} value={a.id}>
                   {a.avatar ? `${a.avatar} ` : ''}
                   {a.name}
                 </option>
               ))}
-            </select>
+            </NativeSelect>
           </Field>
           <Field label="Goal">
             <Input placeholder="e.g. Get more Google reviews" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />

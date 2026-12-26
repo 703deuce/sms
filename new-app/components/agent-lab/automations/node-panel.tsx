@@ -13,6 +13,9 @@ import { SchemaForm, TagInput, type JsonSchema } from './schema-form'
 import { onErrorMode, onErrorRetry, type Automation, type Catalog, type Step, type StepRun, type WaitExit } from './types'
 import { areaCls, Field, humanTool, inputCls, KIND_CHIP, stepIcon, stepKind, stepLabel } from './ui'
 import { appEventWithoutContact, CONTACT_STEPS, flatten, type VarOpt } from './vars'
+import { Input } from '@/components/ui/input'
+import { NativeSelect } from '@/components/ui/native-select'
+import { Textarea } from '@/components/ui/textarea'
 
 export type NodeActions = {
   patchNode: (id: string, patch: Record<string, unknown>) => Promise<unknown>
@@ -40,7 +43,7 @@ type EP = { cfg: Cfg; set: SetCfg; vars: VarOpt[]; cat: Catalog | null; step: St
 const UNITS = ['minutes', 'hours', 'days', 'weeks']
 
 function Num({ value, onChange, min = 0, className }: { value: unknown; onChange: (n: number) => void; min?: number; className?: string }) {
-  return <input type="number" min={min} value={value === undefined || value === null ? '' : String(value)} onChange={(e) => onChange(Number(e.target.value))} className={cn(inputCls, 'w-24', className)} />
+  return <Input type="number" min={min} value={value === undefined || value === null ? '' : String(value)} onChange={(e) => onChange(Number(e.target.value))} className={cn(inputCls, 'w-24', className)} />
 }
 
 function smsInfo(body: string) {
@@ -121,18 +124,18 @@ function WaitEditor({ cfg, set, cat, vars, step, actions }: EP) {
   const mult = (u: string) => (u === 'days' ? 1440 : u === 'hours' ? 60 : 1)
   return (
     <Block title="How long to wait">
-      <select value={mode} onChange={(e) => set({ mode: e.target.value })} className={inputCls}>
+      <NativeSelect value={mode} onChange={(e) => set({ mode: e.target.value })} className={inputCls}>
         <option value="duration">For a set time</option>
         <option value="until_time">Until a time of day</option>
         <option value="until_anchor">Until before or after a date</option>
         <option value="until_event">Until something happens</option>
         <option value="until_condition">Until a condition is true</option>
-      </select>
+      </NativeSelect>
       {mode === 'duration' && (
         <>
           <div className="flex items-center gap-2">
             <Num value={cfg.amount ?? 1} min={0} onChange={(n) => set({ amount: n })} />
-            <select value={cfg.unit ?? 'days'} onChange={(e) => set({ unit: e.target.value })} className={cn(inputCls, 'flex-1')}>{UNITS.map((u) => <option key={u} value={u}>{u}</option>)}</select>
+            <NativeSelect value={cfg.unit ?? 'days'} onChange={(e) => set({ unit: e.target.value })} className={cn(inputCls, 'flex-1')}>{UNITS.map((u) => <option key={u} value={u}>{u}</option>)}</NativeSelect>
           </div>
           <label className="flex items-center gap-3 text-sm">
             <Switch checked={!!cfg.window} onCheckedChange={(c) => set({ window: c ? { days: [1, 2, 3, 4, 5], start: '09:00', end: '17:00' } : null })} />
@@ -140,24 +143,24 @@ function WaitEditor({ cfg, set, cat, vars, step, actions }: EP) {
           </label>
         </>
       )}
-      {mode === 'until_time' && <Field label="At" hint="In your business time zone. If that time has passed today, it waits until tomorrow."><input type="time" value={cfg.at ?? '09:00'} onChange={(e) => set({ at: e.target.value })} className={inputCls} /></Field>}
+      {mode === 'until_time' && <Field label="At" hint="In your business time zone. If that time has passed today, it waits until tomorrow."><Input type="time" value={cfg.at ?? '09:00'} onChange={(e) => set({ at: e.target.value })} className={inputCls} /></Field>}
       {mode === 'until_anchor' && (
         <>
-          <Field label="Relative to"><select value={cfg.anchor ?? ''} onChange={(e) => set({ anchor: e.target.value })} className={inputCls}><option value="">Choose…</option>{anchors.map((a) => <option key={a.path} value={a.path}>{a.label}</option>)}</select></Field>
+          <Field label="Relative to"><NativeSelect value={cfg.anchor ?? ''} onChange={(e) => set({ anchor: e.target.value })} className={inputCls}><option value="">Choose…</option>{anchors.map((a) => <option key={a.path} value={a.path}>{a.label}</option>)}</NativeSelect></Field>
           <div className="flex items-center gap-2">
             <Num value={offN} onChange={(n) => setOffset(n, offUnit, offMin < 0)} />
-            <select value={offUnit} onChange={(e) => setOffset(offN, e.target.value, offMin < 0)} className={cn(inputCls, 'w-28')}>{['minutes', 'hours', 'days'].map((u) => <option key={u} value={u}>{u}</option>)}</select>
-            <select value={offMin < 0 ? 'before' : 'after'} onChange={(e) => setOffset(offN, offUnit, e.target.value === 'before')} className={cn(inputCls, 'flex-1')}><option value="before">before</option><option value="after">after</option></select>
+            <NativeSelect value={offUnit} onChange={(e) => setOffset(offN, e.target.value, offMin < 0)} className={cn(inputCls, 'w-28')}>{['minutes', 'hours', 'days'].map((u) => <option key={u} value={u}>{u}</option>)}</NativeSelect>
+            <NativeSelect value={offMin < 0 ? 'before' : 'after'} onChange={(e) => setOffset(offN, offUnit, e.target.value === 'before')} className={cn(inputCls, 'flex-1')}><option value="before">before</option><option value="after">after</option></NativeSelect>
           </div>
         </>
       )}
       {mode === 'until_event' && (
         <>
-          <Field label="Until"><select value={cfg.event ?? ''} onChange={(e) => set({ event: e.target.value })} className={inputCls}><option value="">Choose…</option>{events.map((e) => <option key={e.event} value={e.event}>{e.label}</option>)}</select></Field>
+          <Field label="Until"><NativeSelect value={cfg.event ?? ''} onChange={(e) => set({ event: e.target.value })} className={inputCls}><option value="">Choose…</option>{events.map((e) => <option key={e.event} value={e.event}>{e.label}</option>)}</NativeSelect></Field>
           <Field label="Give up after" hint="After this the contact carries on — or takes the “Timed out” outcome below, if you add steps there.">
             <div className="flex items-center gap-2">
               <Num value={tN || ''} onChange={(n) => set({ timeout_minutes: n * mult(tUnit) })} />
-              <select value={tUnit} onChange={(e) => set({ timeout_minutes: tN * mult(e.target.value) })} className={cn(inputCls, 'flex-1')}>{['minutes', 'hours', 'days'].map((u) => <option key={u} value={u}>{u}</option>)}</select>
+              <NativeSelect value={tUnit} onChange={(e) => set({ timeout_minutes: tN * mult(e.target.value) })} className={cn(inputCls, 'flex-1')}>{['minutes', 'hours', 'days'].map((u) => <option key={u} value={u}>{u}</option>)}</NativeSelect>
             </div>
           </Field>
         </>
@@ -232,7 +235,7 @@ function WaitExits({ cfg, set, step, actions, mode }: { cfg: Cfg; set: SetCfg; s
                 {(ex?.steps ?? []).map((s) => (
                   <li key={s.id} className="flex items-center gap-2 rounded-md bg-card px-2.5 py-1.5 text-[13px]">
                     <span className="min-w-0 flex-1 truncate">{s.name || stepLabel(s.type)}</span>
-                    <button type="button" onClick={() => actions.removeStep(s.id)} aria-label={`Remove ${s.name || stepLabel(s.type)}`} className="grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-destructive max-md:size-9"><Trash2 className="size-3.5" /></button>
+                    <Button variant="custom" type="button" onClick={() => actions.removeStep(s.id)} aria-label={`Remove ${s.name || stepLabel(s.type)}`} className="grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-destructive max-md:size-9"><Trash2 className="size-3.5" /></Button>
                   </li>
                 ))}
               </ul>
@@ -276,7 +279,7 @@ function PathsEditor({ ep, actions }: { ep: EP; actions: NodeActions }) {
         {kind === 'branch' && (
           <div className="rounded-lg border border-dashed border-border p-3 text-sm text-muted-foreground">
             <span className="font-medium text-foreground">Otherwise</span> — everyone who matches none of the above.
-            <button type="button" onClick={() => actions.addInside(step.id, 'else')} className="ml-2 text-primary hover:underline">Add a step</button>
+            <Button variant="custom" type="button" onClick={() => actions.addInside(step.id, 'else')} className="ml-2 text-primary hover:underline">Add a step</Button>
           </div>
         )}
       </div>
@@ -300,14 +303,14 @@ function PathCard({ p, i, kind, vars, cat, stepId, actions }: { p: { name: strin
     <div className="flex flex-col gap-3 rounded-lg border border-border bg-muted/20 p-3" id={`path-${i}`} onBlur={() => flush()}>
       <div className="flex items-center gap-2">
         <span className="grid size-6 shrink-0 place-items-center rounded-md bg-accent text-[11px] font-semibold text-accent-foreground tabular-nums">{i + 1}</span>
-        <input value={val.name} onChange={(e) => update({ ...val, name: e.target.value })} className={cn(inputCls, 'flex-1 bg-card font-medium')} aria-label="Name" />
+        <Input value={val.name} onChange={(e) => update({ ...val, name: e.target.value })} className={cn(inputCls, 'flex-1 bg-card font-medium')} aria-label="Name" />
         {split && (
           <div className="flex items-center gap-1">
             <Num value={val.weight ?? 50} min={0} onChange={(n) => update({ ...val, weight: n })} className="w-20 bg-card" />
             <span className="text-sm text-muted-foreground">%</span>
           </div>
         )}
-        {removable && <button type="button" onClick={() => void actions.removePath(stepId, i)} aria-label="Remove path" className="grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-destructive max-md:size-11"><Trash2 className="size-4" /></button>}
+        {removable && <Button variant="custom" type="button" onClick={() => void actions.removePath(stepId, i)} aria-label="Remove path" className="grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-destructive max-md:size-11"><Trash2 className="size-4" /></Button>}
       </div>
       {conditioned && <ConditionBuilder value={val.condition} onChange={(c) => update({ ...val, condition: c })} vars={vars} cat={cat} empty={kind === 'router' ? 'No conditions: this path always runs.' : 'No conditions: this path always matches.'} />}
       <div className="flex items-center justify-between">
@@ -315,7 +318,7 @@ function PathCard({ p, i, kind, vars, cat, stepId, actions }: { p: { name: strin
           <SaveState state={state} />
           {count > 0 && <span className="text-meta text-muted-foreground">{count} {count === 1 ? 'step' : 'steps'} inside</span>}
         </span>
-        <button type="button" onClick={() => actions.addInside(stepId, i)} className="ml-auto text-[13px] font-medium text-primary hover:underline max-md:min-h-11">Add a step to this path</button>
+        <Button variant="custom" type="button" onClick={() => actions.addInside(stepId, i)} className="ml-auto text-[13px] font-medium text-primary hover:underline max-md:min-h-11">Add a step to this path</Button>
       </div>
     </div>
   )
@@ -351,7 +354,7 @@ function AppActionEditor({ cfg, set, vars, step }: EP) {
         {schema && <SchemaForm schema={schema.input_parameters} value={args} onChange={(a) => set({ arguments: a })} vars={vars} showErrors />}
       </Block>
       <Block title="Keep the result" hint="Saves what came back so later steps can use it as a value.">
-        <Field label="Save as"><input value={String(cfg.save_as ?? '')} onChange={(e) => set({ save_as: e.target.value.replace(/[^a-zA-Z0-9_]/g, '_') })} placeholder="post" className={inputCls} /></Field>
+        <Field label="Save as"><Input value={String(cfg.save_as ?? '')} onChange={(e) => set({ save_as: e.target.value.replace(/[^a-zA-Z0-9_]/g, '_') })} placeholder="post" className={inputCls} /></Field>
       </Block>
       <p className="hidden">{step.id}</p>
     </>
@@ -377,10 +380,10 @@ function CollectFields({ cfg, set }: EP) {
         {fields.map((f, i) => (
           <div key={i} className="flex flex-col gap-2 rounded-lg border border-border bg-muted/20 p-3">
             <div className="flex items-center gap-2">
-              <input value={f.field} onChange={(e) => put(fields.map((x, j) => (j === i ? { ...x, field: e.target.value.replace(/[^a-zA-Z0-9_]/g, '_') } : x)))} placeholder="field_name" aria-label="Save the answer as" className={cn(inputCls, 'flex-1 bg-card font-mono text-[13px]')} />
-              <button type="button" onClick={() => put(fields.filter((_, j) => j !== i))} aria-label="Remove this question" className="grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-destructive max-md:size-11"><Trash2 className="size-4" /></button>
+              <Input value={f.field} onChange={(e) => put(fields.map((x, j) => (j === i ? { ...x, field: e.target.value.replace(/[^a-zA-Z0-9_]/g, '_') } : x)))} placeholder="field_name" aria-label="Save the answer as" className={cn(inputCls, 'flex-1 bg-card font-mono text-[13px]')} />
+              <Button variant="custom" type="button" onClick={() => put(fields.filter((_, j) => j !== i))} aria-label="Remove this question" className="grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-destructive max-md:size-11"><Trash2 className="size-4" /></Button>
             </div>
-            <input value={f.question} onChange={(e) => put(fields.map((x, j) => (j === i ? { ...x, question: e.target.value } : x)))} placeholder="What should it ask?" aria-label="Question" className={cn(inputCls, 'bg-card')} />
+            <Input value={f.question} onChange={(e) => put(fields.map((x, j) => (j === i ? { ...x, question: e.target.value } : x)))} placeholder="What should it ask?" aria-label="Question" className={cn(inputCls, 'bg-card')} />
           </div>
         ))}
         {fields.length === 0 && <p className="text-sm text-muted-foreground">Nothing to collect yet — add the first thing to ask for.</p>}
@@ -396,10 +399,10 @@ function GotoEditor({ cfg, set, auto, step }: EP) {
   return (
     <Block title="Jump to" hint="The run continues from the step you pick. Jumping back to an earlier step makes a loop — the run controls still apply.">
       <Field label="Go to step">
-        <select value={String(cfg.target ?? '')} onChange={(e) => set({ target: e.target.value })} className={inputCls}>
+        <NativeSelect value={String(cfg.target ?? '')} onChange={(e) => set({ target: e.target.value })} className={inputCls}>
           <option value="">Choose a step…</option>
           {others.map((s) => <option key={s.id} value={s.id}>{s.name || stepLabel(s.type)}</option>)}
-        </select>
+        </NativeSelect>
       </Field>
       {others.length === 0 && <p className="text-meta text-muted-foreground">There are no other steps yet — add one first, then point this at it.</p>}
     </Block>
@@ -431,12 +434,12 @@ function FieldsEditor({ cfg, set, vars, cat, step }: EP) {
           <Field key={f.key} label={f.label} hint={help}>{control}</Field>
         )
         if (f.kind === 'toggle') return <label key={f.key} className="flex items-start gap-3 text-sm"><Switch checked={!!cfg[f.key]} onCheckedChange={(c) => set({ [f.key]: c })} /><span>{f.label}{help && <span className="block text-meta font-normal text-muted-foreground">{help}</span>}</span></label>
-        if (f.kind === 'select') return wrap(<select value={String(cfg[f.key] ?? '')} onChange={(e) => set({ [f.key]: e.target.value })} className={inputCls}><option value="">Choose…</option>{(f.options ?? []).map((o) => { const v = typeof o === 'string' ? o : o.value; const l = typeof o === 'string' ? o : o.label; return <option key={v} value={v}>{l}</option> })}</select>)
+        if (f.kind === 'select') return wrap(<NativeSelect value={String(cfg[f.key] ?? '')} onChange={(e) => set({ [f.key]: e.target.value })} className={inputCls}><option value="">Choose…</option>{(f.options ?? []).map((o) => { const v = typeof o === 'string' ? o : o.value; const l = typeof o === 'string' ? o : o.label; return <option key={v} value={v}>{l}</option> })}</NativeSelect>)
         if (f.kind === 'number') return wrap(<Num value={cfg[f.key]} onChange={(n) => set({ [f.key]: n })} className="w-32" />)
-        if (f.kind === 'code' || f.kind === 'json') return wrap(<textarea value={typeof cfg[f.key] === 'string' ? cfg[f.key] : cfg[f.key] ? JSON.stringify(cfg[f.key], null, 2) : ''} onChange={(e) => set({ [f.key]: e.target.value })} rows={f.kind === 'code' ? 10 : 5} spellCheck={false} placeholder={f.placeholder} className={cn(areaCls, 'font-mono text-[13px]')} />)
+        if (f.kind === 'code' || f.kind === 'json') return wrap(<Textarea value={typeof cfg[f.key] === 'string' ? cfg[f.key] : cfg[f.key] ? JSON.stringify(cfg[f.key], null, 2) : ''} onChange={(e) => set({ [f.key]: e.target.value })} rows={f.kind === 'code' ? 10 : 5} spellCheck={false} placeholder={f.placeholder} className={cn(areaCls, 'font-mono text-[13px]')} />)
         if (f.kind === 'list') {
           const v = Array.isArray(cfg[f.key]) ? (cfg[f.key] as unknown[]).join('\n') : String(cfg[f.key] ?? '')
-          return wrap(<textarea value={v} onChange={(e) => set({ [f.key]: e.target.value.split('\n').map((x) => x.trim()).filter(Boolean) })} rows={4} placeholder={f.placeholder ?? 'One per line'} className={areaCls} />)
+          return wrap(<Textarea value={v} onChange={(e) => set({ [f.key]: e.target.value.split('\n').map((x) => x.trim()).filter(Boolean) })} rows={4} placeholder={f.placeholder ?? 'One per line'} className={areaCls} />)
         }
         if (f.kind === 'time' || f.kind === 'date' || f.kind === 'datetime') return wrap(<input type={f.kind === 'datetime' ? 'datetime-local' : f.kind} value={String(cfg[f.key] ?? '')} onChange={(e) => set({ [f.key]: e.target.value })} className={inputCls} />)
         return wrap(<TagInput value={String(cfg[f.key] ?? '')} onChange={(v) => set({ [f.key]: v })} vars={vars} multiline={f.kind === 'textarea'} rows={4} placeholder={f.placeholder} />)
@@ -465,11 +468,11 @@ function OnErrorEditor({ step, actions }: { step: Step; actions: NodeActions }) 
   }
   return (
     <Block title="If this step fails" hint="Failed steps stop the run by default so nothing half-happens quietly.">
-      <select value={mode} onChange={(e) => write(e.target.value, attempts, backoff)} className={inputCls}>
+      <NativeSelect value={mode} onChange={(e) => write(e.target.value, attempts, backoff)} className={inputCls}>
         <option value="stop">Stop and tell me</option>
         <option value="continue">Keep going with the next step</option>
         <option value="fallback">Run a fallback step</option>
-      </select>
+      </NativeSelect>
       <div className="grid grid-cols-2 gap-3">
         <Field label="Try again, times" hint="0 means no retry."><Num value={attempts} min={0} onChange={(n) => { setAttempts(n); write(mode, n, backoff) }} className="w-full" /></Field>
         <Field label="Wait between tries (sec)"><Num value={backoff} min={0} onChange={(n) => { setBackoff(n); write(mode, attempts, n) }} className="w-full" /></Field>
@@ -534,11 +537,11 @@ export function NodePanel({ step, autoDef, cat, vars, runs, actions, onClose, fo
         <span className={cn('grid size-10 shrink-0 place-items-center', KIND_CHIP[stepKind(step.type)])}><Icon className="size-5" /></span>
         <div className="min-w-0 flex-1">
           <p className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">{stepLabel(step.type)}</p>
-          <input value={name.val} onChange={(e) => name.update(e.target.value)} placeholder={`Name this step (optional)`} className="w-full truncate bg-transparent text-sm font-semibold outline-none placeholder:font-normal placeholder:text-muted-foreground" aria-label="Step name" />
+          <Input value={name.val} onChange={(e) => name.update(e.target.value)} placeholder={`Name this step (optional)`} className="border-0 shadow-none dark:bg-transparent px-0 h-auto py-0 w-full truncate bg-transparent text-sm font-semibold outline-none placeholder:font-normal placeholder:text-muted-foreground" aria-label="Step name" />
           {desc && <p className="truncate text-[12px] text-muted-foreground" title={desc}>{desc}</p>}
         </div>
         <SaveState state={state === 'idle' ? name.state : state} />
-        <button type="button" onClick={onClose} aria-label="Close" className="grid size-8 place-items-center rounded-md text-muted-foreground hover:bg-muted max-md:size-11"><X className="size-4" /></button>
+        <Button variant="custom" type="button" onClick={onClose} aria-label="Close" className="grid size-8 place-items-center rounded-md text-muted-foreground hover:bg-muted max-md:size-11"><X className="size-4" /></Button>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto">
         {CONTACT_STEPS.includes(step.type) && appEventWithoutContact(autoDef.trigger) && (

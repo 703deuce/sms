@@ -86,7 +86,7 @@ export function AgentHero({
   tabs?: React.ReactNode
 }) {
   return (
-    <section className="relative overflow-hidden rounded-xl border border-border bg-card">
+    <section data-harbor="hero" className="relative overflow-hidden rounded-xl border border-border bg-card">
       <HeroBand />
       {/* white veil keeps text crisp where the band meets the copy */}
       <div aria-hidden className="pointer-events-none absolute inset-y-0 left-0 w-[70%] bg-gradient-to-r from-card via-card/95 to-transparent max-md:w-full max-md:bg-gradient-to-b max-md:via-card/80" />

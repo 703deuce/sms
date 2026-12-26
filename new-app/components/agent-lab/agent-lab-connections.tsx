@@ -20,6 +20,7 @@ import { EmptyState } from '@/components/app/page-primitives'
 import { SaveIndicator, useSaveStatus, type SaveStatus } from '@/components/app/save-state'
 import { cn } from '@/lib/utils'
 import catalog from '@/lib/agent-lab/connections-catalog.json'
+import { NativeSelect } from '@/components/ui/native-select'
 
 export type ConnectKind = 'one_click' | 'api_key' | 'no_auth' | 'native'
 
@@ -226,7 +227,7 @@ function TriggerControls({
       <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
         <span className="flex items-center gap-2">
           <span className="font-medium text-foreground">Trigger</span>
-          <button
+          <Button variant="custom"
             type="button"
             role="switch"
             aria-checked={!paused}
@@ -250,12 +251,12 @@ function TriggerControls({
               />
             </span>
             <span className="font-medium">{paused ? 'Off' : 'On'}</span>
-          </button>
+          </Button>
         </span>
         <span className="flex items-center gap-2">
           <span className="font-medium text-foreground">When it fires</span>
           <span role="group" aria-label={`Permission for ${routine}`} className="inline-flex overflow-hidden rounded-full border border-border">
-            <button
+            <Button variant="custom"
               type="button"
               aria-pressed={!auto}
               disabled={waiting || busy}
@@ -268,8 +269,8 @@ function TriggerControls({
               )}
             >
               Ask first
-            </button>
-            <button
+            </Button>
+            <Button variant="custom"
               type="button"
               aria-pressed={auto}
               disabled={waiting || busy}
@@ -282,7 +283,7 @@ function TriggerControls({
               )}
             >
               Do automatically
-            </button>
+            </Button>
           </span>
         </span>
         <SaveIndicator status={saveStatus} />
@@ -1115,9 +1116,9 @@ export function AgentLabConnections() {
       {statusError ? (
         <p className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
           Could not load connection status: {statusError}{' '}
-          <button type="button" className="underline" onClick={() => void refreshStatus({ force: true })}>
+          <Button variant="custom" type="button" className="underline" onClick={() => void refreshStatus({ force: true })}>
             Retry
-          </button>
+          </Button>
         </p>
       ) : null}
       {actionError ? (
@@ -1137,9 +1138,9 @@ export function AgentLabConnections() {
             <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-success" />
             <span>{connectSuccess} is connected — verified just now. Your agent can use it.</span>
           </p>
-          <button type="button" className="shrink-0 text-xs underline" onClick={() => setConnectSuccess(null)}>
+          <Button variant="custom" type="button" className="shrink-0 text-xs underline" onClick={() => setConnectSuccess(null)}>
             Dismiss
-          </button>
+          </Button>
         </div>
       ) : null}
       {connectHint ? (
@@ -1160,9 +1161,9 @@ export function AgentLabConnections() {
                     <span className="font-medium">Not handled: {triggerLabel(d.slug || 'event')}</span>
                     {d.toolkit ? ` (${d.toolkit})` : ''} — {d.error || 'failed 3 times'}
                   </span>
-                  <button type="button" className="shrink-0 underline" onClick={() => void onRetry(d.id)}>
+                  <Button variant="custom" type="button" className="shrink-0 underline" onClick={() => void onRetry(d.id)}>
                     Retry
-                  </button>
+                  </Button>
                 </li>
               ))}
             </ul>
@@ -1172,9 +1173,9 @@ export function AgentLabConnections() {
       {oauthNote ? (
         <div className="flex items-start justify-between gap-3 rounded-lg border bg-muted/50 px-3 py-2 text-sm text-foreground">
           <p>{oauthNote}</p>
-          <button type="button" className="shrink-0 text-xs underline" onClick={clearOauthBanner}>
+          <Button variant="custom" type="button" className="shrink-0 text-xs underline" onClick={clearOauthBanner}>
             Dismiss
-          </button>
+          </Button>
         </div>
       ) : null}
 
@@ -1193,7 +1194,7 @@ export function AgentLabConnections() {
         <div className="flex flex-wrap items-center gap-2">
           <div role="tablist" aria-label="Connection type" className="flex flex-wrap gap-1.5">
             {TYPE_FILTERS.map((f) => (
-              <button
+              <Button variant="custom"
                 key={f.id}
                 type="button"
                 role="tab"
@@ -1207,12 +1208,12 @@ export function AgentLabConnections() {
                 )}
               >
                 {f.label}
-              </button>
+              </Button>
             ))}
           </div>
           <label className="flex items-center gap-2 text-xs text-muted-foreground">
             Category
-            <select
+            <NativeSelect
               value={category}
               onChange={(e) => setCategory(e.target.value)}
               className="h-8 rounded-lg border border-input bg-transparent px-2 text-sm text-foreground"
@@ -1223,7 +1224,7 @@ export function AgentLabConnections() {
                   {c}
                 </option>
               ))}
-            </select>
+            </NativeSelect>
           </label>
         </div>
         <p className="text-xs text-muted-foreground">

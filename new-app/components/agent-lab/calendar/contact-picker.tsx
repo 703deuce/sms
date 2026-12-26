@@ -7,6 +7,8 @@ import type { CalContact } from '@/lib/calendar/types'
 import { cn } from '@/lib/utils'
 import { contactLabel, prettyPhone } from '@/lib/customers/format'
 import { inputCls } from './cal-frame'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 
 /** Search the CRM contact list (the same people as SMS and CRM) and pick one. */
 export function ContactPicker({
@@ -45,15 +47,15 @@ export function ContactPicker({
       <div className="flex h-11 items-center gap-2 rounded-[var(--radius-control)] border border-border bg-background px-3 text-sm">
         <UserRound className="size-4 text-muted-foreground" />
         <span className="min-w-0 flex-1 truncate">{value.label}</span>
-        <button type="button" aria-label="Remove contact" className="text-muted-foreground hover:text-foreground" onClick={() => onChange(null)}>
+        <Button variant="custom" type="button" aria-label="Remove contact" className="text-muted-foreground hover:text-foreground" onClick={() => onChange(null)}>
           <X className="size-4" />
-        </button>
+        </Button>
       </div>
     )
   }
   return (
     <div className="relative">
-      <input
+      <Input
         value={q}
         onChange={(e) => (setQ(e.target.value), setOpen(true))}
         onFocus={() => setOpen(true)}
@@ -70,7 +72,7 @@ export function ContactPicker({
             <ul className="divide-y divide-border">
               {hits.map((c) => (
                 <li key={c.id}>
-                  <button
+                  <Button variant="custom"
                     type="button"
                     className={cn('flex w-full flex-col items-start px-3 py-2 text-left text-sm hover:bg-muted/50')}
                     onMouseDown={(e) => e.preventDefault()}
@@ -84,7 +86,7 @@ export function ContactPicker({
                     <span className="text-meta text-muted-foreground">
                       {[c.name ? prettyPhone(c.phone) : null, c.email].filter(Boolean).join(' · ')}
                     </span>
-                  </button>
+                  </Button>
                 </li>
               ))}
             </ul>

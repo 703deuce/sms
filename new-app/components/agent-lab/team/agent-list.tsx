@@ -8,6 +8,8 @@ import { agentHref, type TeamAgent } from '@/lib/agent-lab/team'
 import { AgentAvatar } from './agent-avatar'
 import { CreateAgentDialog } from './create-agent-dialog'
 import { useAgents } from './use-team'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 
 /** GB-18 (t367u): the ONE list of agents, messenger style: the primary navigation (desktop middle column, phone home).
  * Every agent, the default one included, is a row like any other. Tapping a row opens that agent's direct chat. */
@@ -72,7 +74,7 @@ export function AgentList({ currentId, className, large = false }: { currentId?:
     <div className={cn('flex min-h-0 flex-col', !large && 'h-full', className)} data-testid="agent-list">
       <div className={cn('flex items-center justify-between gap-2 px-4 pt-3 pb-2', large && 'sm:px-6 sm:pt-5')}>
         <h2 className={cn('font-semibold', large ? 'text-xl' : 'text-lg')}>Agents</h2>
-        <button
+        <Button variant="custom"
           type="button"
           onClick={() => setCreating(true)}
           className={cn('grid size-11 place-items-center rounded-full bg-primary text-primary-foreground hover:opacity-90', large ? 'md:size-10' : 'md:size-8')}
@@ -80,12 +82,12 @@ export function AgentList({ currentId, className, large = false }: { currentId?:
           title="New agent"
         >
           <Plus className="size-4" />
-        </button>
+        </Button>
       </div>
       <div className={cn('px-3 pb-2', large && 'sm:px-5')}>
         <label className="flex h-11 items-center md:h-9 gap-2 rounded-full bg-muted px-3 text-sm text-muted-foreground">
           <Search className="size-4 shrink-0" />
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search agents" className="min-w-0 flex-1 bg-transparent text-foreground outline-none placeholder:text-muted-foreground" />
+          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search agents" className="h-auto min-w-0 flex-1 rounded-none border-0 bg-transparent p-0 text-foreground shadow-none outline-none placeholder:text-muted-foreground focus-visible:ring-0 dark:bg-transparent" />
         </label>
       </div>
       <ul className={cn('px-2 pb-3', large ? 'grid grid-cols-1 gap-1 sm:px-4 sm:pb-5 lg:grid-cols-2' : 'min-h-0 flex-1 overflow-y-auto')}>

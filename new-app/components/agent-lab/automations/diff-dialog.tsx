@@ -5,6 +5,7 @@ import { ArrowRight, Loader2, Rocket } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { auto } from './api'
+import { Input } from '@/components/ui/input'
 
 type Diff = {
   added: { id: string; label: string }[]
@@ -61,7 +62,7 @@ export function PublishDialog({ open, onOpenChange, id, version, onPublish }: { 
           {diff?.exit_changed && <Group title="Stop rules changed"><p className="text-muted-foreground">Who stops this automation was updated.</p></Group>}
           {!!diff?.settings.length && <Group title="Settings">{diff.settings.map((s) => <p key={s}>{SETTING[s] ?? s}</p>)}</Group>}
           {err && <p className="text-destructive">{err}</p>}
-          <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Add a note (optional)" className="h-9 rounded-[var(--radius-control)] border border-border bg-background px-3 text-sm outline-none focus:border-primary max-md:h-11 max-md:text-base" />
+          <Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Add a note (optional)" className="h-9 rounded-[var(--radius-control)] border border-border bg-background px-3 text-sm outline-none focus:border-primary max-md:h-11 max-md:text-base" />
         </div>
         <div className="flex justify-end gap-2 border-t border-border px-5 py-3">
           <Button variant="ghost" onClick={() => onOpenChange(false)} className="max-md:h-11">Cancel</Button>

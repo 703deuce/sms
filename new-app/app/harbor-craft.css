@@ -1,0 +1,853 @@
+/* Harbor craft: scoped to Agent Lab, Builder, and the primary public pages. */
+@media (min-width: 768px) {
+  html:has([data-harbor-craft="app"]) { font-size: 100%; }
+}
+
+html:has([data-harbor-craft="app"]) {
+  --harbor-line: color-mix(in srgb, var(--border) 80%, transparent);
+  --harbor-rail: linear-gradient(180deg, #f3f7ff 0%, #f8fafd 55%, #f2f8f8 100%);
+  --harbor-overlay-shadow: 0 1px 2px rgb(11 31 51 / .06), 0 16px 40px -12px rgb(11 31 51 / .22);
+  --muted-foreground: #455a70;
+  --sidebar-muted: #596b80;
+}
+html.dark:has([data-harbor-craft="app"]) {
+  --background: #0b1422;
+  --foreground: #eaf1fa;
+  --panel: #09111d;
+  --card: #111e30;
+  --card-foreground: #eaf1fa;
+  --popover: #15243a;
+  --popover-foreground: #eaf1fa;
+  --surface-raised: #17263c;
+  --surface-overlay: #1b2c44;
+  --secondary: #19283d;
+  --secondary-foreground: #eaf1fa;
+  --muted: #18273b;
+  --muted-foreground: #a9b9cd;
+  --accent: #1b3154;
+  --accent-foreground: #dce8ff;
+  --border: rgb(167 194 230 / .14);
+  --input: rgb(167 194 230 / .20);
+  --sidebar: #0d1828;
+  --sidebar-foreground: #c8d6e8;
+  --sidebar-accent: #1a3153;
+  --sidebar-accent-foreground: #edf4ff;
+  --sidebar-border: rgb(167 194 230 / .12);
+  --sidebar-muted: #9bacc2;
+  --harbor-rail: linear-gradient(180deg, #0e1b2e 0%, #0d1828 100%);
+  --harbor-overlay-shadow: 0 1px 2px rgb(0 0 0 / .3), 0 16px 40px -12px rgb(0 0 0 / .6);
+}
+
+html:has([data-harbor-craft="app"]) :where(h1, h2, h3, [data-slot="dialog-title"], [data-slot="sheet-title"]) { letter-spacing: -0.02em; }
+html:has([data-harbor-craft="app"]) :where(time, table, [data-slot="badge"], [data-harbor="message-meta"]) { font-variant-numeric: tabular-nums; }
+[data-harbor-craft="app"] { font-size: 14px; line-height: 20px; }
+
+/* Raise undersized metadata to a readable minimum. */
+html:has([data-harbor-craft="app"]) :where([class*="text-[9px]"], [class*="text-[9.5px]"], [class*="text-[10px]"], [class*="text-[10.5px]"], [class*="text-[11px]"], [class*="text-[11.5px]"]):not(.xterm *) {
+  font-size: 12px;
+  line-height: 16px;
+}
+
+/* Navigation rails */
+@media (min-width: 1024px) {
+  [data-harbor-craft="app"] [data-slot="sidebar"][data-collapsible="icon"] > [data-slot="sidebar-gap"],
+  [data-harbor-craft="app"] [data-slot="sidebar"][data-collapsible="icon"] > [data-slot="sidebar-container"] {
+    width: 44px;
+  }
+  [data-harbor-craft="app"] [data-slot="sidebar"][data-collapsible="icon"] [data-sidebar="header"],
+  [data-harbor-craft="app"] [data-slot="sidebar"][data-collapsible="icon"] [data-sidebar="group"],
+  [data-harbor-craft="app"] [data-slot="sidebar"][data-collapsible="icon"] [data-sidebar="footer"] {
+    padding-inline: 5px;
+  }
+  [data-harbor-craft="app"] [data-slot="sidebar"][data-collapsible="icon"] [data-sidebar="header"] {
+    height: 56px;
+    justify-content: center;
+    padding-block: 0;
+    border-bottom: 1px solid var(--sidebar-border);
+  }
+  [data-harbor-craft="app"] [data-slot="sidebar"][data-collapsible="icon"] [data-sidebar="menu"] {
+    align-items: center;
+    gap: 6px;
+  }
+  [data-harbor-craft="app"] [data-slot="sidebar"][data-collapsible="icon"] [data-sidebar="menu-button"] {
+    width: 32px;
+    height: 32px;
+    border-radius: 8px;
+    margin-inline: auto;
+  }
+  [data-harbor-craft="app"] [data-slot="sidebar"][data-collapsible="icon"] [data-sidebar="menu-button"] svg {
+    width: 16px;
+    height: 16px;
+  }
+  [data-harbor-craft="app"] [data-slot="sidebar"][data-collapsible="icon"] [data-sidebar="content"] {
+    padding-top: 12px;
+  }
+}
+html:has([data-harbor-craft="app"]) [data-sidebar="sidebar"] { background: var(--harbor-rail); }
+html:has([data-harbor-craft="app"]) [data-sidebar="menu-button"][data-active="true"] {
+  background: var(--sidebar-accent);
+  color: var(--sidebar-accent-foreground);
+}
+
+@media (min-width: 768px) {
+  html:has([data-harbor-craft="app"]) [data-testid="agent-threads-pane"] {
+    width: 260px;
+    padding: 0 12px 12px;
+    gap: 12px;
+    background: var(--harbor-rail);
+    border-color: var(--harbor-line);
+    box-shadow: none;
+  }
+  html:has([data-harbor-craft="app"]) [data-testid="agent-threads-pane"] > div:first-child {
+    min-height: 56px;
+    margin-bottom: -4px;
+    padding-inline: 4px;
+  }
+  html:has([data-harbor-craft="app"]) [data-testid="agent-threads-pane"] > div:first-child > span {
+    font-size: 14px;
+    line-height: 20px;
+    text-transform: none;
+    letter-spacing: -0.01em;
+    color: var(--foreground);
+  }
+}
+
+html:has([data-harbor-craft="app"]) :where([data-testid="agent-threads-pane"], [data-bottom-sheet="threads"]) [data-testid="agent-thread-search"] {
+  height: 36px;
+  background: var(--card);
+  border-color: var(--input);
+  border-radius: 8px;
+  font-size: 13px;
+}
+html:has([data-harbor-craft="app"]) [data-testid="new-thread-btn"], html:has([data-harbor-craft="app"]) [data-testid="new-group-chat-btn"] {
+  width: 36px;
+  height: 36px;
+  background: var(--card);
+  border-color: var(--input);
+}
+html:has([data-harbor-craft="app"]) :where([data-testid="agent-threads-pane"], [data-bottom-sheet="threads"]) .uppercase {
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  letter-spacing: .04em;
+  color: var(--muted-foreground);
+  padding-top: 8px;
+  padding-bottom: 4px;
+}
+html:has([data-harbor-craft="app"]) .harbor-thread-row {
+  min-height: 44px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+}
+html:has([data-harbor-craft="app"]) .harbor-thread-row:hover { background: color-mix(in srgb, var(--accent) 55%, transparent); }
+html:has([data-harbor-craft="app"]) .harbor-thread-active {
+  background: var(--accent);
+  border-color: color-mix(in srgb, var(--primary) 20%, transparent);
+  box-shadow: var(--shadow-xs);
+}
+html:has([data-harbor-craft="app"]) .harbor-thread-row > button:first-child { gap: 2px; padding: 0; }
+html:has([data-harbor-craft="app"]) .harbor-thread-row > button:first-child > div:first-child {
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 500;
+  color: var(--foreground);
+}
+html:has([data-harbor-craft="app"]) .harbor-thread-row > button:first-child > div:last-child {
+  font-size: 12px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+}
+html:has([data-harbor-craft="app"]) [data-harbor="thread-links"] {
+  gap: 4px;
+  padding: 12px 0 0;
+  border-color: var(--harbor-line);
+}
+html:has([data-harbor-craft="app"]) [data-harbor="thread-links"] :is(button, a) {
+  height: 34px;
+  font-size: 12.5px;
+  gap: 8px;
+  padding-inline: 8px;
+}
+
+/* Chat header and conversation */
+@media (min-width: 768px) {
+  html:has([data-harbor-craft="app"]) [data-testid="agent-desktop-header"] {
+    height: 56px;
+    padding-inline: 16px;
+    gap: 8px;
+    background: color-mix(in srgb, var(--card) 92%, transparent);
+    border-color: var(--harbor-line);
+    box-shadow: none;
+  }
+  html:has([data-harbor-craft="app"]) [data-testid="agent-desktop-header"] > div:last-child { gap: 4px; }
+  html:has([data-harbor-craft="app"]) [data-testid="agent-switcher-trigger"] {
+    height: 38px;
+    max-width: 100%;
+    border-color: transparent;
+    background: transparent;
+    padding-inline: 6px;
+  }
+  html:has([data-harbor-craft="app"]) [data-testid="agent-switcher-trigger"]:hover { background: var(--muted); }
+  html:has([data-harbor-craft="app"]) [data-testid="desktop-project-switcher-trigger"] {
+    height: 32px;
+    flex-shrink: 0;
+    border-radius: 8px;
+  }
+  html:has([data-harbor-craft="app"]) [data-testid="agent-settings-btn"],
+  html:has([data-harbor-craft="app"]) [data-testid="agent-voice-call-btn"],
+  html:has([data-harbor-craft="app"]) [data-testid="agent-dock-reopen-btn"] {
+    min-width: 32px;
+    height: 32px;
+    border-radius: 8px;
+  }
+  html:has([data-harbor-craft="app"]) [data-testid="agent-desktop-header"] :is([data-testid="agent-terminal-toggle"], [data-testid="agent-files-toggle"], [data-testid="agent-panels-menu-btn"]) {
+    height: 28px;
+    padding-inline: 8px;
+  }
+}
+@container agentchat (max-width: 760px) {
+  [data-harbor-craft="app"] [data-testid="desktop-agent-header-status"] { display: none; }
+}
+@container agentchat (max-width: 620px) {
+  [data-harbor-craft="app"] [data-testid="agent-switcher-trigger"] > span:first-of-type > span:nth-child(2) { display: none; }
+}
+
+html:has([data-harbor-craft="app"]) [data-testid="agent-mobile-bar"] {
+  background: color-mix(in srgb, var(--card) 94%, transparent);
+  border-color: var(--harbor-line);
+}
+html:has([data-harbor-craft="app"]) [data-testid="mobile-project-switcher-trigger"] {
+  padding-inline: 16px;
+  background: color-mix(in srgb, var(--card) 80%, transparent);
+  border-bottom: 1px solid var(--harbor-line);
+  font-size: 13px;
+}
+
+html:has([data-harbor-craft="app"]) [data-testid="chat-scroll"] { padding-inline: 24px; scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
+html:has([data-harbor-craft="app"]) [data-harbor="messages"] { gap: 20px; }
+html:has([data-harbor-craft="app"]) .agent-bubble-agent {
+  background: var(--card);
+  color: var(--foreground);
+  border: 1px solid var(--harbor-line);
+  border-radius: 14px 14px 14px 4px;
+  padding: 12px 16px;
+  font-size: 14px;
+  line-height: 22px;
+  box-shadow: var(--shadow-xs);
+}
+html:has([data-harbor-craft="app"]) .agent-bubble-user {
+  background: linear-gradient(135deg, #e8f0ff 0%, #eaf6fb 100%);
+  color: #0b1f33;
+  border: 1px solid #d5e3fb;
+  border-radius: 14px 14px 4px 14px;
+  padding: 10px 16px;
+  font-size: 14px;
+  line-height: 22px;
+  box-shadow: var(--shadow-xs);
+}
+html.dark html:has([data-harbor-craft="app"]) .agent-bubble-user {
+  background: linear-gradient(135deg, #1c3868 0%, #17364a 100%);
+  color: #f0f6ff;
+  border-color: #2c4c79;
+}
+html:has([data-harbor-craft="app"]) [data-harbor="message-meta"] { margin-top: 4px; gap: 4px; }
+html:has([data-harbor-craft="app"]) [data-harbor="message-meta"] > span { font-size: 12px; line-height: 18px; color: var(--muted-foreground); }
+html:has([data-harbor-craft="app"]) [data-testid="agent-composer-card"] {
+  padding: 12px 12px 10px;
+  border-radius: 16px;
+  border-color: color-mix(in srgb, var(--primary) 16%, var(--border));
+  background: var(--card);
+  box-shadow: 0 1px 2px rgb(11 31 51 / .04), 0 10px 28px -12px rgb(22 82 240 / .16);
+}
+html:has([data-harbor-craft="app"]) [data-testid="agent-composer-card"] textarea {
+  font-size: 14px;
+  line-height: 22px;
+  padding-inline: 4px;
+}
+html:has([data-harbor-craft="app"]) [data-testid="agent-composer-card"] > div:last-child { margin-top: 8px; padding-top: 8px; }
+
+/* Workspace dock */
+@media (min-width: 768px) {
+  html:has([data-harbor-craft="app"]) [data-testid="agent-workspace-dock"] > div:first-child {
+    height: 56px;
+    padding: 8px 12px;
+    gap: 8px;
+    border-color: var(--harbor-line);
+  }
+  html:has([data-harbor-craft="app"]) [data-testid="agent-workspace-dock"] [data-slot="tabs-list"] {
+    height: 36px;
+    padding: 3px;
+    gap: 2px;
+    border-radius: 10px;
+    background: var(--muted);
+  }
+  html:has([data-harbor-craft="app"]) [data-testid="agent-workspace-dock"] [data-slot="tabs-trigger"] {
+    height: 100%;
+    padding-inline: 2px;
+    font-size: 12px;
+    border-radius: 7px;
+    gap: 4px;
+  }
+  html:has([data-harbor-craft="app"]) [data-testid="agent-workspace-dock"] [data-slot="tabs-trigger"] svg { display: none; }
+  html:has([data-harbor-craft="app"]) [data-testid="agent-workspace-dock"] [data-slot="tabs-trigger"][data-active] {
+    background: var(--card);
+    color: var(--accent-foreground);
+    box-shadow: var(--shadow-xs), inset 0 -2px 0 var(--primary);
+  }
+  html:has([data-harbor-craft="app"]) [data-testid="agent-workspace-dock"] [data-slot="tabs-trigger"][data-active] svg { color: var(--primary); }
+  html:has([data-harbor-craft="app"]) [data-testid="agent-workspace-dock"] > div:first-child button:not([role="tab"]) {
+    width: 28px;
+    height: 28px;
+  }
+}
+@media (min-width: 1600px) {
+  html:has([data-harbor-craft="app"]) [data-testid="agent-workspace-dock"] [data-slot="tabs-trigger"] svg { display: block; }
+}
+html:has([data-harbor-craft="app"]) [data-testid="agent-workspace-dock"] { border-color: var(--harbor-line); }
+html:has([data-harbor-craft="app"]) [data-testid="agent-files-tree"] { gap: 12px; }
+html:has([data-harbor-craft="app"]) [data-testid="right-panel-plan-box"],
+html:has([data-harbor-craft="app"]) [data-testid="right-panel-explain-box"] {
+  padding: 12px 16px;
+  border-color: var(--harbor-line);
+}
+html:has([data-harbor-craft="app"]) [data-testid="right-panel-plan-box"] { background: color-mix(in srgb, var(--muted) 45%, var(--card)); }
+html:has([data-harbor-craft="app"]) [data-testid="right-panel-terminal-bar"] { min-height: 36px; }
+
+/* Settings */
+html:has([data-harbor-craft="app"]) [data-testid="agent-settings-drawer"] > div:last-child {
+  max-width: 800px;
+  background: var(--card);
+  box-shadow: var(--harbor-overlay-shadow);
+}
+html:has([data-harbor-craft="app"]) [data-testid="agent-settings-drawer"] > div:last-child > div:first-child {
+  min-height: 64px;
+  padding: 12px 20px;
+  border-color: var(--harbor-line);
+}
+html:has([data-harbor-craft="app"]) [data-testid="agent-settings-drawer"] h2 { font-size: 16px; line-height: 24px; }
+html:has([data-harbor-craft="app"]) [data-testid="agent-settings-drawer"] nav[role="tablist"] {
+  width: 184px;
+  padding: 12px;
+  gap: 4px;
+  background: var(--harbor-rail);
+  border-color: var(--harbor-line);
+}
+html:has([data-harbor-craft="app"]) [data-testid="agent-settings-drawer"] [role="tab"] {
+  font-size: 13px;
+  border-radius: 8px;
+}
+@media (min-width: 768px) {
+  html:has([data-harbor-craft="app"]) [data-testid="agent-settings-drawer"] nav [role="tab"] { height: 36px; padding-inline: 10px; }
+  html:has([data-harbor-craft="app"]) [data-testid="agent-settings-drawer"] nav + div { padding: 24px; }
+}
+html:has([data-harbor-craft="app"]) [data-testid="agent-settings-drawer"] [role="tab"][aria-selected="true"] {
+  background: var(--accent);
+  color: var(--accent-foreground);
+  border-color: color-mix(in srgb, var(--primary) 22%, transparent);
+}
+html:has([data-harbor-craft="app"]) [data-testid="bot-colorway-picker"] { padding: 16px; border-radius: 12px; }
+
+/* Overlays, including portals */
+html:has([data-harbor-craft="app"]) :where([data-slot="dialog-content"], [data-slot="sheet-content"]) {
+  background: var(--card);
+  border-color: var(--harbor-line);
+  box-shadow: var(--harbor-overlay-shadow);
+}
+html:has([data-harbor-craft="app"]) [data-slot="dialog-content"] {
+  border-radius: 16px;
+  padding: 24px;
+  gap: 20px;
+}
+html:has([data-harbor-craft="app"]) [data-slot="dialog-header"] { gap: 8px; }
+html:has([data-harbor-craft="app"]) [data-slot="dialog-title"], html:has([data-harbor-craft="app"]) [data-slot="sheet-title"] {
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+}
+html:has([data-harbor-craft="app"]) [data-slot="dialog-description"] { font-size: 13px; line-height: 20px; }
+html:has([data-harbor-craft="app"]) [data-slot="dialog-footer"] {
+  gap: 8px;
+  padding-top: 16px;
+  border-top: 1px solid var(--harbor-line);
+}
+html:has([data-harbor-craft="app"]) [data-testid="agent-group-chat-dialog"] [data-slot="input"] { height: 40px; font-size: 14px; }
+html:has([data-harbor-craft="app"]) [data-testid="agent-group-chat-dialog"] label { font-size: 13px; }
+html:has([data-harbor-craft="app"]) [data-testid="project-switcher-popover"] {
+  width: 320px;
+  max-width: calc(100vw - 24px);
+  padding: 12px;
+}
+html:has([data-harbor-craft="app"]) :where([data-slot="popover-content"], [data-slot="dropdown-menu-content"], [data-slot="select-content"]) {
+  border: 1px solid var(--harbor-line);
+  border-radius: 12px;
+  background: var(--popover);
+  box-shadow: var(--harbor-overlay-shadow);
+}
+html:has([data-harbor-craft="app"]) [data-slot="dropdown-menu-content"] { padding: 6px; }
+html:has([data-harbor-craft="app"]) :is([data-slot="dropdown-menu-item"], [data-slot="dropdown-menu-checkbox-item"]) {
+  min-height: 36px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  font-size: 13px;
+}
+html:has([data-harbor-craft="app"]) [data-slot="popover-content"]:has([data-testid="notifications-list"]) {
+  width: min(94vw, 400px);
+  overflow: hidden;
+}
+html:has([data-harbor-craft="app"]) [data-slot="popover-content"]:has([data-testid="notifications-list"]) > div:first-child {
+  padding: 16px;
+  border-color: var(--harbor-line);
+}
+html:has([data-harbor-craft="app"]) [data-testid="notification-row"] { border-color: var(--harbor-line); }
+html:has([data-harbor-craft="app"]) [data-testid="notification-row"] > * { padding: 12px 16px; }
+@media (min-width: 768px) {
+  html:has([data-harbor-craft="app"]) [data-testid="agent-meetings-sheet"] { max-width: 480px; width: 480px; }
+}
+html:has([data-harbor-craft="app"]) [data-testid="agent-meetings-sheet"] [data-slot="sheet-header"] {
+  padding: 20px 48px 16px 24px;
+  background: var(--harbor-rail);
+}
+html:has([data-harbor-craft="app"]) [data-bottom-sheet] > [role="dialog"] {
+  border-radius: 20px 20px 0 0;
+  background: var(--card);
+  padding-bottom: max(12px, env(safe-area-inset-bottom));
+  box-shadow: var(--harbor-overlay-shadow);
+}
+html:has([data-harbor-craft="app"]) [data-bottom-sheet] [data-sheet-handle] {
+  border-bottom: 1px solid var(--harbor-line);
+  margin-bottom: 8px;
+}
+html:has([data-harbor-craft="app"]) [data-bottom-sheet] [data-sheet-handle] > div:last-child:not(:first-child) {
+  min-height: 52px;
+  padding: 4px 12px 8px 16px;
+}
+
+/* Needs you, activity, calendar */
+html:has([data-harbor-craft="app"]) [data-harbor="hero"] {
+  border-radius: 16px;
+  border-color: var(--harbor-line);
+  box-shadow: var(--shadow-xs);
+}
+html:has([data-harbor-craft="app"]) [data-harbor="hero"] h1 {
+  font-size: 28px;
+  line-height: 34px;
+  font-weight: 600;
+  margin-top: 8px;
+}
+html:has([data-harbor-craft="app"]) [data-harbor="hero"] > div.relative { padding: 24px 32px 0; }
+html:has([data-harbor-craft="app"]) [data-harbor="ops-card"], html:has([data-harbor-craft="app"]) [data-slot="card"] {
+  border-color: var(--harbor-line);
+  border-radius: 12px;
+  box-shadow: var(--shadow-xs);
+}
+html:has([data-harbor-craft="app"]) [data-harbor="ops-card"] { padding: 20px; }
+html:has([data-harbor-craft="app"]) [data-testid="surface-contract"] {
+  gap: 10px;
+  padding: 12px 16px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--muted) 65%, var(--card));
+  font-size: 13px;
+  line-height: 20px;
+}
+html:has([data-harbor-craft="app"]) [data-testid="surface-contract"] dt { font-weight: 600; color: var(--accent-foreground); min-width: 132px; }
+html:has([data-harbor-craft="app"]) [data-testid="surface-contract"] dd { color: var(--foreground); }
+html:has([data-harbor-craft="app"]) [data-slot="badge"] { font-weight: 500; border-radius: 999px; }
+
+/* Builder */
+html:has([data-harbor-craft="app"]) [data-testid="builder-workspace-header"] {
+  height: 52px;
+  padding-inline: 16px;
+  background: color-mix(in srgb, var(--card) 95%, transparent);
+  border-color: var(--harbor-line);
+}
+html:has([data-harbor-craft="app"]) [data-testid="builder-preview-toolbar"] {
+  height: 44px;
+  padding-inline: 16px;
+  background: color-mix(in srgb, var(--muted) 40%, var(--card));
+  border-color: var(--harbor-line);
+}
+html:has([data-harbor-craft="app"]) [data-testid="builder-preview-toolbar"] button,
+html:has([data-harbor-craft="app"]) [data-testid="builder-workspace-header"] [data-testid^="nav-pill-"] { font-size: 12px; }
+html:has([data-harbor-craft="app"]) [data-testid="builder-publish-btn"] {
+  height: 32px;
+  border-radius: 8px;
+  background: var(--primary);
+  padding-inline: 12px;
+  font-size: 13px;
+}
+html:has([data-harbor-craft="app"]) [data-testid="split-pane-resizer"] { width: 5px; }
+html:has([data-harbor-craft="app"]) [data-testid="floating-design-inspector"] {
+  width: 320px;
+  border-radius: 14px;
+  border-color: var(--harbor-line);
+  box-shadow: var(--harbor-overlay-shadow);
+}
+html:has([data-harbor-craft="app"]) [data-testid="floating-design-inspector"] > div:first-child {
+  min-height: 48px;
+  padding: 10px 16px;
+}
+html:has([data-harbor-craft="app"]) [data-testid="builder-publish-sheet"] {
+  padding: 20px;
+  border-radius: 14px;
+  border-color: var(--harbor-line);
+  box-shadow: var(--harbor-overlay-shadow);
+}
+html:has([data-harbor-craft="app"]) [data-testid="builder-more-menu"] { padding: 8px; border-radius: 12px; box-shadow: var(--harbor-overlay-shadow); }
+html:has([data-harbor-craft="app"]) [data-project-card] {
+  border-radius: 14px;
+  border-color: var(--harbor-line);
+  box-shadow: var(--shadow-xs);
+}
+html:has([data-harbor-craft="app"]) [data-project-card]:hover {
+  border-color: color-mix(in srgb, var(--primary) 40%, var(--border));
+  box-shadow: 0 8px 24px -12px rgb(22 82 240 / .22);
+}
+html:has([data-harbor-craft="app"]) [data-project-card] > div:last-child { padding: 16px; }
+html:has([data-harbor-craft="app"]) [data-builder="home"] h1 { letter-spacing: -0.03em; }
+html:has([data-harbor-craft="app"]) [data-builder="workspace"] [data-testid^="panel-"] { padding: 24px; }
+
+/* Dark harmony for legacy light utility colors */
+html.dark html:has([data-harbor-craft="app"]) :is(.bg-white, .bg-slate-50, .bg-slate-100):not(.xterm *) { background-color: var(--card); }
+html.dark html:has([data-harbor-craft="app"]) :is(.bg-white\/95, .bg-white\/90, .bg-white\/80) { background-color: var(--card); }
+html.dark html:has([data-harbor-craft="app"]) :is(.text-slate-900, .text-slate-800, .text-slate-700) { color: var(--foreground); }
+html.dark html:has([data-harbor-craft="app"]) :is(.text-slate-600, .text-slate-500, .text-slate-400) { color: var(--muted-foreground); }
+html.dark html:has([data-harbor-craft="app"]) :is(.border-slate-200, .border-slate-100, .border-slate-300) { border-color: var(--border); }
+html.dark html:has([data-harbor-craft="app"]) :is(.bg-blue-50, .bg-blue-50\/70, .bg-blue-50\/80) { background-color: var(--accent); }
+html.dark html:has([data-harbor-craft="app"]) :is(.text-blue-700, .text-blue-900) { color: var(--accent-foreground); }
+html.dark html:has([data-harbor-craft="app"]) [data-testid="bot-colorway-picker"],
+html.dark html:has([data-harbor-craft="app"]) [data-testid="agent-settings-drawer"] [class*="bg-[#"] { background-color: var(--surface-raised); color: var(--foreground); }
+
+/* Mobile touch targets */
+@media (max-width: 767px) {
+  html:has([data-harbor-craft="app"]) :is([data-slot="button"], [role="tab"], [role="combobox"], [data-slot="select-trigger"], [data-slot="dropdown-menu-item"], [data-slot="dropdown-menu-checkbox-item"], [data-slot="select-item"]):not(.sr-only) {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  html:has([data-harbor-craft="app"]) :is([data-slot="input"], [data-slot="native-select"]) { min-height: 44px; font-size: 16px; }
+  html:has([data-harbor-craft="app"]) [data-testid="agent-thread-search"] { padding-right: 48px; }
+  html:has([data-harbor-craft="app"]) [data-testid="chat-scroll"] { padding-inline: 16px; }
+  html:has([data-harbor-craft="app"]) [data-testid="agent-composer-card"] { padding: 10px 8px 8px; }
+  html:has([data-harbor-craft="app"]) [data-slot="dialog-content"] { padding: 20px; gap: 16px; max-width: calc(100vw - 24px); }
+  html:has([data-harbor-craft="app"]) [data-testid="agent-settings-drawer"] > div:last-child > div:first-child { padding: 12px 16px; }
+  html:has([data-harbor-craft="app"]) [data-testid="agent-settings-drawer"] [role="tablist"] { padding: 8px 16px; gap: 6px; }
+  html:has([data-harbor-craft="app"]) [data-testid="agent-settings-drawer"] { padding-bottom: env(safe-area-inset-bottom); }
+  html:has([data-harbor-craft="app"]) [data-harbor="hero"] > div.relative { padding: 20px 16px 0; }
+  html:has([data-harbor-craft="app"]) [data-harbor="hero"] h1 { font-size: 26px; line-height: 32px; }
+  html:has([data-harbor-craft="app"]) [data-harbor="ops-card"] { padding: 16px; }
+  html:has([data-harbor-craft="app"]) [data-harbor="thread-links"] :is(button, a) { height: auto; min-height: 44px; font-size: 14px; }
+  html:has([data-harbor-craft="app"]) .harbor-thread-row { min-height: 52px; }
+  html:has([data-harbor-craft="app"]) .harbor-thread-row button { min-height: 44px; }
+  html:has([data-harbor-craft="app"]) [data-sidebar="sidebar"] a,
+  html:has([data-harbor-craft="app"]) [data-sidebar="sidebar"] button:not([data-sidebar="rail"]) { min-height: 44px; }
+  html:has([data-harbor-craft="app"]) [data-testid="builder-workspace-header"] { height: 56px; padding-inline: 8px; }
+  html:has([data-harbor-craft="app"]) [data-testid="builder-publish-btn"] { min-height: 44px; }
+  html:has([data-harbor-craft="app"]) [data-testid="mobile-bottom-nav"] { height: calc(52px + env(safe-area-inset-bottom)); padding-bottom: env(safe-area-inset-bottom); }
+  html:has([data-harbor-craft="app"]) [data-builder="workspace"] [data-testid^="panel-"] { padding: 16px; }
+  html:has([data-harbor-craft="app"]) [data-testid="floating-design-inspector"] { max-width: calc(100% - 24px); }
+}
+
+/* Public landing and pricing */
+html:has([data-harbor-public]) [data-harbor-public] {
+  background: color-mix(in srgb, var(--background) 88%, #eaf1ff);
+  border-color: color-mix(in srgb, var(--border) 80%, transparent);
+}
+html:has([data-harbor-public]) [data-harbor-public] nav[aria-label="Primary"] { gap: 4px; }
+#home-hero-sentinel {
+  background:
+    radial-gradient(ellipse 55% 70% at 12% 0%, rgb(45 212 191 / .16), transparent 70%),
+    radial-gradient(ellipse 60% 80% at 88% 8%, rgb(22 82 240 / .16), transparent 72%),
+    linear-gradient(180deg, #f1f6ff 0%, #ffffff 100%);
+}
+#home-hero-sentinel h1 { font-weight: 400; letter-spacing: -0.035em; }
+#home-hero-sentinel form {
+  border-radius: 20px;
+  box-shadow: 0 1px 2px rgb(11 31 51 / .05), 0 24px 60px -24px rgb(22 82 240 / .25);
+}
+@media (min-width: 1024px) {
+  #home-hero-sentinel form + div { max-width: 900px; flex-wrap: nowrap; }
+  #home-hero-sentinel form + div button { padding-inline: 12px; }
+}
+html:has([data-harbor-public]) [data-marketing] main h2 { letter-spacing: -0.025em; }
+html:has([data-harbor-public]) [data-marketing] main [data-slot="card"] {
+  border-color: color-mix(in srgb, var(--border) 80%, transparent);
+  border-radius: 16px;
+  box-shadow: var(--shadow-xs);
+}
+html:has([data-harbor-public]) #site-footer {
+  background: linear-gradient(180deg, #f6f9ff 0%, #eef5fa 100%);
+  border-color: var(--border);
+}
+html.dark:has([data-harbor-public]) #site-footer { background: var(--panel); }
+@media (max-width: 767px) {
+  html:has([data-harbor-public]) [data-marketing] :is([data-slot="button"], [role="tab"]):not(.sr-only) {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  html:has([data-harbor-public]) [data-marketing] main section { scroll-margin-top: 64px; }
+}
+
+/* Keep the conversation header readable in a three-pane workspace. */
+@media (min-width: 768px) {
+  html:has([data-harbor-craft="app"]) [data-testid="agent-desktop-header"] > div:first-child { gap: 6px; }
+  html:has([data-harbor-craft="app"]) [data-testid="agent-desktop-header"] > div:first-child > div:has(> [data-testid="agent-switcher-trigger"]) {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+}
+@media (min-width: 768px) {
+  @container agentchat (max-width: 720px) {
+    html:has([data-harbor-craft="app"]) [data-testid="agent-desktop-header"] {
+      height: auto;
+      min-height: 96px;
+      flex-wrap: wrap;
+      align-content: center;
+      padding: 8px 12px;
+      gap: 6px;
+    }
+    html:has([data-harbor-craft="app"]) [data-testid="agent-desktop-header"] > div { display: contents; }
+    html:has([data-harbor-craft="app"]) [data-testid="agent-desktop-header"] > div:first-child > :first-child { order: 1; }
+    html:has([data-harbor-craft="app"]) [data-testid="agent-desktop-header"] > div:first-child > div:has(> [data-testid="agent-switcher-trigger"]) {
+      order: 2;
+      flex: 1 1 0;
+      min-width: 0;
+    }
+    html:has([data-harbor-craft="app"]) [data-testid="agent-desktop-header"] [data-testid="agent-switcher-trigger"] {
+      max-width: 100%;
+      width: auto;
+    }
+    html:has([data-harbor-craft="app"]) [data-testid="agent-desktop-header"] :is([data-testid="agent-settings-btn"], [data-testid="agent-voice-call-btn"]) { order: 3; }
+    html:has([data-harbor-craft="app"]) [data-testid="agent-desktop-header"]::after {
+      content: "";
+      order: 5;
+      flex: 0 0 100%;
+      height: 0;
+      margin-top: -6px;
+    }
+    html:has([data-harbor-craft="app"]) [data-testid="agent-desktop-header"] > div:first-child > :not(:first-child):not(:has(> [data-testid="agent-switcher-trigger"])) { order: 6; }
+    html:has([data-harbor-craft="app"]) [data-testid="agent-desktop-header"] > div:last-child > * { order: 7; }
+    html:has([data-harbor-craft="app"]) [data-testid="agent-desktop-header"] [data-testid="desktop-agent-header-status"] {
+      display: inline-flex;
+      max-width: 140px;
+    }
+    html:has([data-harbor-craft="app"]) [data-testid="agent-desktop-header"] > div:last-child > div:has(> [data-testid="agent-terminal-toggle"]) {
+      order: 8;
+      margin-left: auto;
+    }
+    html:has([data-harbor-craft="app"]) [data-testid="agent-desktop-header"] [data-testid="agent-dock-reopen-btn"] { order: 9; }
+    html:has([data-harbor-craft="app"]) [data-testid="agent-desktop-header"] [data-testid="agent-switcher-trigger"] > span:first-of-type > span:nth-child(2) { display: block; }
+  }
+}
+html:has([data-harbor-craft="app"]) [data-testid="agent-threads-pane"] > div:first-child + div > div:first-child { padding-inline: 0; }
+
+html:not(.dark):has([data-harbor-craft="app"]) [data-testid="dock-code-viewer"] > div:last-child {
+  background: #f8faff;
+  color: #233b53;
+}
+html:not(.dark):has([data-harbor-craft="app"]) [data-testid="dock-code-viewer"] pre :is(.text-slate-200, .text-slate-400) {
+  color: var(--muted-foreground);
+}
+html.dark:has([data-harbor-craft="app"]) [data-testid="dock-code-viewer"] > div:last-child {
+  background: var(--panel);
+  color: var(--foreground);
+}
+
+html:has([data-harbor-craft="app"]) [data-testid="agent-thread-search"] { padding-left: 32px; }
+html:has([data-harbor-craft="app"]) [data-testid="agent-thread-search"]:placeholder-shown { padding-right: 8px; }
+
+html:has([data-harbor-craft="app"]) [data-testid="bot-colorway-picker"] [role="radiogroup"] { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@media (min-width: 640px) {
+  html:has([data-harbor-craft="app"]) [data-testid="bot-colorway-picker"] [role="radiogroup"] { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+}
+html:has([data-harbor-craft="app"]) [data-testid="bot-colorway-picker"] [role="radio"] > span {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  line-height: 14px;
+  overflow-wrap: normal;
+}
+html:has([data-harbor-craft="app"]) [data-testid="agent-settings-drawer"] { --settings-width: 840px; }
+@media (min-width: 768px) {
+  html:has([data-harbor-craft="app"]) [data-testid="agent-settings-drawer"] > div:last-child { max-width: var(--settings-width); }
+}
+html:has([data-harbor-craft="app"]) [data-testid="dock-code-viewer"] > div:first-child {
+  min-height: 44px;
+  padding: 8px 12px;
+  gap: 8px;
+}
+html:has([data-harbor-craft="app"]) [data-testid="dock-code-viewer"] > div:first-child > span:first-child {
+  flex-basis: 120px;
+  font-size: 13px;
+}
+html:has([data-harbor-craft="app"]) [data-testid="dock-code-viewer"] pre {
+  padding: 16px;
+  font-size: 12.5px;
+  line-height: 20px;
+}
+
+html:has([data-harbor-craft="app"]) [data-slot="dialog-content"].p-0 { padding: 0; gap: 0; }
+html:has([data-harbor-craft="app"]) [data-testid="agent-group-chat-dialog"] { width: min(480px, calc(100vw - 24px)); }
+@media (min-width: 640px) {
+  html:has([data-harbor-craft="app"]) [data-testid="agent-group-chat-dialog"] { max-width: 480px; }
+}
+
+/* Pricing alignment */
+html:has([data-harbor-public="pricing"]) [data-pricing-card] > div:first-child > div:first-child {
+  min-height: 32px;
+}
+@media (min-width: 1024px) {
+  html:has([data-harbor-public="pricing"]) [data-pricing-card] > div:first-child > div:first-child h2 {
+    font-size: 17px;
+    white-space: nowrap;
+  }
+  html:has([data-harbor-public="pricing"]) [data-pricing-card] {
+    padding: 24px;
+  }
+  html:has([data-harbor-public="pricing"]) [data-pricing-card] > div:first-child > div:first-child {
+    flex-wrap: wrap;
+    align-content: flex-start;
+    gap: 8px;
+    min-height: 64px;
+  }
+}
+[data-pricing-card] { border-radius: 20px; }
+[data-pricing-card] [data-pricing-price] { font-variant-numeric: tabular-nums; }
+
+#builder-hero-sentinel, [data-harbor-builder-hero] {
+  background:
+    radial-gradient(ellipse 55% 70% at 10% 0%, rgb(45 212 191 / .15), transparent 70%),
+    radial-gradient(ellipse 60% 80% at 90% 5%, rgb(22 82 240 / .16), transparent 72%),
+    linear-gradient(180deg, #f1f6ff 0%, #ffffff 100%);
+}
+html:has([data-harbor-public="pricing"]) [data-marketing] main {
+  background:
+    radial-gradient(ellipse 55% 40% at 12% 0%, rgb(45 212 191 / .12), transparent 70%),
+    radial-gradient(ellipse 60% 45% at 88% 0%, rgb(22 82 240 / .13), transparent 72%),
+    var(--background);
+}
+
+@media (max-width: 767px) {
+  html:has([data-harbor-craft="app"]) [data-testid="agent-settings-drawer"] > div:last-child {
+    width: 100%;
+    max-width: 100%;
+    flex: 1 1 100%;
+    border-left: 0;
+  }
+  html:has([data-harbor-craft="app"]) [data-testid="agent-settings-drawer"] > button:first-child {
+    flex: 0 0 0;
+    min-width: 0;
+    width: 0;
+  }
+  html:has([data-harbor-craft="app"]) [data-testid="agent-settings-drawer"] > div:last-child > div:first-child {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      "avatar title close"
+      "avatar desc new";
+    gap: 4px 10px;
+    align-items: center;
+  }
+  html:has([data-harbor-craft="app"]) [data-testid="agent-settings-drawer"] > div:last-child > div:first-child > div,
+  html:has([data-harbor-craft="app"]) [data-testid="agent-settings-drawer"] > div:last-child > div:first-child > div:first-child > div:last-child {
+    display: contents;
+  }
+  html:has([data-harbor-craft="app"]) [data-testid="agent-settings-drawer"] > div:last-child > div:first-child > div:first-child > :first-child { grid-area: avatar; }
+  html:has([data-harbor-craft="app"]) [data-testid="agent-settings-drawer"] > div:last-child > div:first-child > div:first-child > div:last-child > div:first-child {
+    grid-area: title;
+    align-self: center;
+  }
+  html:has([data-harbor-craft="app"]) [data-testid="agent-settings-drawer"] > div:last-child > div:first-child > div:first-child > div:last-child > p {
+    grid-area: desc;
+    white-space: normal;
+    line-height: 16px;
+  }
+  html:has([data-harbor-craft="app"]) [data-testid="agent-settings-drawer"] [aria-label="Close settings"] { grid-area: close; }
+  html:has([data-harbor-craft="app"]) [data-testid="settings-new-agent"] { grid-area: new; }
+  html:has([data-harbor-craft="app"]) [data-testid="agent-settings-drawer"] h2 {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    line-height: 22px;
+  }
+  html:has([data-harbor-craft="app"]) [data-testid="bot-colorway-picker"] [role="radiogroup"] {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  html:has([data-harbor-craft="app"]) [data-testid="bot-colorway-picker"] [role="radio"] {
+    flex-direction: column;
+    gap: 4px;
+    padding: 6px 2px;
+  }
+  html:has([data-harbor-craft="app"]) [data-testid="agent-settings-drawer"] nav + div { padding: 16px; }
+}
+
+@media (min-width: 1024px) and (max-width: 1599px) {
+  html:has([data-harbor-craft="app"]) [data-testid="agent-workspace-dock"]:not(.lg\:w-\[620px\]) { width: 424px; }
+}
+@media (min-width: 768px) {
+  html:has([data-harbor-craft="app"]) [data-testid="agent-workspace-dock"] > div:first-child { padding-inline: 8px; gap: 4px; }
+  html:has([data-harbor-craft="app"]) [data-testid="agent-workspace-dock"] [data-slot="tabs-list"] { padding: 2px; gap: 0; }
+  html:has([data-harbor-craft="app"]) [data-testid="agent-workspace-dock"] [data-slot="tabs-trigger"] { padding-inline: 1px; font-size: 12px; }
+  html:has([data-harbor-craft="app"]) [data-testid="agent-threads-pane"] > div:has(> div > [data-testid="agent-thread-search"]) { padding-inline: 0; gap: 6px; }
+}
+
+@media (min-width: 768px) {
+  @container agentchat (max-width: 720px) {
+    html:has([data-harbor-craft="app"]) [data-testid="agent-desktop-header"] > div:last-child > [data-testid="agent-settings-btn"],
+    html:has([data-harbor-craft="app"]) [data-testid="agent-desktop-header"] > div:last-child > [data-testid="agent-voice-call-btn"] {
+      order: 3;
+    }
+    html:has([data-harbor-craft="app"]) [data-testid="agent-desktop-header"] [data-testid="agent-switcher-trigger"][data-testid] {
+      width: fit-content;
+      max-width: 100%;
+    }
+  }
+}
+@media (max-width: 767px) {
+  html:has([data-harbor-craft="app"]) [data-testid="agent-settings-drawer"] > div:last-child > div:first-child[class] {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      "avatar title close"
+      "desc desc new";
+    gap: 8px 10px;
+  }
+  html:has([data-harbor-craft="app"]) [data-testid="agent-settings-drawer"] > div:last-child > div:first-child > div:first-child > div:last-child > p {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+@media (min-width: 768px) {
+  html:has([data-harbor-craft="app"]) [data-testid="agent-threads-pane"] div:has(> div > [data-testid="agent-thread-search"]) {
+    padding-inline: 0;
+    gap: 6px;
+  }
+  html:has([data-harbor-craft="app"]) [data-testid="agent-threads-pane"] [data-testid="agent-thread-search"] {
+    padding-left: 28px;
+    font-size: 12.5px;
+  }
+  html:has([data-harbor-craft="app"]) [data-testid="agent-threads-pane"] div:has(> [data-testid="agent-thread-search"]) > svg {
+    left: 9px;
+  }
+}
+
+@media (min-width: 768px) {
+  @container agentchat (max-width: 720px) {
+    html:has([data-harbor-craft="app"]) [data-testid="agent-desktop-header"] [data-testid="agent-switcher-trigger"][data-testid] > span:first-of-type > span:nth-child(2):not([data-testid="agent-working-status"]) {
+      display: none;
+    }
+  }
+}
+@media (min-width: 1024px) and (max-width: 1440px) {
+  html:has([data-harbor-craft="app"]) div:has(> [data-testid="agent-threads-pane"]):has(> [data-testid="agent-threads-pane"] + section) > div:has(> [data-testid="agent-workspace-dock"]) > [data-testid="agent-workspace-dock"] > div:first-child {
+    height: 96px;
+  }
+}
+@media (max-width: 767px) {
+  html:has([data-harbor-craft="app"]) [data-testid="agent-settings-drawer"] > div:last-child > div:first-child h2 {
+    font-size: 15px;
+    line-height: 20px;
+  }
+  html:has([data-harbor-craft="app"]) [data-testid="agent-settings-drawer"] > div:last-child > div:first-child > div:first-child > .tovo-avatar {
+    width: 32px;
+    height: 32px;
+  }
+}

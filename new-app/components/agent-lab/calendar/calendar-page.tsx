@@ -23,6 +23,8 @@ import { cn } from '@/lib/utils'
 import { CalFrame, inputCls } from './cal-frame'
 import { EventPanel } from './event-panel'
 import { ContactPicker } from './contact-picker'
+import { Input } from '@/components/ui/input'
+import { NativeSelect } from '@/components/ui/native-select'
 
 type View = 'day' | 'week' | '4day' | 'month' | 'agenda' | 'schedule' | 'year'
 
@@ -226,7 +228,7 @@ export function CalendarPage() {
         <div className="flex flex-wrap items-center gap-2">
           <div className="relative">
             <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-            <input
+            <Input
               value={q}
               onChange={(e) => void search(e.target.value)}
               onFocus={() => setQOpen(true)}
@@ -242,7 +244,7 @@ export function CalendarPage() {
                   <ul className="max-h-80 overflow-auto divide-y divide-border">
                     {hits.map((h) => (
                       <li key={h.id}>
-                        <button
+                        <Button variant="custom"
                           type="button"
                           className="flex w-full flex-col items-start gap-0.5 px-3 py-2.5 text-left text-sm hover:bg-muted/50"
                           onClick={() => {
@@ -256,7 +258,7 @@ export function CalendarPage() {
                           <span className="text-meta text-muted-foreground">
                             {prettyDate(h.start_at, tz)} · {timeRange(h.start_at, h.end_at, tz, h.all_day)}
                           </span>
-                        </button>
+                        </Button>
                       </li>
                     ))}
                   </ul>
@@ -302,7 +304,7 @@ export function CalendarPage() {
             </div>
             <div className="flex items-center gap-1 overflow-x-auto">
               {VIEWS.map((v) => (
-                <button
+                <Button variant="custom"
                   key={v.id}
                   type="button"
                   onClick={() => setView(v.id)}
@@ -313,15 +315,15 @@ export function CalendarPage() {
                   )}
                 >
                   {v.label}
-                </button>
+                </Button>
               ))}
-              <button type="button" className="ml-1 grid size-9 place-items-center text-muted-foreground hover:text-foreground" onClick={() => setHelp(true)} aria-label="Keyboard shortcuts">
+              <Button variant="custom" type="button" className="ml-1 grid size-9 place-items-center text-muted-foreground hover:text-foreground" onClick={() => setHelp(true)} aria-label="Keyboard shortcuts">
                 <Keyboard className="size-4" />
-              </button>
+              </Button>
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2" role="group" aria-label="Filters">
-            <select aria-label="Filter by type" value={fType} onChange={(e) => setFType(e.target.value)} className={cn(inputCls, 'h-9 w-auto min-w-36')}>
+            <NativeSelect aria-label="Filter by type" value={fType} onChange={(e) => setFType(e.target.value)} className={cn(inputCls, 'h-9 w-auto min-w-36')}>
               <option value="">All types</option>
               <option value="__none">Plain events</option>
               {types.loading && !types.data && <option value="" disabled>Loading types…</option>}
@@ -330,36 +332,36 @@ export function CalendarPage() {
                   {t.title}
                 </option>
               ))}
-            </select>
-            <select aria-label="Filter by status" value={fStatus} onChange={(e) => setFStatus(e.target.value)} className={cn(inputCls, 'h-9 w-auto min-w-36')}>
+            </NativeSelect>
+            <NativeSelect aria-label="Filter by status" value={fStatus} onChange={(e) => setFStatus(e.target.value)} className={cn(inputCls, 'h-9 w-auto min-w-36')}>
               <option value="">Any status</option>
               <option value="booked">Booked</option>
               <option value="pending">Pending</option>
               <option value="completed">Completed</option>
               <option value="no_show">No-show</option>
               <option value="canceled">Canceled</option>
-            </select>
-            <select aria-label="Filter by staff" value={fHost} onChange={(e) => setFHost(e.target.value)} className={cn(inputCls, 'h-9 w-auto min-w-36')}>
+            </NativeSelect>
+            <NativeSelect aria-label="Filter by staff" value={fHost} onChange={(e) => setFHost(e.target.value)} className={cn(inputCls, 'h-9 w-auto min-w-36')}>
               <option value="">All staff</option>
               {(hosts.data?.items ?? []).map((h) => (
                 <option key={h.id} value={h.id}>
                   {h.name}
                 </option>
               ))}
-            </select>
+            </NativeSelect>
             {filtered && (
-              <button type="button" className="inline-flex h-9 items-center gap-1 rounded-[var(--radius-control)] px-2 text-sm text-muted-foreground hover:text-foreground" onClick={() => (setFType(''), setFStatus(''), setFHost(''))}>
+              <Button variant="custom" type="button" className="inline-flex h-9 items-center gap-1 rounded-[var(--radius-control)] px-2 text-sm text-muted-foreground hover:text-foreground" onClick={() => (setFType(''), setFStatus(''), setFHost(''))}>
                 <X className="size-3.5" /> Clear filters
-              </button>
+              </Button>
             )}
           </div>
           <div className="relative min-h-0 flex-1 overflow-auto">
             {appts.error && (
               <div role="alert" className="border-b border-destructive/20 bg-destructive/5 px-4 py-3 text-sm">
                 {appts.error}
-                <button type="button" className="ml-3 underline" onClick={() => appts.reload()}>
+                <Button variant="custom" type="button" className="ml-3 underline" onClick={() => appts.reload()}>
                   Try again
-                </button>
+                </Button>
               </div>
             )}
             {view === 'month' && (
@@ -484,12 +486,12 @@ function MiniRail({
             {MON[month]} {year}
           </p>
           <div className="flex">
-            <button type="button" className="grid size-8 place-items-center text-muted-foreground hover:text-foreground" onClick={() => setPage(new Date(year, month - 1, 1))} aria-label="Previous month">
+            <Button variant="custom" type="button" className="grid size-8 place-items-center text-muted-foreground hover:text-foreground" onClick={() => setPage(new Date(year, month - 1, 1))} aria-label="Previous month">
               <ChevronLeft className="size-4" />
-            </button>
-            <button type="button" className="grid size-8 place-items-center text-muted-foreground hover:text-foreground" onClick={() => setPage(new Date(year, month + 1, 1))} aria-label="Next month">
+            </Button>
+            <Button variant="custom" type="button" className="grid size-8 place-items-center text-muted-foreground hover:text-foreground" onClick={() => setPage(new Date(year, month + 1, 1))} aria-label="Next month">
               <ChevronRight className="size-4" />
-            </button>
+            </Button>
           </div>
         </div>
         <div className="grid grid-cols-7 text-center text-[10px] uppercase tracking-wide text-muted-foreground">
@@ -506,7 +508,7 @@ function MiniRail({
             const isToday = stamp === todayYmd
             const isCursor = stamp === cursorYmd
             return (
-              <button
+              <Button variant="custom"
                 key={i}
                 type="button"
                 onClick={() => onCursor(new Date(year, month, n))}
@@ -518,7 +520,7 @@ function MiniRail({
                 )}
               >
                 {n}
-              </button>
+              </Button>
             )
           })}
         </div>
@@ -630,7 +632,7 @@ function TimeGrid({
               }}
             >
               {dayItems.map((a) => (
-                <button
+                <Button variant="custom"
                   key={a.id}
                   type="button"
                   onClick={() => onSelect(a)}
@@ -638,7 +640,7 @@ function TimeGrid({
                   style={{ background: tint(a.calendar_color || a.type_color), color: 'var(--foreground)', boxShadow: `inset 2px 0 0 ${a.calendar_color || a.type_color || 'var(--primary)'}` }}
                 >
                   {a.title}
-                </button>
+                </Button>
               ))}
             </div>
           )
@@ -706,7 +708,7 @@ function TimeGrid({
                 const color = a.calendar_color || a.type_color || 'var(--primary)'
                 const shiftX = g ? (g.dayIdx - g.fromIdx) * g.colW : 0
                 return (
-                  <button
+                  <Button variant="custom"
                     key={a.id}
                     type="button"
                     data-event
@@ -794,7 +796,7 @@ function TimeGrid({
                     {height > 28 && <div className="truncate text-[10px] text-muted-foreground">{timeRange(a.start_at, a.end_at, tz)}</div>}
                     {rrLabel(a.rrule) && height > 42 && <div className="truncate text-[10px] text-primary">{rrLabel(a.rrule)}</div>}
                     <span data-resize aria-hidden className="absolute inset-x-0 bottom-0 h-2 cursor-s-resize" />
-                  </button>
+                  </Button>
                 )
               })}
             </div>
@@ -869,14 +871,14 @@ function MonthView({ tz, cursor, items, onSelect, onDay }: { tz: string; cursor:
         const dayItems = items.filter((a) => ymd(a.start_at, tz) === stamp)
         return (
           <div key={stamp} className={cn('min-h-[108px] border-b border-r border-border p-1.5', !inMonth && 'bg-surface-raised/40')}>
-            <button type="button" onClick={() => onDay(d)} className={cn('mb-1 grid size-7 place-items-center rounded-full text-sm', stamp === today && 'bg-primary text-primary-foreground', !inMonth && 'text-muted-foreground')}>
+            <Button variant="custom" type="button" onClick={() => onDay(d)} className={cn('mb-1 grid size-7 place-items-center rounded-full text-sm', stamp === today && 'bg-primary text-primary-foreground', !inMonth && 'text-muted-foreground')}>
               {d.getDate()}
-            </button>
+            </Button>
             <div className="flex flex-col gap-0.5">
               {dayItems.slice(0, 3).map((a) => (
-                <button key={a.id} type="button" onClick={() => onSelect(a)} className="truncate rounded-sm px-1 py-0.5 text-left text-[11px]" style={{ background: tint(a.calendar_color || a.type_color), boxShadow: `inset 2px 0 0 ${a.calendar_color || a.type_color || 'var(--primary)'}` }}>
+                <Button variant="custom" key={a.id} type="button" onClick={() => onSelect(a)} className="truncate rounded-sm px-1 py-0.5 text-left text-[11px]" style={{ background: tint(a.calendar_color || a.type_color), boxShadow: `inset 2px 0 0 ${a.calendar_color || a.type_color || 'var(--primary)'}` }}>
                   {a.all_day ? a.title : `${hm(a.start_at, tz)} ${a.title}`}
-                </button>
+                </Button>
               ))}
               {dayItems.length > 3 && <div className="px-1 text-[11px] text-muted-foreground">+{dayItems.length - 3} more</div>}
             </div>
@@ -902,7 +904,7 @@ function YearView({ tz, cursor, items, onMonth }: { tz: string; cursor: Date; it
           return d
         })
         return (
-          <button key={name} type="button" onClick={() => onMonth(new Date(year, month, 1))} className="text-left">
+          <Button variant="custom" key={name} type="button" onClick={() => onMonth(new Date(year, month, 1))} className="text-left">
             <div className="mb-2 text-sm font-medium">{name}</div>
             <div className="grid grid-cols-7 text-center text-[10px] text-muted-foreground">{DOW_SHORT.map((d) => <div key={d}>{d[0]}</div>)}</div>
             <div className="grid grid-cols-7 text-center text-[11px]">
@@ -917,7 +919,7 @@ function YearView({ tz, cursor, items, onMonth }: { tz: string; cursor: Date; it
                 )
               })}
             </div>
-          </button>
+          </Button>
         )
       })}
     </div>
@@ -944,14 +946,14 @@ function AgendaView({ dense, tz, cursor, items, onSelect }: { dense: boolean; tz
                 <p className="px-4 py-3 text-sm text-muted-foreground">Nothing scheduled.</p>
               ) : (
                 dayItems.map((a) => (
-                  <button key={a.id} type="button" onClick={() => onSelect(a)} className="flex w-full items-start gap-3 border-t border-border px-4 py-3 text-left first:border-t-0 hover:bg-muted/50">
+                  <Button variant="custom" key={a.id} type="button" onClick={() => onSelect(a)} className="flex w-full items-start gap-3 border-t border-border px-4 py-3 text-left first:border-t-0 hover:bg-muted/50">
                     <span className="mt-1 size-2.5 shrink-0 rounded-sm" style={{ background: a.calendar_color || a.type_color || 'var(--primary)' }} />
                     <span className="w-32 shrink-0 text-sm text-muted-foreground">{a.all_day ? 'All day' : timeRange(a.start_at, a.end_at, tz)}</span>
                     <span className="min-w-0">
                       <span className="block text-sm font-medium">{a.title}</span>
                       {a.location_value && <span className="block text-meta text-muted-foreground">{a.location_value}</span>}
                     </span>
-                  </button>
+                  </Button>
                 ))
               )}
             </div>
@@ -1034,21 +1036,21 @@ function QuickCreate({
         role="dialog"
         aria-label="New event"
       >
-        <input ref={ref} value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Add title" className="w-full border-b border-border bg-transparent pb-2 text-section-title outline-none" />
+        <Input ref={ref} value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Add title" className="h-auto w-full rounded-none border-0 border-b border-border bg-transparent px-0 pb-2 text-section-title shadow-none outline-none focus-visible:ring-0 dark:bg-transparent" />
         <div className="mt-3 flex flex-wrap items-center gap-2">
-          <input type="date" aria-label="Date" value={date} onChange={(e) => setDate(e.target.value)} className={cn(inputCls, 'w-auto flex-1')} />
+          <Input type="date" aria-label="Date" value={date} onChange={(e) => setDate(e.target.value)} className={cn(inputCls, 'w-auto flex-1')} />
           {allDay ? null : (
             <>
-              <input type="time" aria-label="Start time" value={startT} onChange={(e) => (setStartT(e.target.value), setEndT(shiftT(e.target.value, duration)))} className={cn(inputCls, 'w-auto')} />
+              <Input type="time" aria-label="Start time" value={startT} onChange={(e) => (setStartT(e.target.value), setEndT(shiftT(e.target.value, duration)))} className={cn(inputCls, 'w-auto')} />
               <span className="text-sm text-muted-foreground">to</span>
-              <input type="time" aria-label="End time" value={endT} onChange={(e) => {
+              <Input type="time" aria-label="End time" value={endT} onChange={(e) => {
                 setEndT(e.target.value)
                 const d = minsOf(e.target.value) - minsOf(startT)
                 if (d > 0) setDuration(d)
               }} className={cn(inputCls, 'w-auto')} />
               <label className="flex w-full items-center gap-2 text-sm text-muted-foreground">
                 Duration
-                <input
+                <Input
                   type="number"
                   min={5}
                   step={5}
@@ -1071,32 +1073,32 @@ function QuickCreate({
           <input type="checkbox" checked={allDay} onChange={(e) => setAllDay(e.target.checked)} />
           All day
         </label>
-        <select value={calId} onChange={(e) => setCalId(e.target.value)} className={cn(inputCls, 'mt-3')}>
+        <NativeSelect value={calId} onChange={(e) => setCalId(e.target.value)} className={cn(inputCls, 'mt-3')}>
           {calendars.filter((c) => c.kind !== 'agent').map((c) => (
             <option key={c.id} value={c.id}>
               {c.name}
             </option>
           ))}
-        </select>
-        <select value={rrule} onChange={(e) => setRrule(e.target.value)} className={cn(inputCls, 'mt-2')}>
+        </NativeSelect>
+        <NativeSelect value={rrule} onChange={(e) => setRrule(e.target.value)} className={cn(inputCls, 'mt-2')}>
           <option value="">Does not repeat</option>
           <option value="FREQ=DAILY">Daily</option>
           <option value="FREQ=WEEKLY">Weekly</option>
           <option value="FREQ=MONTHLY">Monthly</option>
           <option value="FREQ=YEARLY">Yearly</option>
           <option value="FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR">Every weekday</option>
-        </select>
+        </NativeSelect>
         {hosts.length > 0 && (
-          <select aria-label="Staff" data-testid="new-event-staff" value={hostId} onChange={(e) => setHostId(e.target.value)} className={cn(inputCls, 'mt-2')}>
+          <NativeSelect aria-label="Staff" data-testid="new-event-staff" value={hostId} onChange={(e) => setHostId(e.target.value)} className={cn(inputCls, 'mt-2')}>
             <option value="">No staff member</option>
             {hosts.map((h) => (
               <option key={h.id} value={h.id}>
                 {h.name}
               </option>
             ))}
-          </select>
+          </NativeSelect>
         )}
-        <input value={guests} onChange={(e) => setGuests(e.target.value)} placeholder="Guests (emails)" className={cn(inputCls, 'mt-2')} />
+        <Input value={guests} onChange={(e) => setGuests(e.target.value)} placeholder="Guests (emails)" className={cn(inputCls, 'mt-2')} />
         <div className="mt-2">
           <ContactPicker value={contact} onChange={(c) => setContact(c ? { id: c.id, label: c.label } : null)} placeholder="Link a CRM contact" />
           {/* CA-13: the option is always visible so it can be found; it switches on once a contact is linked,

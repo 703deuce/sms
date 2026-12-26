@@ -13,6 +13,9 @@ import { SchemaForm, type JsonSchema } from './schema-form'
 import type { Automation, Catalog, Trigger } from './types'
 import { Field, inputCls, KIND_CHIP, triggerIcon } from './ui'
 import type { VarOpt } from './vars'
+import { NativeSelect } from '@/components/ui/native-select'
+import { Input } from '@/components/ui/input'
+import { Textarea } from '@/components/ui/textarea'
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 
@@ -77,15 +80,15 @@ function AppEvent({ t, set, vars }: { t: Trigger; set: (p: Trigger) => void; var
             )}
             {pollSchema && <SchemaForm schema={pollSchema} value={(t.poll_args ?? {}) as Record<string, unknown>} onChange={(c) => set({ ...t, poll_args: c })} vars={vars} />}
             <Field label="Check every">
-              <select value={t.interval_minutes ?? 5} onChange={(e) => set({ ...t, interval_minutes: Number(e.target.value) })} className={inputCls}>
+              <NativeSelect value={t.interval_minutes ?? 5} onChange={(e) => set({ ...t, interval_minutes: Number(e.target.value) })} className={inputCls}>
                 {[5, 10, 15, 30, 60].map((m) => <option key={m} value={m}>{m === 60 ? 'hour' : `${m} minutes`}</option>)}
-              </select>
+              </NativeSelect>
             </Field>
           </Block>
           <Block title="Reading each item" hint="Where to find things in each item the app returns. Leave blank if you are not sure and ask your agent to fill it in.">
             <div className="grid grid-cols-2 gap-3">
-              <Field label="List is at"><input value={String(t.items_path ?? '')} onChange={(e) => set({ ...t, items_path: e.target.value })} placeholder="data.leads" className={inputCls} /></Field>
-              <Field label="Unique id is"><input value={String(t.id_path ?? 'id')} onChange={(e) => set({ ...t, id_path: e.target.value })} placeholder="id" className={inputCls} /></Field>
+              <Field label="List is at"><Input value={String(t.items_path ?? '')} onChange={(e) => set({ ...t, items_path: e.target.value })} placeholder="data.leads" className={inputCls} /></Field>
+              <Field label="Unique id is"><Input value={String(t.id_path ?? 'id')} onChange={(e) => set({ ...t, id_path: e.target.value })} placeholder="id" className={inputCls} /></Field>
             </div>
           </Block>
           <ContactMatch t={t} set={set} contact={contact} />
@@ -105,9 +108,9 @@ function ContactMatch({ t, set, contact }: { t: Trigger; set: (p: Trigger) => vo
   return (
     <Block title="Who it is about" hint="Where each item keeps the person’s phone, email or name. Your agent finds that contact, or adds them, so text, email and contact steps know who to act on. Leave all blank if this automation has no contact steps.">
       <div className="grid grid-cols-2 gap-3" data-testid="contact-match">
-        <Field label="Phone is"><input value={contact.phone ?? ''} onChange={(e) => put('phone', e.target.value)} placeholder="phone_number" className={inputCls} /></Field>
-        <Field label="Email is"><input value={contact.email ?? ''} onChange={(e) => put('email', e.target.value)} placeholder="email" className={inputCls} /></Field>
-        <Field label="Name is"><input value={contact.name ?? ''} onChange={(e) => put('name', e.target.value)} placeholder="full_name" className={inputCls} /></Field>
+        <Field label="Phone is"><Input value={contact.phone ?? ''} onChange={(e) => put('phone', e.target.value)} placeholder="phone_number" className={inputCls} /></Field>
+        <Field label="Email is"><Input value={contact.email ?? ''} onChange={(e) => put('email', e.target.value)} placeholder="email" className={inputCls} /></Field>
+        <Field label="Name is"><Input value={contact.name ?? ''} onChange={(e) => put('name', e.target.value)} placeholder="full_name" className={inputCls} /></Field>
       </div>
     </Block>
   )
@@ -121,21 +124,21 @@ function Schedule({ t, set }: { t: Trigger; set: (p: Trigger) => void }) {
     <Block title="When it runs">
       <div className="grid grid-cols-2 gap-3">
         <Field label="How often">
-          <select value={freq} onChange={(e) => set({ ...t, frequency: e.target.value })} className={inputCls}>
+          <NativeSelect value={freq} onChange={(e) => set({ ...t, frequency: e.target.value })} className={inputCls}>
             <option value="daily">Every day</option><option value="weekly">Certain weekdays</option><option value="monthly">Once a month</option>
-          </select>
+          </NativeSelect>
         </Field>
-        <Field label="At"><input type="time" value={t.at ?? '09:00'} onChange={(e) => set({ ...t, at: e.target.value })} className={inputCls} /></Field>
+        <Field label="At"><Input type="time" value={t.at ?? '09:00'} onChange={(e) => set({ ...t, at: e.target.value })} className={inputCls} /></Field>
       </div>
       {freq === 'weekly' && (
         <div className="flex flex-wrap gap-1.5">
           {DAYS.map((d, i) => {
             const on = days.includes(i + 1)
-            return <button key={d} type="button" onClick={() => set({ ...t, days: on ? days.filter((x) => x !== i + 1) : [...days, i + 1].sort() })} className={cn('h-9 rounded-md border px-3 text-sm font-medium transition-colors max-md:h-11', on ? 'border-primary bg-accent text-accent-foreground' : 'border-border text-muted-foreground hover:text-foreground')}>{d}</button>
+            return <Button variant="custom" key={d} type="button" onClick={() => set({ ...t, days: on ? days.filter((x) => x !== i + 1) : [...days, i + 1].sort() })} className={cn('h-9 rounded-md border px-3 text-sm font-medium transition-colors max-md:h-11', on ? 'border-primary bg-accent text-accent-foreground' : 'border-border text-muted-foreground hover:text-foreground')}>{d}</Button>
           })}
         </div>
       )}
-      {freq === 'monthly' && <Field label="Day of the month"><input type="number" min={1} max={28} value={t.day_of_month ?? 1} onChange={(e) => set({ ...t, day_of_month: Number(e.target.value) })} className={cn(inputCls, 'w-24')} /></Field>}
+      {freq === 'monthly' && <Field label="Day of the month"><Input type="number" min={1} max={28} value={t.day_of_month ?? 1} onChange={(e) => set({ ...t, day_of_month: Number(e.target.value) })} className={cn(inputCls, 'w-24')} /></Field>}
       <label className="flex items-start gap-3 rounded-lg border border-border p-3">
         <Switch checked={none} onCheckedChange={(c) => set({ ...t, audience: c ? { none: true } : {} })} />
         <span>
@@ -145,11 +148,11 @@ function Schedule({ t, set }: { t: Trigger; set: (p: Trigger) => void }) {
       </label>
       {!none && (
         <div className="grid grid-cols-2 gap-3">
-          <Field label="Only contacts tagged"><input value={t.audience?.tag ?? ''} onChange={(e) => set({ ...t, audience: { ...t.audience, tag: e.target.value || undefined } })} placeholder="any" className={inputCls} /></Field>
+          <Field label="Only contacts tagged"><Input value={t.audience?.tag ?? ''} onChange={(e) => set({ ...t, audience: { ...t.audience, tag: e.target.value || undefined } })} placeholder="any" className={inputCls} /></Field>
           <Field label="Only this stage">
-            <select value={t.audience?.lifecycle ?? ''} onChange={(e) => set({ ...t, audience: { ...t.audience, lifecycle: e.target.value || undefined } })} className={inputCls}>
+            <NativeSelect value={t.audience?.lifecycle ?? ''} onChange={(e) => set({ ...t, audience: { ...t.audience, lifecycle: e.target.value || undefined } })} className={inputCls}>
               <option value="">Anyone</option>{['lead', 'prospect', 'customer', 'past'].map((x) => <option key={x} value={x}>{x}</option>)}
-            </select>
+            </NativeSelect>
           </Field>
         </div>
       )}
@@ -180,7 +183,7 @@ export function TriggerPanel({ autoDef, label, cat, vars, onPatch, onChange, onA
           <p className="truncate text-sm font-semibold">{t.type === 'app_event' && label ? label.replace(/^When /, '') .replace(/^./, (c) => c.toUpperCase()) : def?.label ?? t.type}</p>
         </div>
         <SaveState state={state} />
-        <button type="button" onClick={onClose} aria-label="Close" className="grid size-8 place-items-center rounded-md text-muted-foreground hover:bg-muted max-md:size-11"><X className="size-4" /></button>
+        <Button variant="custom" type="button" onClick={onClose} aria-label="Close" className="grid size-8 place-items-center rounded-md text-muted-foreground hover:bg-muted max-md:size-11"><X className="size-4" /></Button>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto">
         <Block title="What starts it" hint={def?.description}>
@@ -221,13 +224,13 @@ export function SettingsPanel({ autoDef, cat, vars, onPatch, onClose }: { autoDe
       <div className="flex items-center gap-3 border-b border-border px-5 py-3.5">
         <div className="min-w-0 flex-1"><p className="text-sm font-semibold">Settings</p><p className="text-meta text-muted-foreground">Who can enter, when it may send, when it stops.</p></div>
         <SaveState state={state} />
-        <button type="button" onClick={onClose} aria-label="Close" className="grid size-8 place-items-center rounded-md text-muted-foreground hover:bg-muted max-md:size-11"><X className="size-4" /></button>
+        <Button variant="custom" type="button" onClick={onClose} aria-label="Close" className="grid size-8 place-items-center rounded-md text-muted-foreground hover:bg-muted max-md:size-11"><X className="size-4" /></Button>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <Block title="What it is for"><textarea value={val.description} onChange={(e) => update({ ...val, description: e.target.value })} rows={2} className="w-full rounded-[var(--radius-control)] border border-border bg-background px-3 py-2 text-sm outline-none focus:border-primary max-md:text-base" /></Block>
+        <Block title="What it is for"><Textarea value={val.description} onChange={(e) => update({ ...val, description: e.target.value })} rows={2} className="w-full rounded-[var(--radius-control)] border border-border bg-background px-3 py-2 text-sm outline-none focus:border-primary max-md:text-base" /></Block>
         <Block title="Can the same person enter again?">
-          <select value={val.reentry} onChange={(e) => update({ ...val, reentry: e.target.value as Automation['reentry'] })} className={inputCls}>{(cat?.reentry ?? []).map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}</select>
-          {val.reentry === 'after_days' && <div className="flex items-center gap-2 text-sm">After <input type="number" min={1} value={val.reentry_days} onChange={(e) => update({ ...val, reentry_days: Number(e.target.value) })} className={cn(inputCls, 'w-20')} /> days</div>}
+          <NativeSelect value={val.reentry} onChange={(e) => update({ ...val, reentry: e.target.value as Automation['reentry'] })} className={inputCls}>{(cat?.reentry ?? []).map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}</NativeSelect>
+          {val.reentry === 'after_days' && <div className="flex items-center gap-2 text-sm">After <Input type="number" min={1} value={val.reentry_days} onChange={(e) => update({ ...val, reentry_days: Number(e.target.value) })} className={cn(inputCls, 'w-20')} /> days</div>}
           <label className="flex items-start gap-3 rounded-lg border border-border p-3">
             <Switch checked={val.concurrency === 'one_per_contact'} onCheckedChange={(c) => update({ ...val, concurrency: c ? 'one_per_contact' : 'allow' })} />
             <span>
@@ -245,25 +248,25 @@ export function SettingsPanel({ autoDef, cat, vars, onPatch, onClose }: { autoDe
         </Block>
         <Block title="Quiet hours" hint="Texts wait until the window ends. Leave empty to send any time.">
           <div className="grid grid-cols-2 gap-3">
-            <Field label="No texts from"><input type="time" value={val.quiet.start ?? ''} onChange={(e) => update({ ...val, quiet: { ...val.quiet, start: e.target.value || undefined } })} className={inputCls} /></Field>
-            <Field label="Until"><input type="time" value={val.quiet.end ?? ''} onChange={(e) => update({ ...val, quiet: { ...val.quiet, end: e.target.value || undefined } })} className={inputCls} /></Field>
+            <Field label="No texts from"><Input type="time" value={val.quiet.start ?? ''} onChange={(e) => update({ ...val, quiet: { ...val.quiet, start: e.target.value || undefined } })} className={inputCls} /></Field>
+            <Field label="Until"><Input type="time" value={val.quiet.end ?? ''} onChange={(e) => update({ ...val, quiet: { ...val.quiet, end: e.target.value || undefined } })} className={inputCls} /></Field>
           </div>
-          <Field label="At most one marketing text every" hint="Hours. 0 means no limit."><input type="number" min={0} value={val.freq_hours} onChange={(e) => update({ ...val, freq_hours: Number(e.target.value) })} className={cn(inputCls, 'w-24')} /></Field>
+          <Field label="At most one marketing text every" hint="Hours. 0 means no limit."><Input type="number" min={0} value={val.freq_hours} onChange={(e) => update({ ...val, freq_hours: Number(e.target.value) })} className={cn(inputCls, 'w-24')} /></Field>
           <Field label="Timezone" hint="Quiet hours and schedules for this automation use this zone.">
-            <select value={val.tz} onChange={(e) => update({ ...val, tz: e.target.value })} className={inputCls} aria-label="Timezone">
+            <NativeSelect value={val.tz} onChange={(e) => update({ ...val, tz: e.target.value })} className={inputCls} aria-label="Timezone">
               <option value="">Business default</option>
               {ZONES.map((z) => <option key={z.id} value={z.id}>{z.label}</option>)}
               {val.tz && !ZONES.some((z) => z.id === val.tz) && <option value={val.tz}>{val.tz}</option>}
-            </select>
+            </NativeSelect>
           </Field>
         </Block>
         <Block title="Stop when" hint="Anyone running this stops the moment one of these happens.">
           {val.exit.map((x, i) => (
             <div key={i} className="flex items-center gap-2">
-              <select value={x.event} onChange={(e) => update({ ...val, exit: val.exit.map((y, j) => (j === i ? { ...y, event: e.target.value, label: exits.find((z: any) => z.event === e.target.value)?.label ?? y.label } : y)) })} className={cn(inputCls, 'flex-1')}>
+              <NativeSelect value={x.event} onChange={(e) => update({ ...val, exit: val.exit.map((y, j) => (j === i ? { ...y, event: e.target.value, label: exits.find((z: any) => z.event === e.target.value)?.label ?? y.label } : y)) })} className={cn(inputCls, 'flex-1')}>
                 {exits.map((e: any) => <option key={e.event} value={e.event}>{e.label}</option>)}
-              </select>
-              <button type="button" onClick={() => update({ ...val, exit: val.exit.filter((_, j) => j !== i) })} aria-label="Remove" className="grid size-8 place-items-center rounded-md text-muted-foreground hover:bg-muted max-md:size-11"><Trash2 className="size-4" /></button>
+              </NativeSelect>
+              <Button variant="custom" type="button" onClick={() => update({ ...val, exit: val.exit.filter((_, j) => j !== i) })} aria-label="Remove" className="grid size-8 place-items-center rounded-md text-muted-foreground hover:bg-muted max-md:size-11"><Trash2 className="size-4" /></Button>
             </div>
           ))}
           <Button type="button" variant="outline" size="sm" onClick={() => update({ ...val, exit: [...val.exit, { event: 'message.received', label: 'They reply', same_record: false }] })} className="self-start max-md:h-11"><Plus className="size-3.5" />Add a stop rule</Button>

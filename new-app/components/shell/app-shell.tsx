@@ -50,6 +50,13 @@ export function AppShell({
     path.startsWith('/app/agent-lab/builder/')
   // John, Dec 24 2026: on Agent, Code, and Builder desktop, keep the main menu as a slim icon rail
   // so it does not sit as a wide column beside the workspace project list. Mobile stays a labeled drawer.
+  const harborCraft =
+    path === '/app/agent-lab' ||
+    path === '/app/agent-lab/builder' ||
+    path.startsWith('/app/agent-lab/builder/') ||
+    ['needs-you', 'activity', 'files', 'agent-calendar', 'calendar', 'tasks', 'team', 'computer', 'connections', 'memory', 'skills', 'automations'].some(
+      (section) => path === '/app/agent-lab/' + section || path.startsWith('/app/agent-lab/' + section + '/'),
+    )
   const forcedRail = narrow || isClipEditorPath(path) || iconRailScreen
   const [pref, setPref] = useState(defaultSidebarOpen)
   const [override, setOverride] = useState<boolean | null>(null)
@@ -73,6 +80,7 @@ export function AppShell({
       <ClipsWorkspaceProvider>
         <BreadcrumbTitleProvider>
           <SidebarProvider
+            data-harbor-craft={harborCraft ? 'app' : undefined}
             open={open}
             onOpenChange={onOpenChange}
             style={

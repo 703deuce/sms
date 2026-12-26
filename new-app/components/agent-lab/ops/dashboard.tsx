@@ -27,6 +27,8 @@ import { teamChanged, useAgents } from '@/components/agent-lab/team/use-team'
 import { CreateAgentDialog } from '@/components/agent-lab/team/create-agent-dialog'
 import { cn } from '@/lib/utils'
 import { AgentList } from '@/components/agent-lab/team/agent-list'
+import { Textarea } from '@/components/ui/textarea'
+import { Button } from '@/components/ui/button'
 
 const STARTERS: { text: string; icon: LucideIcon }[] = [
   { text: 'Every weekday at 8am, send me a summary of new emails that need a reply', icon: Mail },
@@ -145,7 +147,7 @@ function StartChat() {
           <label htmlFor="dashboard-chat" className="sr-only">
             Message your agent
           </label>
-          <textarea
+          <Textarea
             id="dashboard-chat"
             ref={ref}
             value={draft}
@@ -163,25 +165,25 @@ function StartChat() {
           />
           <div className="flex items-center justify-between gap-3 px-3 pb-3">
             <span className="hidden text-xs text-muted-foreground sm:inline">Enter to send · Shift+Enter for a new line</span>
-            <button
+            <Button variant="custom"
               type="submit"
               disabled={!draft.trim() || busy}
               className={cn(buttonVariants({ size: 'sm' }), 'ml-auto gap-1.5 rounded-lg shadow-sm disabled:opacity-50 max-md:h-11 max-md:px-4')}
             >
               {busy ? <Loader2 className="size-4 animate-spin" /> : <ArrowUp className="size-4" />}
               {busy ? 'Sending…' : target ? `Send to ${target.name}` : 'Send'}
-            </button>
+            </Button>
           </div>
         </form>
         {error && <p className="mt-2 text-sm text-destructive">{error}</p>}
         <p className="mt-2 text-xs text-muted-foreground">
           {target ? <>Goes into {target.name}&apos;s conversation. </> : null}
-          <button type="button" onClick={() => setCreating(true)} className="text-primary underline-offset-4 hover:underline">Create a new agent</button>
+          <Button variant="custom" type="button" onClick={() => setCreating(true)} className="text-primary underline-offset-4 hover:underline">Create a new agent</Button>
         </p>
         <CreateAgentDialog open={creating} onOpenChange={setCreating} />
         <div className="mt-4 flex flex-wrap gap-2">
           {STARTERS.map(({ text, icon: Icon }) => (
-            <button
+            <Button variant="custom"
               key={text}
               type="button"
               onClick={() => {
@@ -192,7 +194,7 @@ function StartChat() {
             >
               <Icon className="size-3.5 shrink-0 text-primary" aria-hidden />
               <span className="max-sm:line-clamp-2 sm:truncate">{text}</span>
-            </button>
+            </Button>
           ))}
         </div>
       </div>

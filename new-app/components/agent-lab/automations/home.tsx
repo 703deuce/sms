@@ -19,6 +19,8 @@ import { RunDrawer, RunsTable } from './runs'
 import type { Automation, Run } from './types'
 import { ago, channelWords, Segmented, STEP_ICON, StatusPill, triggerWords, when } from './ui'
 import { useCatalog } from './use-catalog'
+import { Textarea } from '@/components/ui/textarea'
+import { Input } from '@/components/ui/input'
 
 export const NEW_CONTEXT = 'The owner is on the Automations page and wants a new automation. Build it as a draft with the automations tool, show the plain-English summary, run a dry-run test, and ask before turning it on.'
 
@@ -122,7 +124,7 @@ function Composer() {
           onSubmit={(e) => { e.preventDefault(); build() }}
           className="mt-6 max-w-3xl rounded-xl border border-border bg-background p-2 shadow-xs transition-shadow focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/30"
         >
-          <textarea
+          <Textarea
             ref={ref}
             value={text}
             onChange={(e) => setText(e.target.value)}
@@ -139,18 +141,18 @@ function Composer() {
         </form>
         <p className="mt-3 max-w-3xl text-[13px] text-muted-foreground">
           Prefer to build it yourself?{' '}
-          <button type="button" onClick={() => void buildBlank()} disabled={blankBusy} className="font-medium text-primary underline-offset-4 transition-colors hover:underline disabled:opacity-50">
+          <Button variant="custom" type="button" onClick={() => void buildBlank()} disabled={blankBusy} className="font-medium text-primary underline-offset-4 transition-colors hover:underline disabled:opacity-50">
             {blankBusy ? 'Starting a blank flow…' : 'Start with a blank flow and add the steps by hand'}
-          </button>
+          </Button>
         </p>
         <div className="mt-4 flex max-w-4xl flex-wrap gap-2">
           {(cat?.examples ?? []).map((e) => {
             const I = KIND_ICON[e.kind] ?? Zap
             return (
-              <button key={e.label} type="button" onClick={() => { setText(e.prompt); ref.current?.focus() }} className="flex items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1.5 text-[13px] text-muted-foreground transition-colors duration-300 hover:border-primary/40 hover:text-foreground max-md:min-h-11">
+              <Button variant="custom" key={e.label} type="button" onClick={() => { setText(e.prompt); ref.current?.focus() }} className="flex items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1.5 text-[13px] text-muted-foreground transition-colors duration-300 hover:border-primary/40 hover:text-foreground max-md:min-h-11">
                 <I className="size-3.5 text-primary" />
                 {e.label}
-              </button>
+              </Button>
             )
           })}
           {!cat && [0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-8 w-44 rounded-full" />)}
@@ -220,7 +222,7 @@ function AutomationList({ items, loading, error, kind }: { items: Automation[]; 
         ) : (
           <div className="relative w-full max-w-xs">
             <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
-            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search automations" className="h-9 w-full rounded-[var(--radius-control)] border border-border bg-background pr-3 pl-9 text-sm outline-none transition-colors focus:border-primary max-md:h-11 max-md:text-base" />
+            <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search automations" className="h-9 w-full rounded-[var(--radius-control)] border border-border bg-background pr-3 pl-9 text-sm outline-none transition-colors focus:border-primary max-md:h-11 max-md:text-base" />
           </div>
         )}
         <div className="flex items-center gap-2">

@@ -7,6 +7,8 @@ import { cal, useCal } from '@/lib/calendar/client'
 import type { Notice } from '@/lib/calendar/types'
 import { cn } from '@/lib/utils'
 import { inputCls } from './cal-frame'
+import { Input } from '@/components/ui/input'
+import { Textarea } from '@/components/ui/textarea'
 
 type Payload = { items: Notice[]; tokens: string[]; business?: string; test_mode?: { email: boolean; sms: boolean } }
 
@@ -147,25 +149,25 @@ function NoticeRow({ row, tokens, onSaved }: { row: Notice; tokens: string[]; on
         {reminder && (
           <label className="flex flex-col gap-1.5 text-sm">
             <span className="text-meta font-medium text-muted-foreground">Hours before the appointment</span>
-            <input className={cn(inputCls, 'w-48')} value={hours} onChange={(e) => setHours(e.target.value)} placeholder="24, 1" aria-label="Hours before" />
+            <Input className={cn(inputCls, 'w-48')} value={hours} onChange={(e) => setHours(e.target.value)} placeholder="24, 1" aria-label="Hours before" />
           </label>
         )}
         {isEmail && (
           <label className="flex flex-col gap-1.5 text-sm">
             <span className="text-meta font-medium text-muted-foreground">Subject</span>
-            <input className={inputCls} value={subject} onChange={(e) => setSubject(e.target.value)} />
+            <Input className={inputCls} value={subject} onChange={(e) => setSubject(e.target.value)} />
           </label>
         )}
         <label className="flex flex-col gap-1.5 text-sm">
           <span className="text-meta font-medium text-muted-foreground">Message</span>
-          <textarea className={cn(inputCls, 'h-auto py-2')} rows={isEmail ? 5 : 3} value={message} onChange={(e) => setMessage(e.target.value)} />
+          <Textarea className={cn(inputCls, 'h-auto py-2')} rows={isEmail ? 5 : 3} value={message} onChange={(e) => setMessage(e.target.value)} />
         </label>
         <p className="text-meta text-muted-foreground">Fill-ins: {tokens.join(' ')}</p>
         <div className="flex flex-wrap items-center gap-2">
           <Button size="sm" onClick={() => void save()} disabled={!dirty || busy !== null}>
             {busy === 'save' ? 'Saving…' : 'Save'}
           </Button>
-          <input
+          <Input
             className={cn(inputCls, 'h-9 w-52')}
             value={to}
             onChange={(e) => setTo(e.target.value)}

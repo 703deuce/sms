@@ -227,7 +227,7 @@ export function ProgressDock({
             </span>
           </span>
           <div className="ml-auto flex shrink-0 items-center gap-1">
-            <button
+            <Button variant="custom"
               type="button"
               className="inline-flex size-7 shrink-0 items-center justify-center rounded-full text-muted-foreground/70 transition hover:bg-primary/10 hover:text-foreground max-md:size-9"
             aria-expanded={historyOpen}
@@ -237,7 +237,7 @@ export function ProgressDock({
             onClick={() => setHistoryOpen((v) => !v)}
           >
               <ChevronRight className={cn('size-3.5 transition-transform', historyOpen && 'rotate-90')} />
-            </button>
+            </Button>
           </div>
         </div>
         {historyOpen ? (
@@ -310,13 +310,13 @@ export function TurnSummary({ lines, onMakeReusable }: { lines: string[]; onMake
 
 export function DetailToggle({ detail, onChange }: { detail: boolean; onChange: (v: boolean) => void }) {
   return (
-    <button
+    <Button variant="custom"
       type="button"
       className={cn('flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs', detail ? 'bg-primary/10 text-foreground' : 'text-muted-foreground')}
       title="Admin only: show every step the agent took"
       onClick={() => onChange(!detail)}
     >
       <Terminal className="size-3" /> Details
-    </button>
+    </Button>
   )
 }

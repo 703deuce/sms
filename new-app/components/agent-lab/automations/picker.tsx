@@ -9,6 +9,8 @@ import { appsBySlug, ConnectedBadge, useConnected, type AppRow } from './connect
 import { ACTION_GROUP_ORDER, GroupedStepTiles, GroupedTriggerTiles, LIBRARY_TABS, tabOfStep } from './palette'
 import type { Catalog, Trigger } from './types'
 import { APP_ICON, KIND_CHIP } from './ui'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 
 export type Pick =
   | { kind: 'step'; type: string; config?: Record<string, unknown>; name?: string }
@@ -66,7 +68,7 @@ function primaryCategory(a: AppRow): string {
 function TopTile({ a, onClick }: { a: AppRow; onClick: () => void }) {
   const Icon = APP_ICON[a.slug]
   return (
-    <button
+    <Button variant="custom"
       type="button"
       onClick={onClick}
       className="flex min-w-0 items-center gap-3 rounded-lg border border-border bg-card p-3 text-left transition-all duration-300 hover:border-primary/40 hover:shadow-glow max-md:min-h-11"
@@ -78,7 +80,7 @@ function TopTile({ a, onClick }: { a: AppRow; onClick: () => void }) {
         <span className="block truncate text-sm font-semibold">{a.name}</span>
         <span className="block truncate text-meta text-muted-foreground">{primaryCategory(a)}</span>
       </span>
-    </button>
+    </Button>
   )
 }
 
@@ -242,19 +244,19 @@ export function Picker({ open, onOpenChange, mode, cat, onPick, onAsk }: {
                       : 'Pick a block to add at this point in the flow. The same library lives in the panel on the left while you build.'}
                   </p>
                 </div>
-                <button type="button" onClick={() => onOpenChange(false)} aria-label="Close" className="grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground max-md:size-11">
+                <Button variant="custom" type="button" onClick={() => onOpenChange(false)} aria-label="Close" className="grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground max-md:size-11">
                   <X className="size-4" />
-                </button>
+                </Button>
               </div>
               <div className="mt-3 flex items-center gap-2 rounded-lg border border-border bg-background px-2.5">
                 <Search className="size-4 shrink-0 text-muted-foreground" />
-                <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder={mode === 'trigger' ? 'What should start this? Search events and your apps…' : 'Search steps and your apps (Gmail, Slack, HubSpot…)'} className="h-9 flex-1 bg-transparent text-base outline-none placeholder:text-muted-foreground sm:text-sm" />
+                <Input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder={mode === 'trigger' ? 'What should start this? Search events and your apps…' : 'Search steps and your apps (Gmail, Slack, HubSpot…)'} className="border-0 shadow-none dark:bg-transparent px-0 py-0 h-9 flex-1 bg-transparent text-base outline-none placeholder:text-muted-foreground sm:text-sm" />
               </div>
             </div>
             {!searching && (
               <div role="tablist" aria-label="Kinds of blocks" className="flex border-b border-border px-2">
                 {tabs.map((t) => (
-                  <button
+                  <Button variant="custom"
                     key={t.key}
                     type="button"
                     role="tab"
@@ -267,7 +269,7 @@ export function Picker({ open, onOpenChange, mode, cat, onPick, onAsk }: {
                   >
                     <t.icon className={cn('size-3.5', tab === t.key && 'text-primary')} />
                     {t.label}
-                  </button>
+                  </Button>
                 ))}
               </div>
             )}
@@ -296,7 +298,7 @@ export function Picker({ open, onOpenChange, mode, cat, onPick, onAsk }: {
                 </>
               )}
             </div>
-            <button
+            <Button variant="custom"
               type="button"
               onClick={() => {
                 onOpenChange(false)
@@ -311,7 +313,7 @@ export function Picker({ open, onOpenChange, mode, cat, onPick, onAsk }: {
                 <span className="block text-sm font-medium">{ql ? `Ask your agent to do “${q.trim()}”` : 'Ask your agent to do this'}</span>
                 <span className="block text-meta text-muted-foreground">It can use the web, your apps, a terminal and more. It adds the right step for you.</span>
               </span>
-            </button>
+            </Button>
           </>
         )}
       </SheetContent>
@@ -337,9 +339,9 @@ function AppView({ app, mode, onBack, onPick }: { app: AppRow; mode: 'step' | 't
   return (
     <>
       <div className="flex items-center gap-3 border-b border-border px-3 py-3">
-        <button type="button" onClick={onBack} className="grid size-8 place-items-center rounded-md text-muted-foreground hover:bg-muted max-md:size-11" aria-label="Back">
+        <Button variant="custom" type="button" onClick={onBack} className="grid size-8 place-items-center rounded-md text-muted-foreground hover:bg-muted max-md:size-11" aria-label="Back">
           <ArrowLeft className="size-4" />
-        </button>
+        </Button>
         <span className="grid size-8 place-items-center rounded-md bg-accent text-accent-foreground">{Icon ? <Icon className="size-4" /> : <span className="text-xs font-semibold uppercase">{app.name[0]}</span>}</span>
         <div className="min-w-0 flex-1">
           <p className="truncate text-sm font-semibold">{app.name}</p>
@@ -348,7 +350,7 @@ function AppView({ app, mode, onBack, onPick }: { app: AppRow; mode: 'step' | 't
         <ConnectedBadge />
       </div>
       <div className="border-b border-border px-4 py-2">
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={`Search ${app.name} actions…`} className="h-8 w-full bg-transparent text-base outline-none placeholder:text-muted-foreground sm:text-sm" />
+        <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder={`Search ${app.name} actions…`} className="border-0 shadow-none dark:bg-transparent px-0 py-0 h-8 w-full bg-transparent text-base outline-none placeholder:text-muted-foreground sm:text-sm" />
       </div>
       <div className="flex-1 overflow-y-auto px-2 py-1">
         {err && <p className="px-3 py-6 text-sm text-destructive">{err}</p>}

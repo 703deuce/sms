@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button'
 import { cal, useCal } from '@/lib/calendar/client'
 import type { Meeting } from '@/lib/calendar/types'
 import { CalFrame, inputCls } from './cal-frame'
+import { Input } from '@/components/ui/input'
 
 export function MeetingsPage() {
   const { data, error, reload } = useCal<{ items: Meeting[] }>('meetings', ['meeting'])
@@ -29,7 +30,7 @@ export function MeetingsPage() {
       subtitle="The Telnyx meeting bot joins Google Meet, Zoom or Teams, transcribes, and writes a summary."
       actions={
         <div className="flex gap-2">
-          <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="Paste a meeting link" className={inputCls + ' w-64'} />
+          <Input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="Paste a meeting link" className={inputCls + ' w-64'} />
           <Button onClick={() => void join()} disabled={!url.trim()}>Join now</Button>
         </div>
       }

@@ -16,6 +16,9 @@ import type { TeamAgent } from '@/lib/agent-lab/team'
 import { gbPost } from '@/components/agent-lab/ops/gb14'
 import { AGENT_THREADS_CHANGED_EVENT } from '@/components/shell/sidebar-recent-threads'
 import { cn } from '@/lib/utils'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Textarea } from '@/components/ui/textarea'
 
 /** Mobile Agents sheet asks the (always-mounted) switcher to open the same + New Agent modal. */
 export const NEW_AGENT_OPEN_EVENT = 'agentlab:new-agent-open'
@@ -127,7 +130,7 @@ export function AgentSwitcher({
   return (
     <>
       <div ref={ref} className="relative min-w-0">
-        <button
+        <Button variant="custom"
           type="button"
           data-testid="agent-switcher-trigger"
           onClick={() => setOpen((v) => !v)}
@@ -161,7 +164,7 @@ export function AgentSwitcher({
             ) : null}
           </span>
           <ChevronDown className={cn('size-3.5 shrink-0 text-muted-foreground transition-transform', open && 'rotate-180')} />
-        </button>
+        </Button>
 
         {open ? (
           <div
@@ -180,7 +183,7 @@ export function AgentSwitcher({
               {agents.map((a) => {
                 const active = a.id === currentAgent?.id
                 return (
-                  <button
+                  <Button variant="custom"
                     key={a.id}
                     type="button"
                     data-testid={`agent-option-${a.id}`}
@@ -206,12 +209,12 @@ export function AgentSwitcher({
                       {a.role ? <span className="block truncate text-xs text-muted-foreground">{a.role}</span> : null}
                     </span>
                     {active ? <Check className="size-4 shrink-0 text-primary" /> : null}
-                  </button>
+                  </Button>
                 )
               })}
             </div>
             <div className="border-t border-border/70 p-1.5">
-              <button
+              <Button variant="custom"
                 type="button"
                 data-testid="new-agent-button"
                 onClick={() => {
@@ -222,7 +225,7 @@ export function AgentSwitcher({
               >
                 <Plus className="size-3.5" />
                 <span>New Agent</span>
-              </button>
+              </Button>
             </div>
           </div>
         ) : null}
@@ -247,14 +250,14 @@ export function AgentSwitcher({
                   </p>
                 </div>
               </div>
-              <button
+              <Button variant="custom"
                 type="button"
                 onClick={() => setCreateOpen(false)}
                 aria-label="Close new agent modal"
                 className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted"
               >
                 <X className="size-4" />
-              </button>
+              </Button>
             </div>
 
             <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4">
@@ -281,7 +284,7 @@ export function AgentSwitcher({
                   {TOVO_CUBE_COLORWAYS.map((c) => {
                     const active = c.id === pickedColor
                     return (
-                      <button
+                      <Button variant="custom"
                         key={c.id}
                         type="button"
                         role="radio"
@@ -297,14 +300,14 @@ export function AgentSwitcher({
                       >
                         {/* eslint-disable-next-line @next/next/no-img-element */}
                         <img src={tovoCubeSrc(c.id)} alt="" width={320} height={320} className="h-full w-full object-contain" />
-                      </button>
+                      </Button>
                     )
                   })}
                 </div>
               </div>
               <div>
                 <label className="mb-1 block text-xs font-semibold text-foreground">Agent Name *</label>
-                <input
+                <Input
                   type="text"
                   required
                   value={name}
@@ -315,7 +318,7 @@ export function AgentSwitcher({
               </div>
               <div>
                 <label className="mb-1 block text-xs font-semibold text-foreground">Role</label>
-                <input
+                <Input
                   type="text"
                   value={role}
                   onChange={(e) => setRole(e.target.value)}
@@ -325,7 +328,7 @@ export function AgentSwitcher({
               </div>
               <div>
                 <label className="mb-1 block text-xs font-semibold text-foreground">SOUL.md (Personality &amp; Standing Rules)</label>
-                <textarea
+                <Textarea
                   rows={4}
                   value={soul}
                   onChange={(e) => setSoul(e.target.value)}
@@ -335,7 +338,7 @@ export function AgentSwitcher({
               </div>
               <div>
                 <label className="mb-1 block text-xs font-semibold text-foreground">Initial MEMORY.md (Optional)</label>
-                <textarea
+                <Textarea
                   rows={3}
                   value={memory}
                   onChange={(e) => setMemory(e.target.value)}
@@ -346,20 +349,20 @@ export function AgentSwitcher({
             </div>
 
             <div className="flex items-center justify-end gap-2 border-t border-border bg-muted/20 px-5 py-3">
-              <button
+              <Button variant="custom"
                 type="button"
                 onClick={() => setCreateOpen(false)}
                 className="h-9 rounded-xl border border-border bg-white px-4 text-xs font-medium text-foreground hover:bg-muted"
               >
                 Cancel
-              </button>
-              <button
+              </Button>
+              <Button variant="custom"
                 type="submit"
                 disabled={saving || !name.trim()}
                 className="h-9 rounded-xl bg-primary px-4 text-xs font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
               >
                 {saving ? 'Creating…' : 'Create Agent'}
-              </button>
+              </Button>
             </div>
           </form>
         </div>,

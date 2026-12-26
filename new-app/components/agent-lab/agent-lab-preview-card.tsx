@@ -3,6 +3,7 @@
 import { createContext, useContext, useEffect, useMemo, useState } from 'react'
 import { ExternalLink, Play, Smartphone, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { Button } from '@/components/ui/button'
 
 /** Live previews (Tony t2064u/t2065u): links to /api/agent-lab/preview/<id> in an agent reply become an Open / Try-it-here card.
  *  Since Dec 3 2026 every preview and hosted site also lives at its own https://<slug>.sites.transovo.ai (the gateway serves
@@ -88,9 +89,9 @@ function PreviewCard({ id }: { id: string }) {
         </div>
         {!gone ? (
           <div className="grid grid-cols-2 gap-2 sm:flex sm:shrink-0">
-            <button type="button" onClick={() => setOpen((o) => !o)} className="flex h-11 items-center justify-center gap-1.5 rounded-xl border border-border px-3 text-sm font-medium hover:bg-muted/60 sm:h-8 sm:rounded-lg sm:px-2.5 sm:text-xs sm:font-normal">
+            <Button variant="custom" type="button" onClick={() => setOpen((o) => !o)} className="flex h-11 items-center justify-center gap-1.5 rounded-xl border border-border px-3 text-sm font-medium hover:bg-muted/60 sm:h-8 sm:rounded-lg sm:px-2.5 sm:text-xs sm:font-normal">
               {open ? <><X className="size-3.5" /> <span className="sm:sr-only">Close</span></> : 'Try it here'}
-            </button>
+            </Button>
             <a href={phone ? `${base}/__preview/phone` : `${base}/`} target="_blank" rel="noopener" className="flex h-11 items-center justify-center gap-1.5 rounded-xl bg-primary px-3 text-sm font-medium text-primary-foreground hover:opacity-90 sm:h-8 sm:rounded-lg sm:px-2.5 sm:text-xs">
               Open <ExternalLink className="size-3.5 sm:size-3" />
             </a>

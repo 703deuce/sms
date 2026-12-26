@@ -43,7 +43,7 @@ export function MarketingNav({ current }: { current?: MarketingPageKey }) {
   }, [mobileOpen])
 
   return (
-    <header className="sticky top-0 z-40 border-b border-border/70 bg-background/90 backdrop-blur-xl backdrop-saturate-150">
+    <header data-harbor-public={current === 'home' || current === 'builder' || current === 'pricing' ? current : undefined} className="sticky top-0 z-40 border-b border-border/70 bg-background/90 backdrop-blur-xl backdrop-saturate-150">
       <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-2 px-4 sm:gap-4 sm:px-8">
         <div className="flex min-w-0 items-center gap-2">
           <MarketingLogo />

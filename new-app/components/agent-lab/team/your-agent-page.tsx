@@ -412,7 +412,7 @@ function MemoryPanel({ boot, reload }: { boot: Boot; reload: () => Promise<void>
         <p className="text-sm text-muted-foreground">None yet.</p>
       ) : (
         files.map((f) => (
-          <button
+          <Button variant="custom"
             key={f.name}
             type="button"
             onClick={() => void open(kind, f.name)}
@@ -423,7 +423,7 @@ function MemoryPanel({ boot, reload }: { boot: Boot; reload: () => Promise<void>
             <span className="shrink-0 text-xs text-muted-foreground">
               {bytes(f.size)} · {when(f.updatedAt)}
             </span>
-          </button>
+          </Button>
         ))
       )}
     </div>

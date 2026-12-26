@@ -6,6 +6,9 @@ import { TagInput } from './schema-form'
 import type { Catalog } from './types'
 import { inputCls, Segmented } from './ui'
 import type { VarOpt } from './vars'
+import { NativeSelect } from '@/components/ui/native-select'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 
 export type Rule = { field: string; op: string; value?: unknown }
 export type Condition = { match?: 'all' | 'any'; rules: Rule[] }
@@ -39,7 +42,7 @@ export function ConditionBuilder({ value, onChange, vars, cat, empty = 'No condi
         return (
           <div key={i} className="flex flex-col gap-2 rounded-lg border border-border bg-muted/30 p-2.5">
             <div className="flex items-center gap-2">
-              <select
+              <NativeSelect
                 value={known ? r.field : '__custom'}
                 onChange={(e) => set(c.rules.map((x, j) => (j === i ? { ...x, field: e.target.value === '__custom' ? '' : e.target.value } : x)))}
                 className={cn(inputCls, 'flex-1')}
@@ -47,18 +50,18 @@ export function ConditionBuilder({ value, onChange, vars, cat, empty = 'No condi
                 {!r.field && <option value="">Choose a field…</option>}
                 {options.map((o) => <option key={o.tag} value={o.tag}>{o.label}</option>)}
                 <option value="__custom">Something else…</option>
-              </select>
-              <button type="button" onClick={() => set(c.rules.filter((_, j) => j !== i))} aria-label="Remove condition" className="grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted max-md:size-11">
+              </NativeSelect>
+              <Button variant="custom" type="button" onClick={() => set(c.rules.filter((_, j) => j !== i))} aria-label="Remove condition" className="grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted max-md:size-11">
                 <X className="size-4" />
-              </button>
+              </Button>
             </div>
             {!known && r.field !== undefined && (
-              <input value={r.field} onChange={(e) => set(c.rules.map((x, j) => (j === i ? { ...x, field: e.target.value } : x)))} placeholder="e.g. trigger.record.body" className={cn(inputCls, 'font-mono text-[13px]')} />
+              <Input value={r.field} onChange={(e) => set(c.rules.map((x, j) => (j === i ? { ...x, field: e.target.value } : x)))} placeholder="e.g. trigger.record.body" className={cn(inputCls, 'font-mono text-[13px]')} />
             )}
             <div className="flex items-start gap-2">
-              <select value={r.op} onChange={(e) => set(c.rules.map((x, j) => (j === i ? { ...x, op: e.target.value } : x)))} className={cn(inputCls, 'w-40 shrink-0')}>
+              <NativeSelect value={r.op} onChange={(e) => set(c.rules.map((x, j) => (j === i ? { ...x, op: e.target.value } : x)))} className={cn(inputCls, 'w-40 shrink-0')}>
                 {(cat?.ops ?? []).map((o) => <option key={o.op} value={o.op}>{o.label}</option>)}
-              </select>
+              </NativeSelect>
               {!NO_VALUE.has(r.op) && (
                 <div className="min-w-0 flex-1">
                   <TagInput value={String(r.value ?? '')} onChange={(v) => set(c.rules.map((x, j) => (j === i ? { ...x, value: v } : x)))} vars={vars} placeholder="Value" />
@@ -68,10 +71,10 @@ export function ConditionBuilder({ value, onChange, vars, cat, empty = 'No condi
           </div>
         )
       })}
-      <button type="button" onClick={() => set([...c.rules, { field: options[0]?.tag ?? '', op: 'eq', value: '' }])} className="flex items-center gap-1.5 self-start text-[13px] font-medium text-primary hover:underline max-md:min-h-11">
+      <Button variant="custom" type="button" onClick={() => set([...c.rules, { field: options[0]?.tag ?? '', op: 'eq', value: '' }])} className="flex items-center gap-1.5 self-start text-[13px] font-medium text-primary hover:underline max-md:min-h-11">
         <Plus className="size-3.5" />
         Add a condition
-      </button>
+      </Button>
     </div>
   )
 }

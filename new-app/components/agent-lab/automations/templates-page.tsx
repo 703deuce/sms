@@ -12,6 +12,7 @@ import { useAuto } from './api'
 import { appsBySlug, type AppRow } from './connect'
 import type { Template } from './types'
 import { STEP_ICON, stepFace, stepLabel } from './ui'
+import { Input } from '@/components/ui/input'
 
 export const TPL_JOBS: { value: string; label: string; icon: LucideIcon; blurb: string }[] = [
   { value: 'leads', label: 'Leads', icon: Users, blurb: 'Catch every new lead fast and follow up until they answer.' },
@@ -181,7 +182,7 @@ export function TemplatesPage() {
           </div>
           <div className="relative mt-6 max-w-xl">
             <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
-            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search templates — try “missed call” or “review”" aria-label="Search templates" className="h-11 w-full rounded-[var(--radius-control)] border border-border bg-background pr-3 pl-9 text-sm shadow-xs outline-none transition-colors focus:border-primary max-md:text-base" />
+            <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search templates — try “missed call” or “review”" aria-label="Search templates" className="h-11 w-full rounded-[var(--radius-control)] border border-border bg-background pr-3 pl-9 text-sm shadow-xs outline-none transition-colors focus:border-primary max-md:text-base" />
           </div>
         </div>
       </HeroSurface>

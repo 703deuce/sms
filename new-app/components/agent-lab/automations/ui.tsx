@@ -8,6 +8,7 @@ import {
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import type { Step, Trigger } from './types'
+import { Button } from '@/components/ui/button'
 
 export const STEP_ICON: Record<string, LucideIcon> = {
   trigger: Zap, sms: MessageSquare, email: Mail, wait: Clock, branch: GitFork, router: Route, split: Split, filter: Filter, tag: Tag, update_contact: UserPen,
@@ -703,7 +704,7 @@ export function Segmented<T extends string>({ value, onChange, options }: { valu
   return (
     <div role="tablist" className="inline-flex rounded-md border border-border bg-muted/40 p-0.5">
       {options.map((o) => (
-        <button
+        <Button variant="custom"
           key={o.value}
           type="button"
           role="tab"
@@ -712,7 +713,7 @@ export function Segmented<T extends string>({ value, onChange, options }: { valu
           className={cn('rounded px-2.5 py-1 text-xs font-medium transition-colors duration-300 max-md:min-h-9', value === o.value ? 'bg-background text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground')}
         >
           {o.label}
-        </button>
+        </Button>
       ))}
     </div>
   )

@@ -134,14 +134,14 @@ export function NotificationsPanel({
             {n.body && n.body !== n.title ? <p className="mt-1 line-clamp-4 whitespace-pre-wrap text-muted-foreground">{n.body}</p> : null}
             <div className="mt-1 flex flex-wrap gap-2">
               {n.kind === 'ask' && onVault ? (
-                <button className="underline" onClick={onVault}>
+                <Button variant="custom" type="button" className="underline" onClick={onVault}>
                   Open vault
-                </button>
+                </Button>
               ) : null}
               {n.conversationId ? (
-                <button className="underline" onClick={() => onOpen(n)}>
+                <Button variant="custom" type="button" className="underline" onClick={() => onOpen(n)}>
                   Open conversation
-                </button>
+                </Button>
               ) : null}
               {n.files.slice(0, 6).map((f, i) => (
                 <a key={f} className="underline" href={fileUrl(f)} target="_blank" rel="noreferrer">
@@ -434,7 +434,7 @@ export function VaultPanel({ onClose }: { onClose: () => void }) {
       {adding === null ? (
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
           {KIND_CHOICES.map((k) => (
-            <button
+            <Button variant="custom"
               key={k.id}
               type="button"
               onClick={() => setAdding(k.id)}
@@ -444,7 +444,7 @@ export function VaultPanel({ onClose }: { onClose: () => void }) {
                 <k.icon className="size-4" /> {k.label}
               </span>
               <span className="mt-1 block text-[11px] leading-snug text-muted-foreground">{k.blurb}</span>
-            </button>
+            </Button>
           ))}
         </div>
       ) : (

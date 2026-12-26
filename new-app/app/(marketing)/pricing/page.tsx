@@ -110,10 +110,11 @@ export default function PricingPage() {
           <div className="mt-12 grid gap-6 lg:grid-cols-3">
             {TIERS.map((tier) => (
               <div
+                data-pricing-card
                 key={tier.name}
                 className={
                   tier.highlighted
-                    ? 'flex flex-col justify-between rounded-3xl border-2 border-[#1652f0] bg-white p-6 shadow-[0_24px_60px_-24px_rgba(22,82,240,0.22)] sm:p-7'
+                    ? 'flex flex-col justify-between rounded-3xl border border-[#1652f0] ring-1 ring-[#1652f0] bg-gradient-to-b from-[#f3f7ff] to-white p-6 shadow-[0_24px_60px_-24px_rgba(22,82,240,0.22)] sm:p-7'
                     : 'flex flex-col justify-between rounded-3xl border border-[#dce5f0] bg-white p-6 shadow-xs sm:p-7'
                 }
               >
@@ -133,7 +134,7 @@ export default function PricingPage() {
                   </div>
 
                   <div className="mt-5 flex items-baseline gap-2">
-                    <span className="text-4xl font-semibold tracking-tight text-[#0b1f33]">{tier.price}</span>
+                    <span data-pricing-price className="text-4xl font-semibold tracking-tight text-[#0b1f33] tabular-nums">{tier.price}</span>
                     <span className="text-sm text-[#64748b]">{tier.cadence}</span>
                   </div>
                   <p className="mt-3 text-sm leading-relaxed text-[#475569]">{tier.description}</p>

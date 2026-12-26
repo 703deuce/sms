@@ -13,6 +13,7 @@ import { appsBySlug, ConnectButton, ConnectedBadge, searchApps, useConnected, ty
 import type { Suggestion } from './types'
 import { APP_ICON, STEP_LABEL } from './ui'
 import { useCatalog } from './use-catalog'
+import { Input } from '@/components/ui/input'
 
 function AppTile({ icon: I, name }: { icon?: React.ComponentType<{ className?: string }>; name: string }) {
   return <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-accent text-accent-foreground">{I ? <I className="size-5" /> : <span className="text-sm font-semibold uppercase">{name[0]}</span>}</span>
@@ -87,7 +88,7 @@ export function ConnectionsTab() {
           <div><h2 className="text-sm font-semibold">Connect another app</h2><p className="text-[13px] text-muted-foreground">{total ? `${total.toLocaleString()} apps` : 'Over 1,900 apps'} you can use in an automation.</p></div>
           <div className="relative w-full max-w-xs">
             <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
-            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search apps (Facebook, HubSpot, Notion…)" className="h-9 w-full rounded-[var(--radius-control)] border border-border bg-background pr-9 pl-9 text-sm outline-none focus:border-primary max-md:h-11 max-md:text-base" />
+            <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search apps (Facebook, HubSpot, Notion…)" className="h-9 w-full rounded-[var(--radius-control)] border border-border bg-background pr-9 pl-9 text-sm outline-none focus:border-primary max-md:h-11 max-md:text-base" />
             {searching && <Loader2 className="absolute top-1/2 right-3 size-4 -translate-y-1/2 animate-spin text-muted-foreground" />}
           </div>
         </div>
@@ -128,7 +129,7 @@ function MyApp({ app, expired, onUse, onChanged }: { app: AppRow; expired: boole
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <Button variant="outline" size="sm" onClick={onUse} className="max-md:h-11"><Sparkles className="size-3.5 text-primary" />Use this in an automation</Button>
-        <button type="button" onClick={() => setOpen((o) => !o)} className="flex items-center gap-1 text-[13px] font-medium text-muted-foreground hover:text-foreground max-md:min-h-11">What it can do<ChevronDown className={cn('size-4 transition-transform', open && 'rotate-180')} /></button>
+        <Button variant="custom" type="button" onClick={() => setOpen((o) => !o)} className="flex items-center gap-1 text-[13px] font-medium text-muted-foreground hover:text-foreground max-md:min-h-11">What it can do<ChevronDown className={cn('size-4 transition-transform', open && 'rotate-180')} /></Button>
       </div>
       {open && (
         <div className="grid gap-2 border-t border-border pt-3 text-[13px]">

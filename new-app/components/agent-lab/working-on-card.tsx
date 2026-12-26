@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import { LIVE_ACTIVITY } from '@/components/agent-lab/ops/use-ops-data'
+import { Button } from '@/components/ui/button'
 
 /**
  * Phase 4 (platformfix4): the pinned "Working on" card — one row per concurrent agent
@@ -88,19 +89,19 @@ export function WorkingOnCard({ conversationId }: { conversationId: string | nul
         {j.spend > 0 ? <span className="text-xs text-muted-foreground">${j.spend.toFixed(2)}{j.ceiling ? ` of $${j.ceiling.toFixed(2)}` : ''}</span> : null}
         <span className="ml-auto flex gap-1">
           {j.summary ? (
-            <button type="button" className="rounded-md border border-border px-2 py-0.5 text-xs hover:bg-muted/60" onClick={() => setOpenId(openId === j.id ? null : j.id)}>
+            <Button variant="custom" type="button" className="rounded-md border border-border px-2 py-0.5 text-xs hover:bg-muted/60" onClick={() => setOpenId(openId === j.id ? null : j.id)}>
               {openId === j.id ? 'Hide' : 'View'}
-            </button>
+            </Button>
           ) : null}
           {!TERMINAL.has(j.state) ? (
-            <button type="button" disabled={busyId === j.id} className="rounded-md border border-border px-2 py-0.5 text-xs hover:bg-muted/60 disabled:opacity-50" onClick={() => void act(j.id, 'cancel')}>
+            <Button variant="custom" type="button" disabled={busyId === j.id} className="rounded-md border border-border px-2 py-0.5 text-xs hover:bg-muted/60 disabled:opacity-50" onClick={() => void act(j.id, 'cancel')}>
               Stop
-            </button>
+            </Button>
           ) : null}
           {j.state === 'queued' ? (
-            <button type="button" disabled={busyId === j.id} className="rounded-md border border-border px-2 py-0.5 text-xs hover:bg-muted/60 disabled:opacity-50" onClick={() => void act(j.id, 'next')}>
+            <Button variant="custom" type="button" disabled={busyId === j.id} className="rounded-md border border-border px-2 py-0.5 text-xs hover:bg-muted/60 disabled:opacity-50" onClick={() => void act(j.id, 'next')}>
               Run next
-            </button>
+            </Button>
           ) : null}
         </span>
       </div>

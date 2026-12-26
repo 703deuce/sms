@@ -15,6 +15,7 @@ import { Drawer, Panel, PropList, SearchBox, Segmented, Toolbar, isOpaqueId } fr
 import { OpsCard, OpsEmpty, OpsError, OpsLoading, OpsPage, Pill, SectionHeading } from './ops-ui'
 import { usePolled } from './use-ops-data'
 import { DesktopVideo } from '@/components/agent-lab/desktop-video'
+import { Button } from '@/components/ui/button'
 
 // ---------------- Permissions ----------------
 
@@ -34,14 +35,14 @@ function ModePicker({ value, onChange, allowInherit, disabled }: { value: Mode |
     <div className="flex flex-col gap-1.5">
       <div className="inline-flex flex-wrap self-start rounded-lg border border-border bg-card p-0.5">
         {allowInherit && (
-          <button type="button" disabled={disabled} onClick={() => onChange('')} className={cn('rounded-md px-2.5 py-1 text-xs font-medium', value === null ? 'bg-foreground text-background' : 'text-muted-foreground hover:text-foreground')}>
+          <Button variant="custom" type="button" disabled={disabled} onClick={() => onChange('')} className={cn('rounded-md px-2.5 py-1 text-xs font-medium', value === null ? 'bg-foreground text-background' : 'text-muted-foreground hover:text-foreground')}>
             Default
-          </button>
+          </Button>
         )}
         {MODES.map((m) => (
-          <button key={m} type="button" disabled={disabled} onClick={() => onChange(m)} className={cn('rounded-md px-2.5 py-1 text-xs font-medium', value === m ? 'bg-foreground text-background' : 'text-muted-foreground hover:text-foreground')}>
+          <Button variant="custom" key={m} type="button" disabled={disabled} onClick={() => onChange(m)} className={cn('rounded-md px-2.5 py-1 text-xs font-medium', value === m ? 'bg-foreground text-background' : 'text-muted-foreground hover:text-foreground')}>
             {MODE_LABEL[m]}
-          </button>
+          </Button>
         ))}
       </div>
       {/* Every level's behaviour sentence sits under the options here too — the same shared words as everywhere else. */}
@@ -72,9 +73,9 @@ function SpendCard({ s, onRevoke, busy }: { s: SpendSummary; onRevoke: () => voi
             {max ? ` · ${money(max, cur)} per ${s.limit.period || 'month'}` : ''}
           </p>
         </div>
-        <button type="button" disabled={busy} onClick={onRevoke} className={buttonVariants({ variant: 'ghost', size: 'xs' })}>
+        <Button variant="custom" type="button" disabled={busy} onClick={onRevoke} className={buttonVariants({ variant: 'ghost', size: 'xs' })}>
           Revoke
-        </button>
+        </Button>
       </div>
       {max ? (
         <div>
@@ -155,9 +156,9 @@ export function PermissionsPage() {
           title="Permission controls are starting up"
           description="Check back in a few minutes. Until then your agent keeps working exactly as it does today, and you can set limits by asking in chat."
           action={
-            <button type="button" onClick={perms.reload} className={buttonVariants({ variant: 'outline' })}>
+            <Button variant="custom" type="button" onClick={perms.reload} className={buttonVariants({ variant: 'outline' })}>
               Try again
-            </button>
+            </Button>
           }
         />
       ) : (
@@ -173,7 +174,7 @@ export function PermissionsPage() {
                   const current = (d.agent?.mode ?? d.default_mode) === m
                   const info = (d.modes ?? []).find((x) => x.id === m)
                   return (
-                    <button
+                    <Button variant="custom"
                       key={m}
                       type="button"
                       role="radio"
@@ -192,7 +193,7 @@ export function PermissionsPage() {
                         </span>
                       </span>
                       <span className="text-xs leading-relaxed text-muted-foreground">{info?.text || MODE_BLURB[m]}</span>
-                    </button>
+                    </Button>
                   )
                 })}
               </div>
@@ -212,9 +213,9 @@ export function PermissionsPage() {
                         <div className="flex items-center gap-2">
                           <ModePicker allowInherit value={policy?.mode ?? null} disabled={busy} onChange={(m) => void act('permissions/set', { scope: 'app', app, mode: m })} />
                           {policy && (
-                            <button type="button" disabled={busy} onClick={() => void act('permissions/revoke', { kind: 'policy', id: policy.id })} className={buttonVariants({ variant: 'ghost', size: 'xs' })}>
+                            <Button variant="custom" type="button" disabled={busy} onClick={() => void act('permissions/revoke', { kind: 'policy', id: policy.id })} className={buttonVariants({ variant: 'ghost', size: 'xs' })}>
                               Revoke
-                            </button>
+                            </Button>
                           )}
                         </div>
                       </div>
@@ -224,7 +225,7 @@ export function PermissionsPage() {
                           const next = RULE_CYCLE[cur ?? 'default']
                           const st = cur ? RULE_STYLE[cur] : RULE_STYLE.default
                           return (
-                            <button
+                            <Button variant="custom"
                               key={c.id}
                               type="button"
                               disabled={busy}
@@ -235,7 +236,7 @@ export function PermissionsPage() {
                               <span className={cn('size-1.5 rounded-full', st.dot)} aria-hidden />
                               {c.label}
                               <span className="font-normal opacity-80">· {st.label}</span>
-                            </button>
+                            </Button>
                           )
                         })}
                       </div>
@@ -249,9 +250,9 @@ export function PermissionsPage() {
                 {d.responsibilities.map((r) => (
                   <div key={r.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
                     <p className="min-w-0 text-sm">{r.summary || displayName(r.responsibility_id)}</p>
-                    <button type="button" disabled={busy} onClick={() => void act('permissions/revoke', { kind: 'policy', id: r.id })} className={buttonVariants({ variant: 'ghost', size: 'xs' })}>
+                    <Button variant="custom" type="button" disabled={busy} onClick={() => void act('permissions/revoke', { kind: 'policy', id: r.id })} className={buttonVariants({ variant: 'ghost', size: 'xs' })}>
                       Revoke
-                    </button>
+                    </Button>
                   </div>
                 ))}
               </OpsCard>
@@ -280,9 +281,9 @@ export function PermissionsPage() {
                     <span className="min-w-0 truncate">
                       {displayName(g.app)} {g.tool ? `· ${displayName(g.tool)}` : ''} {typeof g.uses_left === 'number' ? `· ${g.uses_left} use left` : ''}
                     </span>
-                    <button type="button" disabled={busy} onClick={() => void act('permissions/revoke', { kind: 'grant', id: g.id })} className={buttonVariants({ variant: 'ghost', size: 'xs' })}>
+                    <Button variant="custom" type="button" disabled={busy} onClick={() => void act('permissions/revoke', { kind: 'grant', id: g.id })} className={buttonVariants({ variant: 'ghost', size: 'xs' })}>
                       Revoke
-                    </button>
+                    </Button>
                   </div>
                 ))}
               </OpsCard>
@@ -375,13 +376,13 @@ export function ComputerPage() {
                 <p className="mt-1 text-sm text-muted-foreground">
                   When your agent opens a browser or desktop app during a task, you&apos;ll see its live screen here.
                 </p>
-                <button
+                <Button variant="custom"
                   type="button"
                   onClick={() => setShowIdleDesktop(true)}
                   className="mt-3 text-xs font-medium text-primary hover:underline"
                 >
                   Show idle desktop anyway
-                </button>
+                </Button>
               </div>
             </div>
           ) : (
@@ -551,10 +552,10 @@ export function FilesPage() {
       title="Files"
       description="Everything your agent made for you across recent tasks: reports, sheets, decks, images, videos and drafts."
       actions={
-        <button type="button" onClick={q.reload} className={cn(buttonVariants({ variant: 'outline' }), 'gap-2')}>
+        <Button variant="custom" type="button" onClick={q.reload} className={cn(buttonVariants({ variant: 'outline' }), 'gap-2')}>
           <RefreshCw className={cn('size-4', q.loading && 'animate-spin')} />
           Refresh
-        </button>
+        </Button>
       }
     >
       {q.error && !q.data && <OpsError message={q.error} onRetry={q.reload} />}
@@ -595,7 +596,7 @@ export function FilesPage() {
                 const k = KIND_META[kindOf(f)]
                 const Icon = k.icon
                 return (
-                  <button key={f.path} type="button" onClick={() => setOpen(f)} className="group flex min-w-0 flex-col overflow-hidden rounded-card border border-border bg-card text-left shadow-xs transition hover:-translate-y-px hover:border-foreground/15">
+                  <Button variant="custom" key={f.path} type="button" onClick={() => setOpen(f)} className="group flex min-w-0 flex-col overflow-hidden rounded-card border border-border bg-card text-left shadow-xs transition hover:-translate-y-px hover:border-foreground/15">
                     <div className="relative grid h-28 place-items-center overflow-hidden border-b border-border bg-muted/30">
                       {kindOf(f) === 'image' ? (
                         // eslint-disable-next-line @next/next/no-img-element
@@ -621,7 +622,7 @@ export function FilesPage() {
                         {formatWhen(fromUnix(f.modified_at))} · {size(f.size)}
                       </p>
                     </div>
-                  </button>
+                  </Button>
                 )
               })}
             </div>
@@ -714,8 +715,8 @@ function FilesPager({ start, end, total, busy, onPrev, onNext }: { start: number
       <span>{start === end ? `File ${start} of ${total}` : `Files ${start}–${end} of ${total}`}</span>
       {(onPrev || onNext) && (
         <span className="flex gap-2">
-          <button type="button" disabled={!onPrev || busy} onClick={onPrev} className={buttonVariants({ variant: 'outline', size: 'sm' })}>Previous</button>
-          <button type="button" disabled={!onNext || busy} onClick={onNext} className={buttonVariants({ variant: 'outline', size: 'sm' })}>Next</button>
+          <Button variant="custom" type="button" disabled={!onPrev || busy} onClick={onPrev} className={buttonVariants({ variant: 'outline', size: 'sm' })}>Previous</Button>
+          <Button variant="custom" type="button" disabled={!onNext || busy} onClick={onNext} className={buttonVariants({ variant: 'outline', size: 'sm' })}>Next</Button>
         </span>
       )}
     </div>
@@ -782,9 +783,9 @@ export function MemoryPage() {
               title="Memory is starting up"
               description="What your agent remembers will appear here. Check back in a few minutes, or tell it something in chat."
               action={
-                <button type="button" onClick={knowledge.reload} className={buttonVariants({ variant: 'outline' })}>
+                <Button variant="custom" type="button" onClick={knowledge.reload} className={buttonVariants({ variant: 'outline' })}>
                   Try again
-                </button>
+                </Button>
               }
             />
           ) : mem.length === 0 ? (
@@ -826,9 +827,9 @@ export function MemoryPage() {
               title="Skills are starting up"
               description="The skills your agent can use will appear here once this list is available."
               action={
-                <button type="button" onClick={skills.reload} className={buttonVariants({ variant: 'outline' })}>
+                <Button variant="custom" type="button" onClick={skills.reload} className={buttonVariants({ variant: 'outline' })}>
                   Try again
-                </button>
+                </Button>
               }
             />
           ) : sk.length === 0 ? (

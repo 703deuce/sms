@@ -28,6 +28,7 @@ import { SettingsPanel, TriggerPanel } from './trigger-panel'
 import { StatusPill, stepLabel, ago, describeFlow, describeStep, describeTrigger, displaySummary } from './ui'
 import { useCatalog } from './use-catalog'
 import { availableVars, flatten, locate } from './vars'
+import { Input } from '@/components/ui/input'
 
 /** The step tree with one step's config replaced by the panel's live merge
  * (merge, not replace: the step panel strips container paths/else from its
@@ -456,7 +457,7 @@ function Inner({ id }: { id: string }) {
             <SettingsPanel autoDef={au} cat={cat} vars={vars} onPatch={(p) => call('', 'PATCH', p)} onClose={() => setSel(null)} />
           ) : showReplay ? (
             <div className="flex h-full flex-col bg-card">
-              <div className="flex items-center justify-between border-b border-border px-5 py-3.5"><p className="text-sm font-semibold">Run steps</p><button type="button" aria-label="Close" onClick={() => setSel(null)} className="grid size-8 place-items-center rounded-md text-muted-foreground hover:bg-muted max-md:size-11"><X className="size-4" /></button></div>
+              <div className="flex items-center justify-between border-b border-border px-5 py-3.5"><p className="text-sm font-semibold">Run steps</p><Button variant="custom" type="button" aria-label="Close" onClick={() => setSel(null)} className="grid size-8 place-items-center rounded-md text-muted-foreground hover:bg-muted max-md:size-11"><X className="size-4" /></Button></div>
               <div className="flex-1 overflow-y-auto px-4 py-3">{view && <RunSteps run={view.run} picked={sel.kind === 'step' ? sel.id : 'trigger'} />}</div>
             </div>
           ) : sel.kind === 'trigger' ? (
@@ -523,9 +524,9 @@ function Inner({ id }: { id: string }) {
         </div>
         <div role="tablist" className="flex items-center gap-1 border-b border-border">
           {(['flow', 'runs'] as const).map((t) => (
-            <button key={t} type="button" role="tab" aria-selected={tab === t} onClick={() => setTab(t)} className={cn('-mb-px border-b-2 px-3 py-2.5 text-sm font-medium transition-colors max-md:min-h-11', tab === t ? 'border-primary text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground')}>
+            <Button variant="custom" key={t} type="button" role="tab" aria-selected={tab === t} onClick={() => setTab(t)} className={cn('-mb-px border-b-2 px-3 py-2.5 text-sm font-medium transition-colors max-md:min-h-11', tab === t ? 'border-primary text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground')}>
               {t === 'flow' ? 'Flow' : 'Runs'}
-            </button>
+            </Button>
           ))}
         </div>
       </div>
@@ -533,7 +534,7 @@ function Inner({ id }: { id: string }) {
       {shownIssues.length > 0 && tab === 'flow' && (
         <div className="flex flex-col gap-1 rounded-xl border border-warning/30 bg-warning/10 px-4 py-3 text-sm text-warning-foreground">
           {shownIssues.slice(0, 3).map((i, k) => (
-            <button key={k} type="button" onClick={() => i.step_id && graphActions.selectNode(i.step_id)} className="text-left hover:underline">{i.message}</button>
+            <Button variant="custom" key={k} type="button" onClick={() => i.step_id && graphActions.selectNode(i.step_id)} className="text-left hover:underline">{i.message}</Button>
           ))}
           {shownIssues.length > 3 && <span className="text-meta">and {shownIssues.length - 3} more</span>}
         </div>
@@ -626,21 +627,21 @@ function Inner({ id }: { id: string }) {
                   </p>
                   <div className="mt-4 flex flex-col items-center gap-1">
                     <Button onClick={() => add({ first: true })} className="max-md:h-11"><Plus className="size-4" />Add your first step</Button>
-                    <button type="button" onClick={() => setPicker({ mode: 'trigger' })} className="px-2 py-1.5 text-[13px] font-medium text-primary hover:underline max-md:min-h-11">
+                    <Button variant="custom" type="button" onClick={() => setPicker({ mode: 'trigger' })} className="px-2 py-1.5 text-[13px] font-medium text-primary hover:underline max-md:min-h-11">
                       Change what starts this
-                    </button>
+                    </Button>
                   </div>
                 </div>
               </div>
             )}
             {!showReplay && (
-              <button
+              <Button variant="custom"
                 type="button"
                 onClick={() => add(sel?.kind === 'step' ? { after: sel.id } : steps.length ? { after: steps[steps.length - 1].id } : { first: true })}
                 className="absolute bottom-4 left-1/2 z-10 flex h-11 -translate-x-1/2 items-center gap-1.5 rounded-lg bg-primary px-4 text-sm font-medium whitespace-nowrap text-primary-foreground shadow-lg transition-transform hover:scale-[1.03] lg:hidden"
               >
                 <Plus className="size-4" />Add a step
-              </button>
+              </Button>
             )}
           </div>
         </div>
@@ -710,7 +711,7 @@ function NameField({ value, onSave }: { value: string; onSave: (v: string) => Pr
   useEffect(() => setV(value), [value])
   return (
     <span className="inline-flex items-center gap-2">
-      <input
+      <Input
         value={v}
         onChange={(e) => setV(e.target.value)}
         onBlur={() => {

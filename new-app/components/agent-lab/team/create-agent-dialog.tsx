@@ -60,7 +60,7 @@ export function CreateAgentDialog({ open, onOpenChange }: { open: boolean; onOpe
         <div className="flex flex-col gap-4">
           <div className="flex flex-wrap gap-1.5">
             {IDEAS.map((i) => (
-              <button
+              <Button variant="custom"
                 key={i.name}
                 type="button"
                 onClick={() => {
@@ -71,7 +71,7 @@ export function CreateAgentDialog({ open, onOpenChange }: { open: boolean; onOpe
                 className="rounded-full border border-border px-2.5 py-1 text-xs text-muted-foreground hover:border-foreground/20 hover:text-foreground"
               >
                 {i.avatar} {i.name}
-              </button>
+              </Button>
             ))}
           </div>
           <label className="flex flex-col gap-1.5 text-sm">
@@ -96,7 +96,7 @@ export function CreateAgentDialog({ open, onOpenChange }: { open: boolean; onOpe
             <span className="font-medium">Avatar</span>
             <div className="flex flex-wrap gap-1.5">
               {AVATARS.map((a) => (
-                <button
+                <Button variant="custom"
                   key={a}
                   type="button"
                   aria-label={`Avatar ${a}`}
@@ -108,7 +108,7 @@ export function CreateAgentDialog({ open, onOpenChange }: { open: boolean; onOpe
                   )}
                 >
                   {a}
-                </button>
+                </Button>
               ))}
             </div>
           </div>

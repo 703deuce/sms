@@ -11,6 +11,8 @@ import Link from 'next/link'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import type { Tone } from '@/lib/agent-lab/ops'
 import { cn } from '@/lib/utils'
+import { Input } from '@/components/ui/input'
+import { Button } from '@/components/ui/button'
 
 const TONE_TEXT: Record<Tone, string> = {
   neutral: 'text-foreground',
@@ -242,7 +244,7 @@ export function SearchBox({ value, onChange, placeholder }: { value: string; onC
   return (
     <label className="relative ml-auto flex w-full items-center sm:w-64">
       <Search className="pointer-events-none absolute left-2.5 size-3.5 text-muted-foreground" aria-hidden />
-      <input
+      <Input
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
@@ -266,7 +268,7 @@ export function Segmented<T extends string>({
   return (
     <div className="inline-flex flex-wrap items-center gap-0.5 rounded-lg border border-border bg-surface-raised p-0.5" role="tablist">
       {options.map((o) => (
-        <button
+        <Button variant="custom"
           key={o.value}
           type="button"
           role="tab"
@@ -279,7 +281,7 @@ export function Segmented<T extends string>({
         >
           {o.label}
           {typeof o.count === 'number' && <span className="tabular-nums text-muted-foreground">{o.count}</span>}
-        </button>
+        </Button>
       ))}
     </div>
   )

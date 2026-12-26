@@ -13,6 +13,9 @@ import { cn } from '@/lib/utils'
 import { inputCls } from './cal-frame'
 import { ConfirmDialog } from './cal-dialogs'
 import { ContactPicker } from './contact-picker'
+import { Input } from '@/components/ui/input'
+import { NativeSelect } from '@/components/ui/native-select'
+import { Textarea } from '@/components/ui/textarea'
 
 export function EventPanel({
   open,
@@ -195,10 +198,10 @@ function EventForm({
       <div className="flex items-start gap-3">
         <span className="mt-2 size-3 shrink-0 rounded-sm" style={{ background: color }} />
         <div className="min-w-0 flex-1">
-          <input
+          <Input
             value={title}
             onChange={(e) => setTitle(e.target.value)}
-            className="w-full bg-transparent text-page-title tracking-tight outline-none"
+            className="h-auto w-full rounded-none border-0 bg-transparent p-0 text-page-title tracking-tight shadow-none outline-none focus-visible:ring-0 dark:bg-transparent md:text-page-title"
             aria-label="Event title"
           />
           <p className="mt-1 text-sm text-muted-foreground" data-testid="event-when">
@@ -242,18 +245,18 @@ function EventForm({
       <div className="grid grid-cols-2 gap-3">
         <label className="flex flex-col gap-1.5 text-sm">
           <span className="text-meta font-medium text-muted-foreground">Calendar</span>
-          <select value={calendarId} onChange={(e) => setCalendarId(e.target.value)} className={inputCls}>
+          <NativeSelect value={calendarId} onChange={(e) => setCalendarId(e.target.value)} className={inputCls}>
             {calendars.filter((c) => c.kind !== 'agent').map((c) => (
               <option key={c.id} value={c.id}>
                 {c.name}
               </option>
             ))}
-          </select>
+          </NativeSelect>
         </label>
         {!appointment.all_day && (
           <label className="flex flex-col gap-1.5 text-sm">
             <span className="text-meta font-medium text-muted-foreground">Duration (minutes)</span>
-            <input type="number" min={5} step={5} value={duration} onChange={(e) => setDuration(Number(e.target.value))} className={inputCls} aria-label="Duration in minutes" />
+            <Input type="number" min={5} step={5} value={duration} onChange={(e) => setDuration(Number(e.target.value))} className={inputCls} aria-label="Duration in minutes" />
           </label>
         )}
       </div>
@@ -281,7 +284,7 @@ function EventForm({
           <span className="flex items-center gap-1.5 text-meta font-medium text-muted-foreground">
             <CalendarClock className="size-3.5" /> Reminders
           </span>
-          <select
+          <NativeSelect
             value={remDefault ? 'default' : 'custom'}
             onChange={(e) => setRemDefault(e.target.value === 'default')}
             disabled={remDisabled}
@@ -290,12 +293,12 @@ function EventForm({
           >
             <option value="default">Business default (24 hours + 1 hour before)</option>
             <option value="custom">Choose reminders (up to three)…</option>
-          </select>
+          </NativeSelect>
           {!remDefault && (
             <div className="flex flex-col gap-2">
               {remSlots.map((m, i) => (
                 <div key={i} className="flex items-center gap-2">
-                  <select
+                  <NativeSelect
                     value={presetOf(m)}
                     onChange={(e) => setSlot(i, e.target.value === 'custom' ? 45 : Number(e.target.value))}
                     disabled={remDisabled}
@@ -310,9 +313,9 @@ function EventForm({
                     <option value="1440">24 hours before</option>
                     <option value="2880">2 days before</option>
                     <option value="custom">Custom minutes…</option>
-                  </select>
+                  </NativeSelect>
                   {presetOf(m) === 'custom' && (
-                    <input
+                    <Input
                       type="number"
                       min={1}
                       max={525600}
@@ -324,16 +327,16 @@ function EventForm({
                     />
                   )}
                   {remSlots.length > 1 && (
-                    <button type="button" onClick={() => setRemSlots((prev) => prev.filter((_, j) => j !== i))} disabled={remDisabled} className="shrink-0 text-meta text-muted-foreground hover:text-foreground" aria-label={`Remove reminder ${i + 1}`}>
+                    <Button variant="custom" type="button" onClick={() => setRemSlots((prev) => prev.filter((_, j) => j !== i))} disabled={remDisabled} className="shrink-0 text-meta text-muted-foreground hover:text-foreground" aria-label={`Remove reminder ${i + 1}`}>
                       Remove
-                    </button>
+                    </Button>
                   )}
                 </div>
               ))}
               {remSlots.length < 3 && (
-                <button type="button" onClick={() => setRemSlots((prev) => [...prev, 60])} disabled={remDisabled} className="self-start text-sm text-primary hover:underline">
+                <Button variant="custom" type="button" onClick={() => setRemSlots((prev) => [...prev, 60])} disabled={remDisabled} className="self-start text-sm text-primary hover:underline">
                   Add a reminder
-                </button>
+                </Button>
               )}
               <span className="text-meta text-muted-foreground">Up to three reminders — each one sends at its own time, down to a minute before.</span>
             </div>
@@ -350,7 +353,7 @@ function EventForm({
         <span className="flex items-center gap-1.5 text-meta font-medium text-muted-foreground">
           <User className="size-3.5" /> Guests
         </span>
-        <input value={guestText} onChange={(e) => setGuestText(e.target.value)} placeholder="email, email" className={inputCls} />
+        <Input value={guestText} onChange={(e) => setGuestText(e.target.value)} placeholder="email, email" className={inputCls} />
         <span className="text-meta text-muted-foreground">New guests get an email invite with a calendar file when you save.</span>
         {(appointment.guests ?? []).length > 0 && (
           <ul className="mt-1 divide-y divide-border">
@@ -376,14 +379,14 @@ function EventForm({
         <span className="flex items-center gap-1.5 text-meta font-medium text-muted-foreground">
           <MapPin className="size-3.5" /> Location
         </span>
-        <input value={location} onChange={(e) => setLocation(e.target.value)} className={inputCls} />
+        <Input value={location} onChange={(e) => setLocation(e.target.value)} className={inputCls} />
       </label>
 
       <label className="flex flex-col gap-1.5 text-sm">
         <span className="flex items-center gap-1.5 text-meta font-medium text-muted-foreground">
           <Video className="size-3.5" /> Video link
         </span>
-        <input value={meet} onChange={(e) => setMeet(e.target.value)} placeholder="https://meet.google.com/…" className={inputCls} />
+        <Input value={meet} onChange={(e) => setMeet(e.target.value)} placeholder="https://meet.google.com/…" className={inputCls} />
         {meet && (
           <a href={meet} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-sm text-primary">
             Join <ExternalLink className="size-3.5" />
@@ -393,7 +396,7 @@ function EventForm({
 
       <label className="flex flex-col gap-1.5 text-sm">
         <span className="text-meta font-medium text-muted-foreground">Notes</span>
-        <textarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={4} className={cn(inputCls, 'h-auto py-2')} />
+        <Textarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={4} className={cn(inputCls, 'h-auto py-2')} />
       </label>
 
       {(appointment.notices ?? []).length > 0 && (

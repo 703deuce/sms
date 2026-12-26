@@ -364,17 +364,17 @@ export function AgentLabSkills() {
       {error ? (
         <p className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
           {error}{' '}
-          <button type="button" className="underline" onClick={() => void load()}>
+          <Button variant="custom" type="button" className="underline" onClick={() => void load()}>
             Try again
-          </button>
+          </Button>
         </p>
       ) : null}
       {notice ? (
         <div className="flex items-start justify-between gap-3 rounded-lg border bg-muted/50 px-3 py-2 text-sm text-foreground">
           <span>{notice}</span>
-          <button type="button" className="shrink-0 text-xs underline" onClick={() => setNotice(null)}>
+          <Button variant="custom" type="button" className="shrink-0 text-xs underline" onClick={() => setNotice(null)}>
             Dismiss
-          </button>
+          </Button>
         </div>
       ) : null}
 

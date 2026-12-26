@@ -5,6 +5,9 @@ import { useSearchParams } from 'next/navigation'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { inputCls } from './cal-frame'
+import { NativeSelect } from '@/components/ui/native-select'
+import { Input } from '@/components/ui/input'
+import { Textarea } from '@/components/ui/textarea'
 
 type Branding = { business_name?: string; business_slug?: string; accent?: string; logo_url?: string; tz?: string }
 type Question = { id?: string; label: string; type?: string; required?: boolean; options?: string[] }
@@ -233,18 +236,18 @@ export function PublicBookPage({ business, slug }: { business: string; slug: str
                 void submit()
               }}
             >
-              <button type="button" className="self-start text-sm text-primary" onClick={() => setSlot(null)}>
+              <Button variant="custom" type="button" className="self-start text-sm text-primary" onClick={() => setSlot(null)}>
                 ← {pretty(slot.start, tz)} · {hm(slot.start, tz)} {tzLabel(tz, slot.start).replace(/^.*\((.*)\)$/, '$1')}
-              </button>
+              </Button>
               {t.team_mode === 'pick' && (
                 <label className="flex flex-col gap-1.5 text-sm">
                   <span className="text-meta font-medium text-muted-foreground">Who would you like to book with?</span>
-                  <select required className={inputCls} value={hostId} onChange={(e) => setHostId(e.target.value)}>
+                  <NativeSelect required className={inputCls} value={hostId} onChange={(e) => setHostId(e.target.value)}>
                     <option value="">Choose…</option>
                     {(slot.hosts ?? info.hosts ?? []).map((h) => (
                       <option key={h.id} value={h.id}>{h.name}</option>
                     ))}
-                  </select>
+                  </NativeSelect>
                 </label>
               )}
               {t.team_mode === 'round_robin' && slot.host_name && (
@@ -253,7 +256,7 @@ export function PublicBookPage({ business, slug }: { business: string; slug: str
               {t.seat_capacity ? (
                 <label className="flex flex-col gap-1.5 text-sm">
                   <span className="text-meta font-medium text-muted-foreground">Seats</span>
-                  <input
+                  <Input
                     type="number" min={1} max={slot.seats_remaining ?? t.seat_capacity} className={inputCls} value={seats}
                     onChange={(e) => setSeats(Math.max(1, Math.min(slot.seats_remaining ?? t.seat_capacity ?? 1, Number(e.target.value) || 1)))}
                   />
@@ -262,15 +265,15 @@ export function PublicBookPage({ business, slug }: { business: string; slug: str
               ) : null}
               <label className="flex flex-col gap-1.5 text-sm">
                 <span className="text-meta font-medium text-muted-foreground">Name</span>
-                <input required className={inputCls} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+                <Input required className={inputCls} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
               </label>
               <label className="flex flex-col gap-1.5 text-sm">
                 <span className="text-meta font-medium text-muted-foreground">Phone</span>
-                <input required type="tel" className={inputCls} value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} />
+                <Input required type="tel" className={inputCls} value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} />
               </label>
               <label className="flex flex-col gap-1.5 text-sm">
                 <span className="text-meta font-medium text-muted-foreground">Email</span>
-                <input type="email" className={inputCls} value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
+                <Input type="email" className={inputCls} value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
               </label>
               {(t.questions ?? []).map((q, i) => {
                 const key = q.id || q.label
@@ -278,16 +281,16 @@ export function PublicBookPage({ business, slug }: { business: string; slug: str
                   <label key={i} className="flex flex-col gap-1.5 text-sm">
                     <span className="text-meta font-medium text-muted-foreground">{q.label}{q.required ? ' *' : ''}</span>
                     {q.type === 'textarea' ? (
-                      <textarea required={q.required} className={cn(inputCls, 'h-auto py-2')} rows={3} value={answers[key] ?? ''} onChange={(e) => setAnswers({ ...answers, [key]: e.target.value })} />
+                      <Textarea required={q.required} className={cn(inputCls, 'h-auto py-2')} rows={3} value={answers[key] ?? ''} onChange={(e) => setAnswers({ ...answers, [key]: e.target.value })} />
                     ) : q.type === 'select' ? (
-                      <select required={q.required} className={inputCls} value={answers[key] ?? ''} onChange={(e) => setAnswers({ ...answers, [key]: e.target.value })}>
+                      <NativeSelect required={q.required} className={inputCls} value={answers[key] ?? ''} onChange={(e) => setAnswers({ ...answers, [key]: e.target.value })}>
                         <option value="">Select</option>
                         {(q.options ?? []).map((o) => <option key={o}>{o}</option>)}
-                      </select>
+                      </NativeSelect>
                     ) : q.type === 'checkbox' ? (
                       <input type="checkbox" checked={answers[key] === 'yes'} onChange={(e) => setAnswers({ ...answers, [key]: e.target.checked ? 'yes' : 'no' })} />
                     ) : (
-                      <input required={q.required} className={inputCls} value={answers[key] ?? ''} onChange={(e) => setAnswers({ ...answers, [key]: e.target.value })} />
+                      <Input required={q.required} className={inputCls} value={answers[key] ?? ''} onChange={(e) => setAnswers({ ...answers, [key]: e.target.value })} />
                     )}
                   </label>
                 )
@@ -306,8 +309,8 @@ export function PublicBookPage({ business, slug }: { business: string; slug: str
                 <div className="mb-3 flex items-center justify-between">
                   <h2 className="text-section-title">{title}</h2>
                   <div className="flex gap-1">
-                    <button type="button" className="grid size-9 place-items-center rounded-[var(--radius-control)] hover:bg-muted" onClick={() => setCursor((c) => c.m === 0 ? { y: c.y - 1, m: 11 } : { y: c.y, m: c.m - 1 })} aria-label="Previous month">‹</button>
-                    <button type="button" className="grid size-9 place-items-center rounded-[var(--radius-control)] hover:bg-muted" onClick={() => setCursor((c) => c.m === 11 ? { y: c.y + 1, m: 0 } : { y: c.y, m: c.m + 1 })} aria-label="Next month">›</button>
+                    <Button variant="custom" type="button" className="grid size-9 place-items-center rounded-[var(--radius-control)] hover:bg-muted" onClick={() => setCursor((c) => c.m === 0 ? { y: c.y - 1, m: 11 } : { y: c.y, m: c.m - 1 })} aria-label="Previous month">‹</Button>
+                    <Button variant="custom" type="button" className="grid size-9 place-items-center rounded-[var(--radius-control)] hover:bg-muted" onClick={() => setCursor((c) => c.m === 11 ? { y: c.y + 1, m: 0 } : { y: c.y, m: c.m + 1 })} aria-label="Next month">›</Button>
                   </div>
                 </div>
                 <div className="grid grid-cols-7 gap-1 text-center text-xs text-muted-foreground">
@@ -318,7 +321,7 @@ export function PublicBookPage({ business, slug }: { business: string; slug: str
                     // U38-03: days before today (business clock) cannot be booked, so they are not clickable.
                     const past = !!n && date < todayIn(tz)
                     return (
-                      <button
+                      <Button variant="custom"
                         key={i}
                         type="button"
                         disabled={!n || past}
@@ -328,7 +331,7 @@ export function PublicBookPage({ business, slug }: { business: string; slug: str
                         style={on && accent ? { background: accent, color: '#fff' } : undefined}
                       >
                         {n ?? ''}
-                      </button>
+                      </Button>
                     )
                   })}
                 </div>
@@ -339,7 +342,7 @@ export function PublicBookPage({ business, slug }: { business: string; slug: str
                   {!day && <p className="text-sm text-muted-foreground">Choose a day to see open times.</p>}
                   {day && slots.length === 0 && <p className="text-sm text-muted-foreground">No times on this day.</p>}
                   {slots.map((s) => (
-                    <button
+                    <Button variant="custom"
                       key={s.start}
                       type="button"
                       onClick={() => { setSlot(s); setSeats(1); if (t.team_mode === 'pick') setHostId(s.hosts?.[0]?.id ?? '') }}
@@ -348,7 +351,7 @@ export function PublicBookPage({ business, slug }: { business: string; slug: str
                       {hm(s.start, tz)}
                       {s.seats_remaining != null && <span className="block text-meta text-muted-foreground">{s.seats_remaining} {s.seats_remaining === 1 ? 'seat' : 'seats'} left</span>}
                       {t.team_mode === 'round_robin' && s.host_name && <span className="block text-meta text-muted-foreground">with {s.host_name}</span>}
-                    </button>
+                    </Button>
                   ))}
                 </div>
               </div>
@@ -461,12 +464,12 @@ export function ManageBookingPage({ token }: { token: string }) {
         )}
         {!canceled && !past && !confirm && mode === 'reschedule' && (
           <div className="mt-8 flex flex-col gap-3">
-            <button type="button" className="self-start text-sm text-primary" onClick={() => setMode('view')}>← Back</button>
-            <input type="date" className={inputCls} min={todayIn(tz)} onChange={(e) => setDay(e.target.value)} />
+            <Button variant="custom" type="button" className="self-start text-sm text-primary" onClick={() => setMode('view')}>← Back</Button>
+            <Input type="date" className={inputCls} min={todayIn(tz)} onChange={(e) => setDay(e.target.value)} />
             {slots.map((s) => (
-              <button key={s.start} type="button" disabled={busy} onClick={() => setConfirm({ kind: 'reschedule', at: s.start })} className="rounded-[var(--radius-control)] border border-border px-3 py-2.5 text-left text-sm hover:border-primary">
+              <Button variant="custom" key={s.start} type="button" disabled={busy} onClick={() => setConfirm({ kind: 'reschedule', at: s.start })} className="rounded-[var(--radius-control)] border border-border px-3 py-2.5 text-left text-sm hover:border-primary">
                 {hm(s.start, tz)}
-              </button>
+              </Button>
             ))}
           </div>
         )}

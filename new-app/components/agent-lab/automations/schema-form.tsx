@@ -7,6 +7,10 @@ import { Switch } from '@/components/ui/switch'
 import { cn } from '@/lib/utils'
 import { areaCls, inputCls } from './ui'
 import type { VarOpt } from './vars'
+import { Textarea } from '@/components/ui/textarea'
+import { Input } from '@/components/ui/input'
+import { Button } from '@/components/ui/button'
+import { NativeSelect } from '@/components/ui/native-select'
 
 /** A text field where any merge tag from earlier in the automation can be inserted at the cursor. */
 export function TagInput({ value, onChange, vars, multiline, placeholder, rows = 3, invalid, mono }: {
@@ -43,9 +47,9 @@ export function TagInput({ value, onChange, vars, multiline, placeholder, rows =
   return (
     <div className="relative">
       {multiline ? (
-        <textarea {...common} rows={rows} className={cn(areaCls, 'pr-10', mono && 'font-mono text-[13px]', invalid && 'border-destructive')} />
+        <Textarea {...common} rows={rows} className={cn(areaCls, 'pr-10', mono && 'font-mono text-[13px]', invalid && 'border-destructive')} />
       ) : (
-        <input {...common} className={cn(inputCls, 'pr-10', mono && 'font-mono text-[13px]', invalid && 'border-destructive')} />
+        <Input {...common} className={cn(inputCls, 'pr-10', mono && 'font-mono text-[13px]', invalid && 'border-destructive')} />
       )}
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger
@@ -57,7 +61,7 @@ export function TagInput({ value, onChange, vars, multiline, placeholder, rows =
         </PopoverTrigger>
         <PopoverContent align="end" className="w-80 gap-0 p-0">
           <div className="border-b border-border p-2">
-            <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search values…" className="h-8 w-full rounded-md bg-muted/50 px-2.5 text-sm outline-none" />
+            <Input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search values…" className="border-0 shadow-none dark:bg-transparent py-0 h-8 w-full rounded-md bg-muted/50 px-2.5 text-sm outline-none" />
           </div>
           <div className="max-h-72 overflow-y-auto p-1">
             {groups.length === 0 && <p className="px-2 py-3 text-sm text-muted-foreground">Nothing matches. You can type a tag like {'{{trigger.record.field}}'} yourself.</p>}
@@ -65,10 +69,10 @@ export function TagInput({ value, onChange, vars, multiline, placeholder, rows =
               <div key={g} className="py-1">
                 <p className="px-2 py-1 text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">{g}</p>
                 {list.map((v) => (
-                  <button key={v.tag} type="button" onClick={() => insert(v.tag)} className="flex w-full items-baseline justify-between gap-3 rounded-md px-2 py-1.5 text-left text-sm transition-colors hover:bg-accent max-md:min-h-11">
+                  <Button variant="custom" key={v.tag} type="button" onClick={() => insert(v.tag)} className="flex w-full items-baseline justify-between gap-3 rounded-md px-2 py-1.5 text-left text-sm transition-colors hover:bg-accent max-md:min-h-11">
                     <span className="truncate">{v.label}</span>
                     <code className="shrink-0 text-[11px] text-muted-foreground">{v.tag.length > 26 ? `${v.tag.slice(0, 25)}…` : v.tag}</code>
-                  </button>
+                  </Button>
                 ))}
               </div>
             ))}
@@ -153,10 +157,10 @@ export function SchemaForm({ schema, value, onChange, vars, showErrors, skip = [
     let control: React.ReactNode
     if (p.enum?.length) {
       control = (
-        <select value={String(v ?? '')} onChange={(e) => set(k, e.target.value === '' ? undefined : p.enum!.find((x) => String(x) === e.target.value))} className={cn(inputCls, 'pr-8')}>
+        <NativeSelect value={String(v ?? '')} onChange={(e) => set(k, e.target.value === '' ? undefined : p.enum!.find((x) => String(x) === e.target.value))} className={cn(inputCls, 'pr-8')}>
           <option value="">{isReq ? 'Choose…' : 'Not set'}</option>
           {p.enum.map((o) => <option key={String(o)} value={String(o)}>{String(o)}</option>)}
-        </select>
+        </NativeSelect>
       )
     } else if (t === 'boolean') {
       control = (
@@ -181,12 +185,12 @@ export function SchemaForm({ schema, value, onChange, vars, showErrors, skip = [
             <div key={i} className="rounded-lg border border-border p-3">
               <div className="mb-2 flex items-center justify-between">
                 <span className="text-meta text-muted-foreground">Item {i + 1}</span>
-                <button type="button" onClick={() => set(k, rows.filter((_, j) => j !== i))} className="text-[13px] font-medium text-muted-foreground transition-colors hover:text-foreground max-md:min-h-11">Remove</button>
+                <Button variant="custom" type="button" onClick={() => set(k, rows.filter((_, j) => j !== i))} className="text-[13px] font-medium text-muted-foreground transition-colors hover:text-foreground max-md:min-h-11">Remove</Button>
               </div>
               <SchemaForm schema={itemSchema} value={row && typeof row === 'object' ? row : {}} onChange={(nv) => set(k, rows.map((r, j) => (j === i ? nv : r)))} vars={vars} showErrors={showErrors} />
             </div>
           ))}
-          <button type="button" onClick={() => set(k, [...rows, {}])} className="self-start text-[13px] font-medium text-muted-foreground transition-colors hover:text-foreground max-md:min-h-11">+ Add item</button>
+          <Button variant="custom" type="button" onClick={() => set(k, [...rows, {}])} className="self-start text-[13px] font-medium text-muted-foreground transition-colors hover:text-foreground max-md:min-h-11">+ Add item</Button>
         </div>
       )
     } else {
@@ -221,10 +225,10 @@ export function SchemaForm({ schema, value, onChange, vars, showErrors, skip = [
       {required.map(field)}
       {optional.length > 0 && (
         <>
-          <button type="button" onClick={() => setMore((m) => !m)} className="flex items-center gap-1.5 self-start text-[13px] font-medium text-muted-foreground transition-colors hover:text-foreground max-md:min-h-11">
+          <Button variant="custom" type="button" onClick={() => setMore((m) => !m)} className="flex items-center gap-1.5 self-start text-[13px] font-medium text-muted-foreground transition-colors hover:text-foreground max-md:min-h-11">
             <ChevronDown className={cn('size-4 transition-transform', more && 'rotate-180')} />
             {more ? 'Hide' : 'Show'} {optional.length} optional {optional.length === 1 ? 'field' : 'fields'}
-          </button>
+          </Button>
           {(more || required.length === 0) && optional.map(field)}
         </>
       )}

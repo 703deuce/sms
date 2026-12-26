@@ -7,6 +7,7 @@ import { CustomerThread } from '@/components/agent-lab/agent-lab-chat'
 import { Button } from '@/components/ui/button'
 import { chatHref } from '@/lib/agent-lab/ops'
 import { cn } from '@/lib/utils'
+import { Textarea } from '@/components/ui/textarea'
 
 /**
  * The docked agent: the SAME regular agent (the same chat backend and tools as /app/agent-lab), opened with this page's context.
@@ -239,9 +240,9 @@ export function AgentPanelProvider({ storeKey, defaultContext, defaultLabel, def
                   <ExternalLink className="size-4" />
                 </Link>
               )}
-              <button type="button" onClick={() => setOpen(false)} className="grid size-8 place-items-center rounded-md text-muted-foreground hover:bg-muted max-md:size-11" aria-label="Close agent panel">
+              <Button variant="custom" type="button" onClick={() => setOpen(false)} className="grid size-8 place-items-center rounded-md text-muted-foreground hover:bg-muted max-md:size-11" aria-label="Close agent panel">
                 <X className="size-4" />
-              </button>
+              </Button>
             </div>
             <div className="flex-1 overflow-y-auto px-4 py-4">
               {visible.length === 0 ? (
@@ -253,9 +254,9 @@ export function AgentPanelProvider({ storeKey, defaultContext, defaultLabel, def
                   <p className="text-sm text-muted-foreground">Tell your agent in plain words. It builds or changes the automation, and you watch it appear on the page.</p>
                   <div className="flex flex-col gap-2">
                     {(chips ?? []).slice(0, 4).map((c) => (
-                      <button key={c} type="button" onClick={() => setDraft(c)} className="rounded-lg border border-border px-3 py-2 text-left text-[13px] text-muted-foreground transition-colors duration-300 hover:border-primary/30 hover:text-foreground max-md:min-h-11">
+                      <Button variant="custom" key={c} type="button" onClick={() => setDraft(c)} className="rounded-lg border border-border px-3 py-2 text-left text-[13px] text-muted-foreground transition-colors duration-300 hover:border-primary/30 hover:text-foreground max-md:min-h-11">
                         {c}
-                      </button>
+                      </Button>
                     ))}
                   </div>
                 </div>
@@ -275,7 +276,7 @@ export function AgentPanelProvider({ storeKey, defaultContext, defaultLabel, def
               }}
             >
               <div className="rounded-lg border border-input bg-background transition-shadow focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/30">
-                <textarea
+                <Textarea
                   ref={inputRef}
                   value={draft}
                   onChange={(e) => setDraft(e.target.value)}
@@ -291,9 +292,9 @@ export function AgentPanelProvider({ storeKey, defaultContext, defaultLabel, def
                 />
                 <div className="flex items-center justify-between px-2 pb-2">
                   {chat.id ? (
-                    <button type="button" onClick={chat.reset} className="px-1 text-xs text-muted-foreground hover:text-foreground">
+                    <Button variant="custom" type="button" onClick={chat.reset} className="px-1 text-xs text-muted-foreground hover:text-foreground">
                       New chat
-                    </button>
+                    </Button>
                   ) : (
                     <span className="px-1 text-xs text-muted-foreground">Enter to send</span>
                   )}

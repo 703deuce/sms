@@ -18,6 +18,7 @@ import { Kpi, KpiGrid, Panel } from '@/components/agent-lab/ops/ops-kit'
 import { OpsCard, OpsError, OpsLoading, OpsPage, Pill } from '@/components/agent-lab/ops/ops-ui'
 import { usePolled } from '@/components/agent-lab/ops/use-ops-data'
 import { useAgents } from './use-team'
+import { NativeSelect } from '@/components/ui/native-select'
 
 type Rule = { id: string; n: number; text: string; topic?: string | null; scope: string; channel: string; updated_at: number }
 type RulesDoc = { items: Rule[]; channels?: string[]; locked_note?: string }
@@ -27,7 +28,7 @@ const when = (t: number | null | undefined) => (t ? formatWhen(fromUnix(t)) : 'â
 
 function ChannelSelect({ value, onChange }: { value: string; onChange: (v: string) => void }) {
   return (
-    <select
+    <NativeSelect
       className="h-9 rounded-md border border-input bg-transparent px-2 text-sm"
       value={value}
       onChange={(e) => onChange(e.target.value)}
@@ -38,7 +39,7 @@ function ChannelSelect({ value, onChange }: { value: string; onChange: (v: strin
           {l}
         </option>
       ))}
-    </select>
+    </NativeSelect>
   )
 }
 

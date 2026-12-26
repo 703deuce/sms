@@ -48,6 +48,7 @@ import { useTheme } from 'next-themes'
 import { DEFAULT_PREFERENCES, applyTheme, loadPreferences, readLocalPreferences, savePreferences, type AgentPreferences, type ThemePreference } from '@/lib/agent-lab/preferences'
 import { loadAgentSchedule } from '@/lib/agent-lab/schedule'
 import { NEW_AGENT_OPEN_EVENT } from '@/components/agent-lab/agent-switcher'
+import { NativeSelect } from '@/components/ui/native-select'
 
 export type AgentSettingsTab =
   | 'soul'
@@ -469,7 +470,7 @@ export function AgentSettingsDrawer({
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-black/40 backdrop-blur-[2px]" data-testid="agent-settings-drawer">
-      <button type="button" className="flex-1 cursor-default" aria-label="Close Agent Settings" onClick={onClose} />
+      <Button variant="custom" type="button" className="flex-1 cursor-default" aria-label="Close Agent Settings" onClick={onClose} />
       <div className="flex h-full w-full max-w-3xl flex-col overflow-hidden border-l border-border bg-white shadow-2xl dark:bg-card">
         <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-3 sm:px-5">
           <div className="flex min-w-0 items-center gap-3">
@@ -646,7 +647,7 @@ export function AgentSettingsDrawer({
                   <label className="text-xs font-semibold uppercase tracking-wider text-foreground">SOUL.md</label>
                   <span className="text-[11px] text-muted-foreground">Role, personality &amp; standing rules</span>
                 </div>
-                <textarea
+                <Textarea
                   data-testid="soul-md-editor"
                   rows={8}
                   disabled={loadingSoul}
@@ -661,7 +662,7 @@ export function AgentSettingsDrawer({
                   <label className="text-xs font-semibold uppercase tracking-wider text-foreground">MEMORY.md</label>
                   <span className="text-[11px] text-muted-foreground">Isolated long-term memory (editable by you &amp; {effectiveAgent.name})</span>
                 </div>
-                <textarea
+                <Textarea
                   data-testid="memory-md-editor"
                   rows={7}
                   disabled={loadingSoul}
@@ -703,7 +704,7 @@ export function AgentSettingsDrawer({
                 {teammates.length > 0 ? (
                   <form onSubmit={(e) => void sendTeammateMessage(e)} className="mt-3 flex flex-col gap-2 rounded-xl border border-border bg-[#f8fafc] p-3" data-testid="teammate-messaging-form">
                     <div className="flex w-full min-w-0 flex-col gap-2">
-                      <select
+                      <NativeSelect
                         value={handoffTarget}
                         onChange={(e) => setHandoffTarget(e.target.value)}
                         aria-label="Select teammate"
@@ -715,9 +716,9 @@ export function AgentSettingsDrawer({
                             {t.name}{t.role ? ` (${t.role})` : ''}
                           </option>
                         ))}
-                      </select>
+                      </NativeSelect>
                       <div className="flex w-full min-w-0 items-center gap-2">
-                      <input
+                      <Input
                         type="text"
                         value={handoffMsg}
                         onChange={(e) => setHandoffMsg(e.target.value)}
@@ -935,7 +936,7 @@ export function AgentSettingsDrawer({
                 <form onSubmit={(e) => void handleCreateRoutine(e)} className="space-y-2.5 rounded-xl border border-border bg-[#f8fafc] p-3" data-testid="new-schedule-form">
                   <p className="text-xs font-semibold text-foreground">New Schedule / Routine</p>
                   <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                    <input
+                    <Input
                       type="text"
                       value={newRoutineTitle}
                       onChange={(e) => setNewRoutineTitle(e.target.value)}
@@ -944,7 +945,7 @@ export function AgentSettingsDrawer({
                       data-testid="schedule-title-input"
                       className="h-9 rounded-lg border border-border bg-white px-3 text-xs text-foreground outline-none focus:border-primary"
                     />
-                    <select
+                    <NativeSelect
                       value={newRoutineCadence}
                       onChange={(e) => setNewRoutineCadence(e.target.value)}
                       aria-label="Schedule cadence"
@@ -956,10 +957,10 @@ export function AgentSettingsDrawer({
                       <option value="0 9 * * 1-5">Weekdays · 9:00 AM</option>
                       <option value="0 9 * * 1">Weekly · Mon 9:00 AM</option>
                       <option value="custom">Custom cron…</option>
-                    </select>
+                    </NativeSelect>
                   </div>
                   {newRoutineCadence === 'custom' ? (
-                    <input
+                    <Input
                       type="text"
                       value={newRoutineCustomCron}
                       onChange={(e) => setNewRoutineCustomCron(e.target.value)}
@@ -968,7 +969,7 @@ export function AgentSettingsDrawer({
                       className="h-9 w-full rounded-lg border border-border bg-white px-3 font-mono text-xs text-foreground outline-none focus:border-primary"
                     />
                   ) : null}
-                  <textarea
+                  <Textarea
                     rows={2}
                     value={newRoutinePrompt}
                     onChange={(e) => setNewRoutinePrompt(e.target.value)}

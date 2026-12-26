@@ -5,6 +5,8 @@ import { Check, KeyRound, Loader2, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { auto } from './api'
+import { NativeSelect } from '@/components/ui/native-select'
+import { Input } from '@/components/ui/input'
 
 type AiKeyStatus = { set: boolean; provider: string | null; last4: string | null; base_url: string | null; model: string | null; verified: boolean; verify_error: string | null; updated_at: string | null; providers: string[] }
 
@@ -103,24 +105,24 @@ export function AiKeySection() {
           <div className="grid gap-3 sm:grid-cols-[10rem_1fr]">
             <label className="grid gap-1">
               <span className="text-[13px] text-muted-foreground">Provider</span>
-              <select value={provider} onChange={(e) => setProvider(e.target.value)} className={inputCls}>
+              <NativeSelect value={provider} onChange={(e) => setProvider(e.target.value)} className={inputCls}>
                 {(status.providers.length ? status.providers : ALL_PROVIDERS).map((p) => <option key={p} value={p}>{PROVIDER_LABEL[p] ?? p}</option>)}
-              </select>
+              </NativeSelect>
             </label>
             <label className="grid gap-1">
               <span className="text-[13px] text-muted-foreground">{status.set ? 'Replace with a new key' : 'Your key'}</span>
-              <input type="password" value={key} onChange={(e) => setKey(e.target.value)} placeholder={status.set ? 'Paste a new key to replace the saved one' : 'Paste your key'} autoComplete="off" spellCheck={false} className={inputCls} />
+              <Input type="password" value={key} onChange={(e) => setKey(e.target.value)} placeholder={status.set ? 'Paste a new key to replace the saved one' : 'Paste your key'} autoComplete="off" spellCheck={false} className={inputCls} />
             </label>
           </div>
           {compatible && (
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="grid gap-1">
                 <span className="text-[13px] text-muted-foreground">Provider address</span>
-                <input type="text" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="https://openrouter.ai/api/v1" autoComplete="off" spellCheck={false} className={inputCls} />
+                <Input type="text" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="https://openrouter.ai/api/v1" autoComplete="off" spellCheck={false} className={inputCls} />
               </label>
               <label className="grid gap-1">
                 <span className="text-[13px] text-muted-foreground">Model name</span>
-                <input type="text" value={model} onChange={(e) => setModel(e.target.value)} placeholder="The exact model name" autoComplete="off" spellCheck={false} className={inputCls} />
+                <Input type="text" value={model} onChange={(e) => setModel(e.target.value)} placeholder="The exact model name" autoComplete="off" spellCheck={false} className={inputCls} />
               </label>
               <p className="text-[13px] text-muted-foreground sm:col-span-2">For any provider that speaks the OpenAI format — OpenRouter, Groq, Together, DeepSeek and similar. We test the key with one small call when you save.</p>
             </div>

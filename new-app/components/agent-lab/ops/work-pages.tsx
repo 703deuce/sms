@@ -55,6 +55,8 @@ import { calItemOwned, useRunFlags, useWeekStats, type CalItem } from './use-wee
 import { OpsCard, OpsEmpty, OpsError, OpsLoading, OpsPage, Pill, SectionHeading } from './ops-ui'
 import { NEEDS_YOU_CHANGED, useOverview, usePolled } from './use-ops-data'
 import { approvalContract, blockedContract, changeContract, finishedContract, questionContract, type SurfaceContract } from '@/lib/agent-lab/needs-you-contract'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 
 const chatLink = cn(buttonVariants({ variant: 'outline', size: 'sm' }))
 
@@ -129,14 +131,14 @@ function QuestionCard({ q, onAnswered }: { q: OpsQuestion; onAnswered: () => voi
       {q.choices.length > 0 && (
         <div className="flex flex-wrap gap-2">
           {q.choices.map((c) => (
-            <button key={c} type="button" disabled={busy} onClick={() => void send(c)} className={buttonVariants({ variant: 'secondary', size: 'sm' })}>
+            <Button variant="custom" key={c} type="button" disabled={busy} onClick={() => void send(c)} className={buttonVariants({ variant: 'secondary', size: 'sm' })}>
               {c}
-            </button>
+            </Button>
           ))}
         </div>
       )}
       <div className="flex gap-2">
-        <input
+        <Input
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
@@ -145,9 +147,9 @@ function QuestionCard({ q, onAnswered }: { q: OpsQuestion; onAnswered: () => voi
           placeholder="Type an answer"
           className="h-8 min-w-0 flex-1 rounded-lg border border-input bg-transparent px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
         />
-        <button type="button" disabled={busy || !text.trim()} onClick={() => void send(text)} className={buttonVariants({ size: 'sm' })}>
+        <Button variant="custom" type="button" disabled={busy || !text.trim()} onClick={() => void send(text)} className={buttonVariants({ size: 'sm' })}>
           Send
-        </button>
+        </Button>
       </div>
       {err && <p className="text-xs text-destructive">{err}</p>}
       <p className="text-[11px] text-muted-foreground">Asked {formatWhen(q.createdAt)}</p>
@@ -200,17 +202,17 @@ function ApprovalCard({ a, onDone }: { a: Approval; onDone: () => void }) {
         <div className="grid grid-cols-2 gap-2 sm:max-w-sm">
           <label className="text-xs text-muted-foreground">
             Per action, USD
-            <input type="number" min="0" value={perAction} onChange={(e) => setPerAction(e.target.value)} className="mt-1 h-8 w-full rounded-lg border border-input bg-transparent px-2 text-sm text-foreground" />
+            <Input type="number" min="0" value={perAction} onChange={(e) => setPerAction(e.target.value)} className="mt-1 h-8 w-full rounded-lg border border-input bg-transparent px-2 text-sm text-foreground" />
           </label>
           <label className="text-xs text-muted-foreground">
             Per month, USD
-            <input type="number" min="0" value={perMonth} onChange={(e) => setPerMonth(e.target.value)} className="mt-1 h-8 w-full rounded-lg border border-input bg-transparent px-2 text-sm text-foreground" />
+            <Input type="number" min="0" value={perMonth} onChange={(e) => setPerMonth(e.target.value)} className="mt-1 h-8 w-full rounded-lg border border-input bg-transparent px-2 text-sm text-foreground" />
           </label>
         </div>
       )}
       <div className="flex flex-wrap gap-2">
         {choices.map((c) => (
-          <button
+          <Button variant="custom"
             key={c.id}
             type="button"
             disabled={busy}
@@ -218,7 +220,7 @@ function ApprovalCard({ a, onDone }: { a: Approval; onDone: () => void }) {
             className={buttonVariants({ variant: c.id === 'once' ? 'default' : c.id === 'deny' ? 'ghost' : 'outline', size: 'sm' })}
           >
             {c.label}
-          </button>
+          </Button>
         ))}
       </div>
       {err && <p className="text-xs text-destructive">{err}</p>}
@@ -247,12 +249,12 @@ function ChangeCard({ c, onDone }: { c: PendingChange; onDone: () => void }) {
       </div>
       <SurfaceLines contract={changeContract(c.summary)} />
       <div className="flex flex-wrap gap-2">
-        <button type="button" disabled={busy} onClick={() => void go('confirm')} className={buttonVariants({ size: 'sm' })}>
+        <Button variant="custom" type="button" disabled={busy} onClick={() => void go('confirm')} className={buttonVariants({ size: 'sm' })}>
           Confirm
-        </button>
-        <button type="button" disabled={busy} onClick={() => void go('reject')} className={buttonVariants({ variant: 'ghost', size: 'sm' })}>
+        </Button>
+        <Button variant="custom" type="button" disabled={busy} onClick={() => void go('reject')} className={buttonVariants({ variant: 'ghost', size: 'sm' })}>
           Keep as is
-        </button>
+        </Button>
       </div>
     </OpsCard>
   )
@@ -544,7 +546,7 @@ function ResponsibilityCard({ r, status, lastRun, onChanged }: { r: OpsRoutine; 
         </div>
       </dl>
       <div className="flex items-center justify-between gap-3">
-        <button
+        <Button variant="custom"
           type="button"
           onClick={() => {
             setOpen(!open)
@@ -555,7 +557,7 @@ function ResponsibilityCard({ r, status, lastRun, onChanged }: { r: OpsRoutine; 
         >
           <ChevronDown className={cn('size-3.5 transition-transform', open && 'rotate-180')} />
           {open ? 'Less' : 'More'}
-        </button>
+        </Button>
         {status !== 'finished' && (
           <label className="flex items-center gap-2 text-xs text-muted-foreground">
             {r.paused ? 'Paused' : 'On'}
@@ -590,21 +592,21 @@ function ResponsibilityCard({ r, status, lastRun, onChanged }: { r: OpsRoutine; 
               Change it in words
             </label>
             <div className="flex gap-2">
-              <input
+              <Input
                 id={`edit-${r.id}`}
                 value={draft}
                 onChange={(e) => setDraft(e.target.value)}
                 placeholder="make it 9am instead"
                 className="h-8 min-w-0 flex-1 rounded-lg border border-input bg-transparent px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
               />
-              <button
+              <Button variant="custom"
                 type="button"
                 disabled={busy || !draft.trim()}
                 onClick={() => void run(() => gbPost<Preview>(`responsibilities/${id}/preview`, { instruction: draft.trim() })).then((p) => p && setPreview(p))}
                 className={buttonVariants({ variant: 'outline', size: 'sm' })}
               >
                 Preview
-              </button>
+              </Button>
             </div>
           </div>
           {preview && (
@@ -621,7 +623,7 @@ function ResponsibilityCard({ r, status, lastRun, onChanged }: { r: OpsRoutine; 
                 </p>
               )}
               <div className="flex gap-2">
-                <button
+                <Button variant="custom"
                   type="button"
                   disabled={busy}
                   onClick={() =>
@@ -637,10 +639,10 @@ function ResponsibilityCard({ r, status, lastRun, onChanged }: { r: OpsRoutine; 
                   className={buttonVariants({ size: 'xs' })}
                 >
                   Apply
-                </button>
-                <button type="button" onClick={() => setPreview(null)} className={buttonVariants({ variant: 'ghost', size: 'xs' })}>
+                </Button>
+                <Button variant="custom" type="button" onClick={() => setPreview(null)} className={buttonVariants({ variant: 'ghost', size: 'xs' })}>
                   Cancel
-                </button>
+                </Button>
               </div>
             </div>
           )}
@@ -660,7 +662,7 @@ function ResponsibilityCard({ r, status, lastRun, onChanged }: { r: OpsRoutine; 
               <div className="flex items-center justify-between">
                 <p className="text-xs font-medium text-muted-foreground">Version history</p>
                 {versions.length > 1 && (
-                  <button
+                  <Button variant="custom"
                     type="button"
                     disabled={busy}
                     onClick={() =>
@@ -674,7 +676,7 @@ function ResponsibilityCard({ r, status, lastRun, onChanged }: { r: OpsRoutine; 
                     className={buttonVariants({ variant: 'ghost', size: 'xs' })}
                   >
                     Undo last change
-                  </button>
+                  </Button>
                 )}
               </div>
               <ul className="flex flex-col gap-1 text-xs">
@@ -1002,7 +1004,7 @@ export function ActivityPage() {
                       const line = i.warning ? plainError(i.warning) : i.grouped && i.grouped.count > 1 ? `${i.grouped.count} checks found nothing new` : stripMd(plainSummary(i.summary)).split('\n')[0]
                       return (
                         <li key={i.run_id} className="border-b border-border/70 last:border-0">
-                          <button type="button" onClick={() => setOpen(i)} className="group flex w-full items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-muted/40">
+                          <Button variant="custom" type="button" onClick={() => setOpen(i)} className="group flex w-full items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-muted/40">
                             <span className="relative mt-1.5 flex flex-col items-center">
                               <Dot tone={st.tone} className="ring-4 ring-card" />
                             </span>
@@ -1034,7 +1036,7 @@ export function ActivityPage() {
                                 {new Date((i.at ?? i.created_at ?? 0) * 1000).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}
                               </span>
                             </span>
-                          </button>
+                          </Button>
                         </li>
                       )
                     })}
@@ -1124,15 +1126,15 @@ export function CalendarPage() {
     <OpsPage agentScoped icon={CalendarDays} title="Agent calendar" description="What your agent did and what's coming up. Completed runs are solid; upcoming runs are outlined.">
       <Toolbar>
         <div className="flex items-center gap-1.5">
-          <button type="button" aria-label={month ? 'Previous month' : 'Previous week'} onClick={() => setOffset(offset - 1)} className={buttonVariants({ variant: 'outline', size: 'icon-sm' })}>
+          <Button variant="custom" type="button" aria-label={month ? 'Previous month' : 'Previous week'} onClick={() => setOffset(offset - 1)} className={buttonVariants({ variant: 'outline', size: 'icon-sm' })}>
             <ChevronLeft />
-          </button>
-          <button type="button" onClick={() => setOffset(0)} className={buttonVariants({ variant: 'outline', size: 'sm' })}>
+          </Button>
+          <Button variant="custom" type="button" onClick={() => setOffset(0)} className={buttonVariants({ variant: 'outline', size: 'sm' })}>
             Today
-          </button>
-          <button type="button" aria-label={month ? 'Next month' : 'Next week'} onClick={() => setOffset(offset + 1)} className={buttonVariants({ variant: 'outline', size: 'icon-sm' })}>
+          </Button>
+          <Button variant="custom" type="button" aria-label={month ? 'Next month' : 'Next week'} onClick={() => setOffset(offset + 1)} className={buttonVariants({ variant: 'outline', size: 'icon-sm' })}>
             <ChevronRight />
-          </button>
+          </Button>
           <span className="ml-2 text-base font-semibold">
             {month
               ? monthStart.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })
@@ -1140,7 +1142,7 @@ export function CalendarPage() {
           </span>
         </div>
         <div className="ml-auto flex flex-wrap items-center gap-2">
-          <button
+          <Button variant="custom"
             type="button"
             aria-pressed={showCalls}
             onClick={() => setShowCalls(!showCalls)}
@@ -1149,7 +1151,7 @@ export function CalendarPage() {
             <Phone className="size-3.5" />
             Call follow-ups
             {showCalls && cal.data ? <span className="tabular-nums">· {callCount}</span> : null}
-          </button>
+          </Button>
           <Segmented
             value={view}
             onChange={(v) => {
@@ -1192,7 +1194,7 @@ export function CalendarPage() {
                   const warn = mine.filter((e) => e.kind === 'warning').length
                   const todayWeek = startOfWeek(new Date()).getTime()
                   return (
-                    <button
+                    <Button variant="custom"
                       key={key}
                       type="button"
                       aria-label={`${d.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}: ${mine.length} item${mine.length === 1 ? '' : 's'}. Open this week`}
@@ -1227,7 +1229,7 @@ export function CalendarPage() {
                           {warn > 0 && <span className="rounded bg-warning/15 px-1 text-[10px] font-medium text-warning">{warn} warning</span>}
                         </span>
                       )}
-                    </button>
+                    </Button>
                   )
                 })}
               </div>
@@ -1258,18 +1260,18 @@ export function CalendarPage() {
                           return (
                             <li key={e.key}>
                               {/* U37-03: an event opens its details (the run, when it has one) instead of doing nothing. */}
-                              <button type="button" title={`${st.label} · ${e.title}`} onClick={() => setOpenRow(e)} className={cn('w-full rounded-md border-l-2 px-1.5 py-1 text-left text-[11px] leading-tight transition hover:brightness-95', st.cls)}>
+                              <Button variant="custom" type="button" title={`${st.label} · ${e.title}`} onClick={() => setOpenRow(e)} className={cn('w-full rounded-md border-l-2 px-1.5 py-1 text-left text-[11px] leading-tight transition hover:brightness-95', st.cls)}>
                                 <span className="block text-[10px] text-muted-foreground tabular-nums">{time(e.at)}</span>
                                 <span className="line-clamp-2 font-medium">{e.title}</span>
-                              </button>
+                              </Button>
                             </li>
                           )
                         })}
                         {mine.length > 7 && (
                           <li>
-                            <button type="button" onClick={() => setExpanded(expanded === key ? null : key)} className="w-full rounded-md px-1.5 py-1 text-left text-[11px] font-medium text-primary hover:bg-primary/10">
+                            <Button variant="custom" type="button" onClick={() => setExpanded(expanded === key ? null : key)} className="w-full rounded-md px-1.5 py-1 text-left text-[11px] font-medium text-primary hover:bg-primary/10">
                               {expanded === key ? 'Show less' : `+${mine.length - 7} more`}
-                            </button>
+                            </Button>
                           </li>
                         )}
                       </ul>
@@ -1289,12 +1291,12 @@ export function CalendarPage() {
                         const st = CAL_STYLE[e.kind] ?? CAL_STYLE.completed
                         return (
                           <li key={e.key}>
-                            <button type="button" onClick={() => setOpenRow(e)} className="flex w-full items-center gap-3 px-4 py-2.5 text-left text-sm transition hover:bg-muted/40">
+                            <Button variant="custom" type="button" onClick={() => setOpenRow(e)} className="flex w-full items-center gap-3 px-4 py-2.5 text-left text-sm transition hover:bg-muted/40">
                               <span className="w-16 shrink-0 text-xs text-muted-foreground tabular-nums">{time(e.at)}</span>
                               <Dot tone={st.tone} />
                               <span className="min-w-0 flex-1 truncate">{e.title}</span>
                               <Pill tone={st.tone}>{st.label}</Pill>
-                            </button>
+                            </Button>
                           </li>
                         )
                       })}
@@ -1405,14 +1407,14 @@ function AssignmentCard({ r, onOpen }: { r: OpsRun; onOpen: () => void }) {
   const st = RUN_STATE_LABEL[runState(r.status)]
   const line = r.error ? plainError(r.error) : plainSummary(r.progress)
   return (
-    <button type="button" onClick={onOpen} className={cn('w-full rounded-lg border border-l-[3px] border-border bg-card p-3 text-left shadow-xs transition hover:-translate-y-px hover:border-foreground/15', TONE_BAR[st.tone])}>
+    <Button variant="custom" type="button" onClick={onOpen} className={cn('w-full rounded-lg border border-l-[3px] border-border bg-card p-3 text-left shadow-xs transition hover:-translate-y-px hover:border-foreground/15', TONE_BAR[st.tone])}>
       <p className="line-clamp-2 text-sm font-medium">{displayName(r.title) || 'Task'}</p>
       {line && <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{line}</p>}
       <div className="mt-2 flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
         <span>{formatWhen(r.finishedAt ?? r.startedAt ?? r.createdAt)}</span>
         {runState(r.status) === 'working' && <Loader2 className="size-3 animate-spin text-primary" />}
       </div>
-    </button>
+    </Button>
   )
 }
 

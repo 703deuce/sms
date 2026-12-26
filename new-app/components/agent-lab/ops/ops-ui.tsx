@@ -14,6 +14,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { displayName, formatWhen, type Tone } from '@/lib/agent-lab/ops'
 import { cn } from '@/lib/utils'
 import { usePolled } from './use-ops-data'
+import { Button } from '@/components/ui/button'
 
 type Note = { id: number; kind: string; title: string; body: string; createdAt: string; read: boolean }
 
@@ -141,6 +142,7 @@ export function Pill({ tone, children }: { tone: Tone; children: React.ReactNode
 export function OpsCard({ className, children }: { className?: string; children: React.ReactNode }) {
   return (
     <div
+      data-harbor="ops-card"
       className={cn(
         'rounded-card border border-border bg-card p-5 transition-[border-color,box-shadow] duration-300 hover:border-primary/20',
         className,
@@ -192,9 +194,9 @@ export function OpsError({ message, onRetry }: { message: string; onRetry?: () =
     <div className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm">
       <span>Couldn&apos;t load this right now. {message}</span>
       {onRetry && (
-        <button type="button" onClick={onRetry} className={buttonVariants({ variant: 'outline', size: 'sm' })}>
+        <Button variant="custom" type="button" onClick={onRetry} className={buttonVariants({ variant: 'outline', size: 'sm' })}>
           Try again
-        </button>
+        </Button>
       )}
     </div>
   )

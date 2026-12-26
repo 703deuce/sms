@@ -169,7 +169,7 @@ function FileTreeSection({
         const dirOpen = openDirs[node.path] ?? true
         return (
           <div key={`d-${node.path}`}>
-            <button
+            <Button variant="custom"
               type="button"
               onClick={() => setOpenDirs((prev) => ({ ...prev, [node.path]: !dirOpen }))}
               style={{ paddingLeft: `${8 + depth * 12}px` }}
@@ -178,7 +178,7 @@ function FileTreeSection({
               {dirOpen ? <ChevronDown className="size-3 shrink-0 text-slate-400" /> : <ChevronRight className="size-3 shrink-0 text-slate-400" />}
               {dirOpen ? <FolderOpen className="size-3.5 shrink-0 text-amber-500" /> : <Folder className="size-3.5 shrink-0 text-amber-500" />}
               <span className="truncate">{node.name}</span>
-            </button>
+            </Button>
             {dirOpen ? <div>{renderNodes(node.children, depth + 1)}</div> : null}
           </div>
         )
@@ -194,7 +194,7 @@ function FileTreeSection({
             active ? 'bg-blue-50 text-blue-900 dark:bg-blue-950/40 dark:text-blue-100' : 'hover:bg-slate-100/80 dark:hover:bg-muted/40',
           )}
         >
-          <button
+          <Button variant="custom"
             type="button"
             onClick={() => onSelectFile(f)}
             data-testid={`agent-file-row-${f.name}`}
@@ -203,7 +203,7 @@ function FileTreeSection({
             {fileTypeIcon(node.name)}
             <span className="truncate text-[11.5px] font-medium">{node.name}</span>
             {f.size ? <span className="ml-auto shrink-0 text-[10px] text-slate-400">{formatBytes(f.size)}</span> : null}
-          </button>
+          </Button>
           <CopyAction
             text={f.name}
             label={'Copy file path ' + node.name}
@@ -225,7 +225,7 @@ function FileTreeSection({
 
   return (
     <div className="rounded-lg border border-slate-200/80 bg-white dark:border-border dark:bg-card">
-      <button
+      <Button variant="custom"
         type="button"
         onClick={() => setOpen((v) => !v)}
         className="flex w-full items-center justify-between gap-2 px-2.5 py-2 text-left text-[11.5px] font-semibold text-slate-800 hover:bg-slate-50/80 dark:text-foreground dark:hover:bg-muted/30"
@@ -238,7 +238,7 @@ function FileTreeSection({
         <Badge variant="secondary" className="h-4 px-1.5 text-[10px] font-medium">
           {total}
         </Badge>
-      </button>
+      </Button>
       {open ? (
         <div className="border-t border-slate-100 px-1 py-1.5 dark:border-border/60">
           {nodes.length === 0 ? (
@@ -558,7 +558,7 @@ export function AgentWorkspaceDock({
 
                 {/* Visual summary of recent workspace deliverables / active items */}
                 <div className="grid grid-cols-2 gap-2">
-                  <button
+                  <Button variant="custom"
                     type="button"
                     onClick={() => onTabChange('files')}
                     className="flex flex-col items-start gap-1 rounded-xl border border-slate-200/80 bg-white p-2.5 text-left transition hover:border-blue-300 hover:bg-blue-50/30 dark:border-border dark:bg-card"
@@ -569,8 +569,8 @@ export function AgentWorkspaceDock({
                     <span className="text-[10.5px] text-slate-500">
                       {uploadedFiles.length} uploaded · {agentFiles.length} returned
                     </span>
-                  </button>
-                  <button
+                  </Button>
+                  <Button variant="custom"
                     type="button"
                     onClick={() => onTabChange('screen')}
                     className="flex flex-col items-start gap-1 rounded-xl border border-slate-200/80 bg-white p-2.5 text-left transition hover:border-blue-300 hover:bg-blue-50/30 dark:border-border dark:bg-card"
@@ -581,20 +581,20 @@ export function AgentWorkspaceDock({
                     <span className="text-[10.5px] text-slate-500">
                       {computerActive ? 'Active now' : 'Idle — click to view'}
                     </span>
-                  </button>
+                  </Button>
                 </div>
 
                 {agentFiles.length > 0 ? (
                   <div className="rounded-xl border border-slate-200/80 bg-white p-2.5 dark:border-border dark:bg-card">
                     <div className="mb-1.5 flex items-center justify-between">
                       <p className="text-[10.5px] font-semibold tracking-wider text-slate-500 uppercase">Latest from {agentName}</p>
-                      <button type="button" onClick={() => onTabChange('files')} className="text-[10.5px] font-medium text-blue-600 hover:underline">
+                      <Button variant="custom" type="button" onClick={() => onTabChange('files')} className="text-[10.5px] font-medium text-blue-600 hover:underline">
                         Open tree
-                      </button>
+                      </Button>
                     </div>
                     <div className="space-y-1">
                       {agentFiles.slice(0, 4).map((f) => (
-                        <button
+                        <Button variant="custom"
                           key={f.name}
                           type="button"
                           onClick={() => {
@@ -606,7 +606,7 @@ export function AgentWorkspaceDock({
                           {fileTypeIcon(f.name)}
                           <span className="truncate font-medium text-slate-800 dark:text-foreground">{f.name.split('/').pop()}</span>
                           {f.size ? <span className="ml-auto shrink-0 text-[10px] text-slate-400">{formatBytes(f.size)}</span> : null}
-                        </button>
+                        </Button>
                       ))}
                     </div>
                   </div>

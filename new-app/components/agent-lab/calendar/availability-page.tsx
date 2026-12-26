@@ -10,6 +10,7 @@ import { DOW, hm, prettyDate, ymd } from '@/lib/calendar/format'
 import type { BookingType, Override, Schedule, TimeOff } from '@/lib/calendar/types'
 import { CalFrame, inputCls } from './cal-frame'
 import { FieldRow, Modal } from './cal-dialogs'
+import { Input } from '@/components/ui/input'
 
 export function AvailabilityPage() {
   const schedules = useCal<{ items: Schedule[] }>('schedules', ['schedule'])
@@ -70,7 +71,7 @@ export function AvailabilityPage() {
         {schedItems.length > 1 && (
           <div className="flex flex-wrap gap-2" role="tablist" aria-label="Schedules">
             {schedItems.map((sc) => (
-              <button
+              <Button variant="custom"
                 key={sc.id}
                 type="button"
                 role="tab"
@@ -80,7 +81,7 @@ export function AvailabilityPage() {
               >
                 <span className="block text-sm font-medium">{sc.name}</span>
                 {types.data && <span className="block text-meta text-muted-foreground">Used by {typesFor(sc).length} booking type{typesFor(sc).length === 1 ? '' : 's'}</span>}
-              </button>
+              </Button>
             ))}
           </div>
         )}
@@ -110,19 +111,19 @@ export function AvailabilityPage() {
                     <div className="flex flex-col gap-2">
                       {ranges.map((range, ri) => (
                         <div key={ri} className="flex items-center gap-2">
-                          <input type="time" className={inputCls + ' w-32'} value={range[0]} onChange={(e) => void setWeekly(dow, ranges.map((r, j) => (j === ri ? [e.target.value, r[1]] as [string, string] : r)))} />
+                          <Input type="time" className={inputCls + ' w-32'} value={range[0]} onChange={(e) => void setWeekly(dow, ranges.map((r, j) => (j === ri ? [e.target.value, r[1]] as [string, string] : r)))} />
                           <span className="text-muted-foreground">to</span>
-                          <input type="time" className={inputCls + ' w-32'} value={range[1]} onChange={(e) => void setWeekly(dow, ranges.map((r, j) => (j === ri ? [r[0], e.target.value] as [string, string] : r)))} />
+                          <Input type="time" className={inputCls + ' w-32'} value={range[1]} onChange={(e) => void setWeekly(dow, ranges.map((r, j) => (j === ri ? [r[0], e.target.value] as [string, string] : r)))} />
                           {ranges.length > 1 && (
-                            <button type="button" aria-label="Remove these hours" title="Remove these hours" className="grid size-8 place-items-center text-muted-foreground hover:text-destructive" onClick={() => void setWeekly(dow, ranges.filter((_, j) => j !== ri))}>
+                            <Button variant="custom" type="button" aria-label="Remove these hours" title="Remove these hours" className="grid size-8 place-items-center text-muted-foreground hover:text-destructive" onClick={() => void setWeekly(dow, ranges.filter((_, j) => j !== ri))}>
                               <X className="size-4" />
-                            </button>
+                            </Button>
                           )}
                         </div>
                       ))}
-                      <button type="button" className="flex items-center gap-1 self-start text-sm text-primary" onClick={addRange}>
+                      <Button variant="custom" type="button" className="flex items-center gap-1 self-start text-sm text-primary" onClick={addRange}>
                         <Plus className="size-4" /> Add hours
-                      </button>
+                      </Button>
                     </div>
                   ) : (
                     <span className="pt-2 text-sm text-muted-foreground">Unavailable</span>
@@ -249,7 +250,7 @@ function OverrideDialog({ tz, onClose, onSave }: { tz: string; onClose: () => vo
       }
     >
       <FieldRow label="Date">
-        <input type="date" className={inputCls} value={date} onChange={(e) => setDate(e.target.value)} />
+        <Input type="date" className={inputCls} value={date} onChange={(e) => setDate(e.target.value)} />
       </FieldRow>
       <fieldset className="flex flex-col">
         <label className="flex h-10 cursor-pointer items-center gap-2 text-sm">
@@ -263,9 +264,9 @@ function OverrideDialog({ tz, onClose, onSave }: { tz: string; onClose: () => vo
       </fieldset>
       {mode === 'hours' && (
         <div className="flex items-center gap-2">
-          <input type="time" aria-label="From" className={inputCls} value={from} onChange={(e) => setFrom(e.target.value)} />
+          <Input type="time" aria-label="From" className={inputCls} value={from} onChange={(e) => setFrom(e.target.value)} />
           <span className="text-sm text-muted-foreground">to</span>
-          <input type="time" aria-label="To" className={inputCls} value={to} onChange={(e) => setTo(e.target.value)} />
+          <Input type="time" aria-label="To" className={inputCls} value={to} onChange={(e) => setTo(e.target.value)} />
         </div>
       )}
       {err && <p role="alert" className="text-sm text-destructive">{err}</p>}
@@ -312,10 +313,10 @@ function TimeOffDialog({ tz, onClose, onSave }: { tz: string; onClose: () => voi
     >
       <div className="grid grid-cols-2 gap-3">
         <FieldRow label="From">
-          <input type="date" className={inputCls} value={start} onChange={(e) => (setStart(e.target.value), end < e.target.value && setEnd(e.target.value))} />
+          <Input type="date" className={inputCls} value={start} onChange={(e) => (setStart(e.target.value), end < e.target.value && setEnd(e.target.value))} />
         </FieldRow>
         <FieldRow label="Through">
-          <input type="date" className={inputCls} value={end} min={start} onChange={(e) => setEnd(e.target.value)} />
+          <Input type="date" className={inputCls} value={end} min={start} onChange={(e) => setEnd(e.target.value)} />
         </FieldRow>
       </div>
       <label className="flex items-center gap-2 text-sm">
@@ -324,13 +325,13 @@ function TimeOffDialog({ tz, onClose, onSave }: { tz: string; onClose: () => voi
       </label>
       {!allDay && (
         <div className="flex items-center gap-2">
-          <input type="time" aria-label="Start time" className={inputCls} value={from} onChange={(e) => setFrom(e.target.value)} />
+          <Input type="time" aria-label="Start time" className={inputCls} value={from} onChange={(e) => setFrom(e.target.value)} />
           <span className="text-sm text-muted-foreground">to</span>
-          <input type="time" aria-label="End time" className={inputCls} value={to} onChange={(e) => setTo(e.target.value)} />
+          <Input type="time" aria-label="End time" className={inputCls} value={to} onChange={(e) => setTo(e.target.value)} />
         </div>
       )}
       <FieldRow label="Reason (optional)">
-        <input className={inputCls} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Vacation, holiday…" />
+        <Input className={inputCls} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Vacation, holiday…" />
       </FieldRow>
       {err && <p role="alert" className="text-sm text-destructive">{err}</p>}
     </Modal>

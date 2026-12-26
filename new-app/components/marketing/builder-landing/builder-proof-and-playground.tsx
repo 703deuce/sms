@@ -6,6 +6,7 @@ import { ArrowRight, CheckCircle2, Monitor, MousePointerClick, Smartphone, Spark
 import { cn } from '../../../lib/utils'
 import { HarborBrowserFrame } from '../shared/harbor-primitives'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 
 type ShowcaseCategory = 'all' | 'saas' | 'website' | 'booking' | 'store' | '3d'
 
@@ -426,7 +427,7 @@ export function BuilderProofAndPlayground() {
                       {activePreset.label}
                     </span>
                     {editingTitle ? (
-                      <input
+                      <Input
                         type="text"
                         value={titleDraft}
                         autoFocus

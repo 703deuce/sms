@@ -11,6 +11,7 @@ import { cal, useCal } from '@/lib/calendar/client'
 import type { CalConnection, Settings } from '@/lib/calendar/types'
 import { CalFrame, inputCls } from './cal-frame'
 import { NotificationsSettings } from './notifications-settings'
+import { Input } from '@/components/ui/input'
 
 export function SettingsPage() {
   const { data, error, loading, reload } = useCal<Settings>('settings', ['settings'])
@@ -81,7 +82,7 @@ export function SettingsPage() {
         </div>
         <SettingsGroup title="Business & booking page" description="What customers see when they book with you. The name and logo are your business profile — the same ones used on invoices, reviews and texts.">
           <SettingsRow label="Business name">
-            <input aria-label="Business name" className={inputCls + ' w-64 max-w-[70vw]'} value={s.business_name ?? ''} onChange={(e) => setS({ ...s, business_name: e.target.value })} onBlur={() => void save()} />
+            <Input aria-label="Business name" className={inputCls + ' w-64 max-w-[70vw]'} value={s.business_name ?? ''} onChange={(e) => setS({ ...s, business_name: e.target.value })} onBlur={() => void save()} />
           </SettingsRow>
           <SettingsRow
             label="Booking address"
@@ -95,7 +96,7 @@ export function SettingsPage() {
           >
             <div className="flex items-center gap-2">
               <span className="whitespace-nowrap text-sm text-muted-foreground">{baseUrl}/</span>
-              <input aria-label="Booking address" className={inputCls + ' w-44 max-w-[50vw]'} value={s.business_slug ?? ''} onChange={(e) => setS({ ...s, business_slug: e.target.value })} onBlur={() => void save()} />
+              <Input aria-label="Booking address" className={inputCls + ' w-44 max-w-[50vw]'} value={s.business_slug ?? ''} onChange={(e) => setS({ ...s, business_slug: e.target.value })} onBlur={() => void save()} />
             </div>
           </SettingsRow>
           <SettingsRow label="Logo" description="Shown on your booking page.">

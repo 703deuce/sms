@@ -5,6 +5,8 @@ import { Blocks, Clock, GitFork, MousePointerClick, Move, Play, Search, Zap, typ
 import { cn } from '@/lib/utils'
 import type { Catalog, StepDef, TriggerDef } from './types'
 import { KIND_CHIP, STEP_ICON, stepKind, triggerIcon } from './ui'
+import { Input } from '@/components/ui/input'
+import { Button } from '@/components/ui/button'
 
 export type DragItem = { kind: 'step' | 'trigger'; type: string }
 
@@ -181,13 +183,13 @@ export function Palette({ cat, onAdd, onPickTrigger, onOpenApps, onDragItem }: {
         </p>
         <div className="mt-2.5 flex items-center gap-2 rounded-lg border border-border bg-background px-2.5">
           <Search className="size-3.5 shrink-0 text-muted-foreground" />
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search steps and starts…" className="h-8 w-full bg-transparent text-[13px] outline-none placeholder:text-muted-foreground" aria-label="Search the library" />
+          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search steps and starts…" className="border-0 shadow-none dark:bg-transparent px-0 py-0 h-8 w-full bg-transparent text-[13px] outline-none placeholder:text-muted-foreground" aria-label="Search the library" />
         </div>
       </div>
       {!searching && (
         <div role="tablist" aria-label="Kinds of blocks" className="flex border-b border-border px-1.5">
           {LIBRARY_TABS.map((t) => (
-            <button
+            <Button variant="custom"
               key={t.key}
               type="button"
               role="tab"
@@ -200,7 +202,7 @@ export function Palette({ cat, onAdd, onPickTrigger, onOpenApps, onDragItem }: {
             >
               <t.icon className={cn('size-3.5', tab === t.key && 'text-primary')} />
               {t.label}
-            </button>
+            </Button>
           ))}
         </div>
       )}
@@ -243,14 +245,14 @@ export function Palette({ cat, onAdd, onPickTrigger, onOpenApps, onDragItem }: {
           </>
         )}
       </div>
-      <button
+      <Button variant="custom"
         type="button"
         onClick={onOpenApps}
         className="border-t border-border bg-muted/40 px-3.5 py-3 text-left transition-colors hover:bg-accent/60"
       >
         <span className="block text-[13px] font-medium">Use one of your apps</span>
         <span className="block text-[11.5px] leading-snug text-muted-foreground">Gmail, Slack, your CRM and every other app you have connected — pick an action or a lookup.</span>
-      </button>
+      </Button>
     </aside>
   )
 }

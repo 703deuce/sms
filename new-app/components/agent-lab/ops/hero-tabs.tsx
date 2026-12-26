@@ -2,6 +2,7 @@
 
 import type { LucideIcon } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { Button } from '@/components/ui/button'
 
 export type HeroTab<T extends string = string> = { value: T; label: string; count?: number; icon?: LucideIcon }
 
@@ -13,7 +14,7 @@ export function HeroTabs<T extends string>({ tabs, value, onChange }: { tabs: He
         const on = t.value === value
         const Icon = t.icon
         return (
-          <button
+          <Button variant="custom"
             key={t.value}
             type="button"
             role="tab"
@@ -36,7 +37,7 @@ export function HeroTabs<T extends string>({ tabs, value, onChange }: { tabs: He
             {typeof t.count === 'number' ? (
               <span className={cn('rounded-md px-1.5 py-0.5 text-[11px] tabular-nums', on ? 'bg-accent text-accent-foreground' : 'bg-secondary text-muted-foreground')}>{t.count}</span>
             ) : null}
-          </button>
+          </Button>
         )
       })}
     </div>

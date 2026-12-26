@@ -39,7 +39,7 @@ export function SlotPicker({ slots, value, onChange }: { slots: TemplateSlot[]; 
               const picked = (value[s.id] ?? s.default) === o.value
               const missing = (o.requires ?? []).filter((r) => !isConnected(r))
               return (
-                <button
+                <Button variant="custom"
                   key={o.value}
                   type="button"
                   role="radio"
@@ -63,7 +63,7 @@ export function SlotPicker({ slots, value, onChange }: { slots: TemplateSlot[]; 
                       <span className="mt-1 block text-meta text-muted-foreground">Needs: {(o.requires ?? []).map((r) => names[r]?.name ?? humanizeApp(r)).join(', ')}</span>
                     )}
                   </span>
-                </button>
+                </Button>
               )
             })}
           </div>
@@ -104,9 +104,9 @@ export function SlotCard({ template, initial, pending, onApply, onDismiss }: {
             This came from the “{template.name}” template. Everything is already built — the words, the timings, the follow-ups. These choices are the only pieces that are yours to drop in, and the flow below already uses them.
           </p>
         </div>
-        <button type="button" aria-label="Close" onClick={onDismiss} className="grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted max-md:size-11">
+        <Button variant="custom" type="button" aria-label="Close" onClick={onDismiss} className="grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted max-md:size-11">
           <X className="size-4" />
-        </button>
+        </Button>
       </div>
       <div className="mt-4">
         <SlotPicker slots={template.slots ?? []} value={choices} onChange={(id, v) => setChoices((c) => ({ ...c, [id]: v }))} />

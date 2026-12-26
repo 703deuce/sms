@@ -12,6 +12,7 @@ import { cn } from '@/lib/utils'
 import { plainError } from '@/lib/plain-error'
 import type { GEdge, GNode, GraphData, Issue } from './types'
 import { KIND_CHIP, STEP_ICON, stepFace, stepKind, stepLabel, triggerFace, triggerIcon, when } from './ui'
+import { Button } from '@/components/ui/button'
 
 export type InsertSpec = { after?: string; first?: boolean; into?: { node: string; path: number | 'else' | 'fallback' } }
 export type NodeStat = { reached?: number; failed?: number }
@@ -157,7 +158,7 @@ const StepNode = memo(function StepNode({ data }: NodeProps<Node<StepData>>) {
       {exits.length > 0 && (
         <div className="mt-2.5 border-t border-border">
           {exits.slice(0, 3).map((p) => (
-            <button
+            <Button variant="custom"
               key={String(p.path)}
               type="button"
               onClick={(e) => { e.stopPropagation(); if (!a.readonly) a.selectPath(node.id, p.path) }}
@@ -166,7 +167,7 @@ const StepNode = memo(function StepNode({ data }: NodeProps<Node<StepData>>) {
               <GitFork className="size-3.5 shrink-0 text-warning-foreground" />
               <span className="min-w-0 flex-1 truncate font-medium">{p.label}</span>
               <ArrowRight className="size-3.5 shrink-0 text-muted-foreground" />
-            </button>
+            </Button>
           ))}
           {exits.length > 3 && <p className="py-1 text-[11.5px] text-muted-foreground">+{exits.length - 3} more paths — tap the step to see them all</p>}
         </div>
@@ -198,19 +199,19 @@ const StepNode = memo(function StepNode({ data }: NodeProps<Node<StepData>>) {
         <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-border pt-2">
           {nextRunAt ? <span className="text-meta text-muted-foreground">Next run {when(nextRunAt)}</span> : <span />}
           {!a.readonly && a.testRun && (
-            <button
+            <Button variant="custom"
               type="button"
               onClick={(e) => { e.stopPropagation(); a.testRun?.() }}
               className="nodrag flex items-center gap-1.5 rounded-md border border-border bg-card px-2 py-1 text-[11.5px] font-medium text-muted-foreground transition-colors hover:border-primary/50 hover:text-primary max-md:min-h-11 max-md:px-3"
               aria-label="Run a test of this automation"
             >
               <Play className="size-3" />Test run
-            </button>
+            </Button>
           )}
         </div>
       )}
       {!a.readonly && (
-        <button
+        <Button variant="custom"
           type="button"
           onClick={(e) => {
             e.stopPropagation()
@@ -221,7 +222,7 @@ const StepNode = memo(function StepNode({ data }: NodeProps<Node<StepData>>) {
         >
           <Sparkles className="size-3" />
           Ask agent
-        </button>
+        </Button>
       )}
       <Handle id="b" type="source" position={Position.Bottom} className="!size-1 !border-0 !bg-transparent" />
     </div>
@@ -234,14 +235,14 @@ const SlotNode = memo(function SlotNode({ data }: NodeProps<Node<SlotData>>) {
     <div style={{ width: SLOT, height: SLOT }}>
       <Handle id="t" type="target" position={Position.Top} className="!size-1 !border-0 !bg-transparent" />
       {!a.readonly && (
-        <button
+        <Button variant="custom"
           type="button"
           onClick={() => a.add(data.spec, data.where)}
           aria-label="Add a step here"
           className="nodrag grid size-8 place-items-center rounded-full border border-dashed border-primary/50 bg-card text-primary transition-all duration-300 hover:border-solid hover:bg-primary hover:text-primary-foreground max-md:size-11"
         >
           <Plus className="size-4" />
-        </button>
+        </Button>
       )}
     </div>
   )
@@ -262,7 +263,7 @@ const AddEdge = memo(function AddEdge({ sourceX, sourceY, targetX, targetY, sour
       <BaseEdge id={id} path={path} style={{ stroke, strokeWidth: d.on ? 2 : 1.25, opacity: d.on ? 1 : 0.45, strokeDasharray: loop || d.kind === 'fallback' ? '5 4' : undefined }} />
       <EdgeLabelRenderer>
         {(labelled || (loop && d.label)) && (
-          <button
+          <Button variant="custom"
             type="button"
             onClick={() => d.path && a.selectPath(d.path.container, d.path.path)}
             style={{ transform: `translate(-50%,-50%) translate(${loop ? midX : labelAtTarget ? targetX : sourceX}px,${loop ? midY : labelAtTarget ? targetY - 26 : sourceY + 26}px)` }}
@@ -273,14 +274,14 @@ const AddEdge = memo(function AddEdge({ sourceX, sourceY, targetX, targetY, sour
             )}
           >
             {d.label}
-          </button>
+          </Button>
         )}
         {!a.readonly && d.insert && !loop && (
           <div
             style={{ transform: `translate(-50%,-50%) translate(${mx}px,${labelled ? my + 14 : my}px)` }}
             className="nodrag nopan pointer-events-auto absolute flex items-center gap-1"
           >
-            <button
+            <Button variant="custom"
               type="button"
               onClick={() => a.add(d.insert as InsertSpec, d.label ? `${d.label}` : '')}
               aria-label="Add a step here"
@@ -288,15 +289,15 @@ const AddEdge = memo(function AddEdge({ sourceX, sourceY, targetX, targetY, sour
               className="grid size-6 place-items-center rounded-full border border-primary/40 bg-card text-primary shadow-xs transition-colors hover:border-primary hover:bg-primary hover:text-primary-foreground max-md:size-11"
             >
               <Plus className="size-3.5" />
-            </button>
-            <button
+            </Button>
+            <Button variant="custom"
               type="button"
               onClick={() => a.askEdge({ source: d.source, target: d.target, label: d.label })}
               aria-label="Ask the agent about this connection"
               className="grid size-6 place-items-center rounded-full border border-border bg-card text-muted-foreground shadow-xs transition-colors hover:text-primary max-md:size-9"
             >
               <Sparkles className="size-3" />
-            </button>
+            </Button>
           </div>
         )}
       </EdgeLabelRenderer>
@@ -530,13 +531,13 @@ class FlowBoundary extends Component<{ children: ReactNode; onReset: () => void 
           <div>
             <p className="text-sm font-medium">The flow could not be drawn</p>
             <p className="mx-auto mt-1 max-w-xs text-meta text-muted-foreground">Your automation is saved as a draft. Reload just the flow to keep editing.</p>
-            <button
+            <Button variant="custom"
               type="button"
               onClick={this.props.onReset}
               className="mt-3 rounded-lg border border-border bg-card px-3 py-1.5 text-[12.5px] font-medium text-muted-foreground shadow-xs transition-colors hover:border-primary/40 hover:text-foreground"
             >
               Reload the flow
-            </button>
+            </Button>
           </div>
         </div>
       )
@@ -638,7 +639,7 @@ export function FlowCanvas({ graph, stats, runInfo, nextRunAt, aiChip, issues, s
         {/* App-owned Fit View: the single fit path. Bumping fitTick re-runs the
             same bounds math as the automatic Fit, so zoom-in then Fit restores
             the flow instead of leaving it zoomed. */}
-        <button
+        <Button variant="custom"
           type="button"
           onClick={() => setFitTick((t) => t + 1)}
           aria-label="Fit view"
@@ -647,7 +648,7 @@ export function FlowCanvas({ graph, stats, runInfo, nextRunAt, aiChip, issues, s
         >
           <Maximize className="size-3.5" />
           Fit view
-        </button>
+        </Button>
       </div>
     </Ctx.Provider>
   )

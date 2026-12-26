@@ -195,7 +195,7 @@ export function RunSteps({ run, onPick, picked }: { run: Run; onPick?: (id: stri
             <span className={cn('absolute top-2 left-0 grid size-8 place-items-center rounded-full border bg-card', s.status === 'failed' ? 'border-destructive text-destructive' : 'border-border text-muted-foreground')}>
               <Icon className="size-3.5" />
             </span>
-            <button
+            <Button variant="custom"
               type="button"
               onClick={() => {
                 setOpen(isOpen ? null : (s.id ?? String(i)))
@@ -209,7 +209,7 @@ export function RunSteps({ run, onPick, picked }: { run: Run; onPick?: (id: stri
               </span>
               <StatusPill status={s.status} />
               <ChevronDown className={cn('size-4 text-muted-foreground transition-transform', isOpen && 'rotate-180')} />
-            </button>
+            </Button>
             {isOpen && (
               <div className="mb-3 ml-2 flex flex-col gap-2">
                 {s.error && (() => { const pe = plainError(s.error); return (

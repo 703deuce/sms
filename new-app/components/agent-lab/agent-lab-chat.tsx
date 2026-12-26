@@ -381,7 +381,7 @@ const ChatMessage = memo(function ChatMessage({ item, waiting = false, sources }
         {mine || !sources?.length ? null : <SourceEvidenceStrip sources={sources} compact className="mt-2.5 mb-0" />}
         {mine ? null : <BuilderCards text={item.text} />}
         {mine ? null : <PreviewCards text={item.text} />}
-        <div className={cn('mt-1 flex items-center gap-1', mine ? 'flex-row-reverse' : 'flex-row')}>
+        <div data-harbor="message-meta" className={cn('mt-1 flex items-center gap-1 tabular-nums', mine ? 'flex-row-reverse' : 'flex-row')}>
           {mine && (item.pending || waiting) ? (
             <span className="px-1 text-[10px] text-muted-foreground">
               {item.pending && !item.accepted ? 'Sending…' : `Delivered · ${agent?.name || 'your agent'} will see it at its next step`}
@@ -3042,8 +3042,8 @@ export function AgentLabChat() {
                 <div
                   key={c.id}
                   className={cn(
-                    'group flex items-center gap-1 rounded-xl px-2 py-1.5 transition hover:bg-muted/70',
-                    !activeGroupId && c.id === activeId && 'bg-muted font-medium',
+                    'harbor-thread-row group flex items-center gap-1 rounded-xl px-2 py-1.5 transition hover:bg-muted/70',
+                    !activeGroupId && c.id === activeId && 'harbor-thread-active bg-muted font-medium',
                   )}
                 >
                   <Button
@@ -3091,8 +3091,8 @@ export function AgentLabChat() {
             <div
               key={c.id}
               className={cn(
-                'group flex items-center gap-1 rounded-xl px-2 py-1.5 transition hover:bg-muted/70',
-                !activeGroupId && c.id === activeId && 'bg-muted font-medium',
+                'harbor-thread-row group flex items-center gap-1 rounded-xl px-2 py-1.5 transition hover:bg-muted/70',
+                !activeGroupId && c.id === activeId && 'harbor-thread-active bg-muted font-medium',
               )}
             >
               <Button
@@ -3148,7 +3148,7 @@ export function AgentLabChat() {
       </div>
 
       {/* Often-used workspace links */}
-      <div className="grid grid-cols-2 gap-1 border-t border-border/80 px-1.5 pt-2">
+      <div data-harbor="thread-links" className="grid grid-cols-2 gap-1 border-t border-border/80 px-1.5 pt-2">
         <Button
           size="xs"
           variant="ghost"
@@ -3410,7 +3410,7 @@ export function AgentLabChat() {
       </BottomSheet>
       {mobileList && !isMobile ? (
         <div className="absolute inset-0 z-20">
-          <button type="button" className="absolute inset-0 bg-black/40" aria-label="Close threads" onClick={() => setMobileList(false)} />
+          <Button variant="custom" type="button" className="absolute inset-0 bg-black/40" aria-label="Close threads" onClick={() => setMobileList(false)} />
           <aside className="absolute inset-y-0 right-0 flex w-[min(22rem,90vw)] flex-col gap-2 bg-card p-3 shadow-xl">
             <div className="flex items-center justify-between">
               <span className="text-sm font-medium">{agentName} · Threads</span>
@@ -3441,7 +3441,7 @@ export function AgentLabChat() {
       </BottomSheet>
       {pickerOpen && !isMobile ? (
         <div className="absolute inset-0 z-30">
-          <button type="button" className="absolute inset-0 bg-black/40" aria-label="Close agent picker" onClick={() => setPickerOpen(false)} />
+          <Button variant="custom" type="button" className="absolute inset-0 bg-black/40" aria-label="Close agent picker" onClick={() => setPickerOpen(false)} />
           <div className="absolute top-1/2 left-1/2 w-[min(26rem,92vw)] -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-border bg-card p-4 shadow-xl">
             <div className="flex items-start justify-between gap-3">
               <div>
@@ -3912,7 +3912,7 @@ export function AgentLabChat() {
               }
             }}
           >
-            <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-3.5 py-4 sm:py-6">
+            <div data-harbor="messages" className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-4 py-4 sm:py-6">
               {items.length === 0 ? (
                 (activeId && loadedHistoryId !== activeId) || (!activeId && !agentsQ.data && !freshThread) ? (
                   <div className="m-auto flex w-full max-w-2xl flex-col gap-3 px-2 py-8" aria-label="Loading conversation">

@@ -11,6 +11,9 @@ import type { BookingPreview, BookingType, Host, Schedule, Settings } from '@/li
 import { cn } from '@/lib/utils'
 import { CalFrame, inputCls } from './cal-frame'
 import { ConfirmDialog } from './cal-dialogs'
+import { Input } from '@/components/ui/input'
+import { Textarea } from '@/components/ui/textarea'
+import { NativeSelect } from '@/components/ui/native-select'
 
 export function slugifyTitle(title: string) {
   return title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
@@ -188,7 +191,7 @@ export function BookingTypesPage() {
           <div className="flex flex-col gap-4">
             <label className="flex flex-col gap-1.5 text-sm">
               <span className="text-meta font-medium text-muted-foreground">Title</span>
-              <input className={inputCls} value={newTitle} autoFocus onChange={(e) => setNewTitle(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') void add() }} />
+              <Input className={inputCls} value={newTitle} autoFocus onChange={(e) => setNewTitle(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') void add() }} />
               <span className="text-meta text-muted-foreground">Your address will be: {base}/{slugifyTitle(newTitle.trim() || 'new-booking-type')}</span>
             </label>
             <div className="flex flex-col gap-2" role="radiogroup" aria-label="How does this booking work?">
@@ -417,39 +420,39 @@ export function BookingTypeEditor() {
     >
       <div className="grid gap-10 lg:grid-cols-[1fr_380px]">
         <div className="flex flex-col gap-6">
-          <Field label="Title"><input className={inputCls} value={t.title ?? ''} onChange={(e) => edit('title', e.target.value)} onBlur={() => flush('title')} /></Field>
+          <Field label="Title"><Input className={inputCls} value={t.title ?? ''} onChange={(e) => edit('title', e.target.value)} onBlur={() => flush('title')} /></Field>
           <Field label="Public address">
-            <input className={inputCls} value={t.slug ?? ''} onChange={(e) => edit('slug', e.target.value, 'blur')} onBlur={() => flush('slug')} />
+            <Input className={inputCls} value={t.slug ?? ''} onChange={(e) => edit('slug', e.target.value, 'blur')} onBlur={() => flush('slug')} />
           </Field>
           <Field label="Description">
-            <textarea className={cn(inputCls, 'h-auto py-2')} rows={3} value={t.description ?? ''} onChange={(e) => edit('description', e.target.value)} onBlur={() => flush('description')} />
+            <Textarea className={cn(inputCls, 'h-auto py-2')} rows={3} value={t.description ?? ''} onChange={(e) => edit('description', e.target.value)} onBlur={() => flush('description')} />
           </Field>
           <div className="flex flex-col divide-y divide-border border-y border-border">
             <RuleRow name="Duration" consequence="How long each appointment lasts." valueWords={`${t.duration_min || 30} minutes`}>
-              <input {...num('duration_min', 30)} />
+              <Input {...num('duration_min', 30)} />
             </RuleRow>
             <RuleRow name="Slot interval" consequence="How often start times are offered." valueWords={`Every ${t.slot_interval_min || 30} minutes`}>
-              <input {...num('slot_interval_min', 30)} />
+              <Input {...num('slot_interval_min', 30)} />
             </RuleRow>
             <RuleRow name="Buffer before" consequence="Free time kept clear before each appointment." valueWords={humanizeMinutes(t.buffer_before_min ?? 0)}>
-              <input {...num('buffer_before_min', 0)} />
+              <Input {...num('buffer_before_min', 0)} />
             </RuleRow>
             <RuleRow name="Buffer after" consequence="Free time kept clear after each appointment." valueWords={humanizeMinutes(t.buffer_after_min ?? 0)}>
-              <input {...num('buffer_after_min', 0)} />
+              <Input {...num('buffer_after_min', 0)} />
             </RuleRow>
             <RuleRow name="Minimum notice" consequence={`Customers can't book within ${humanizeMinutes(t.min_notice_min ?? 120).toLowerCase()} of the start.`} valueWords={humanizeMinutes(t.min_notice_min ?? 120)}>
-              <input {...num('min_notice_min', 120)} />
+              <Input {...num('min_notice_min', 120)} />
             </RuleRow>
             <RuleRow name="Days ahead" consequence="How far ahead customers can book." valueWords={`${t.days_ahead ?? 60} days`}>
-              <input {...num('days_ahead', 60)} />
+              <Input {...num('days_ahead', 60)} />
             </RuleRow>
             <RuleRow name="Max per day" consequence="The most bookings you'll take in one day." valueWords={t.max_per_day == null ? 'No limit' : `${t.max_per_day} bookings`}>
-              <input {...num('max_per_day', null, true)} />
+              <Input {...num('max_per_day', null, true)} />
             </RuleRow>
           </div>
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label="Price (USD, blank for free)">
-              <input
+              <Input
                 type="number"
                 min={0}
                 step="0.01"
@@ -466,28 +469,28 @@ export function BookingTypeEditor() {
               />
             </Field>
             <Field label="Location">
-              <select className={inputCls} value={t.location_kind ?? 'phone'} onChange={(e) => edit('location_kind', e.target.value, 'now')}>
+              <NativeSelect className={inputCls} value={t.location_kind ?? 'phone'} onChange={(e) => edit('location_kind', e.target.value, 'now')}>
                 <option value="phone">Phone</option>
                 <option value="in_person">In person</option>
                 <option value="google_meet">Google Meet</option>
                 <option value="video_link">Video link</option>
                 <option value="custom">Custom</option>
-              </select>
+              </NativeSelect>
             </Field>
           </div>
           <Field label="Schedule">
-            <select className={inputCls} value={t.schedule_id ?? 'sc_default'} onChange={(e) => edit('schedule_id', e.target.value, 'now')}>
+            <NativeSelect className={inputCls} value={t.schedule_id ?? 'sc_default'} onChange={(e) => edit('schedule_id', e.target.value, 'now')}>
               {(schedules.data?.items ?? []).map((s) => (
                 <option key={s.id} value={s.id}>{s.name}</option>
               ))}
-            </select>
+            </NativeSelect>
           </Field>
           <Field label="Host">
-            <select className={inputCls} value={t.host_id ?? 'ht_owner'} onChange={(e) => edit('host_id', e.target.value, 'now')}>
+            <NativeSelect className={inputCls} value={t.host_id ?? 'ht_owner'} onChange={(e) => edit('host_id', e.target.value, 'now')}>
               {(hostsList.data?.items ?? []).filter((h) => h.active).map((h) => (
                 <option key={h.id} value={h.id}>{h.name}</option>
               ))}
-            </select>
+            </NativeSelect>
           </Field>
           <div className="border-t border-border pt-5">
             <p className="text-section-title">Deposit at booking</p>
@@ -496,7 +499,7 @@ export function BookingTypeEditor() {
             </p>
             <div className="mt-3 grid gap-4 sm:grid-cols-2">
               <Field label="Deposit">
-                <select
+                <NativeSelect
                   className={inputCls}
                   value={t.deposit_kind ?? 'none'}
                   onChange={(e) => {
@@ -510,11 +513,11 @@ export function BookingTypeEditor() {
                   <option value="fixed">Fixed amount</option>
                   <option value="percent">Percent of the price</option>
                   <option value="full">Full price at booking</option>
-                </select>
+                </NativeSelect>
               </Field>
               {t.deposit_kind === 'fixed' && (
                 <Field label="Deposit amount (USD)">
-                  <input
+                  <Input
                     type="number" min={0} step="0.01" inputMode="decimal" className={inputCls} value={depDollars} placeholder="25.00"
                     onChange={(e) => setDepDollars(e.target.value)}
                     onBlur={() => void saveDeposit('fixed', depDollars ? Math.max(0, Math.round(parseFloat(depDollars) * 100) || 0) : 0)}
@@ -523,7 +526,7 @@ export function BookingTypeEditor() {
               )}
               {t.deposit_kind === 'percent' && (
                 <Field label="Deposit percent">
-                  <input
+                  <Input
                     type="number" min={1} max={100} className={inputCls} value={depPct} placeholder="25"
                     onChange={(e) => setDepPct(e.target.value)}
                     onBlur={() => void saveDeposit('percent', Math.min(100, Math.max(1, Number(depPct) || 25)))}
@@ -545,7 +548,7 @@ export function BookingTypeEditor() {
             </p>
             <div className="mt-3 max-w-55">
               <Field label="Seats per session (blank = one-to-one)">
-                <input {...num('seat_capacity', null, true)} min={1} placeholder="e.g. 12" />
+                <Input {...num('seat_capacity', null, true)} min={1} placeholder="e.g. 12" />
               </Field>
             </div>
           </div>
@@ -556,7 +559,7 @@ export function BookingTypeEditor() {
             </p>
             <div className="mt-3">
               <Field label="Assignment">
-                <select
+                <NativeSelect
                   className={inputCls}
                   value={shownMode}
                   onChange={(e) => chooseMode(e.target.value)}
@@ -564,7 +567,7 @@ export function BookingTypeEditor() {
                   <option value="single">Just the host</option>
                   <option value="round_robin">Round robin across the team</option>
                   <option value="pick">Let the booker choose</option>
-                </select>
+                </NativeSelect>
               </Field>
             </div>
             {(shownMode === 'round_robin' || shownMode === 'pick') && (
@@ -593,8 +596,8 @@ export function BookingTypeEditor() {
           <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={Boolean(t.requires_confirmation)} onChange={(e) => edit('requires_confirmation', e.target.checked, 'now')} /> Requires confirmation</label>
           <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={Boolean(t.bot_default)} onChange={(e) => edit('bot_default', e.target.checked, 'now')} /> Send the meeting bot by default</label>
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Cancel cutoff (minutes before)"><input {...num('cancel_min', null, true)} /></Field>
-            <Field label="Reschedule cutoff (minutes before)"><input {...num('reschedule_min', null, true)} /></Field>
+            <Field label="Cancel cutoff (minutes before)"><Input {...num('cancel_min', null, true)} /></Field>
+            <Field label="Reschedule cutoff (minutes before)"><Input {...num('reschedule_min', null, true)} /></Field>
           </div>
           <QuestionsEditor questions={t.questions ?? []} onChange={(questions) => edit('questions', questions)} />
           <EmbedSnippet url={publicUrl} business={slug} slug={t.slug || ''} />
@@ -643,28 +646,28 @@ function QuestionsEditor({ questions, onChange }: { questions: { label: string; 
       <p className="text-section-title">Booking questions</p>
       {questions.map((q, i) => (
         <div key={i} className="grid gap-2 rounded-[var(--radius-control)] border border-border p-3 sm:grid-cols-[1fr_140px_auto_auto]">
-          <input
+          <Input
             className={inputCls}
             value={q.label}
             placeholder="Question"
             onChange={(e) => onChange(questions.map((x, j) => j === i ? { ...x, label: e.target.value } : x))}
             onBlur={() => { if (!q.label.trim()) removeAt(i) }}
           />
-          <select className={inputCls} value={q.type ?? 'text'} onChange={(e) => onChange(questions.map((x, j) => j === i ? { ...x, type: e.target.value as typeof q.type } : x))}>
+          <NativeSelect className={inputCls} value={q.type ?? 'text'} onChange={(e) => onChange(questions.map((x, j) => j === i ? { ...x, type: e.target.value as typeof q.type } : x))}>
             <option value="text">Short answer</option>
             <option value="textarea">Long answer</option>
             <option value="select">Dropdown</option>
             <option value="checkbox">Checkbox</option>
-          </select>
+          </NativeSelect>
           <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={Boolean(q.required)} onChange={(e) => onChange(questions.map((x, j) => j === i ? { ...x, required: e.target.checked } : x))} /> Required</label>
-          <button type="button" aria-label="Remove question" title="Remove question" className="grid size-9 place-items-center self-center text-muted-foreground hover:text-destructive" onClick={() => removeAt(i)}>
+          <Button variant="custom" type="button" aria-label="Remove question" title="Remove question" className="grid size-9 place-items-center self-center text-muted-foreground hover:text-destructive" onClick={() => removeAt(i)}>
             <X className="size-4" />
-          </button>
+          </Button>
         </div>
       ))}
       {draft && (
         <div className="grid gap-2 rounded-[var(--radius-control)] border border-border p-3 sm:grid-cols-[1fr_140px_auto_auto]">
-          <input
+          <Input
             className={inputCls}
             value={draft.label}
             placeholder="Question"
@@ -673,19 +676,19 @@ function QuestionsEditor({ questions, onChange }: { questions: { label: string; 
             onBlur={() => commitDraft()}
             onKeyDown={(e) => { if (e.key === 'Enter') commitDraft() }}
           />
-          <select className={inputCls} value={draft.type} onChange={(e) => setDraft({ ...draft, type: e.target.value as Draft['type'] })}>
+          <NativeSelect className={inputCls} value={draft.type} onChange={(e) => setDraft({ ...draft, type: e.target.value as Draft['type'] })}>
             <option value="text">Short answer</option>
             <option value="textarea">Long answer</option>
             <option value="select">Dropdown</option>
             <option value="checkbox">Checkbox</option>
-          </select>
+          </NativeSelect>
           <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={draft.required} onChange={(e) => setDraft({ ...draft, required: e.target.checked })} /> Required</label>
-          <button type="button" aria-label="Discard question" title="Discard question" className="grid size-9 place-items-center self-center text-muted-foreground hover:text-destructive" onClick={() => setDraft(null)}>
+          <Button variant="custom" type="button" aria-label="Discard question" title="Discard question" className="grid size-9 place-items-center self-center text-muted-foreground hover:text-destructive" onClick={() => setDraft(null)}>
             <X className="size-4" />
-          </button>
+          </Button>
         </div>
       )}
-      {!draft && <button type="button" className="self-start text-sm text-primary" onClick={() => setDraft({ label: '', type: 'text', required: false })}>Add a question</button>}
+      {!draft && <Button variant="custom" type="button" className="self-start text-sm text-primary" onClick={() => setDraft({ label: '', type: 'text', required: false })}>Add a question</Button>}
     </div>
   )
 }
@@ -699,9 +702,9 @@ function RuleRow({ name, consequence, valueWords, children }: { name: string; co
           <p className="text-sm font-medium">{name} <span className="font-normal text-muted-foreground">— {valueWords}</span></p>
           <p className="mt-0.5 text-sm text-muted-foreground">{consequence}</p>
         </div>
-        <button type="button" className="shrink-0 text-sm text-primary" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+        <Button variant="custom" type="button" className="shrink-0 text-sm text-primary" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
           {open ? 'Done' : 'Edit'}
-        </button>
+        </Button>
       </div>
       {open && <div className="mt-3 max-w-55">{children}</div>}
     </div>
@@ -834,7 +837,7 @@ function LivePreview({ typeId, t, businessName, logoUrl }: { typeId: string; t: 
                   const isPast = todayStr !== '' && day.date < todayStr
                   const isSel = sel?.date === day.date
                   return (
-                    <button
+                    <Button variant="custom"
                       key={day.date}
                       type="button"
                       title={day.bookable ? undefined : day.reason ?? undefined}
@@ -847,7 +850,7 @@ function LivePreview({ typeId, t, businessName, logoUrl }: { typeId: string; t: 
                       )}
                     >
                       {Number(day.date.slice(8, 10))}
-                    </button>
+                    </Button>
                   )
                 })}
               </div>
