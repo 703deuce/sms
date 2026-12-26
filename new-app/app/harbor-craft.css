@@ -926,3 +926,23 @@ html:has([data-harbor-craft="app"]) [data-project-card] > div:last-child > div:f
     line-height: 22px;
   }
 }
+
+/* Keep workspace links visible in the mobile threads sheet. */
+@media (max-width: 767px) {
+  html:has([data-harbor-craft="app"]) [data-bottom-sheet="threads"] > [role="dialog"] {
+    height: min(92dvh, 900px) !important;
+    max-height: 92dvh !important;
+  }
+  html:has([data-harbor-craft="app"]) [data-bottom-sheet="threads"] [data-sheet-handle] + div > div {
+    height: 100%;
+    min-height: 0;
+  }
+  html:has([data-harbor-craft="app"]) [data-bottom-sheet="threads"] [data-harbor="thread-links"] {
+    flex-shrink: 0;
+    padding-top: 8px;
+  }
+  html:has([data-harbor-craft="app"]) [data-bottom-sheet="threads"] .harbor-thread-row {
+    flex-shrink: 0;
+    min-height: 48px;
+  }
+}
