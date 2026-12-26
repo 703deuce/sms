@@ -11326,3 +11326,78 @@ model ImagesShare {
   @@index([ownerUserId, createdAt])
   @@map("images_shares")
 }
+
+// ---------------------------------------------------------------------------
+// Agent Lab Two-Way Slack Integration (additive, per-customer encrypted vault)
+// ---------------------------------------------------------------------------
+
+model SlackInstall {
+  id                   String        @id @default(cuid())
+  customerId           String        @map("customer_id")
+  teamId               String        @unique @map("team_id")
+  teamName             String        @map("team_name")
+  botUserId            String        @map("bot_user_id")
+  installerSlackUserId String?       @map("installer_slack_user_id")
+  mode                 String        @default("manual")
+  botTokenEnc          String        @map("bot_token_enc")
+  signingSecretEnc     String?       @map("signing_secret_enc")
+  approvalsInSlack     Boolean       @default(true) @map("approvals_in_slack")
+  allowedSlackUserIds  String[]      @default([]) @map("allowed_slack_user_ids")
+  defaultAgentId       String?       @map("default_agent_id")
+  status               String        @default("connected")
+  createdAt            DateTime      @default(now()) @map("created_at")
+  updatedAt            DateTime      @updatedAt @map("updated_at")
+  routes               SlackRoute[]
+  threads              SlackThread[]
+
+  @@index([customerId])
+  @@map("slack_installs")
+}
+
+model SlackRoute {
+  id                        String       @id @default(cuid())
+  installId                 String       @map("install_id")
+  customerId                String       @map("customer_id")
+  teamId                    String       @map("team_id")
+  channelId                 String       @map("channel_id")
+  channelName               String       @default("") @map("channel_name")
+  agentId                   String       @map("agent_id")
+  projectSlug               String?      @map("project_slug")
+  requireMention            Boolean      @default(true) @map("require_mention")
+  postResponsibilityUpdates Boolean      @default(false) @map("post_responsibility_updates")
+  createdAt                 DateTime     @default(now()) @map("created_at")
+  updatedAt                 DateTime     @updatedAt @map("updated_at")
+  install                   SlackInstall @relation(fields: [installId], references: [id], onDelete: Cascade)
+
+  @@unique([installId, channelId])
+  @@index([customerId, teamId])
+  @@map("slack_routes")
+}
+
+model SlackThread {
+  id              String       @id @default(cuid())
+  installId       String       @map("install_id")
+  customerId      String       @map("customer_id")
+  teamId          String       @map("team_id")
+  channelId       String       @map("channel_id")
+  threadTs        String       @map("thread_ts")
+  conversationId  String       @map("conversation_id")
+  agentId         String       @map("agent_id")
+  projectSlug     String?      @map("project_slug")
+  unmappedNoticed Boolean      @default(false) @map("unmapped_noticed")
+  createdAt       DateTime     @default(now()) @map("created_at")
+  updatedAt       DateTime     @updatedAt @map("updated_at")
+  install         SlackInstall @relation(fields: [installId], references: [id], onDelete: Cascade)
+
+  @@unique([installId, channelId, threadTs])
+  @@index([conversationId])
+  @@map("slack_threads")
+}
+
+model SlackEventSeen {
+  eventId    String   @id @map("event_id")
+  receivedAt DateTime @default(now()) @map("received_at")
+
+  @@index([receivedAt])
+  @@map("slack_events_seen")
+}
