@@ -44,6 +44,8 @@ import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import {
   emptySlackState,
+  isResolvedSlackChannel,
+  isSlackMemberId,
   normalizeSlackState,
   resolveSlackChannel,
   slackApi,
@@ -219,6 +221,7 @@ export function SlackConnectionCard() {
   const [previewOpen, setPreviewOpen] = useState(false)
   const [token, setToken] = useState('')
   const [secret, setSecret] = useState('')
+  const [installerId, setInstallerId] = useState('')
   const [agents, setAgents] = useState<SlackAgent[]>([])
   const [projects, setProjects] = useState<SlackProject[]>([])
   const [channels, setChannels] = useState<SlackChannel[]>([])
@@ -367,12 +370,16 @@ export function SlackConnectionCard() {
     if (!available || busyRef.current) return
     const t = token.trim()
     const s = secret.trim()
-    if ((!t && !(rotating && state.bot_token_saved)) || (!s && !(rotating && state.signing_secret_saved))) {
+    if (!t || !s) {
       setFeedback({ kind: 'error', text: 'Enter both your Slack Bot Token and Signing Secret.' })
       return
     }
-    if (!t && !s) {
-      setFeedback({ kind: 'info', text: 'Enter a new Bot Token or Signing Secret to rotate your saved credentials.' })
+    if (s.length < 16) {
+      setFeedback({ kind: 'error', text: 'Enter the full Signing Secret from your Slack app. It must be at least 16 characters.' })
+      return
+    }
+    if (!rotating && state.status === 'disconnected' && installerId.trim() && !isSlackMemberId(installerId)) {
+      setFeedback({ kind: 'error', text: 'Enter your Slack member ID, which starts with U or W.' })
       return
     }
     if (t && !t.startsWith('xoxb-')) {
@@ -382,9 +389,10 @@ export function SlackConnectionCard() {
     setFeedback(null)
     setTestFeedback(null)
     await run('install', async () => {
-      const response = await slackApi.install(t, s)
+      const response = await slackApi.install(t, s, stateRef.current, installerId)
       setToken('')
       setSecret('')
+      setInstallerId('')
       const previous = rotating ? stateRef.current : emptySlackState()
       const fallback: SlackState = {
         ...previous,
@@ -406,7 +414,7 @@ export function SlackConnectionCard() {
       'test',
       async () => {
         const result = await slackApi.test()
-        const team = typeof result.team_name === 'string' ? result.team_name : stateRef.current.team_name
+        const team = typeof result.teamName === 'string' ? result.teamName : stateRef.current.team_name
         setTestFeedback({ kind: 'success', text: `Connection verified${team ? ' — ' + team : ''}. Your agents can communicate with Slack.` })
       },
       (message) => setTestFeedback({ kind: 'error', text: message }),
@@ -427,6 +435,12 @@ export function SlackConnectionCard() {
       setTestFeedback(null)
       setConfirmDisconnect(false)
       setManageOpen(false)
+      // Get fresh personal URLs for the next manual installation.
+      try {
+        commit(await slackApi.status())
+      } catch {
+        // The disconnect succeeded; a later page load will retrieve new setup URLs.
+      }
       setTab('oauth')
       setFeedback({ kind: 'success', text: 'Slack conversations disconnected. Your saved Slack credentials and channel mappings were removed.' })
     })
@@ -487,12 +501,30 @@ export function SlackConnectionCard() {
   async function saveMapping(e: React.FormEvent) {
     e.preventDefault()
     if (!draft || !connected) return
-    const target = draft.kind === 'DM'
+    let target = draft.kind === 'DM'
       ? { channel_id: 'DM', channel_name: '' }
       : resolveSlackChannel(draft.channel, channels)
     if (!target) {
       setDraftError('Choose a Slack channel or enter its ID or name.')
       return
+    }
+    if (!isResolvedSlackChannel(target.channel_id)) {
+      try {
+        const latest = await slackApi.channels()
+        setChannels(latest)
+        target = resolveSlackChannel(draft.channel, latest)
+      } catch {
+        setDraftError('Could not look up that channel name. Enter the channel ID from Slack’s channel details.')
+        return
+      }
+      if (!target || !isResolvedSlackChannel(target.channel_id)) {
+        setDraftError('That channel was not found. Check its name, or enter the channel ID from Slack’s channel details.')
+        return
+      }
+    }
+    if (draft.original === target.channel_id && !target.channel_name) {
+      const existing = stateRef.current.routes.find((r) => r.channel_id === draft.original)
+      if (existing) target = { ...target, channel_name: existing.channel_name }
     }
     if (!draft.agent || !agents.some((a) => a.id === draft.agent)) {
       setDraftError('Choose an agent for this conversation.')
@@ -530,13 +562,13 @@ export function SlackConnectionCard() {
   async function addUser(e: React.FormEvent) {
     e.preventDefault()
     if (!connected || busyRef.current) return
-    const value = userInput.trim()
+    const value = userInput.trim().toUpperCase()
     if (!value) {
-      setUserError('Enter a Slack member ID or handle.')
+      setUserError('Enter a Slack member ID.')
       return
     }
-    if (Array.from(value).some((ch) => ch.trim() === '' || ch === ',')) {
-      setUserError('Add one Slack member at a time, without spaces or commas.')
+    if (!isSlackMemberId(value)) {
+      setUserError('Enter a Slack member ID starting with U or W, such as U012AB3CD. Find it in the member’s Slack profile.')
       return
     }
     const current = slackSettings(stateRef.current)
@@ -589,7 +621,7 @@ export function SlackConnectionCard() {
                 type="button"
                 size="lg"
                 disabled={!available || loading || busy !== null || !state.oauth_available}
-                onClick={() => window.location.assign(SLACK_API.oauthStart)}
+                onClick={() => window.location.assign(SLACK_API.oauthStart + '?' + new URLSearchParams({ returnTo: '/app/agent-lab/connections' }).toString())}
                 className={cn('max-md:w-full', TOUCH)}
               >
                 Add to Slack <ArrowRight data-icon="inline-end" />
@@ -651,10 +683,30 @@ export function SlackConnectionCard() {
                     className={TOUCH}
                   />
                   <p id={id(field.key + '-hint')} className="text-xs leading-5 text-muted-foreground">
-                    {field.saved ? SAVED + '. Leave blank to keep the saved value.' : field.hint}
+                    {field.saved ? SAVED + '. Re-enter both credentials to rotate them.' : field.hint}
                   </p>
                 </div>
               ))}
+              {state.status === 'disconnected' ? (
+                <div className="space-y-1.5">
+                  <Label htmlFor={id('installer')} className="text-[13px]">Your Slack member ID (optional)</Label>
+                  <Input
+                    id={id('installer')}
+                    value={installerId}
+                    onChange={(e) => setInstallerId(e.target.value)}
+                    placeholder="U012AB3CD"
+                    autoComplete="off"
+                    autoCapitalize="characters"
+                    spellCheck={false}
+                    disabled={busy !== null}
+                    aria-describedby={id('installer-hint')}
+                    className={TOUCH}
+                  />
+                  <p id={id('installer-hint')} className="text-xs leading-5 text-muted-foreground">
+                    Restrict access to yourself initially. If left empty, all workspace members can message your agents until you add allowed users.
+                  </p>
+                </div>
+              ) : null}
               <Button type="submit" disabled={!available || loading || busy !== null} className={cn('max-md:w-full', TOUCH)}>
                 {busy === 'install' ? 'Saving credentials…' : rotating ? 'Save new credentials' : 'Connect Slack app'}
               </Button>
@@ -894,7 +946,7 @@ export function SlackConnectionCard() {
                         className={TOUCH}
                         autoComplete="off"
                       />
-                      <p className="text-xs leading-5 text-muted-foreground">Enter a channel name or the channel ID from Slack’s channel details.</p>
+                      <p className="text-xs leading-5 text-muted-foreground">Enter a channel name or the channel ID from Slack’s channel details. Invite the bot to private channels so they appear here.</p>
                     </>
                   ) : (
                     <Choice
@@ -1120,7 +1172,7 @@ export function SlackConnectionCard() {
             <h4 id={id('users-title')} className="text-sm font-semibold tracking-tight">Allowed Slack Users</h4>
             <div className="space-y-3 rounded-xl border border-border p-4">
               <p id={id('users-help')} className="text-xs leading-5 text-muted-foreground">
-                Only allowed members can direct your agents. The person who connects Slack is allowed by default. Add teammates using their Slack member ID or handle.
+                Add Slack member IDs to restrict who can direct your agents. With Add to Slack, the person who connects is added automatically. An empty list allows all workspace members.
               </p>
               {state.allowed_slack_user_ids.length > 0 ? (
                 <ul className="flex flex-wrap gap-2" aria-label="Allowed Slack Users">
@@ -1151,16 +1203,16 @@ export function SlackConnectionCard() {
                 </ul>
               ) : (
                 <p className="rounded-lg bg-[#f3f7ff] px-3 py-2.5 text-xs leading-5 text-muted-foreground dark:bg-muted/40">
-                  No additional members listed. This does not give everyone in your workspace access.
+                  No members listed. All workspace members can currently direct your agents.
                 </p>
               )}
               <form onSubmit={addUser} className="flex min-w-0 gap-2">
-                <Label htmlFor={id('user')} className="sr-only">Slack member ID or handle</Label>
+                <Label htmlFor={id('user')} className="sr-only">Slack member ID</Label>
                 <Input
                   id={id('user')}
                   value={userInput}
                   onChange={(e) => { setUserInput(e.target.value); setUserError('') }}
-                  placeholder="U012AB3CD or @teammate"
+                  placeholder="U012AB3CD"
                   aria-describedby={id('users-help')}
                   disabled={disabled}
                   autoComplete="off"

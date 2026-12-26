@@ -46,6 +46,53 @@ function connectedState() {
   }
 }
 
+// Serialize the fixture exactly as the backend's toSafeInstallView does.
+function wireRoute(r: any) {
+  return {
+    channelId: r.channel_id,
+    channelName: r.channel_name || (r.channel_id === 'DM' ? 'Direct Messages' : r.channel_id),
+    agentId: r.agent_id,
+    projectSlug: r.project_slug,
+    requireMention: r.require_mention,
+    postResponsibilityUpdates: r.post_responsibility_updates,
+  }
+}
+function wire(state: any) {
+  if (state.status !== 'connected') {
+    return {
+      connected: false,
+      oauthConfigured: true,
+      install: null,
+      manualSetup: {
+        suggestedInstallId: 'install_123',
+        eventsUrl: window.location.origin + BASE + '/events/install_123',
+        interactionsUrl: window.location.origin + BASE + '/interactions/install_123',
+      },
+    }
+  }
+  return {
+    connected: true,
+    oauthConfigured: true,
+    install: {
+      id: state.install_id,
+      installId: state.install_id,
+      mode: state.mode,
+      teamName: state.team_name,
+      botUserId: state.bot_name,
+      status: state.status,
+      hasBotToken: true,
+      hasSigningSecret: true,
+      botToken: state.bot_token,
+      signingSecret: state.signing_secret,
+      approvalsInSlack: state.approvals_in_slack,
+      allowedSlackUserIds: state.allowed_slack_user_ids,
+      eventsUrl: window.location.origin + BASE + '/events/' + state.install_id,
+      interactionsUrl: window.location.origin + BASE + '/interactions/' + state.install_id,
+      routes: state.routes.map(wireRoute),
+    },
+  }
+}
+
 const json = (data: unknown, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } })
 
@@ -69,23 +116,37 @@ beforeEach(() => {
     }
     if (path === '/api/agent-lab/projects') return json({ projects: [{ slug: 'launch', title: 'Launch project' }] })
     if (path.startsWith(BASE) && unavailable) return json({ error: 'missing' }, unavailable)
-    if (path === BASE + '/status') return json(server)
+    if (path === BASE + '/status') return json(wire(server))
     if (path === BASE + '/channels') return json({ channels: [
       { id: 'C12345678', name: 'engineering' },
       { id: 'C87654321', name: 'general' },
+      { id: 'C99999999', name: 'security', isPrivate: true },
     ] })
     if (path === BASE + '/install') {
       server = { ...connectedState(), routes: server.routes || [] }
-      return json(server)
+      return json({ ok: true, ...wire(server) })
     }
-    if (path === BASE + '/test') return json({ ok: true, team_name: 'Harbor Studio' })
+    if (path === BASE + '/test') return json({ ok: true, teamName: 'Harbor Studio' })
     if (path === BASE + '/routes') {
-      server = { ...server, ...body }
-      return json(server)
+      server = {
+        ...server,
+        approvals_in_slack: body.approvalsInSlack,
+        allowed_slack_user_ids: body.allowedSlackUserIds,
+        routes: body.routes.map((r: any) => ({
+          channel_id: r.channelId,
+          channel_name: r.channelName,
+          agent_id: r.agentId,
+          project_slug: r.projectSlug,
+          require_mention: r.requireMention,
+          post_responsibility_updates: r.postResponsibilityUpdates,
+        })),
+      }
+      const result = wire(server)
+      return json({ ok: true, install: result.install, routes: result.install?.routes })
     }
     if (path === BASE + '/disconnect') {
       server = { status: 'disconnected' }
-      return json(server)
+      return json({ ok: true, disconnected: true })
     }
     return json({}, 404)
   }))
@@ -137,7 +198,7 @@ describe('Slack connection UI', () => {
     expect(count('/api/agent-lab/projects')).toBe(1)
     expect(count(BASE + '/channels')).toBe(0)
     expect(read('lib/agent-lab/slack-connection.ts')).toContain("oauthStart: '/api/agent-lab/slack/oauth/start'")
-    expect(read('components/agent-lab/slack-connection-card.tsx')).toContain('window.location.assign(SLACK_API.oauthStart)')
+    expect(read('components/agent-lab/slack-connection-card.tsx')).toContain('window.location.assign(SLACK_API.oauthStart +')
   })
 
   it('starts the OAuth installation flow', async () => {
@@ -146,7 +207,7 @@ describe('Slack connection UI', () => {
     const button = screen.getByRole('button', { name: 'Add to Slack' }) as HTMLButtonElement
     await waitFor(() => expect(button.disabled).toBe(false))
     fireEvent.click(button)
-    expect(assign).toHaveBeenCalledWith('/api/agent-lab/slack/oauth/start')
+    expect(assign).toHaveBeenCalledWith('/api/agent-lab/slack/oauth/start?returnTo=%2Fapp%2Fagent-lab%2Fconnections')
   })
 
   it('saves manual credentials as write-only values and shows personal callback URLs', async () => {
@@ -165,7 +226,7 @@ describe('Slack connection UI', () => {
 
     await waitFor(() => expect(screen.getByTestId('slack-status').textContent).toBe('Connected'))
     expect(writes(BASE + '/install')).toEqual([
-      { path: BASE + '/install', method: 'POST', body: { bot_token: 'xoxb-user-token', signing_secret: 'user-signing-secret' } },
+      { path: BASE + '/install', method: 'POST', body: { botToken: 'xoxb-user-token', signingSecret: 'user-signing-secret', installId: 'install_123' } },
     ])
     const savedToken = screen.getByLabelText('Bot Token') as HTMLInputElement
     const savedSecret = screen.getByLabelText('Signing Secret') as HTMLInputElement
@@ -179,10 +240,32 @@ describe('Slack connection UI', () => {
     expect(screen.getByText(window.location.origin + BASE + '/events/install_123')).toBeTruthy()
     expect(screen.getByText(window.location.origin + BASE + '/interactions/install_123')).toBeTruthy()
 
-    fireEvent.change(savedSecret, { target: { value: 'rotated-secret' } })
+    fireEvent.change(savedToken, { target: { value: 'xoxb-rotated-token' } })
+    fireEvent.change(savedSecret, { target: { value: 'rotated-secret-123456' } })
     fireEvent.submit(savedSecret.closest('form')!)
     await waitFor(() => expect(writes(BASE + '/install')).toHaveLength(2))
-    expect(writes(BASE + '/install')[1].body).toEqual({ signing_secret: 'rotated-secret' })
+    expect(writes(BASE + '/install')[1].body).toEqual({
+      botToken: 'xoxb-rotated-token',
+      signingSecret: 'rotated-secret-123456',
+      installId: 'install_123',
+      approvalsInSlack: true,
+      allowedSlackUserIds: ['UINSTALLER'],
+    })
+  })
+
+  it('restricts a new manual connection to the supplied installer', async () => {
+    await mount()
+    await openTab('Manual Setup')
+    fireEvent.change(screen.getByLabelText('Bot Token'), { target: { value: 'xoxb-user-token' } })
+    fireEvent.change(screen.getByLabelText('Signing Secret'), { target: { value: 'user-signing-secret' } })
+    fireEvent.change(screen.getByLabelText('Your Slack member ID (optional)'), { target: { value: 'uinstaller' } })
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Connect Slack app' }) as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.submit(screen.getByLabelText('Bot Token').closest('form')!)
+    await waitFor(() => expect(writes(BASE + '/install')).toHaveLength(1))
+    expect(writes(BASE + '/install')[0].body).toMatchObject({
+      installerSlackUserId: 'UINSTALLER',
+      allowedSlackUserIds: ['UINSTALLER'],
+    })
   })
 
   it('rejects incomplete or non-bot credentials without sending them', async () => {
@@ -193,7 +276,7 @@ describe('Slack connection UI', () => {
     fireEvent.submit(token.closest('form')!)
     expect(await screen.findByText('Enter both your Slack Bot Token and Signing Secret.')).toBeTruthy()
     fireEvent.change(token, { target: { value: 'xoxp-user' } })
-    fireEvent.change(screen.getByLabelText('Signing Secret'), { target: { value: 'secret' } })
+    fireEvent.change(screen.getByLabelText('Signing Secret'), { target: { value: 'secret-1234567890' } })
     fireEvent.submit(token.closest('form')!)
     expect(await screen.findByText('Use a Bot User OAuth Token that starts with xoxb-.')).toBeTruthy()
     expect(writes(BASE + '/install')).toHaveLength(0)
@@ -270,14 +353,14 @@ describe('Slack connection UI', () => {
       method: 'PUT',
       body: {
         routes: [
-          expect.objectContaining({ channel_id: 'C12345678' }),
+          expect.objectContaining({ channelId: 'C12345678' }),
           {
-            channel_id: 'DM',
-            channel_name: '',
-            agent_id: 'main',
-            project_slug: null,
-            require_mention: false,
-            post_responsibility_updates: false,
+            channelId: 'DM',
+            channelName: 'Direct Messages',
+            agentId: 'main',
+            projectSlug: null,
+            requireMention: false,
+            postResponsibilityUpdates: false,
           },
         ],
       },
@@ -290,12 +373,12 @@ describe('Slack connection UI', () => {
     fireEvent.submit(within(dialog).getByRole('button', { name: 'Save mapping' }).closest('form')!)
     await waitFor(() => expect(writes(BASE + '/routes')).toHaveLength(2))
     expect(writes(BASE + '/routes')[1].body.routes[0]).toEqual({
-      channel_id: 'C12345678',
-      channel_name: 'engineering',
-      agent_id: 'eng',
-      project_slug: 'launch',
-      require_mention: true,
-      post_responsibility_updates: true,
+      channelId: 'C12345678',
+      channelName: 'engineering',
+      agentId: 'eng',
+      projectSlug: 'launch',
+      requireMention: true,
+      postResponsibilityUpdates: true,
     })
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
 
@@ -303,7 +386,7 @@ describe('Slack connection UI', () => {
     dialog = await screen.findByRole('alertdialog')
     fireEvent.click(within(dialog).getByRole('button', { name: 'Remove mapping' }))
     await waitFor(() => expect(writes(BASE + '/routes')).toHaveLength(3))
-    expect(writes(BASE + '/routes')[2].body.routes.map((r: any) => r.channel_id)).toEqual(['DM'])
+    expect(writes(BASE + '/routes')[2].body.routes.map((r: any) => r.channelId)).toEqual(['DM'])
   })
 
   it('maps a manually entered channel and prevents duplicate mappings', async () => {
@@ -320,7 +403,7 @@ describe('Slack connection UI', () => {
     fireEvent.submit(within(dialog).getByRole('button', { name: 'Save mapping' }).closest('form')!)
     await waitFor(() => expect(writes(BASE + '/routes')).toHaveLength(1))
     expect(writes(BASE + '/routes')[0].body.routes[1]).toMatchObject({
-      channel_id: 'security', channel_name: 'security', agent_id: 'main', project_slug: null,
+      channelId: 'C99999999', channelName: 'security', agentId: 'main', projectSlug: null,
     })
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     dialog = screen.getByTestId('slack-routing')
@@ -337,12 +420,12 @@ describe('Slack connection UI', () => {
     fireEvent.submit(within(dialog).getByRole('button', { name: 'Save mapping' }).closest('form')!)
     await waitFor(() => expect(writes(BASE + '/routes')).toHaveLength(1))
     expect(writes(BASE + '/routes')[0].body.routes[1]).toEqual({
-      channel_id: 'C87654321',
-      channel_name: 'general',
-      agent_id: 'eng',
-      project_slug: 'launch',
-      require_mention: true,
-      post_responsibility_updates: false,
+      channelId: 'C87654321',
+      channelName: 'general',
+      agentId: 'eng',
+      projectSlug: 'launch',
+      requireMention: true,
+      postResponsibilityUpdates: false,
     })
   })
 
@@ -359,7 +442,10 @@ describe('Slack connection UI', () => {
       await waitFor(() => expect(control.hasAttribute('data-disabled')).toBe(false))
       fireEvent.click(control)
       await waitFor(() => expect(writes(BASE + '/routes')).toHaveLength(i + 1))
-      expect(writes(BASE + '/routes')[i].body[key]).toBe(value)
+      const body = writes(BASE + '/routes')[i].body
+      if (key === 'approvals_in_slack') expect(body.approvalsInSlack).toBe(value)
+      if (key === 'require_mention') expect(body.routes[0].requireMention).toBe(value)
+      if (key === 'post_responsibility_updates') expect(body.routes[0].postResponsibilityUpdates).toBe(value)
     }
     expect(server.routes[0].require_mention).toBe(false)
     expect(server.routes[0].post_responsibility_updates).toBe(true)
@@ -367,7 +453,7 @@ describe('Slack connection UI', () => {
 
   it('adds and removes allowed Slack users without opening access to everyone', async () => {
     await mount(true)
-    const input = screen.getByLabelText('Slack member ID or handle') as HTMLInputElement
+    const input = screen.getByLabelText('Slack member ID') as HTMLInputElement
     fireEvent.change(input, { target: { value: 'UINSTALLER' } })
     fireEvent.submit(input.closest('form')!)
     expect(await screen.findByText('This Slack member is already allowed.')).toBeTruthy()
@@ -375,7 +461,7 @@ describe('Slack connection UI', () => {
     fireEvent.change(input, { target: { value: 'U123TEAM' } })
     fireEvent.submit(input.closest('form')!)
     await waitFor(() => expect(writes(BASE + '/routes')).toHaveLength(1))
-    expect(writes(BASE + '/routes')[0].body.allowed_slack_user_ids).toEqual(['UINSTALLER', 'U123TEAM'])
+    expect(writes(BASE + '/routes')[0].body.allowedSlackUserIds).toEqual(['UINSTALLER', 'U123TEAM'])
     await screen.findByRole('button', { name: 'Remove allowed user U123TEAM' })
     await waitFor(() => expect(input.value).toBe(''))
 
@@ -386,7 +472,7 @@ describe('Slack connection UI', () => {
       await waitFor(() => expect(screen.queryByRole('button', { name: 'Remove allowed user ' + user })).toBeNull())
     }
     expect(server.allowed_slack_user_ids).toEqual([])
-    expect(screen.getByText(/does not give everyone in your workspace access/)).toBeTruthy()
+    expect(screen.getByText(/All workspace members can currently direct your agents/)).toBeTruthy()
   })
 
   it('keeps saved settings when an update fails', async () => {
@@ -408,7 +494,7 @@ describe('Slack connection UI', () => {
   })
 
   it('discards secrets from API data and resolves channel identifiers', async () => {
-    const normalized = JSON.stringify(normalizeSlackState(connectedState()))
+    const normalized = JSON.stringify(normalizeSlackState(wire(connectedState())))
     expect(normalized).not.toContain('xoxb-server-must-never-appear')
     expect(normalized).not.toContain('server-secret-must-never-appear')
     const status = await slackApi.status()

@@ -129,9 +129,58 @@ function safeUrl(value: unknown, origin: string): string {
   }
 }
 
+/** Translate the server's public Slack view into the UI model without retaining credentials. */
+function adaptSlackResponse(raw: unknown): Obj {
+  const root = obj(raw)
+  const install = obj(root.install)
+  const manual = obj(root.manualSetup)
+  const out: Obj = { ...root }
+  if ('oauthConfigured' in root) out.oauth_available = root.oauthConfigured
+  if ('install' in root && root.install === null) {
+    out.status = 'disconnected'
+    out.install_id = str(manual.suggestedInstallId)
+    out.events_url = str(manual.eventsUrl)
+    out.interactions_url = str(manual.interactionsUrl)
+    out.routes = []
+    out.allowed_slack_user_ids = []
+    delete out.install
+    return out
+  }
+  if ('installId' in install) {
+    const mapped: Obj = {
+      install_id: str(install.installId),
+      status: install.status,
+      mode: install.mode,
+      team_name: str(install.teamName),
+      bot_user_id: str(install.botUserId),
+      bot_token_saved: install.hasBotToken === true,
+      signing_secret_saved: install.hasSigningSecret === true,
+      events_url: str(install.eventsUrl),
+      interactions_url: str(install.interactionsUrl),
+      approvals_in_slack: install.approvalsInSlack,
+      allowed_slack_user_ids: install.allowedSlackUserIds,
+      routes: install.routes,
+    }
+    out.install = mapped
+  }
+  const source = Array.isArray(root.routes) ? root.routes : Array.isArray(obj(out.install).routes) ? arr(obj(out.install).routes) : null
+  if (source) {
+    out.routes = source.map(obj).map((r) => 'channelId' in r ? {
+      channel_id: str(r.channelId),
+      channel_name: r.channelId === 'DM' ? '' : str(r.channelName),
+      agent_id: str(r.agentId),
+      project_slug: str(r.projectSlug) || null,
+      require_mention: r.requireMention,
+      post_responsibility_updates: r.postResponsibilityUpdates,
+    } : r)
+  }
+  if (root.disconnected !== undefined && !('install' in root)) out.status = 'disconnected'
+  return out
+}
+
 /** Whitelist public fields. Credential values are never retained, even if a server returns them. */
 export function normalizeSlackState(raw: unknown, previous: SlackState = emptySlackState()): SlackState {
-  const root = obj(raw)
+  const root = adaptSlackResponse(raw)
   const nested = obj(root.install ?? root.connection)
   const d: Obj = { ...root, ...nested }
   if (Array.isArray(root.routes)) d.routes = root.routes
@@ -235,18 +284,39 @@ export const slackApi = {
     return arr(d.channels ?? d.items).map(obj).filter((c) => str(c.id)).map((c) => ({
       id: str(c.id),
       name: str(c.name) || str(c.id),
-      is_private: c.is_private === true,
+      is_private: c.isPrivate === true || c.is_private === true,
     }))
   },
-  install: (botToken: string, signingSecret: string) => {
-    const body: { bot_token?: string; signing_secret?: string } = {}
-    if (botToken.trim()) body.bot_token = botToken.trim()
-    if (signingSecret.trim()) body.signing_secret = signingSecret.trim()
+  install: (botToken: string, signingSecret: string, current: SlackState, installerId = '') => {
+    const body: Record<string, unknown> = {
+      botToken: botToken.trim(),
+      signingSecret: signingSecret.trim(),
+    }
+    if (current.install_id && current.mode !== 'oauth') body.installId = current.install_id
+    if (current.status !== 'disconnected') {
+      body.approvalsInSlack = current.approvals_in_slack
+      body.allowedSlackUserIds = current.allowed_slack_user_ids
+    } else if (installerId.trim()) {
+      const installer = installerId.trim().toUpperCase()
+      body.installerSlackUserId = installer
+      body.allowedSlackUserIds = [installer]
+    }
     return request(SLACK_API.install, 'POST', body)
   },
   test: () => request(SLACK_API.test, 'POST', {}),
   disconnect: () => request(SLACK_API.disconnect, 'POST', {}),
-  save: (settings: SlackSettings) => request(SLACK_API.routes, 'PUT', settings),
+  save: (settings: SlackSettings) => request(SLACK_API.routes, 'PUT', {
+    routes: settings.routes.map((r) => ({
+      channelId: r.channel_id,
+      channelName: r.channel_name || (r.channel_id === 'DM' ? 'Direct Messages' : r.channel_id),
+      agentId: r.agent_id,
+      projectSlug: r.project_slug,
+      requireMention: r.channel_id === 'DM' ? false : r.require_mention,
+      postResponsibilityUpdates: r.post_responsibility_updates,
+    })),
+    approvalsInSlack: settings.approvals_in_slack,
+    allowedSlackUserIds: settings.allowed_slack_user_ids,
+  }),
 }
 
 export function slackSettings(s: SlackState): SlackSettings {
@@ -289,4 +359,14 @@ export function slackRouteLabel(route: Pick<SlackRoute, 'channel_id' | 'channel_
 
 export function slackErrorMessage(error: unknown): string {
   return error instanceof SlackError ? error.message : 'Something went wrong with Slack. Please try again.'
+}
+
+export function isSlackMemberId(value: string): boolean {
+  const id = value.trim().toUpperCase()
+  if (id.length < 5 || id.length > 21 || (id[0] !== 'U' && id[0] !== 'W')) return false
+  return Array.from(id.slice(1)).every((ch) => (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9'))
+}
+
+export function isResolvedSlackChannel(id: string): boolean {
+  return id === 'DM' || isSlackChannelId(id)
 }
