@@ -21,6 +21,7 @@ import { SaveIndicator, useSaveStatus, type SaveStatus } from '@/components/app/
 import { cn } from '@/lib/utils'
 import catalog from '@/lib/agent-lab/connections-catalog.json'
 import { NativeSelect } from '@/components/ui/native-select'
+import { SlackConnectionCard } from '@/components/agent-lab/slack-connection-card'
 
 export type ConnectKind = 'one_click' | 'api_key' | 'no_auth' | 'native'
 
@@ -100,7 +101,14 @@ function triggerLabel(slug: string) {
   return slug.replace(/_/g, ' ').toLowerCase().replace(/^\w/, (c) => c.toUpperCase())
 }
 
-const DATA = catalog as Catalog
+const RAW_DATA = catalog as Catalog
+// Distinguish the outbound Slack tool connector from two-way Slack conversations.
+const DATA: Catalog = {
+  ...RAW_DATA,
+  apps: RAW_DATA.apps.map((app) =>
+    app.slug === 'slack' ? { ...app, name: 'Slack (agent can post)' } : app,
+  ),
+}
 const PAGE_SIZE = 60
 const OAUTH_BANNER_MS = 90_000
 /** Third-party catalog logos 404 / fail SSL often and spam the console. Only auto-load hosts we trust. */
@@ -1089,6 +1097,7 @@ export function AgentLabConnections() {
 
   return (
     <div className="flex flex-col gap-6">
+      <SlackConnectionCard />
       <KpiGrid cols={4}>
         <Kpi label="Connected" value={statusLoading ? '—' : connectedCount} icon={Plug} tone={connectedCount ? 'success' : 'neutral'} loading={statusLoading} sub="Apps your agent can use" />
         <Kpi
