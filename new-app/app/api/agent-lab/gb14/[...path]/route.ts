@@ -21,6 +21,8 @@ const ALLOWED_ROOTS = new Set([
   'improvements',
   // Skills page: standard + private skills (writes need the front-end host on the runner side)
   'skill-library',
+  // BE-275-06/07/08: server-side persistence for UI preferences, meeting notes, and group chats
+  'preferences', 'meetings', 'groups',
 ])
 
 function pathLabel(path: string[] | undefined): string {
@@ -166,4 +168,19 @@ export async function POST(request: Request, ctx: { params: Promise<{ path?: str
     console.error(`[agent-lab gb14] POST /api/agent-lab/gb14/${pathLabel(path)} failed`, err)
     return agentLabErrorResponse(err)
   }
+}
+
+export async function PUT(request: Request, ctx: { params: Promise<{ path?: string[] }> }) {
+  return POST(request, ctx)
+}
+
+export async function DELETE(request: Request, ctx: { params: Promise<{ path?: string[] }> }) {
+  const { path } = await ctx.params
+  if (path && path.length === 2 && (path[0] === 'meetings' || path[0] === 'groups')) {
+    return POST(
+      new Request(request.url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }),
+      { params: Promise.resolve({ path: [...path, 'delete'] }) },
+    )
+  }
+  return Response.json({ error: 'Method not allowed' }, { status: 405 })
 }

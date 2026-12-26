@@ -70,6 +70,40 @@ export type SessionLogRead = {
  * (source.kind "user"); `stripStream` drops assistant/message data.stream (the raw chunk timeline; the page reads data.message).
  * Optional `limit` / `beforeSeq` / `maxBytes` paginate backwards from the newest window.
  */
+
+async function agentReadSessionLog(path: string, timeoutMs = 15_000): Promise<SessionLogRead | null> {
+  const base = readBase()
+  const token = process.env.AGENT_LAB_TOKEN?.trim()
+  if (!base || !token) return null
+  try {
+    const res = await fetch(`${base}${path}`, { headers: { 'X-Session-API-Key': token }, cache: 'no-store', signal: AbortSignal.timeout(timeoutMs) })
+    if (res.ok) {
+      const len = Number(res.headers.get('content-length') ?? '0')
+      if (len > MAX_READ_BYTES) {
+        await res.body?.cancel().catch(() => {})
+        console.warn(`[agent-lab read] ${path.split('?')[0]} answer too large (${len} bytes); refused`)
+        return null
+      }
+      return (await res.json()) as SessionLogRead
+    }
+    // BE-275-03: A newly-created "New conversation" has no session log file on disk yet (404),
+    // which is a normal empty chat state — NOT a 503 outage.
+    if (res.status === 404) {
+      return { events: [], last: null, open: false, count: 0, hasMore: false, firstSeq: null }
+    }
+    if (Date.now() - lastWarn > 60_000) {
+      lastWarn = Date.now()
+      console.warn(`[agent-lab read] ${path.split('?')[0]} -> ${res.status}`)
+    }
+  } catch (err) {
+    if (Date.now() - lastWarn > 60_000) {
+      lastWarn = Date.now()
+      console.warn(`[agent-lab read] unreachable (${err instanceof Error ? err.name : 'error'})`)
+    }
+  }
+  return null
+}
+
 export function sessionLog(
   id: string,
   types: readonly string[],
@@ -81,7 +115,7 @@ export function sessionLog(
   if (typeof opts.limit === 'number' && opts.limit > 0) qs.set('limit', String(Math.floor(opts.limit)))
   if (typeof opts.beforeSeq === 'number' && opts.beforeSeq > 0) qs.set('beforeSeq', String(Math.floor(opts.beforeSeq)))
   if (typeof opts.maxBytes === 'number' && opts.maxBytes > 0) qs.set('maxBytes', String(Math.floor(opts.maxBytes)))
-  return agentRead<SessionLogRead>(`/v1/chats/${encodeURIComponent(id)}/events?${qs}`, 15_000)
+  return agentReadSessionLog(`/v1/chats/${encodeURIComponent(id)}/events?${qs}`, 15_000)
 }
 
 /**

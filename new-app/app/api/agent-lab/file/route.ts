@@ -1,5 +1,6 @@
 import { fileOwnerScope, resolveBuilderPrincipal } from '@/lib/server/builder-auth'
-import { agentLabErrorResponse, agentLabFetch, redactSecrets, safeWorkspacePath } from '@/lib/server/agent-lab'
+import { agentLabErrorResponse, agentLabFetch, jobDir, redactSecrets, runnerFetch, safeWorkspacePath } from '@/lib/server/agent-lab'
+import { requireAgentConversationAccess } from '@/lib/server/agent-lab-workers'
 import { pathFromToken } from '@/lib/server/agent-lab-files'
 import { harnessFileBytes, harnessFileStream, isHarnessChat } from '@/lib/server/agent-lab-harness'
 import { HostFileError } from '@/lib/server/agent-lab-host-files'
@@ -50,6 +51,34 @@ const TYPES: Record<string, string> = {
 }
 
 /** `/workspace/jobs/<chat id>/…` -> the chat id. */
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/** Resolve a safe relative path (e.g. out/report.md) when scoped to an authorized conversation id (BE-275-02). */
+async function resolveScopedRelativePath(request: Request, url: URL, raw: string): Promise<string | null> {
+  const rel = raw.trim().replace(/^\.\//, '')
+  if (!rel || rel.startsWith('/') || rel.includes('\\') || rel.includes('\0')) return null
+  const segs = rel.split('/')
+  if (segs.some((s) => !s || s === '.' || s === '..')) return null
+  let chatId = (url.searchParams.get('conversation') || url.searchParams.get('c') || url.searchParams.get('chat') || '').trim()
+  if (!UUID_RE.test(chatId)) {
+    const ref = request.headers.get('referer') || ''
+    try {
+      const ru = new URL(ref)
+      const rc = (ru.searchParams.get('c') || ru.searchParams.get('conversation') || ru.searchParams.get('chat') || '').trim()
+      if (UUID_RE.test(rc)) chatId = rc
+    } catch {
+      /* ignore invalid referer */
+    }
+  }
+  if (!UUID_RE.test(chatId)) return null
+  const access = await requireAgentConversationAccess(request, chatId)
+  if (!access.ok) return null
+  const dir = jobDir(chatId)
+  if (!dir) return null
+  return safeWorkspacePath(`${dir}/${rel}`)
+}
+
 function chatOf(path: string): string | null {
   return /^\/workspace\/jobs\/([^/]+)\//.exec(path)?.[1] ?? null
 }
@@ -65,8 +94,12 @@ export async function GET(request: Request) {
   const expectedScope = fileOwnerScope(principal)
   try {
     const url = new URL(request.url)
-    // f=<opaque token> (chattest-batch: links never show the server folder); path= still works for older links.
-    const path = url.searchParams.get('f') ? pathFromToken(url.searchParams.get('f'), expectedScope) : safeWorkspacePath(url.searchParams.get('path'))
+    // f=<opaque token> (preferred) or safe workspace-relative path scoped to an authorized conversation (BE-275-02); path= still works for older links.
+    const rawF = url.searchParams.get('f')
+    let path = rawF ? pathFromToken(rawF, expectedScope) : safeWorkspacePath(url.searchParams.get('path'))
+    if (!path && rawF) {
+      path = await resolveScopedRelativePath(request, url, rawF)
+    }
     if (!path) return Response.json({ error: 'Invalid path' }, { status: 400 })
     const isText = /\.(srt|vtt|md|txt|json)$/i.test(path)
     const ext = path.split('.').pop()?.toLowerCase() ?? ''
@@ -112,8 +145,24 @@ export async function GET(request: Request) {
         return new Response(s.body, { status: s.status, headers: out })
       } catch (err) {
         if (err instanceof HostFileError) {
-          if (err.status === 502) console.warn(`[agent-lab file] ${chat}: ${err.message}`)
-          return Response.json({ error: err.status === 502 ? `File not available (${err.message})` : err.message }, { status: err.status === 404 ? 404 : err.status === 413 ? 413 : 502 })
+          if (err.status === 404 || err.status === 413) {
+            return Response.json({ error: err.message }, { status: err.status })
+          }
+          // BE-275-02: transient 502 from sleeping/busy chat host -> fall back to runner direct /files stream
+          console.warn(`[agent-lab file] ${chat}: ${err.message}; trying runner fallback`)
+          const fb = await runnerFetch(`/files?path=${encodeURIComponent(path)}`, { timeoutMs: 30_000 }).catch(() => null)
+          if (fb && fb.ok) {
+            if (isText) {
+              const text = redactSecrets(await fb.text())
+              return new Response(text, { status: 200, headers: out })
+            }
+            for (const h of ['content-length', 'content-range', 'accept-ranges', 'etag', 'last-modified']) {
+              const v = fb.headers.get(h)
+              if (v) out.set(h, v)
+            }
+            return new Response(fb.body, { status: fb.status, headers: out })
+          }
+          return Response.json({ error: `File not available (${err.message})` }, { status: fb?.status === 404 ? 404 : 502 })
         }
         throw err
       }
