@@ -1,7 +1,9 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Loader2, Mic, MicOff, MonitorOff, MonitorUp, Phone, PhoneOff, Sparkles, Video, VideoOff, Volume2 } from 'lucide-react'
+import { Check, Loader2, Mic, MicOff, MonitorOff, MonitorUp, Phone, PhoneOff, Send, Sparkles, Video, VideoOff, Volume2 } from 'lucide-react'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { readLocalPreferences, savePreferences } from '@/lib/agent-lab/preferences'
 import {
   Room,
   RoomEvent,
@@ -29,6 +31,7 @@ export function AgentVoiceCallDialog({
   agentName,
   conversationId,
   recentContext = [],
+  onSendToChat,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -45,6 +48,49 @@ export function AgentVoiceCallDialog({
   const [bgWorking, setBgWorking] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [turns, setTurns] = useState<TranscriptTurn[]>([])
+  const [voices, setVoices] = useState<Array<{ id: string; label: string }>>([])
+  const [voice, setVoice] = useState(() => readLocalPreferences().voice || 'default')
+  const voiceRef = useRef(voice)
+  voiceRef.current = voice
+  const [sendState, setSendState] = useState<'idle' | 'sending' | 'sent' | 'error'>('idle')
+  const [sentTranscript, setSentTranscript] = useState('')
+  const transcriptEndRef = useRef<HTMLDivElement | null>(null)
+  const spokenRef = useRef(new Set<string>())
+  const recognitionRef = useRef<any>(null)
+
+  useEffect(() => {
+    if (!open || typeof window === 'undefined' || !window.speechSynthesis) return
+    const synth = window.speechSynthesis
+    const load = () => {
+      const seen = new Set<string>()
+      const list = synth.getVoices().filter((v) => {
+        const id = v.voiceURI || v.name
+        if (seen.has(id)) return false
+        seen.add(id)
+        return true
+      })
+      list.sort((a, b) => Number(b.lang.toLowerCase().startsWith('en')) - Number(a.lang.toLowerCase().startsWith('en')) || a.name.localeCompare(b.name))
+      setVoices(list.map((v) => ({ id: v.voiceURI || v.name, label: v.name + ' (' + v.lang + ')' })))
+    }
+    load()
+    synth.addEventListener('voiceschanged', load)
+    return () => synth.removeEventListener('voiceschanged', load)
+  }, [open])
+
+  useEffect(() => {
+    const useBrowser = voice !== 'default' && typeof window !== 'undefined' && Boolean(window.speechSynthesis)
+    audioHostRef.current?.querySelectorAll('audio').forEach((a) => { a.muted = useBrowser })
+    if (!useBrowser && typeof window !== 'undefined') window.speechSynthesis?.cancel()
+  }, [voice])
+
+  useEffect(() => {
+    transcriptEndRef.current?.scrollIntoView({ block: 'nearest' })
+  }, [turns])
+
+  useEffect(() => {
+    if (open) return
+    window.speechSynthesis?.cancel()
+  }, [open])
 
   const roomRef = useRef<Room | null>(null)
   const audioHostRef = useRef<HTMLDivElement | null>(null)
@@ -68,7 +114,11 @@ export function AgentVoiceCallDialog({
     videoHostRef.current.appendChild(el)
   }, [])
 
+  const browserTranscriptRef = useRef<(() => void) | null>(null)
   const cleanup = useCallback(() => {
+    try { recognitionRef.current?.abort() } catch { /* ignore */ }
+    recognitionRef.current = null
+    browserTranscriptRef.current = null
     const room = roomRef.current
     roomRef.current = null
     if (room) {
@@ -128,6 +178,7 @@ export function AgentVoiceCallDialog({
           if (track.kind === Track.Kind.Audio && audioHostRef.current) {
             const el = track.attach()
             el.autoplay = true
+            el.muted = voiceRef.current !== 'default' && Boolean(window.speechSynthesis)
             audioHostRef.current.appendChild(el)
           }
         })
@@ -172,24 +223,94 @@ export function AgentVoiceCallDialog({
         })
 
         // Live captions only — back-and-forth stays fast in the live session; longer work delegates in the background to this chat.
+        const putTurn = (id: string, isYou: boolean, raw: string, final: boolean) => {
+          const text = raw.trim()
+          if (cancelled || !text) return
+          setTurns((prev) => {
+            const turn: TranscriptTurn = { id, speaker: isYou ? 'you' : 'agent', text }
+            const idx = prev.findIndex((t) => t.id === id)
+            if (idx >= 0) {
+              const next = [...prev]
+              next[idx] = turn
+              return next
+            }
+            return [...prev, turn]
+          })
+          if (final && !isYou && voiceRef.current !== 'default' && window.speechSynthesis && !spokenRef.current.has(id)) {
+            spokenRef.current.add(id)
+            const utterance = new SpeechSynthesisUtterance(text)
+            const chosen = window.speechSynthesis.getVoices().find((v) => (v.voiceURI || v.name) === voiceRef.current)
+            if (chosen) {
+              utterance.voice = chosen
+              utterance.lang = chosen.lang
+            }
+            window.speechSynthesis.speak(utterance)
+          }
+        }
+        let serverTranscribesUser = false
         room.on(RoomEvent.TranscriptionReceived, (segments: TranscriptionSegment[], participant?: Participant) => {
           if (cancelled) return
           const isYou = !!participant?.isLocal
           for (const seg of segments) {
-            const text = seg.text?.trim()
-            if (!text) continue
-            const id = seg.id || `${isYou ? 'u' : 'a'}-${Date.now()}`
-            setTurns((prev) => {
-              const idx = prev.findIndex((t) => t.id === id)
-              if (idx >= 0) {
-                const next = [...prev]
-                next[idx] = { id, speaker: isYou ? 'you' : 'agent', text }
-                return next
-              }
-              return [...prev, { id, speaker: isYou ? 'you' : 'agent', text }]
-            })
+            if (isYou) {
+              serverTranscribesUser = true
+              try { recognitionRef.current?.abort() } catch { /* ignore */ }
+              recognitionRef.current = null
+            }
+            const id = seg.id || (isYou ? 'u-' : 'a-') + Date.now()
+            putTurn(id, isYou, seg.text || '', seg.final)
           }
         })
+        // Newer LiveKit agents publish captions as text streams.
+        room.registerTextStreamHandler('lk.transcription', (reader, participantInfo) => {
+          void (async () => {
+            const isYou = participantInfo.identity === room.localParticipant.identity
+            const id = reader.info.attributes?.['lk.segment_id'] || reader.info.id
+            if (isYou) {
+              serverTranscribesUser = true
+              try { recognitionRef.current?.abort() } catch { /* ignore */ }
+              recognitionRef.current = null
+            }
+            let text = ''
+            try {
+              for await (const chunk of reader) {
+                text += chunk
+                putTurn(id, isYou, text, false)
+              }
+              putTurn(id, isYou, text, true)
+            } catch { /* the call ended */ }
+          })()
+        })
+        room.registerTextStreamHandler('lk.chat', (reader, participantInfo) => {
+          void reader.readAll().then((text) => {
+            putTurn(reader.info.id, participantInfo.identity === room.localParticipant.identity, text, true)
+          }).catch(() => {})
+        })
+
+        const startBrowserTranscript = () => {
+          if (cancelled || serverTranscribesUser) return
+          const w = window as any
+          const Recognition = w.SpeechRecognition || w.webkitSpeechRecognition
+          if (!Recognition) return
+          try {
+            const rec = new Recognition()
+            rec.continuous = true
+            rec.interimResults = true
+            rec.lang = navigator.language || 'en-US'
+            const prefix = 'browser-' + Date.now() + '-'
+            rec.onresult = (event: any) => {
+              if (cancelled || serverTranscribesUser) return
+              for (let i = event.resultIndex; i < event.results.length; i++) {
+                const result = event.results[i]
+                putTurn(prefix + i, true, result[0]?.transcript || '', false)
+              }
+            }
+            rec.onerror = () => {}
+            rec.start()
+            recognitionRef.current = rec
+          } catch { /* the live session still provides its own transcript */ }
+        }
+        browserTranscriptRef.current = startBrowserTranscript
 
         room.on(RoomEvent.Disconnected, () => {
           if (!cancelled) setStatus('error')
@@ -202,6 +323,7 @@ export function AgentVoiceCallDialog({
         }
         await room.localParticipant.setMicrophoneEnabled(true)
         setStatus('connected')
+        browserTranscriptRef.current?.()
       } catch (e) {
         if (cancelled) return
         setError(e instanceof Error ? e.message : 'Live connection failed.')
@@ -221,6 +343,12 @@ export function AgentVoiceCallDialog({
     const next = !muted
     await room.localParticipant.setMicrophoneEnabled(!next).catch(() => {})
     setMuted(next)
+    if (next) {
+      try { recognitionRef.current?.stop() } catch { /* ignore */ }
+      recognitionRef.current = null
+    } else {
+      browserTranscriptRef.current?.()
+    }
   }, [muted])
 
   const toggleCamera = useCallback(async () => {
@@ -250,10 +378,11 @@ export function AgentVoiceCallDialog({
   }, [screenOn])
 
   const controlsDisabled = status === 'connecting' || status === 'error'
+  const transcript = turns.map((t) => (t.speaker === 'you' ? 'You' : agentName) + ': ' + t.text).join('\n')
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent className="max-h-[calc(100dvh-1.5rem)] grid-cols-[minmax(0,1fr)] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Phone className="size-4 text-primary" />
@@ -313,16 +442,70 @@ export function AgentVoiceCallDialog({
             </p>
           )}
 
-          {turns.length > 0 && (
-            <div className="max-h-44 w-full space-y-2 overflow-y-auto rounded-lg border border-border bg-muted/30 p-3 text-xs">
-              {turns.map((t) => (
-                <div key={t.id} className={t.speaker === 'you' ? 'text-right' : 'text-left'}>
+          <div className="flex w-full min-w-0 items-center justify-between gap-3 rounded-lg border border-border bg-background px-3 py-2">
+            <span className="flex shrink-0 items-center gap-1.5 text-xs font-medium text-foreground">
+              <Volume2 className="size-3.5 text-primary" /> Voice
+            </span>
+            <Select
+              value={voice}
+              onValueChange={(v) => {
+                if (!v) return
+                setVoice(v)
+                void savePreferences({ voice: v === 'default' ? '' : v }).catch(() => {})
+              }}
+            >
+              <SelectTrigger aria-label="Choose voice" data-testid="voice-picker" className="h-8 w-full max-w-[18rem] min-w-0 bg-background text-xs max-md:h-11">
+                <SelectValue>{voice === 'default' ? 'Default agent voice' : (voices.find((v) => v.id === voice)?.label ?? 'Saved voice')}</SelectValue>
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="default">Default agent voice</SelectItem>
+                {voices.map((v) => <SelectItem key={v.id} value={v.id}>{v.label}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          </div>
+
+          <section className="w-full min-w-0 overflow-hidden rounded-lg border border-border bg-muted/30" data-testid="voice-live-transcript" aria-label="Live transcript">
+            <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-1.5">
+              <h3 className="text-xs font-semibold text-foreground">Live transcript</h3>
+              {onSendToChat ? (
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  data-testid="voice-send-to-chat"
+                  className="max-md:h-11"
+                  disabled={!transcript || sendState === 'sending' || sentTranscript === transcript}
+                  onClick={async () => {
+                    setSendState('sending')
+                    try {
+                      await onSendToChat('Voice call transcript with ' + agentName + ':\n' + transcript)
+                      setSentTranscript(transcript)
+                      setSendState('sent')
+                    } catch {
+                      setSendState('error')
+                    }
+                  }}
+                >
+                  {sentTranscript && sentTranscript === transcript ? <Check className="size-3.5" /> : <Send className="size-3.5" />}
+                  {sendState === 'sending' ? 'Sending…' : sentTranscript && sentTranscript === transcript ? 'Sent to chat' : 'Send to chat'}
+                </Button>
+              ) : null}
+            </div>
+            <div className="max-h-44 min-h-20 space-y-2 overflow-y-auto p-3 text-xs" role="log" aria-live="polite">
+              {turns.length ? turns.map((t) => (
+                <div key={t.id} className={cn('break-words', t.speaker === 'you' ? 'text-right' : 'text-left')}>
                   <span className="font-medium text-muted-foreground">{t.speaker === 'you' ? 'You' : agentName}: </span>
                   <span className="text-foreground">{t.text}</span>
                 </div>
-              ))}
+              )) : (
+                <p className="py-3 text-center text-muted-foreground">
+                  {status === 'error' ? 'No transcript is available for this call.' : 'What you and ' + agentName + ' say will appear here as you talk.'}
+                </p>
+              )}
+              <div ref={transcriptEndRef} />
             </div>
-          )}
+            {sendState === 'error' ? <p role="alert" className="px-3 pb-2 text-xs text-destructive">Could not send the transcript. Please try again.</p> : null}
+          </section>
 
           <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
             <Button

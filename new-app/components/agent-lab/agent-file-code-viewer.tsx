@@ -1,12 +1,13 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { Check, Code2, Copy, Download, FileCode, FileText, FolderOpen, RefreshCw, X } from 'lucide-react'
+import { Code2, Download, FileCode, FileText, FolderOpen, RefreshCw, X } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Separator } from '@/components/ui/separator'
 import { cn } from '@/lib/utils'
+import { CopyAction } from '@/components/agent-lab/copy-action'
 
 export type AgentWorkspaceFile = {
   name: string
@@ -78,8 +79,6 @@ export function AgentFileCodeViewer({
   const [codeText, setCodeText] = useState<string | null>(null)
   const [loadingCode, setLoadingCode] = useState(false)
   const [codeError, setCodeError] = useState<string | null>(null)
-  const [copiedPath, setCopiedPath] = useState<string | null>(null)
-  const [copiedCode, setCopiedCode] = useState(false)
 
   const selectedIsCode = selectedFile ? isCodeFile(selectedFile.name || selectedFile.path) : false
 
@@ -119,22 +118,8 @@ export function AgentFileCodeViewer({
     }
   }, [selectedFile, selectedIsCode, fileUrl])
 
-  const copyPath = (fullPath: string) => {
-    if (typeof navigator !== 'undefined' && navigator.clipboard) {
-      void navigator.clipboard.writeText(fullPath)
-      setCopiedPath(fullPath)
-      window.setTimeout(() => setCopiedPath((prev) => (prev === fullPath ? null : prev)), 1800)
-    }
-  }
-
-  const copyCode = () => {
-    if (!codeText || typeof navigator === 'undefined' || !navigator.clipboard) return
-    void navigator.clipboard.writeText(codeText)
-    setCopiedCode(true)
-    window.setTimeout(() => setCopiedCode(false), 1800)
-  }
-
-  const fullSelectedPath = selectedFile ? formatWorkspacePath(selectedFile.path, agentId) : ''
+  // path is an encrypted file token; name is the customer-facing workspace path.
+  const fullSelectedPath = selectedFile ? formatWorkspacePath(selectedFile.name, agentId) : ''
   const codeLines = codeText !== null ? codeText.split('\n') : []
 
   return (
@@ -150,10 +135,10 @@ export function AgentFileCodeViewer({
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-0.5">
-          <Button size="icon-xs" variant="ghost" onClick={onRefresh} aria-label="Refresh files">
+          <Button size="icon-xs" variant="ghost" onClick={onRefresh} aria-label="Refresh files" className="max-md:size-11">
             <RefreshCw className="size-3.5" />
           </Button>
-          <Button size="icon-xs" variant="ghost" onClick={onClose} aria-label="Close files">
+          <Button size="icon-xs" variant="ghost" onClick={onClose} aria-label="Close files" className="max-md:size-11">
             <X className="size-3.5" />
           </Button>
         </div>
@@ -177,9 +162,7 @@ export function AgentFileCodeViewer({
             </div>
             <div className="flex shrink-0 items-center gap-1">
               {selectedIsCode && codeText !== null ? (
-                <Button size="icon-xs" variant="ghost" onClick={copyCode} aria-label="Copy code" title="Copy code">
-                  {copiedCode ? <Check className="size-3 text-emerald-600" /> : <Copy className="size-3" />}
-                </Button>
+                <CopyAction text={codeText} label="Copy code" iconOnly />
               ) : null}
               <Button
                 size="icon-xs"
@@ -197,16 +180,7 @@ export function AgentFileCodeViewer({
             <span className="min-w-0 flex-1 truncate font-mono text-[10.5px] text-slate-600 dark:text-muted-foreground" title={fullSelectedPath}>
               {fullSelectedPath}
             </span>
-            <Button
-              size="icon-xs"
-              variant="ghost"
-              className="size-5 shrink-0"
-              onClick={() => copyPath(fullSelectedPath)}
-              aria-label="Copy file path"
-              title="Copy full path"
-            >
-              {copiedPath === fullSelectedPath ? <Check className="size-3 text-emerald-600" /> : <Copy className="size-3" />}
-            </Button>
+            <CopyAction text={fullSelectedPath} label="Copy file path" iconOnly />
           </div>
 
           <div className="mt-2">
@@ -253,7 +227,7 @@ export function AgentFileCodeViewer({
           ) : (
             files.map((f) => {
               const code = isCodeFile(f.name || f.path)
-              const fullPath = formatWorkspacePath(f.path, agentId)
+              const fullPath = formatWorkspacePath(f.name, agentId)
               const active = selectedFile?.path === f.path
               return (
                 <Button

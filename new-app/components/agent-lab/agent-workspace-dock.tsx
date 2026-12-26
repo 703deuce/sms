@@ -27,6 +27,7 @@ import {
   Maximize2,
   Minimize2,
   Monitor,
+  Minus,
   Music,
   RefreshCw,
   Sparkles,
@@ -44,8 +45,13 @@ import { isCodeFile, type AgentWorkspaceFile } from '@/components/agent-lab/agen
 import { cleanUploadedFilename } from '@/lib/agent-lab/repeat'
 import { type ActivityEntry } from '@/components/agent-lab/agent-activity-panel'
 import { cn } from '@/lib/utils'
+import { workspaceFileUrl } from '@/lib/agent-lab/file-url'
+import { classifyPreviewUrl } from '@/lib/agent-lab/preview-url'
+import { CopyAction } from '@/components/agent-lab/copy-action'
+import { AllTasksView, ScheduleView } from '@/components/agent-lab/agent-plan-views'
+import { CalendarClock, ChevronUp, EyeOff } from 'lucide-react'
 
-export type WorkspaceDockTab = 'work' | 'files' | 'activity' | 'changes' | 'preview' | 'screen'
+export type WorkspaceDockTab = 'work' | 'files' | 'activity' | 'changes' | 'preview' | 'screen' | 'tasks' | 'schedule'
 
 export type FileDiffEntry = {
   path: string
@@ -198,14 +204,21 @@ function FileTreeSection({
             <span className="truncate text-[11.5px] font-medium">{node.name}</span>
             {f.size ? <span className="ml-auto shrink-0 text-[10px] text-slate-400">{formatBytes(f.size)}</span> : null}
           </button>
-          <a
-            href={fileUrl(f.name, true)}
-            download
-            className="shrink-0 rounded p-0.5 text-slate-400 opacity-0 transition-opacity group-hover:opacity-100 hover:bg-slate-200/70 hover:text-slate-700"
-            aria-label={`Download ${node.name}`}
+          <CopyAction
+            text={f.name}
+            label={'Copy file path ' + node.name}
+            iconOnly
+            className="text-slate-400 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 hover:text-slate-700 max-md:opacity-100"
+          />
+          <Button
+            size="icon-xs"
+            variant="ghost"
+            render={<a href={workspaceFileUrl(f, true)} download />}
+            className="shrink-0 text-slate-400 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 hover:bg-slate-200/70 hover:text-slate-700 max-md:size-11 max-md:opacity-100"
+            aria-label={'Download ' + node.name}
           >
             <Download className="size-3" />
-          </a>
+          </Button>
         </div>
       )
     })
@@ -264,6 +277,9 @@ export function AgentWorkspaceDock({
   onToggleTerminal,
   terminalHasOutput,
   renderTerminal,
+  onOpenScheduleSettings,
+  terminalMinimized = false,
+  onToggleTerminalMinimize,
 }: {
   activeTab: WorkspaceDockTab
   onTabChange: (tab: WorkspaceDockTab) => void
@@ -290,12 +306,17 @@ export function AgentWorkspaceDock({
   terminalHasOutput?: boolean
   renderTerminal?: () => ReactNode
   onOpenScheduleSettings?: () => void
+  terminalMinimized?: boolean
+  onToggleTerminalMinimize?: () => void
 }) {
   const [expanded, setExpanded] = useState(false)
   const [previewUrl, setPreviewUrl] = useState('')
   const [loadedPreviewUrl, setLoadedPreviewUrl] = useState<string | null>(null)
   const [selectedCodeText, setSelectedCodeText] = useState('')
   const [loadedFileContent, setLoadedFileContent] = useState('')
+  const [fileLoad, setFileLoad] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle')
+  const [fileReload, setFileReload] = useState(0)
+  const [previewBlocked, setPreviewBlocked] = useState(false)
   const [explanation, setExplanation] = useState<string | null>(null)
   const [explaining, setExplaining] = useState(false)
 
@@ -314,23 +335,34 @@ export function AgentWorkspaceDock({
 
   // Load code content when activeCodeFile changes so plain-language explainer can translate it
   useEffect(() => {
+    setLoadedFileContent('')
     if (!activeCodeFile) {
-      setLoadedFileContent('')
+      setFileLoad('idle')
       return
     }
     let cancelled = false
-    fetch(fileUrl(activeCodeFile.name), { cache: 'no-store' })
-      .then((r) => (r.ok ? r.text() : ''))
+    setFileLoad('loading')
+    fetch(workspaceFileUrl(activeCodeFile), { cache: 'no-store' })
+      .then((r) => {
+        if (!r.ok) throw new Error('File unavailable')
+        return r.text()
+      })
       .then((txt) => {
-        if (!cancelled) setLoadedFileContent(txt.slice(0, 14000))
+        if (!cancelled) {
+          setLoadedFileContent(txt.slice(0, 14000))
+          setFileLoad('ready')
+        }
       })
       .catch(() => {
-        if (!cancelled) setLoadedFileContent('')
+        if (!cancelled) {
+          setLoadedFileContent('')
+          setFileLoad('error')
+        }
       })
     return () => {
       cancelled = true
     }
-  }, [activeCodeFile, fileUrl])
+  }, [activeCodeFile, fileReload])
 
   const explainNow = useCallback(
     async (selectionOverride?: string) => {
@@ -373,6 +405,54 @@ export function AgentWorkspaceDock({
       void explainNow(sel)
     }
   }
+
+  const codeViewer = activeCodeFile ? (
+    <div className="flex h-full min-h-0 flex-col" onMouseUp={handleCodeMouseUp} data-testid="dock-code-viewer">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 border-b border-border/80 bg-[#f8fafc] px-3 py-1.5 text-[11px] dark:bg-muted/30">
+        <span className="flex min-w-0 flex-1 items-center gap-1.5 font-medium text-foreground">
+          {activeTab === 'files' ? (
+            <Button size="xs" variant="ghost" onClick={() => onSelectFile(null)} className="h-7 px-2 text-xs max-md:h-11">
+              ← Back to tree
+            </Button>
+          ) : <Code2 className="size-3.5 shrink-0 text-blue-600" />}
+          <span className="truncate" title={activeCodeFile.name}>{activeCodeFile.name.split('/').pop()}</span>
+        </span>
+        <span className="flex shrink-0 items-center gap-0.5">
+          <CopyAction text={loadedFileContent} label="Copy code" disabled={fileLoad !== 'ready'} testId="copy-code" />
+          <CopyAction text={activeCodeFile.name} label="Copy file path" testId="copy-file-path" />
+          <Button size="icon-xs" variant="ghost" render={<a href={workspaceFileUrl(activeCodeFile, true)} download />} aria-label="Download file" title="Download file" className="max-md:size-11">
+            <Download className="size-3.5" />
+          </Button>
+        </span>
+      </div>
+      <div className="min-h-0 flex-1 bg-[#0f172a] text-slate-100">
+        <ScrollArea className="h-full">
+          <pre className="p-3 font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap break-words select-text">
+            {fileLoad === 'error' ? (
+              <span className="flex flex-col items-start gap-2 font-sans text-slate-200" role="alert">
+                Could not load this file.
+                <Button size="xs" variant="secondary" onClick={() => setFileReload((n) => n + 1)}>Try again</Button>
+              </span>
+            ) : fileLoad === 'ready' ? (loadedFileContent || <span className="text-slate-400">This file is empty.</span>) : 'Loading code…'}
+          </pre>
+        </ScrollArea>
+      </div>
+    </div>
+  ) : null
+
+  const previewTarget = loadedPreviewUrl
+    ? classifyPreviewUrl(loadedPreviewUrl, typeof window !== 'undefined' ? window.location.origin : 'https://transovo.ai')
+    : null
+
+  useEffect(() => {
+    setPreviewBlocked(false)
+    if (!loadedPreviewUrl) return
+    const onViolation = (e: SecurityPolicyViolationEvent) => {
+      if (e.effectiveDirective === 'frame-src' || e.effectiveDirective === 'child-src') setPreviewBlocked(true)
+    }
+    document.addEventListener('securitypolicyviolation', onViolation)
+    return () => document.removeEventListener('securitypolicyviolation', onViolation)
+  }, [loadedPreviewUrl])
 
   const currentStep = useMemo(
     () => activityEntries.find((e) => e.status === 'running') ?? activityEntries[0] ?? null,
@@ -445,24 +525,7 @@ export function AgentWorkspaceDock({
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-white dark:bg-card" data-testid="right-panel-top-box">
         {activeTab === 'work' ? (
           activeCodeFile ? (
-            <div className="flex h-full min-h-0 flex-col" onMouseUp={handleCodeMouseUp}>
-              <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-100 bg-slate-50/70 px-3 py-1.5 text-[11px] dark:border-border dark:bg-muted/30">
-                <span className="flex min-w-0 items-center gap-1.5 font-medium text-slate-700 dark:text-foreground">
-                  <Code2 className="size-3.5 shrink-0 text-blue-600" />
-                  <span className="truncate">{activeCodeFile.name}</span>
-                </span>
-                <span className="shrink-0 text-[10px] text-slate-500">Highlight any lines to explain</span>
-              </div>
-              <div className="min-h-0 flex-1">
-                <div className="flex h-full min-h-0 flex-col bg-[#0f172a] text-slate-100">
-                  <ScrollArea className="min-h-0 flex-1">
-                    <pre className="p-3 font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap break-words select-text">
-                      {loadedFileContent || 'Loading code…'}
-                    </pre>
-                  </ScrollArea>
-                </div>
-              </div>
-            </div>
+            codeViewer
           ) : computerActive ? (
             <div className="flex h-full min-h-0 flex-col">{renderLiveScreen()}</div>
           ) : (
@@ -556,28 +619,7 @@ export function AgentWorkspaceDock({
         {activeTab === 'files' ? (
           selectedFile ? (
             isCodeFile(selectedFile.name) ? (
-              <div className="flex h-full min-h-0 flex-col" onMouseUp={handleCodeMouseUp}>
-                <div className="flex h-full min-h-0 flex-col">
-                  <div className="flex items-center justify-between gap-2 border-b border-border/80 bg-[#f8fafc] px-3 py-1.5 dark:bg-muted/30">
-                    <Button size="xs" variant="ghost" onClick={() => onSelectFile(null)} className="h-7 px-2 text-xs">
-                      ← Back to tree
-                    </Button>
-                    <span className="truncate font-mono text-[11px] font-medium text-foreground">{selectedFile.name.split('/').pop()}</span>
-                    <Button size="icon-xs" variant="ghost" asChild aria-label="Download file">
-                      <a href={fileUrl(selectedFile.name, true)} download>
-                        <Download className="size-3.5" />
-                      </a>
-                    </Button>
-                  </div>
-                  <div className="min-h-0 flex-1 bg-[#0f172a] text-slate-100">
-                    <ScrollArea className="h-full">
-                      <pre className="p-3 font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap break-words select-text">
-                        {loadedFileContent || 'Loading code…'}
-                      </pre>
-                    </ScrollArea>
-                  </div>
-                </div>
-              </div>
+              codeViewer
             ) : (
               <div className="flex h-full min-h-0 flex-col">
                 <div className="flex items-center justify-between gap-2 border-b border-border/80 bg-[#f8fafc] px-3 py-2 dark:bg-muted/30">
@@ -585,11 +627,12 @@ export function AgentWorkspaceDock({
                     ← Back to tree
                   </Button>
                   <span className="truncate text-xs font-medium text-foreground">{selectedFile.name.split('/').pop()}</span>
-                  <Button size="icon-xs" variant="ghost" asChild aria-label="Download file">
-                    <a href={fileUrl(selectedFile.name, true)} download>
+                  <span className="flex shrink-0 items-center gap-0.5">
+                    <CopyAction text={selectedFile.name} label="Copy file path" testId="copy-file-path" />
+                    <Button size="icon-xs" variant="ghost" render={<a href={workspaceFileUrl(selectedFile, true)} download />} aria-label="Download file" className="max-md:size-11">
                       <Download className="size-3.5" />
-                    </a>
-                  </Button>
+                    </Button>
+                  </span>
                 </div>
                 <ScrollArea className="min-h-0 flex-1 p-3">
                   {renderNonCodePreview ? renderNonCodePreview(selectedFile) : null}
@@ -683,20 +726,50 @@ export function AgentWorkspaceDock({
                 value={previewUrl}
                 onChange={(e) => setPreviewUrl(e.target.value)}
                 placeholder="https://… or /app/agent-lab/pages/…"
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault()
+                    setPreviewBlocked(false)
+                    setLoadedPreviewUrl(previewUrl.trim() || null)
+                  }
+                }}
                 className="h-7 flex-1 bg-white text-xs dark:bg-background"
               />
-              <Button size="xs" className="h-7 bg-blue-600 px-2.5 text-[11px] text-white hover:bg-blue-700" onClick={() => setLoadedPreviewUrl(previewUrl.trim() || null)}>
+              <Button size="xs" className="h-7 bg-blue-600 px-2.5 text-[11px] text-white hover:bg-blue-700" onClick={() => { setPreviewBlocked(false); setLoadedPreviewUrl(previewUrl.trim() || null) }}>
                 Load
               </Button>
             </div>
             <div className="min-h-0 flex-1 bg-slate-50/70 p-2.5 dark:bg-muted/20">
-              {loadedPreviewUrl ? (
+              {previewTarget && previewTarget.kind === 'embed' && !previewBlocked ? (
                 <iframe
-                  src={loadedPreviewUrl}
+                  src={previewTarget.url}
                   title="Live app preview"
                   className="h-full w-full rounded-lg border border-border bg-white"
                   sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
+                  onError={() => setPreviewBlocked(true)}
                 />
+              ) : previewTarget ? (
+                <div className="flex h-full flex-col items-center justify-center rounded-xl border border-border bg-white px-5 text-center shadow-2xs dark:bg-card" data-testid="preview-fallback" role="status">
+                  <span className="mb-3 flex size-10 items-center justify-center rounded-xl bg-blue-50 text-blue-600 ring-1 ring-blue-100 dark:bg-blue-950/40">
+                    <Globe className="size-5" />
+                  </span>
+                  <p className="text-xs font-semibold text-foreground">
+                    {previewTarget.kind === 'invalid' ? 'Enter a valid web address' : 'This page opens in a separate tab'}
+                  </p>
+                  <p className="mt-1 max-w-xs break-words text-[11px] leading-relaxed text-muted-foreground">
+                    {previewTarget.kind === 'invalid'
+                      ? 'Use a full address starting with https:// or a page within Transovo.'
+                      : 'For your security, external websites cannot be embedded in this panel. You can still view the page safely in a new tab.'}
+                  </p>
+                  {previewTarget.kind !== 'invalid' ? (
+                    <>
+                      <p className="mt-2 max-w-full truncate text-[11px] font-medium text-foreground">{previewTarget.url}</p>
+                      <Button size="sm" className="mt-3 max-md:h-11" render={<a href={previewTarget.url} target="_blank" rel="noopener noreferrer" />}>
+                        Open in new tab <ArrowUpRight className="size-3.5" />
+                      </Button>
+                    </>
+                  ) : null}
+                </div>
               ) : (
                 <div className="flex h-full flex-col items-center justify-center rounded-xl border border-dashed border-border bg-white px-4 text-center dark:bg-card">
                   <Globe className="mb-2 size-5 text-blue-600/80" />
@@ -710,6 +783,10 @@ export function AgentWorkspaceDock({
           </div>
         ) : null}
 
+        {activeTab === 'tasks' ? <AllTasksView tasks={tasks} agentName={agentName} /> : null}
+
+        {activeTab === 'schedule' ? <ScheduleView agentId={agentId} agentName={agentName} onManage={onOpenScheduleSettings} /> : null}
+
         {activeTab === 'screen' ? (
           <div className="flex h-full min-h-0 flex-col">{renderLiveScreen()}</div>
         ) : null}
@@ -721,10 +798,8 @@ export function AgentWorkspaceDock({
                 <p className="truncate text-xs font-semibold text-foreground">Activity</p>
                 <p className="truncate text-[10.5px] text-muted-foreground">{agentName} · live steps &amp; tool calls</p>
               </div>
-              <Button size="xs" variant="ghost" className="h-7 gap-1 text-[11px]" asChild>
-                <Link href={agentId ? `/app/agent-lab/activity?agent=${encodeURIComponent(agentId)}` : '/app/agent-lab/activity'}>
+              <Button size="xs" variant="ghost" className="h-7 gap-1 text-[11px]" render={<Link href={agentId ? `/app/agent-lab/activity?agent=${encodeURIComponent(agentId)}` : '/app/agent-lab/activity'} />} nativeButton={false}>
                   Full log <ArrowUpRight className="size-3" />
-                </Link>
               </Button>
             </div>
             <ScrollArea className="min-h-0 flex-1 px-3 py-2.5">
@@ -769,7 +844,15 @@ export function AgentWorkspaceDock({
         <div className="flex items-center justify-between gap-2">
           <span className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-800 dark:text-foreground">
             <ListChecks className="size-3.5 text-blue-600" />
-            Goal &amp; Steps
+            Tasks &amp; Plan
+          </span>
+          <span className="ml-auto flex items-center gap-1">
+            <Button size="xs" variant={activeTab === 'tasks' ? 'secondary' : 'ghost'} aria-pressed={activeTab === 'tasks'} onClick={() => onTabChange('tasks')} data-testid="dock-open-all-tasks" className="text-[11px] max-md:h-11">
+              <ListChecks className="size-3" /> All tasks{tasks.length ? ' (' + tasks.length + ')' : ''}
+            </Button>
+            <Button size="xs" variant={activeTab === 'schedule' ? 'secondary' : 'ghost'} aria-pressed={activeTab === 'schedule'} onClick={() => onTabChange('schedule')} data-testid="dock-open-schedule" className="text-[11px] max-md:h-11">
+              <CalendarClock className="size-3" /> Schedule
+            </Button>
           </span>
           {workingStatus ? (
             <span className="inline-flex items-center gap-1 text-[10.5px] font-medium text-blue-600">
@@ -869,23 +952,63 @@ export function AgentWorkspaceDock({
 
       {/* TERMINAL AT THE BOTTOM OF THE RIGHT PANEL — closed by default unless real output or user opens it */}
       <div className="shrink-0 border-t border-slate-200/90 bg-white dark:border-border dark:bg-card" data-testid="right-panel-terminal-slot">
-        <button
-          type="button"
-          onClick={() => onToggleTerminal(!terminalOpen)}
-          data-testid="right-panel-terminal-bar"
-          className="flex h-8 w-full items-center justify-between px-3 text-[11px] font-medium text-slate-700 hover:bg-slate-50 dark:text-foreground dark:hover:bg-muted/40"
-        >
-          <span className="flex items-center gap-1.5">
+        <div className="flex h-9 w-full items-center justify-between gap-1 px-3 text-[11px] font-medium text-slate-700 max-md:h-12 dark:text-foreground">
+          <span className="flex min-w-0 items-center gap-1.5">
             <Terminal className="size-3.5 text-blue-600" />
             <span>Terminal</span>
             {terminalHasOutput ? (
               <span className="inline-block size-1.5 rounded-full bg-emerald-500" aria-label="Has output" />
             ) : null}
+            {terminalOpen && terminalMinimized ? <span className="truncate text-[10.5px] font-normal text-muted-foreground">Minimized · session kept</span> : null}
           </span>
-          <span className="text-[10.5px] text-slate-400">{terminalOpen ? 'Hide' : 'Open'}</span>
-        </button>
+          <span className="flex shrink-0 items-center gap-0.5">
+            {terminalOpen ? (
+              <>
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  onClick={onToggleTerminalMinimize}
+                  aria-expanded={!terminalMinimized}
+                  aria-label={terminalMinimized ? 'Restore terminal' : 'Minimize terminal'}
+                  title={terminalMinimized ? 'Restore the terminal to its previous size' : 'Minimize terminal and keep this session running'}
+                  data-testid="right-panel-terminal-minimize"
+                  className="text-[10.5px] text-muted-foreground max-md:h-11"
+                >
+                  {terminalMinimized ? <ChevronUp className="size-3.5" /> : <Minus className="size-3.5" />}
+                  {terminalMinimized ? 'Restore' : 'Minimize'}
+                </Button>
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  onClick={() => onToggleTerminal(false)}
+                  aria-label="Hide terminal"
+                  title="Hide terminal panel"
+                  data-testid="right-panel-terminal-bar"
+                  className="text-[10.5px] text-muted-foreground max-md:h-11"
+                >
+                  <EyeOff className="size-3.5" /> Hide
+                </Button>
+              </>
+            ) : (
+              <Button
+                size="xs"
+                variant="ghost"
+                onClick={() => onToggleTerminal(true)}
+                aria-label="Open terminal"
+                data-testid="right-panel-terminal-bar"
+                className="text-[10.5px] text-muted-foreground max-md:h-11"
+              >
+                <ChevronUp className="size-3.5" /> Open
+              </Button>
+            )}
+          </span>
+        </div>
         {terminalOpen && renderTerminal ? (
-          <div className="h-48 border-t border-slate-200/80 dark:border-border" data-testid="agent-terminal-dock">
+          <div
+            className={cn('h-48 border-t border-slate-200/80 dark:border-border', terminalMinimized && 'hidden')}
+            hidden={terminalMinimized}
+            data-testid="agent-terminal-dock"
+          >
             {renderTerminal()}
           </div>
         ) : null}

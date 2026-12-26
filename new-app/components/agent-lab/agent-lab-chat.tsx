@@ -1,5 +1,8 @@
 'use client'
 import { agentFileUrl } from '@/lib/agent-lab/file-url'
+import { copyText } from '@/lib/agent-lab/clipboard'
+import { ChatFilesContext, type SentAttachment } from '@/components/agent-lab/chat-files-context'
+import { UserMessageContent } from '@/components/agent-lab/chat-files'
 
 import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, Fragment, useState, type ReactNode } from 'react'
 import dynamic from 'next/dynamic'
@@ -61,7 +64,7 @@ const AgentGroupChatDialog = dynamic(() => import('@/components/agent-lab/agent-
 const AgentWorkspaceDock = dynamic(() => import('@/components/agent-lab/agent-workspace-dock').then((m) => m.AgentWorkspaceDock), { ssr: false })
 import { AgentFileCodeViewer, isCodeFile } from '@/components/agent-lab/agent-file-code-viewer'
 import type { ActivityEntry } from '@/components/agent-lab/agent-activity-panel'
-import { AGENT_THREADS_CHANGED_EVENT } from '@/components/shell/sidebar-recent-threads'
+import { AGENT_NEW_THREAD_EVENT, AGENT_THREADS_CHANGED_EVENT } from '@/components/shell/sidebar-recent-threads'
 import { conversationsListUrl, fetchAgentLabConversations } from '@/lib/agent-lab-conversations-cache'
 import { AgentList, markAgentSeen } from '@/components/agent-lab/team/agent-list'
 import { HandoffCard, HandoffStrip, RelayCard } from '@/components/agent-lab/team/handoff-card'
@@ -73,6 +76,11 @@ import { conversationBelongsTo, resolveChatAddress, type OwnerContext } from '@/
 import { startLiveTranscribe, supportsLiveAudioCapture, type LiveTranscribeSession } from '@/lib/agent-lab/live-transcribe'
 import { DetailToggle, ProgressDock, TurnSummary, shortWorkingSubtitle, useAdminDetail, useNow } from '@/components/agent-lab/agent-lab-progress'
 import { deriveProgress } from '@/lib/agent-lab/progress'
+import { AgentApiError, THREAD_UNAVAILABLE, isTerminalThreadError } from '@/lib/agent-lab/live-availability'
+import { formatActivityTime } from '@/lib/agent-lab/activity-time'
+import { AgentAppearance } from '@/components/agent-lab/agent-appearance'
+import { AllTasksView, ScheduleView } from '@/components/agent-lab/agent-plan-views'
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { fmtClock, parseEventTime, splitTurns, summarizeTurn, turnEndedWithoutAnswer, visibleAgentMessageIds, type StepInfo } from '@/lib/agent-lab/progress'
 import { rejectedItemIds, seqOfItemId } from '@/lib/agent-lab/delivery'
 
@@ -101,6 +109,8 @@ type Item = {
   role?: 'user' | 'agent'
   /** type 'files': what the agent presented (stock `present` tool), as picture / player / download cards. */
   files?: DeliveredFile[]
+  /** Files the customer sent with this message, as encrypted file links. */
+  attachments?: SentAttachment[]
   tool?: string
   title?: string
   text: string
@@ -151,6 +161,7 @@ function browserTimeZone(): string {
 }
 
 const LIVE_RECONNECTING = 'Live updates are reconnecting…'
+const LIVE_MAX_RECONNECTS = 3
 
 async function postForm<T>(url: string, form: FormData): Promise<T> {
   const res = await fetch(url, { method: 'POST', body: form })
@@ -168,7 +179,7 @@ function fmtSize(n: number) {
 async function api<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, { ...init, headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) } })
   const data = await res.json().catch(() => ({}))
-  if (!res.ok) throw new Error((data as { error?: string }).error ?? `Request failed (${res.status})`)
+  if (!res.ok) throw new AgentApiError((data as { error?: string }).error ?? ('Request failed (' + res.status + ')'), res.status)
   return data as T
 }
 
@@ -273,28 +284,6 @@ function lastMessageOf(list: readonly Item[]): Item | undefined {
   return undefined
 }
 
-/** Copy a message's text; resolves false when the browser refuses (permissions, non-secure context). */
-async function copyText(text: string): Promise<boolean> {
-  try {
-    await navigator.clipboard.writeText(text)
-    return true
-  } catch {
-    try {
-      const ta = document.createElement('textarea')
-      ta.value = text
-      ta.style.position = 'fixed'
-      ta.style.opacity = '0'
-      document.body.appendChild(ta)
-      ta.select()
-      const ok = document.execCommand('copy')
-      ta.remove()
-      return ok
-    } catch {
-      return false
-    }
-  }
-}
-
 /** The copy affordance on every message bubble: a button in the meta row (hover-revealed on desktop, always
  * reachable on touch), with a brief "Copied" state. Long-press on the bubble itself also copies (see ChatMessage). */
 function CopyButton({ text }: { text: string }) {
@@ -382,7 +371,7 @@ const ChatMessage = memo(function ChatMessage({ item, waiting = false, sources }
             }
           }}
         >
-          {mine ? stripInternalUserText(item.text) : <AgentMarkdown text={item.text} sources={sources} />}
+          {mine ? <UserMessageContent text={stripInternalUserText(item.text)} attachments={item.attachments} pending={item.pending} /> : <AgentMarkdown text={item.text} sources={sources} />}
           {pressCopied ? (
             <span className="absolute -top-7 left-1/2 z-10 -translate-x-1/2 rounded-full bg-foreground px-2 py-0.5 text-[10px] font-medium whitespace-nowrap text-background shadow">Copied</span>
           ) : null}
@@ -966,6 +955,7 @@ export function AgentLabChat() {
     acceptTimers.current.clear()
   }, [])
   const [error, setError] = useState<string | null>(null)
+  const [liveRetry, setLiveRetry] = useState(0)
   const [approvals, setApprovals] = useState<ApprovalPending[]>([])
   // Dec 16 2026 (P1-3): the agent's other open questions (ask_user_question, plan review), answered on an inline card.
   const [asks, setAsks] = useState<QuestionPending[]>([])
@@ -1007,9 +997,9 @@ export function AgentLabChat() {
   const [groupDialogOpen, setGroupDialogOpen] = useState(false)
   const [voiceCallOpen, setVoiceCallOpen] = useState(false)
   const [meetingsOpen, setMeetingsOpen] = useState(false)
+  const [mobilePlan, setMobilePlan] = useState<'tasks' | 'schedule' | null>(null)
   const [terminalOpen, setTerminalOpen] = useState(false)
   const [terminalMinimized, setTerminalMinimized] = useState(false)
-  const terminalChatId = activeId && /^[0-9a-f-]{36}$/i.test(activeId) ? activeId : null
   const [dockOpen, setDockOpen] = useState(true)
   const [dockTab, setDockTab] = useState<WorkspaceDockTab>('work')
   const [reasoningSummary, setReasoningSummary] = useState('')
@@ -1049,6 +1039,13 @@ export function AgentLabChat() {
       return next
     })
     setActiveGroupId(room.id)
+    void fetch('/api/agent-lab/gb14/groups', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: room.id, name: room.name, member_ids: room.agentIds }),
+    }).then((r) => {
+      if (!r.ok) throw new Error('Group save failed')
+    }).catch(() => setError('This group was saved on this device, but could not be saved to your workspace. Please try again.'))
   }, [])
 
   const openDockTab = useCallback((tab: WorkspaceDockTab) => {
@@ -1169,6 +1166,51 @@ export function AgentLabChat() {
   const panelParam = searchParams?.get('panel') ?? null
   const agentsQ = useAgents()
   const agents = agentsQ.data?.items ?? []
+  const groupsAgentData = agentsQ.data
+  const groupsLoaded = useRef(false)
+  useEffect(() => {
+    if (!groupsAgentData || groupsLoaded.current) return
+    groupsLoaded.current = true
+    void (async () => {
+      try {
+        const r = await fetch('/api/agent-lab/gb14/groups', { cache: 'no-store' })
+        if (!r.ok) return
+        const d = (await r.json()) as { items?: { id: string; name: string; member_ids: string[]; created_at: number }[] }
+        const server = d.items ?? []
+        let local: AgentGroupRoom[] = []
+        try {
+          const raw = JSON.parse(window.localStorage.getItem('transovo:agent-group-rooms') || '[]')
+          if (Array.isArray(raw)) local = raw
+        } catch { /* storage unavailable */ }
+        // Upload groups created before group chats were stored on the server.
+        for (const g of local) {
+          if (server.some((s) => s.id === g.id)) continue
+          await fetch('/api/agent-lab/gb14/groups', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ id: g.id, name: g.name, member_ids: g.agentIds }),
+          })
+        }
+        const mapped: AgentGroupRoom[] = server.map((s) => {
+          const prev = local.find((g) => g.id === s.id)
+          const ids = Array.isArray(s.member_ids) ? s.member_ids : []
+          return {
+            id: s.id,
+            name: s.name,
+            agentIds: ids,
+            agentNames: prev?.agentNames ?? ids.map((id) => groupsAgentData.items.find((a) => a.id === id)?.name ?? 'Agent'),
+            createdAt: new Date(s.created_at * 1000).toISOString(),
+            ...(prev?.pinned ? { pinned: true } : {}),
+          }
+        })
+        setGroupRooms((prev) => {
+          const merged = [...prev.filter((g) => !mapped.some((m) => m.id === g.id)), ...mapped]
+          try { window.localStorage.setItem('transovo:agent-group-rooms', JSON.stringify(merged)) } catch { /* storage unavailable */ }
+          return merged
+        })
+      } catch { /* the groups saved on this device remain available */ }
+    })()
+  }, [groupsAgentData])
   const defaultAgentId = agentsQ.data?.default_id ?? 'agent-lab'
   const [convMap, setConvMap] = useState<Record<string, string>>({})
   // BT-33: the map has arrived (or could not be loaded: then everything belongs to the main agent, as before).
@@ -1343,18 +1385,35 @@ export function AgentLabChat() {
   }, [handoffParam, handoffProject])
 
   const newParam = searchParams?.get('new') ?? null
-  const newHandled = useRef<string | null>(null)
-  useEffect(() => {
-    if (newParam !== '1' || !agentParam || !agentId || agentId !== agentParam || !agentsQ.data) return
-    if (openedFor.current !== 'a:' + agentId) return
-    if (newHandled.current === agentId) return
-    newHandled.current = agentId
+  const newThreadRef = useRef<(() => boolean) | null>(null)
+  newThreadRef.current = () => {
+    if (!agentId || !agentsQ.data || !openedFor.current) return false
+    setActiveGroupId(null)
     startNewThread()
+    sidebar.setOpenMobile(false)
     const url = new URL(window.location.href)
     url.searchParams.delete('new')
+    url.searchParams.delete('c')
+    url.searchParams.set('agent', agentId)
+    openedFor.current = 'a:' + agentId
+    appliedParams.current = agentId + '|'
     window.history.replaceState(null, '', url.toString())
+    return true
+  }
+  useEffect(() => {
+    const onNewThread = (e: Event) => {
+      if (newThreadRef.current?.()) e.preventDefault()
+    }
+    window.addEventListener(AGENT_NEW_THREAD_EVENT, onNewThread)
+    return () => window.removeEventListener(AGENT_NEW_THREAD_EVENT, onNewThread)
+  }, [])
+  useEffect(() => {
+    if (newParam !== '1' || !agentId || !agentsQ.data) return
+    if (agentParam && agentId !== agentParam) return
+    if (!openedFor.current) return
+    newThreadRef.current?.()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [newParam, agentParam, agentId, agentsQ.data])
+  }, [newParam, agentParam, agentId, agentsQ.data, activeId])
 
   // BT-33, the general rule: the open conversation must belong to the selected agent. If it does not (a stale ?c=, a fast switch between
   // agents, a late list), the screen returns to a new, empty chat for the selected agent. The server's map is read fresh before deciding.
@@ -1710,13 +1769,17 @@ export function AgentLabChat() {
   }, [loadFiles])
 
   // Defer the recent-chats list fetch until after first paint / active chat load so the upstream chat index never delays the open chat.
+  // Load once; later changes arrive through send, turn-end and team events, not when the agent list object changes.
+  const agentsReady = Boolean(agentsQ.data)
+  const conversationsRequested = useRef(false)
   useEffect(() => {
-    if (!agentsQ.data) return
+    if (!agentsReady || conversationsRequested.current) return
     const timer = window.setTimeout(() => {
+      conversationsRequested.current = true
       void loadConversations()
-    }, activeId ? 150 : 0)
+    }, activeIdRef.current ? 150 : 0)
     return () => window.clearTimeout(timer)
-  }, [agentsQ.data, activeId, loadConversations])
+  }, [agentsReady, loadConversations])
 
   const pollJobs = useCallback(async (id: string, signal?: AbortSignal): Promise<JobsPollResult> => {
     const gen = jobsPollGenRef.current
@@ -1852,7 +1915,7 @@ export function AgentLabChat() {
       )
       setJobsActiveCount(0)
       setStatus('idle')
-      setSending(false)
+      sendBusy.current = false
       setStoppingRun(false)
     }
     es.addEventListener('turn_aborted', onTurnAborted)
@@ -1948,9 +2011,26 @@ export function AgentLabChat() {
       }
       wasRunning = isRunning
     }
+    let reconnectAttempts = 0
+    const stopUnavailable = () => {
+      if (stopped) return
+      stopped = true
+      es?.close()
+      es = null
+      clearTimeout(reconnectTimer)
+      reconnectTimer = undefined
+      if (activeIdRef.current === activeId) setError(THREAD_UNAVAILABLE)
+    }
     /** Drop the current stream (if any) and follow again after a backoff wait, catching up from the history first. */
     const reconnect = (why: string, immediate = false) => {
       if (stopped) return
+      if (!reconnecting && !immediate) {
+        reconnectAttempts += 1
+        if (reconnectAttempts > LIVE_MAX_RECONNECTS) {
+          stopUnavailable()
+          return
+        }
+      }
       if (reconnecting) {
         // Already waiting: only a tab-shown retry skips the rest of the wait. Already reloading: let that one finish.
         if (!immediate || reconnectTimer === undefined) return
@@ -1975,8 +2055,8 @@ export function AgentLabChat() {
           .then((s) => {
             if (!stopped) onTurnState(s)
           })
-          .catch(() => {
-            /* the stream below catches up instead; the next stall check retries if it cannot open */
+          .catch((e) => {
+            if (isTerminalThreadError(e)) stopUnavailable()
           })
           .finally(() => {
             reconnecting = false
@@ -1989,6 +2069,9 @@ export function AgentLabChat() {
       const after = lastTs.current
       lastFrame = Date.now()
       es = new EventSource(`/api/agent-lab/conversations/${encodeURIComponent(activeId)}/live?afterSeq=${lastSeq.current}${after ? `&after=${encodeURIComponent(after)}` : ''}`)
+      es.addEventListener('unavailable', () => {
+        stopUnavailable()
+      })
       es.addEventListener('open', () => {
         alive()
         failSince = 0
@@ -1996,7 +2079,10 @@ export function AgentLabChat() {
         // Clear only the stream's own reconnecting notice: a send error (e.g. the chat limit) must stay on screen.
         setError((e) => (e === LIVE_RECONNECTING ? null : e))
       })
-      es.addEventListener('ping', alive)
+      es.addEventListener('ping', () => {
+        alive()
+        reconnectAttempts = 0
+      })
       es.addEventListener('questions', (m) => {
         alive()
         const d = JSON.parse((m as MessageEvent<string>).data) as { questions?: QuestionPending[] }
@@ -2130,7 +2216,11 @@ export function AgentLabChat() {
           .then((s) => {
             wasRunning = RUNNING.has(s)
           })
-          .catch((e) => setError(e instanceof Error ? e.message : String(e)))
+          .catch((e) => {
+            if (stopped || activeIdRef.current !== activeId) return
+            if (isTerminalThreadError(e)) stopUnavailable()
+            else setError('Could not load this chat. Please try again.')
+          })
           .finally(() => {
             ready = true
             openLive()
@@ -2144,7 +2234,11 @@ export function AgentLabChat() {
         .then((s) => {
           wasRunning = RUNNING.has(s)
         })
-        .catch((e) => setError(e instanceof Error ? e.message : String(e)))
+        .catch((e) => {
+          if (stopped || activeIdRef.current !== activeId) return
+          if (isTerminalThreadError(e)) stopUnavailable()
+          else setError('Could not load this chat. Please try again.')
+        })
         .finally(() => {
           ready = true
           openLive()
@@ -2160,7 +2254,14 @@ export function AgentLabChat() {
       document.removeEventListener('visibilitychange', onVisible)
       window.removeEventListener('focus', onVisible)
     }
-  }, [activeId, loadHistory, applyStatus, mergeItems])
+  }, [activeId, loadHistory, applyStatus, mergeItems, liveRetry])
+
+  // A thread's loading error belongs to that thread only: leaving it (or starting a new one) clears the banner.
+  useEffect(() => {
+    return () => {
+      setError((e) => (e === THREAD_UNAVAILABLE || e === LIVE_RECONNECTING || e === 'Could not load this chat. Please try again.' ? null : e))
+    }
+  }, [activeId, liveRetry])
 
   useLayoutEffect(() => {
     const snap = prependSnapRef.current
@@ -2310,9 +2411,14 @@ export function AgentLabChat() {
     })
   }
 
-  function send(spoken?: string, opts?: { replaceDraft?: boolean }) {
+  function sendTranscriptToChat(text: string) {
+    if (sendBusy.current || addressWaiting) throw new Error('Chat is not ready')
+    send(text, { preserveDraft: true })
+  }
+
+  function send(spoken?: string, opts?: { replaceDraft?: boolean; preserveDraft?: boolean }) {
     if (sendBusy.current) return
-    const message = spoken ? (opts?.replaceDraft ? spoken.trim() : [draft.trim(), spoken.trim()].filter(Boolean).join('\n\n')) : draft.trim()
+    const message = spoken ? (opts?.replaceDraft || opts?.preserveDraft ? spoken.trim() : [draft.trim(), spoken.trim()].filter(Boolean).join('\n\n')) : draft.trim()
     if (!message && !attachments.length) return
     if (addressWaiting) {
       setError('Opening this agent. Please send your message again in a moment.')
@@ -2328,11 +2434,14 @@ export function AgentLabChat() {
     }
     const creating = id ? null : creatingRef.current // a new chat is already being created: this message goes to it, after it
     const holder: { id: string | null } | null = id || creating ? null : { id: null }
-    const pendingFiles = attachments
+    const preserveDraft = Boolean(opts?.preserveDraft)
+    const pendingFiles = preserveDraft ? [] : attachments
     const pendingId = showPending(message, pendingFiles.map((f) => f.name))
-    setDraft('')
-    setAttachments([])
-    if (fileInput.current) fileInput.current.value = ''
+    if (!preserveDraft) {
+      setDraft('')
+      setAttachments([])
+      if (fileInput.current) fileInput.current.value = ''
+    }
     setError(null)
     if (holder) creatingRef.current = holder
     sendBusy.current = true
@@ -2525,7 +2634,13 @@ export function AgentLabChat() {
     ? agentName
     : `${agentName} · ${displayName(conversations.find((c) => c.id === activeId)?.title) || 'Earlier chat'}`
   // Chats in the list: the ones that belong to the open agent (old chats belong to the main agent).
+  // The sidebar loads itself on mount, so only later changes are announced.
+  const announcedThreads = useRef<string | null>(null)
   useEffect(() => {
+    const key = (agentId ?? '') + ':' + conversations.length
+    const prev = announcedThreads.current
+    announcedThreads.current = key
+    if (prev === null || prev === key) return
     window.dispatchEvent(new CustomEvent(AGENT_THREADS_CHANGED_EVENT))
   }, [agentId, conversations.length])
 
@@ -2547,6 +2662,11 @@ export function AgentLabChat() {
   }
 
   const agentConversations = conversations.filter((c) => (convMap[c.id] ?? defaultAgentId) === (currentAgent?.id ?? defaultAgentId))
+  // A fresh thread has no conversation yet; its shell opens in this agent's existing workspace until the first message.
+  const terminalChatId =
+    [activeId, currentAgent?.conversation_id, ...agentConversations.map((c) => c.id), agents.find((a) => a.is_default)?.conversation_id]
+      .find((id): id is string => Boolean(id && /^[0-9a-f-]{36}$/i.test(id))) ?? null
+
   const mainConversation = currentAgent?.conversation_id ? agentConversations.find((c) => c.id === currentAgent.conversation_id) : undefined
   const earlierConversations = agentConversations.filter((c) => c.id !== currentAgent?.conversation_id)
 
@@ -2565,6 +2685,16 @@ export function AgentLabChat() {
     freshChat.current = Boolean(currentAgent?.conversation_id)
     setFreshThread(true)
     startNewConversation()
+    // A fresh thread has no conversation: remove the previous one from the address so a reload stays fresh.
+    const url = new URL(window.location.href)
+    if (agentId) {
+      url.searchParams.delete('c')
+      url.searchParams.delete('new')
+      url.searchParams.set('agent', agentId)
+      openedFor.current = 'a:' + agentId
+      appliedParams.current = agentId + '|'
+      window.history.replaceState(null, '', url.toString())
+    }
   }
 
   /** New chat picker: start a fresh thread with the picked agent (switching agents first when it is not the open one). */
@@ -2655,7 +2785,7 @@ export function AgentLabChat() {
           title: String(it.text || (kind === 'files' ? 'Delivered workspace files' : 'Agent step')).slice(0, 90),
           detail: typeof it.detail === 'string' ? it.detail.slice(0, 160) : undefined,
           status: running && out.length === 0 ? 'running' : 'done',
-          at: it.ts ? fmtClock(parseEventTime(it.ts)) : undefined,
+          at: it.ts ? formatActivityTime(it.ts) || undefined : undefined,
         })
       } else if (kind === 'message' && it.role === 'agent' && typeof it.text === 'string' && it.text.trim()) {
         out.push({
@@ -2663,7 +2793,7 @@ export function AgentLabChat() {
           title: `${agentName} replied`,
           detail: it.text.trim().slice(0, 140),
           status: 'done',
-          at: it.ts ? fmtClock(parseEventTime(it.ts)) : undefined,
+          at: it.ts ? formatActivityTime(it.ts) || undefined : undefined,
         })
       }
     }
@@ -2680,6 +2810,8 @@ export function AgentLabChat() {
     }
     return null
   }, [items, task?.goal])
+
+  const chatFiles = useMemo(() => ({ conversation: activeId, files }), [activeId, files])
 
   const isCodingNow = useMemo(() => {
     if (preview && isCodeFile(preview.name)) return true
@@ -2705,17 +2837,15 @@ export function AgentLabChat() {
 
   const dockTasks: WorkspaceTaskItem[] = [
     ...jobs.map((j, idx) => ({
-      id: j.id || `job-${idx}`,
-      title: j.title || j.name || 'Background task',
-      kind: 'Agent' as const,
-      status: (j.status === 'done' || j.status === 'completed' ? 'completed' : 'running') as 'running' | 'completed',
+      id: (j as any).id || 'job-' + idx,
+      title: (j as any).title || j.name || 'Background task',
+      status: (['done', 'completed'].includes(j.status) ? 'done' : j.status === 'queued' ? 'queued' : 'running') as WorkspaceTaskItem['status'],
       meta: j.status,
     })),
-    ...(task?.items ?? []).map((ti: { id?: string; title?: string; text?: string; done?: boolean }, idx: number) => ({
-      id: ti.id || `chk-${idx}`,
-      title: ti.title || ti.text || 'Checklist step',
-      kind: 'Agent' as const,
-      status: (ti.done ? 'completed' : 'running') as 'running' | 'completed',
+    ...(task?.milestones ?? []).map((m, idx) => ({
+      id: m.id || 'chk-' + idx,
+      title: m.text || 'Checklist step',
+      status: (['done', 'completed', 'PASS'].includes(m.status) ? 'done' : m.status === 'running' || m.status === 'in_progress' ? 'running' : 'queued') as WorkspaceTaskItem['status'],
     })),
   ]
 
@@ -2740,19 +2870,35 @@ export function AgentLabChat() {
             placeholder="Search chats…"
             aria-label="Search past chats"
             data-testid="agent-thread-search"
-            className="h-8 bg-slate-50/80 pl-8 pr-6 text-xs dark:bg-muted/40"
+            className="h-8 bg-slate-50/80 pl-8 pr-9 text-xs max-md:h-11 max-md:pr-12 dark:bg-muted/40"
           />
           {threadSearch ? (
-            <Button
-              type="button"
-              size="icon-xs"
-              variant="ghost"
-              aria-label="Clear search"
-              onClick={() => setThreadSearch('')}
-              className="absolute top-1/2 right-1 size-5 -translate-y-1/2"
-            >
-              <X className="size-3" />
-            </Button>
+            // The wrapper centers the button. The Button's pressed style changes its own translate, which used to move
+            // the X out from under the pointer between pointerdown and pointerup.
+            <span className="pointer-events-auto absolute inset-y-0 right-0 z-10 flex items-center pr-1 max-md:pr-0">
+              <Button
+                type="button"
+                size="icon-xs"
+                variant="ghost"
+                aria-label="Clear search"
+                title="Clear search"
+                onPointerDown={(e) => e.preventDefault()}
+                onClick={(e) => {
+                  e.preventDefault()
+                  e.stopPropagation()
+                  setThreadSearch('')
+                  setDebouncedSearch('')
+                  searchQueryRef.current = ''
+                  setSearchResults([])
+                  setSearchHasMore(false)
+                  setSearchLoading(false)
+                  searchNextOffsetRef.current = 0
+                }}
+                className="relative size-7 shrink-0 translate-none active:translate-none max-md:size-11"
+              >
+                <X className="pointer-events-none size-3.5" />
+              </Button>
+            </span>
           ) : null}
         </div>
         <Button
@@ -3113,7 +3259,8 @@ export function AgentLabChat() {
   )
 
   return (
-    <div data-agent-lab-page className="relative flex h-full min-h-0 flex-col bg-[linear-gradient(180deg,#eef4ff_0%,#f5f8ff_36%,#f8fafc_100%)] dark:bg-background">
+    <div data-agent-lab-page className="relative flex h-full min-h-0 flex-col bg-[linear-gradient(180deg,#eef4ff_0%,#f5f8ff_36%,#f8fafc_100%)] dark:bg-none dark:bg-background dark:text-foreground">
+      <AgentAppearance />
       <div
         aria-hidden
         className="pointer-events-none absolute inset-x-0 top-0 h-80 bg-[radial-gradient(ellipse_75%_55%_at_50%_0%,rgba(37,99,235,0.14),rgba(59,130,246,0.05)_50%,transparent_78%)] dark:bg-[radial-gradient(ellipse_at_top,rgba(59,130,246,0.14),transparent_70%)]"
@@ -3122,6 +3269,11 @@ export function AgentLabChat() {
         <div className="shrink-0 px-3 pt-2">
           <div className="rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">
             {error}{' '}
+            {activeId && (error === THREAD_UNAVAILABLE || error === 'Could not load this chat. Please try again.') ? (
+              <Button variant="ghost" size="sm" className="underline max-md:h-11" onClick={() => { setError(null); setLiveRetry((n) => n + 1) }}>
+                Try again
+              </Button>
+            ) : null}
             <Button variant="ghost" className="underline" onClick={() => setError(null)}>
               Dismiss
             </Button>
@@ -3138,6 +3290,21 @@ export function AgentLabChat() {
       <BottomSheet open={showVault && isMobile} onClose={() => setShowVault(false)} hideHeader maxHeight="88dvh" testId="vault">
         <VaultPanel onClose={() => setShowVault(false)} />
       </BottomSheet>
+      <BottomSheet open={Boolean(mobilePlan) && isMobile} onClose={() => setMobilePlan(null)} title="Tasks & Plan" testId="mobile-plan">
+        <div className="flex h-[70dvh] min-h-0 flex-col">
+          <Tabs value={mobilePlan ?? 'tasks'} onValueChange={(v) => setMobilePlan(v as 'tasks' | 'schedule')} className="shrink-0 px-3 pb-2">
+            <TabsList className="grid h-11 w-full grid-cols-2">
+              <TabsTrigger value="tasks" className="h-10">All tasks</TabsTrigger>
+              <TabsTrigger value="schedule" className="h-10">Schedule</TabsTrigger>
+            </TabsList>
+          </Tabs>
+          <div className="min-h-0 flex-1">
+            {mobilePlan === 'schedule' ? (
+              <ScheduleView agentId={currentAgent?.id} agentName={agentName} onManage={() => { setMobilePlan(null); setSettingsTab('schedule'); setSettingsOpen(true) }} />
+            ) : mobilePlan === 'tasks' ? <AllTasksView tasks={dockTasks} agentName={agentName} /> : null}
+          </div>
+        </div>
+      </BottomSheet>
       <BottomSheet open={showScreen && isMobile} onClose={() => setShowScreen(false)} hideHeader maxHeight="88dvh" testId="live-screen">
         <LiveScreen running={running} onClose={() => setShowScreen(false)} />
       </BottomSheet>
@@ -3152,6 +3319,8 @@ export function AgentLabChat() {
           <SheetRow icon={Phone} label="Voice call" onClick={() => { setMoreOpen(false); setVoiceCallOpen(true) }} />
           <SheetRow icon={Video} label="Meetings & notes" onClick={() => { setMoreOpen(false); setMeetingsOpen(true) }} />
           <SheetRow icon={Users} label="Group chat" onClick={() => { setMoreOpen(false); setGroupDialogOpen(true) }} />
+          <SheetRow icon={ListTodo} label="All tasks" detail={dockTasks.length ? String(dockTasks.length) : undefined} onClick={() => { setMoreOpen(false); setMobilePlan('tasks') }} />
+          <SheetRow icon={CalendarClock} label="Schedule" onClick={() => { setMoreOpen(false); setMobilePlan('schedule') }} />
           <SheetRow icon={Terminal} label="Terminal" detail={terminalOpen ? 'Open' : undefined} onClick={() => { setMoreOpen(false); setTerminalOpen((v) => !v) }} />
           <SheetRow icon={Activity} label="Activity" href={`/app/agent-lab/activity${currentAgent ? `?agent=${encodeURIComponent(currentAgent.id)}` : ''}`} onClick={() => setMoreOpen(false)} />
           <SheetRow icon={Flag} label="Needs you" href="/app/agent-lab/needs-you" onClick={() => setMoreOpen(false)} />
@@ -3304,7 +3473,7 @@ export function AgentLabChat() {
           latestAgentReply={latestAgentReplyText}
           onSendToChat={async (spoken) => {
             if (!spoken.trim()) return
-            await send(spoken.trim())
+            sendTranscriptToChat(spoken.trim())
           }}
         />
       ) : null}
@@ -3313,6 +3482,11 @@ export function AgentLabChat() {
           open={meetingsOpen}
           onOpenChange={setMeetingsOpen}
           agentName={agentName}
+          onAskAgentInChat={(text) => {
+            setDraft((d) => (d.trim() ? d.trim() + String.fromCharCode(10, 10) + text : text))
+            window.setTimeout(() => composerRef.current?.focus(), 50)
+          }}
+          onSendToChat={(text) => sendTranscriptToChat(text)}
         />
       ) : null}
       {groupDialogOpen ? (
@@ -3330,7 +3504,19 @@ export function AgentLabChat() {
           agent={currentAgent}
           agents={agents}
           onClose={() => setSettingsOpen(false)}
-          onToggleLiveScreen={() => setShowScreen((v) => !v)}
+          onToggleLiveScreen={() => {
+            const viewing = isMobile ? showScreen : showScreen && (dockOpen ? dockTab === 'screen' : true)
+            setSettingsOpen(false)
+            if (viewing) {
+              setShowScreen(false)
+              setDockTab('work')
+              return
+            }
+            setShowScreen(true)
+            setDockTab('screen')
+            setFilesOpen(false)
+            if (!isMobile) setDockOpen(true)
+          }}
           onAgentDeleted={(deletedId) => {
             agentsQ.reload()
             const fallback = agents.find((a) => a.id !== deletedId && a.is_default) ?? agents.find((a) => a.id !== deletedId)
@@ -3825,14 +4011,16 @@ export function AgentLabChat() {
                       )}
                     </div>
                   ) : null}
+                  <ChatFilesContext.Provider value={chatFiles}>
                   <ChatAgentContext.Provider value={{ agent: currentAgent, agents }}>
                   {showDetail ? <ChatThread items={detailItems} live={running} /> : <CustomerThread items={items} live={running} endedBadly={!running && ['stopped', 'cancelled', 'canceled', 'failed', 'error'].includes(status)} onMakeReusable={makeReusable} />}
                   </ChatAgentContext.Provider>
+                  </ChatFilesContext.Provider>
                 </>
               )}
               {running && streamText.trim() ? (
                 <div className="ml-9 flex w-fit min-w-0 max-w-[85%] flex-col items-start sm:max-w-[78%] max-md:ml-8" aria-live="polite" data-role="agent" data-draft="true"><div className="agent-bubble-agent w-fit min-w-0 max-w-full break-words rounded-2xl rounded-bl-md border border-slate-200/80 bg-[#F3F5F9] px-4 py-3 text-[15px] leading-relaxed text-foreground shadow-[0_1px_2px_rgba(11,31,51,0.04)] md:text-sm md:leading-normal dark:border-slate-700/70 dark:bg-slate-800/85">
-                  <AgentMarkdown text={streamText} />
+                  <ChatFilesContext.Provider value={chatFiles}><AgentMarkdown text={streamText} /></ChatFilesContext.Provider>
                   </div>
                 </div>
               ) : null}
@@ -4028,7 +4216,7 @@ export function AgentLabChat() {
               data-testid="agent-terminal-dock"
               className={cn(
                 'shrink-0 border-t border-slate-200/90 bg-[#fafcff] transition-[height] md:hidden dark:border-border dark:bg-card',
-                terminalMinimized ? 'h-9' : 'h-56',
+                terminalMinimized ? 'h-14' : 'h-56',
               )}
             >
               {terminalChatId ? (
@@ -4108,16 +4296,16 @@ export function AgentLabChat() {
               computerActive={showScreen}
               renderLiveScreen={() => <LiveScreen running={running} onClose={() => { setShowScreen(false); setDockTab('work') }} />}
               terminalOpen={terminalOpen}
-              onToggleTerminal={(next) => { setTerminalOpen(next); if (next) setTerminalMinimized(false) }}
+              onToggleTerminal={(next) => { setTerminalOpen(next); setTerminalMinimized(false) }}
+              terminalMinimized={terminalMinimized}
+              onToggleTerminalMinimize={() => setTerminalMinimized((m) => !m)}
               terminalHasOutput={terminalHasOutput}
               renderTerminal={() =>
                 terminalChatId ? (
                   <CodeTerminal
                     projectId={terminalChatId}
                     activityKey={activeId || 'main'}
-                    minimized={false}
-                    onToggleMinimize={() => setTerminalOpen(false)}
-                    onClose={() => setTerminalOpen(false)}
+                    minimized={terminalMinimized}
                   />
                 ) : (
                   <div className="flex h-full min-h-0 flex-col items-center justify-center gap-1 px-4 text-center" data-testid="agent-terminal-empty">

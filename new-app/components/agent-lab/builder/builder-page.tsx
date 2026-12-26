@@ -394,6 +394,11 @@ function useBuilderChat(id: string) {
         es = null
         stopped = true
       })
+      es.addEventListener('unavailable', () => {
+        es?.close()
+        es = null
+        stopped = true
+      })
       es.addEventListener('error', () => {
         reconnect()
       })

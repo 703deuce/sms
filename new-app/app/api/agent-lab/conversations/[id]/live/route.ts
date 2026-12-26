@@ -337,9 +337,16 @@ function harnessLive(id: string, request: Request) {
       // Builder question / plan-approval cards: the open set now (catch-up after a reconnect), then every change as it happens.
       send('questions', { questions: pendingQuestions(id) })
       offQuestions = onQuestionsChange(id, () => send('questions', { questions: pendingQuestions(id) }))
+      const unavailable = (why: string) => {
+        if (closed) return
+        // A terminal event tells every listener to close its EventSource, so the browser does not reconnect on a timer.
+        send('unavailable', { status: 503 })
+        close(why)
+      }
+      const viaHost = () => unavailable('read feed unavailable')
       let gotFrame = false
       const firstFrameTimer = setTimeout(() => {
-        if (!gotFrame) close(`no frame from the chat host within ${FIRST_FRAME_MS / 1000} s; the browser reconnects`)
+        if (!gotFrame) unavailable(`no frame from the chat host within ${FIRST_FRAME_MS / 1000} s; the browser reconnects`)
       }, FIRST_FRAME_MS)
       let status: string | null = null
       let reasoningBuf = ''
@@ -517,7 +524,6 @@ function harnessLive(id: string, request: Request) {
       }
       // GB-210: no whole-Session host follow as a fallback (its opening snapshot is the entire Session, parsed in this
       // process). The read feed being briefly down ends the stream; the browser reconnects after `retry`.
-      const viaHost = () => close('read feed unavailable; the browser reconnects')
       // Dec 6 2026: durable events come from the Rust live feed (new log records pushed from the position the page already holds, no
       // snapshot replay); the host connection stays only for the reply being typed. Feed or service down: the old host follow.
       const lastId = request.headers.get('last-event-id')

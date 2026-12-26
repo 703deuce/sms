@@ -574,6 +574,8 @@ export function AgentLabConnections() {
   const [saveKey, setSaveKey] = useState<string | null>(null)
   // W10: disconnect confirms through the shared ConfirmDialog, never the native browser confirm.
   const [disconnectApp, setDisconnectApp] = useState<CatalogApp | null>(null)
+  const [disconnectNotice, setDisconnectNotice] = useState<string | null>(null)
+  const disconnectedApps = useRef(new Set<string>())
   const oauthSlug = useRef<string | null>(null)
   const oauthTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const oauthPoll = useRef<ReturnType<typeof setInterval> | null>(null)
@@ -613,7 +615,12 @@ export function AgentLabConnections() {
         triggers?: TriggerItem[]
         dead_events?: DeadEvent[]
       }>('/api/agent-lab/connections/connected')
-      const next = data.connected || {}
+      const next = { ...(data.connected || {}) }
+      // A successful disconnect stays disconnected even if the connector list has not caught up yet.
+      for (const slug of disconnectedApps.current) {
+        if (next[slug]) delete next[slug]
+        else disconnectedApps.current.delete(slug)
+      }
       setConnected((prev) => (sameConnected(prev, next) ? prev : next))
       setTriggers(data.triggers || [])
       setDead(data.dead_events || [])
@@ -650,6 +657,8 @@ export function AgentLabConnections() {
         )
         if (verifyRun.current !== run) return 'pending'
         if (data.connected) {
+          disconnectedApps.current.delete(app.slug)
+          setDisconnectNotice(null)
           await refreshStatus({ force: true })
           if (verifyRun.current === run) {
             setConnectSuccess(app.name)
@@ -847,6 +856,8 @@ export function AgentLabConnections() {
 
   const onConnect = useCallback(
     async (app: CatalogApp) => {
+      disconnectedApps.current.delete(app.slug)
+      setDisconnectNotice(null)
       setConnectHint(null)
       setActionError(null)
       setConnectSuccess(null)
@@ -985,23 +996,34 @@ export function AgentLabConnections() {
 
   const performDisconnect = useCallback(async () => {
     const app = disconnectApp
-    if (!app) return
+    if (!app || busy) return
     setActionError(null)
+    setConnectSuccess(null)
     setBusy(app.slug)
     try {
-      await api('/api/agent-lab/connections/disconnect', {
+      const result = await api<{ ok?: boolean; error?: string } | null>('/api/agent-lab/connections/disconnect', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ toolkit: app.slug }),
       })
+      if (result && (result.ok === false || result.error)) throw new Error('Disconnect failed')
+      disconnectedApps.current.add(app.slug)
+      setConnected((prev) => {
+        const next = { ...prev }
+        delete next[app.slug]
+        return next
+      })
       setDisconnectApp(null)
+      setDisconnectNotice(app.name + ' disconnected.')
       await refreshStatus({ force: true })
-    } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Could not disconnect')
+    } catch {
+      setDisconnectApp(null)
+      setDisconnectNotice(null)
+      setActionError('Could not disconnect ' + app.name + '. It is still connected. Please try again.')
     } finally {
       setBusy(null)
     }
-  }, [disconnectApp, refreshStatus])
+  }, [disconnectApp, refreshStatus, busy])
 
   const clearFilters = useCallback(() => {
     setQ('')
@@ -1102,6 +1124,12 @@ export function AgentLabConnections() {
         <p className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
           {actionError}
         </p>
+      ) : null}
+      {disconnectNotice ? (
+        <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-muted/40 px-3 py-2 text-sm text-foreground" role="status" data-testid="disconnect-success">
+          <p>{disconnectNotice}</p>
+          <Button type="button" size="xs" variant="ghost" onClick={() => setDisconnectNotice(null)} className="max-md:h-11">Dismiss</Button>
+        </div>
       ) : null}
       {connectSuccess ? (
         <div className="flex items-start justify-between gap-3 rounded-lg border border-success/30 bg-success/5 px-3 py-2 text-sm" role="status">

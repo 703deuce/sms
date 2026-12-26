@@ -90,9 +90,14 @@ function useAgentChat(storeKey: string) {
         if (d.lastTs && (!lastTs.current || d.lastTs > lastTs.current)) lastTs.current = d.lastTs
         setItems((p) => merge(p, d.items))
       })
-      es.addEventListener('gone', () => {
+      const stopLive = () => {
         es?.close()
         stopped = true
+      }
+      es.addEventListener('gone', stopLive)
+      es.addEventListener('unavailable', () => {
+        stopLive()
+        setError('This chat is temporarily unavailable. Open another chat or try again later.')
       })
       es.addEventListener('error', () => {
         es?.close()

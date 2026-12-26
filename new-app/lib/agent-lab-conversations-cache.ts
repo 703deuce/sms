@@ -51,14 +51,15 @@ async function request(url: string, signal?: AbortSignal): Promise<ConversationL
 
 export async function fetchAgentLabConversations<T = unknown>(
   url: string,
-  opts: { fresh?: boolean; signal?: AbortSignal } = {},
+  opts: { fresh?: boolean; signal?: AbortSignal; reuse?: boolean } = {},
 ): Promise<ConversationListResponse<T>> {
   // Searches and abortable reads always go to the network.
   if (opts.signal || url.includes('q=')) return (await request(url, opts.signal)) as ConversationListResponse<T>
   if (opts.fresh) invalidateAgentLabConversations()
   const gen = generation
   const hit = cache.get(url)
-  if (hit && hit.gen === gen && Date.now() - hit.at < LIST_TTL_MS) return hit.data as ConversationListResponse<T>
+  // Opening another view (the mobile menu) reuses the list until a real change invalidates it.
+  if (hit && hit.gen === gen && (opts.reuse || Date.now() - hit.at < LIST_TTL_MS)) return hit.data as ConversationListResponse<T>
   const pending = inflight.get(url)
   if (pending && pending.gen === gen) return pending.promise as Promise<ConversationListResponse<T>>
   const promise = request(url)
@@ -79,4 +80,9 @@ export function resetAgentLabConversationsCache(): void {
   generation = 0
   cache.clear()
   inflight.clear()
+}
+
+// Thread changes announced by the chat (rename, delete, agent switch) make the next passive read fresh.
+if (typeof window !== 'undefined') {
+  window.addEventListener('transovo:agent-threads-changed', () => invalidateAgentLabConversations())
 }

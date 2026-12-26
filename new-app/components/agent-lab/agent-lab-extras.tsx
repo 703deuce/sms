@@ -212,13 +212,13 @@ export function LiveScreen({ onClose, running = false }: { onClose: () => void; 
     try {
       setErr(null)
       await call(`/api/agent-lab/desktop/${action}`, { method: 'POST', body: JSON.stringify(body) })
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e))
+    } catch {
+      setErr('Could not send that to your agent’s computer. Please try again.')
     }
   }
 
   return (
-    <div className="rounded-xl border border-border bg-card p-3">
+    <div className="rounded-xl border border-border bg-card p-3" data-testid="live-screen-panel">
       <div className="mb-2 flex items-center justify-between">
         <span className="flex items-center gap-1.5 text-sm font-medium">
           <Monitor className="size-4" /> Live screen
@@ -235,13 +235,15 @@ export function LiveScreen({ onClose, running = false }: { onClose: () => void; 
             <p className="mt-1 text-xs text-muted-foreground">
               When your agent opens a browser or desktop app during a task, its live screen appears here.
             </p>
-            <button
+            <Button
               type="button"
+              variant="link"
+              size="xs"
               onClick={() => setShowIdleDesktop(true)}
-              className="mt-2.5 text-xs font-medium text-primary hover:underline"
+              className="mt-2.5 text-xs font-medium text-primary max-md:h-11"
             >
               Show idle desktop anyway
-            </button>
+            </Button>
           </div>
         </div>
       ) : (

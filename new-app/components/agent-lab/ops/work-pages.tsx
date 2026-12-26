@@ -341,6 +341,7 @@ export function NeedsYouPage() {
       es.addEventListener('status', bump)
       es.addEventListener('questions', bump)
       es.addEventListener('items', bump)
+      es.addEventListener('unavailable', () => es.close())
       return es
     })
     return () => {
@@ -1168,7 +1169,7 @@ export function CalendarPage() {
       {showCalls && cal.data && callCount === 0 && (
         <p className="rounded-lg border border-dashed border-border px-3 py-2 text-xs text-muted-foreground">No call follow-ups in this period. When your receptionist takes a call, its follow-up shows here.</p>
       )}
-      <div className="grid grid-cols-1 gap-6 xl:grid-cols-[1fr_18rem]">
+      <div className="grid min-w-0 grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_18rem]">
         <div className="min-w-0">
           {cal.loading && !cal.data ? (
             <OpsLoading rows={2} />
@@ -1232,15 +1233,15 @@ export function CalendarPage() {
               </div>
             </div>
           ) : view === 'week' ? (
-            <div className="overflow-x-auto rounded-card border border-border bg-card shadow-xs">
-              <div className="grid min-w-[56rem] grid-cols-7 divide-x divide-border">
+            <div className="w-full min-w-0 max-w-full overflow-hidden rounded-card border border-border bg-card shadow-xs" data-testid="agent-calendar-week">
+              <div className="grid w-full min-w-0 grid-cols-1 divide-y divide-border md:grid-cols-7 md:divide-x md:divide-y-0">
                 {days.map((d, di) => {
                   const mine = byDay[di]
                   const key = d.toDateString()
                   const isToday = key === today
                   const limit = expanded === key ? mine.length : 7
                   return (
-                    <div key={key} className={cn('flex min-h-[26rem] flex-col', isToday && 'bg-primary/[0.04]')}>
+                    <div key={key} className={cn('flex min-w-0 flex-col md:min-h-[26rem]', isToday && 'bg-primary/[0.04]')}>
                       <div className="border-b border-border px-2.5 py-2">
                         <div className="flex items-baseline justify-between">
                           <span className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{d.toLocaleDateString('en-US', { weekday: 'short' })}</span>

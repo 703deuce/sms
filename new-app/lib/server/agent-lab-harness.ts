@@ -17,7 +17,7 @@ import { AgentLabError, plainLabelOr, redactSecrets, runnerJson } from '@/lib/se
 import { stepFromHarnessTool } from '@/lib/agent-lab/progress'
 import { cleanThreadTitle, stripAgentIdentity } from '@/lib/agent-lab/strip-agent-identity'
 import { formatUserAttachmentText } from '@/lib/agent-lab/repeat'
-import { fileLink, friendlyFileTitle } from '@/lib/server/agent-lab-files'
+import { fileLink, friendlyFileTitle, sentAttachmentLinks } from '@/lib/server/agent-lab-files'
 import { HostFileError, listChatFiles, readChatFileBytes, streamChatFile } from '@/lib/server/agent-lab-host-files'
 import { watchSocketLiveness } from '@/lib/server/agent-lab-socket-liveness'
 import { holdApproval, holdQuestion } from '@/lib/server/agent-lab-questions'
@@ -629,7 +629,10 @@ export function harnessItems(events: WireEvent[], limit?: OurLimit, rejectedSeqs
       const text = textOf(e.data.content)
       // The internal per-agent identity block is never the customer's words: strip it before the bubble is rendered.
       const shown = text ? formatUserAttachmentText(toPagePaths(stripAgentIdentity(text))) : ''
-      if (shown) out.push({ id, ts, type: 'message', role: 'user', text: shown })
+      if (shown) {
+        const attachments = sentAttachmentLinks(toPagePaths(text))
+        out.push({ id, ts, type: 'message', role: 'user', text: shown, ...(attachments.length ? { attachments } : {}) })
+      }
     } else if (e.type === 'assistant/message') {
       const blocks = e.data?.message?.content ?? []
       const text = textOf(blocks)
@@ -691,7 +694,7 @@ export async function harnessUploadFile(id: string, storedName: string, file: Fi
 export async function harnessTodos(id: string) {
   // Read from the session log (Rust read service) without starting the chat's host; the host answers when it is unavailable.
   const fromLog = (await sessionLog(id, ['todo/write']))?.events
-  if (!fromLog) throw new AgentLabError('The checklist is briefly unavailable. Retrying…', 503)
+  if (!fromLog) throw new AgentLabError('The checklist is temporarily unavailable.', 503)
   const last = [...fromLog].reverse().find((e) => e.type === 'todo/write')
   const todos: Array<{ content?: string; status?: string }> = Array.isArray(last?.data?.todos) ? last!.data.todos : []
   return {
@@ -714,7 +717,7 @@ function hostPathOf(id: string, pagePath: string): { abs: string; within: string
 export async function harnessFiles(id: string): Promise<Array<{ path: string; name: string; size: number; modifiedAt: string; description?: string }>> {
   // The presented-files events come from the session log (Rust read service) while the host lists the folder, in parallel.
   const [c, fromLog] = await Promise.all([harness(id), sessionLog(id, ['deliverables/presented'])])
-  if (!fromLog) throw new AgentLabError('Files are briefly unavailable. Retrying…', 503)
+  if (!fromLog) throw new AgentLabError('Files are temporarily unavailable.', 503)
   const listed = await listChatFiles(c.remote, c.sessionId)
   const events: WireEvent[] = fromLog.events
   const lastTime = fromLog.last?.time
@@ -852,7 +855,7 @@ export async function harnessHistory(id: string, opts: { limit?: number; beforeS
   // GB-210: no whole-Session fallback. Pulling every event over the host socket into this process (multi-MB JSON, several
   // streams at once) is what ran the web server out of heap whenever the read service restarted. A short 503 instead;
   // the page retries.
-  throw new AgentLabError('Chat history is briefly unavailable. Retrying…', 503)
+  throw new AgentLabError('This chat is temporarily unavailable. Try again, or open another chat.', 503)
 }
 
 /** The Session event types the history needs: what harnessItems shows, the title, the finish check's records (LC11), and tool/result — the step end states the live progress line closes on. */

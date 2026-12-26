@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import { Layers, Maximize2, Minimize2, Plus, Shield, Terminal as TerminalIcon, X } from 'lucide-react'
+import { ChevronUp, EyeOff, Layers, Minus, Plus, Shield, Terminal as TerminalIcon, X } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
@@ -348,10 +348,12 @@ export function CodeTerminal({
               size="icon-xs"
               onClick={onToggleMinimize}
               aria-label={minimized ? 'Restore terminal' : 'Minimize terminal'}
+              title={minimized ? 'Restore the terminal to its previous size' : 'Minimize terminal and keep this session running'}
+              aria-expanded={!minimized}
               data-testid="code-terminal-minimize"
-              className="text-slate-500 hover:text-[#0b1f33]"
+              className="text-slate-500 hover:text-[#0b1f33] max-md:size-11"
             >
-              {minimized ? <Maximize2 className="size-3.5" /> : <Minimize2 className="size-3.5" />}
+              {minimized ? <ChevronUp className="size-3.5" /> : <Minus className="size-3.5" />}
             </Button>
           ) : null}
           {onClose ? (
@@ -360,11 +362,12 @@ export function CodeTerminal({
               variant="ghost"
               size="icon-xs"
               onClick={onClose}
-              aria-label="Close terminal"
+              aria-label="Hide terminal"
+              title="Hide terminal panel"
               data-testid="code-terminal-close"
-              className="text-slate-500 hover:text-[#0b1f33]"
+              className="text-slate-500 hover:text-[#0b1f33] max-md:size-11"
             >
-              <X className="size-3.5" />
+              <EyeOff className="size-3.5" />
             </Button>
           ) : null}
         </span>

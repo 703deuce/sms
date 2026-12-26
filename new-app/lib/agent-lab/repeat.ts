@@ -170,3 +170,39 @@ export function messageKey(text: string | null | undefined): string {
   const normalized = (text ?? '').replace(/\r\n?/g, '\n')
   return splitAttachmentNote(normalized).body.split(`\n\n${ATTACH_MARK}`)[0].trim()
 }
+
+/** Original paths named by the structured attachment markers of a stored customer message. */
+export function attachmentPaths(text: string): string[] {
+  const out: string[] = []
+  let from = 0
+  while (from < text.length) {
+    const start = text.indexOf(MEDIA_PREFIX, from)
+    if (start < 0) break
+    const end = text.indexOf(']', start + MEDIA_PREFIX.length)
+    if (end < 0) break
+    const inner = text.slice(start + MEDIA_PREFIX.length, end)
+    const pipe = inner.indexOf('|')
+    const path = (pipe >= 0 ? inner.slice(0, pipe) : inner).trim()
+    if (path) out.push(path)
+    from = end + 1
+  }
+  const m = ATTACH_NOTE.exec(text.replace(/\r\n?/g, '\n'))
+  if (m) {
+    for (const l of m[1].split('\n')) {
+      const path = l.replace(/^- /, '').replace(/ \((?:image|voice memo)[^)]*\)$/, '').trim()
+      if (path) out.push(path)
+    }
+  }
+  return out
+}
+
+/** The files line the page appends to a customer message (withAttachmentLine), split back into words and names. */
+export function splitDisplayedAttachments(text: string): { body: string; files: string[] } {
+  const sep = '\n\n' + ATTACH_MARK
+  const at = text.lastIndexOf(sep)
+  if (at < 0) {
+    if (text.startsWith(ATTACH_MARK)) return { body: '', files: text.slice(ATTACH_MARK.length).split(', ').filter(Boolean) }
+    return { body: text, files: [] }
+  }
+  return { body: text.slice(0, at), files: text.slice(at + sep.length).split(', ').filter(Boolean) }
+}

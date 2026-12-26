@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useSyncExternalStore } from 'react'
 import { subscribeAgentsEvents } from '@/lib/agent-lab-agents-events'
 import { subscribeNotificationsEvents } from '@/lib/agent-lab-notifications-events'
 import type { Overview } from '@/lib/agent-lab/ops'
@@ -28,71 +28,123 @@ const MIN_RELOAD_GAP_MS = 2_000
  * changes Needs-you data (NEEDS_YOU_CHANGED), when the shared agent-list SSE stream pushes a change, and when the page
  * calls reload() after its own change.
  */
-export function usePolled<T>(url: string | null): Loadable<T> {
-  const [data, setData] = useState<T | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [loading, setLoading] = useState(Boolean(url))
-  const alive = useRef(true)
-  const lastAt = useRef(0)
-  // When the URL changes (for example the Files page turning to the next page), a reply for the old URL that lands
-  // late must not overwrite the new one, so only replies for the current URL are applied.
-  const currentUrl = useRef(url)
+type Snapshot = { data: unknown; error: string | null; loading: boolean }
+type SharedEntry = {
+  snapshot: Snapshot
+  lastAt: number
+  inflight: Promise<void> | null
+  listeners: Set<() => void>
+  dispose: () => void
+}
 
-  const load = useCallback(async () => {
-    if (!url) return
-    lastAt.current = Date.now()
-    const current = () => alive.current && currentUrl.current === url
+/** One request and one set of event listeners per endpoint, shared by every mounted view (desktop and mobile drawers). */
+const sharedEntries = new Map<string, SharedEntry>()
+const EMPTY: Snapshot = { data: null, error: null, loading: false }
+const PENDING: Snapshot = { data: null, error: null, loading: true }
+
+function updateShared(entry: SharedEntry, next: Snapshot) {
+  const prev = entry.snapshot
+  let data = next.data
+  if (prev.data !== null && data !== null && prev.data !== data) {
+    try {
+      if (JSON.stringify(prev.data) === JSON.stringify(data)) data = prev.data
+    } catch {
+      /* keep the new value */
+    }
+  }
+  if (prev.data === data && prev.error === next.error && prev.loading === next.loading) return
+  entry.snapshot = { data, error: next.error, loading: next.loading }
+  for (const l of [...entry.listeners]) l()
+}
+
+function loadShared(url: string, followUp = false): Promise<void> {
+  const entry = sharedEntries.get(url)
+  if (!entry) return Promise.resolve()
+  if (entry.inflight) {
+    // An explicit change during a read: fetch once more afterwards so the change is not missed.
+    if (followUp) return entry.inflight.then(() => (sharedEntries.get(url) === entry ? loadShared(url) : undefined))
+    return entry.inflight
+  }
+  entry.lastAt = Date.now()
+  const current = () => sharedEntries.get(url) === entry
+  entry.inflight = (async () => {
     try {
       const res = await fetch(url, { cache: 'no-store' })
-      const body = (await res.json().catch(() => ({}))) as T & { error?: string }
+      const body = (await res.json().catch(() => ({}))) as { error?: string }
       if (!current()) return
-      if (!res.ok) throw new Error(body?.error || `Request failed (${res.status})`)
-      setData(body)
-      setError(null)
+      if (!res.ok) throw new Error(body?.error || 'Request failed (' + res.status + ')')
+      updateShared(entry, { data: body, error: null, loading: false })
     } catch (e) {
-      if (current()) setError(e instanceof Error ? e.message : 'Request failed')
+      if (current()) updateShared(entry, { ...entry.snapshot, error: e instanceof Error ? e.message : String(e), loading: false })
     } finally {
-      if (current()) setLoading(false)
+      entry.inflight = null
     }
-  }, [url])
+  })()
+  return entry.inflight
+}
 
-  useEffect(() => {
-    alive.current = true
-    if (currentUrl.current !== url) {
-      currentUrl.current = url
-      setLoading(Boolean(url))
+function subscribeShared(url: string, listener: () => void): () => void {
+  let entry = sharedEntries.get(url)
+  if (!entry) {
+    const created: SharedEntry = {
+      snapshot: PENDING,
+      lastAt: 0,
+      inflight: null,
+      listeners: new Set(),
+      dispose: () => {},
     }
-    void load()
-    if (!url) return () => {
-      alive.current = false
-    }
+    sharedEntries.set(url, created)
+    entry = created
     const maybe = () => {
-      if (document.visibilityState === 'visible' && Date.now() - lastAt.current >= MIN_RELOAD_GAP_MS) void load()
+      if (document.visibilityState === 'visible' && Date.now() - created.lastAt >= MIN_RELOAD_GAP_MS) void loadShared(url)
+    }
+    // A change the customer just made must show at once, even inside the spacing window.
+    const changed = () => {
+      void loadShared(url, true)
     }
     const onVis = () => {
       if (document.visibilityState === 'visible') maybe()
     }
     window.addEventListener(LIVE_ACTIVITY, maybe)
-    window.addEventListener(TEAM_CHANGED, maybe)
-    window.addEventListener(NEEDS_YOU_CHANGED, maybe)
-    window.addEventListener('focus', maybe)
+    window.addEventListener(TEAM_CHANGED, changed)
+    window.addEventListener(NEEDS_YOU_CHANGED, changed)
     document.addEventListener('visibilitychange', onVis)
     // Shared SSE singletons (/api/agent-lab/gb14/agents/events + /api/agent-lab/notifications/events): zero timers.
-    const offSse = subscribeAgentsEvents(maybe)
+    const offSse = subscribeAgentsEvents(() => {
+      if (document.visibilityState === 'visible') void loadShared(url)
+    })
     const offNotifSse = subscribeNotificationsEvents(() => maybe())
-    return () => {
-      alive.current = false
+    created.dispose = () => {
       offSse()
       offNotifSse()
       window.removeEventListener(LIVE_ACTIVITY, maybe)
-      window.removeEventListener(TEAM_CHANGED, maybe)
-      window.removeEventListener(NEEDS_YOU_CHANGED, maybe)
-      window.removeEventListener('focus', maybe)
+      window.removeEventListener(TEAM_CHANGED, changed)
+      window.removeEventListener(NEEDS_YOU_CHANGED, changed)
       document.removeEventListener('visibilitychange', onVis)
     }
-  }, [load, url])
+    created.listeners.add(listener)
+    void loadShared(url)
+  } else {
+    entry.listeners.add(listener)
+  }
+  const held = entry
+  return () => {
+    held.listeners.delete(listener)
+    if (held.listeners.size === 0 && sharedEntries.get(url) === held) {
+      held.dispose()
+      sharedEntries.delete(url)
+    }
+  }
+}
 
-  return { data, error, loading, reload: () => void load() }
+export function usePolled<T>(url: string | null): Loadable<T> {
+  const subscribe = useCallback((listener: () => void) => (url ? subscribeShared(url, listener) : () => {}), [url])
+  const getSnapshot = useCallback(() => (url ? sharedEntries.get(url)?.snapshot ?? PENDING : EMPTY), [url])
+  const snapshot = useSyncExternalStore(subscribe, getSnapshot, () => (url ? PENDING : EMPTY))
+  const reload = useCallback(() => {
+    if (url) void loadShared(url, true)
+  }, [url])
+  return { data: snapshot.data as T | null, error: snapshot.error, loading: snapshot.loading, reload }
 }
 
 export function useOverview(): Loadable<Overview> {

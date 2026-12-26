@@ -82,13 +82,13 @@ export function NotificationsPopover() {
             Mark all read
           </Button>
         </div>
-        <ul className="max-h-[min(70vh,28rem)] overflow-y-auto">
+        <ul className="flex max-h-[min(70vh,28rem)] flex-col overflow-x-hidden overflow-y-auto" data-testid="notifications-list">
           {items.length === 0 ? (
             <li className="px-4 py-6 text-center text-sm text-muted-foreground">Nothing yet. Finished work, reminders and alerts show up here.</li>
           ) : (
             groups.slice(0, 50).map((g) => { const n = g.latest; const read = !g.unread; return (
-              <li key={g.key} className="border-b last:border-0">
-                <Button variant="ghost" type="button" onClick={() => openItem(g)} className="flex min-h-14 w-full gap-3 px-4 py-3 text-left hover:bg-muted whitespace-normal">
+              <li key={g.key} className="shrink-0 border-b last:border-0" data-testid="notification-row">
+                <Button variant="ghost" type="button" onClick={() => openItem(g)} className="flex h-auto min-h-14 w-full min-w-0 shrink-0 items-start justify-start gap-3 rounded-none px-4 py-3 text-left leading-snug hover:bg-muted whitespace-normal">
                   <span aria-hidden className={cn('mt-1.5 size-2 shrink-0 rounded-full', read ? 'bg-border' : 'bg-primary')} />
                   <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                     <span className="flex items-baseline gap-2">
@@ -96,7 +96,7 @@ export function NotificationsPopover() {
                       {g.count > 1 ? <span className="shrink-0 rounded-full bg-muted px-1.5 text-xs font-medium text-muted-foreground" title={`${g.count} notices of this type`}>×{g.count}</span> : null}
                       <span className="shrink-0 text-xs text-muted-foreground">{KIND_LABEL[n.kind] ?? n.kind}</span>
                     </span>
-                    {n.body && n.body !== n.title ? <span className="line-clamp-2 text-xs leading-relaxed text-muted-foreground">{n.body}</span> : null}
+                    {n.body && n.body !== n.title ? <span className="line-clamp-2 break-words text-xs leading-relaxed text-muted-foreground">{n.body}</span> : null}
                     <span className="text-xs text-muted-foreground">{g.count > 1 ? `Latest ${formatWhen(n.createdAt)} · ${g.count - 1} earlier` : formatWhen(n.createdAt)}</span>
                   </span>
                 </Button>

@@ -385,7 +385,7 @@ export function ComputerPage() {
               </div>
             </div>
           ) : (
-            <DesktopVideo className="block aspect-video w-full bg-black" />
+            <DesktopVideo className="aspect-video w-full" />
           )}
         </div>
         <div className="flex flex-col gap-4">

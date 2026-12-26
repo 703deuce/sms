@@ -1,12 +1,43 @@
 'use client'
 
-import ReactMarkdown from 'react-markdown'
+import { useRef, type ReactNode } from 'react'
+import ReactMarkdown, { defaultUrlTransform } from 'react-markdown'
+import { CopyAction } from '@/components/agent-lab/copy-action'
+import { useChatFiles } from '@/components/agent-lab/chat-files-context'
+import { parseWorkspaceFileRef, resolveWorkspaceFileLink } from '@/lib/agent-lab/file-url'
 import remarkGfm from 'remark-gfm'
 import rehypeHighlight from 'rehype-highlight'
 import { cn } from '@/lib/utils'
 import { InlineCitationLink, SourceEvidenceProvider } from '@/components/shared/source-evidence'
 import { enforceStrictVerifiedCitations, type SourceEvidenceItem } from '@/lib/source-evidence'
 import './agent-lab-markdown.css'
+
+function MarkdownCodeBlock({ children }: { children?: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null)
+  return (
+    <div ref={ref} className="group/code relative">
+      <pre>{children}</pre>
+      <CopyAction
+        label="Copy code"
+        text={() => { const t = ref.current?.querySelector('pre')?.textContent ?? ''; return t.endsWith('\n') ? t.slice(0, -1) : t }}
+        className="absolute top-1.5 right-1.5 bg-slate-800/90 text-slate-100 hover:bg-slate-700 hover:text-white dark:hover:bg-slate-700"
+      />
+    </div>
+  )
+}
+
+function MarkdownLink({ href, children }: { href?: string; children?: ReactNode }) {
+  const files = useChatFiles()
+  const resolved = resolveWorkspaceFileLink(href, { ...files, origin: typeof window !== 'undefined' ? window.location.origin : undefined })
+  if (resolved) {
+    return <a href={resolved} target="_blank" rel="noopener noreferrer" data-workspace-file="true">{children}</a>
+  }
+  return (
+    <InlineCitationLink href={href} variant="agent">
+      {children}
+    </InlineCitationLink>
+  )
+}
 
 export function AgentMarkdown({
   text,
@@ -28,13 +59,15 @@ export function AgentMarkdown({
       <div className={cn('agent-md', className)}>
         <ReactMarkdown
           remarkPlugins={[remarkGfm]}
+          urlTransform={(url) => {
+            // Workspace file schemes are resolved to authenticated file links by MarkdownLink.
+            if ((url.startsWith('file:///workspace/jobs/') || url.startsWith('sandbox:/workspace/jobs/')) && parseWorkspaceFileRef(url)) return url
+            return defaultUrlTransform(url)
+          }}
           rehypePlugins={[rehypeHighlight]}
           components={{
-            a: ({ href, children }) => (
-              <InlineCitationLink href={href} variant="agent">
-                {children}
-              </InlineCitationLink>
-            ),
+            a: ({ href, children }) => <MarkdownLink href={href}>{children}</MarkdownLink>,
+            pre: ({ children }) => <MarkdownCodeBlock>{children}</MarkdownCodeBlock>,
             img: ({ src, alt }) => {
               const s = typeof src === 'string' ? src.trim() : ''
               // Sandbox-local paths (e.g. /workspace/jobs/.../desktop-01.png) are not public web routes;

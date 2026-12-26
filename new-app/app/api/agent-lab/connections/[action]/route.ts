@@ -143,13 +143,17 @@ export async function POST(request: Request, ctx: { params: Promise<{ action: st
     }
 
     if (action === 'disconnect') {
-      return Response.json(
-        await runnerJson('/connectors/disconnect', {
+      try {
+        const result = await runnerJson<{ ok?: boolean; error?: string } | null>('/connectors/disconnect', {
           method: 'POST',
           body: JSON.stringify({ toolkit }),
           timeoutMs: 30_000,
-        }),
-      )
+        })
+        if (result && (result.ok === false || result.error)) throw new Error('Disconnect failed')
+        return Response.json({ ok: true, toolkit })
+      } catch {
+        return Response.json({ error: 'Could not disconnect this app. Please try again.' }, { status: 502 })
+      }
     }
 
     if (action === 'connect') {

@@ -44,6 +44,10 @@ import { gbPost, gbUrl } from '@/components/agent-lab/ops/gb14'
 import { VaultPanel } from '@/components/agent-lab/agent-lab-extras'
 import { AgentLabConnections } from '@/components/agent-lab/agent-lab-connections'
 import { cn } from '@/lib/utils'
+import { useTheme } from 'next-themes'
+import { DEFAULT_PREFERENCES, applyTheme, loadPreferences, readLocalPreferences, savePreferences, type AgentPreferences, type ThemePreference } from '@/lib/agent-lab/preferences'
+import { loadAgentSchedule } from '@/lib/agent-lab/schedule'
+import { NEW_AGENT_OPEN_EVENT } from '@/components/agent-lab/agent-switcher'
 
 export type AgentSettingsTab =
   | 'soul'
@@ -155,13 +159,42 @@ export function AgentSettingsDrawer({
     error: null,
     data: null,
   })
-  const [askBeforeSend, setAskBeforeSend] = useState(true)
-  const [askBeforeSpend, setAskBeforeSpend] = useState(true)
-  const [notifyDesktop, setNotifyDesktop] = useState(true)
-  const [notifyApprovals, setNotifyApprovals] = useState(true)
-  const [notifySchedules, setNotifySchedules] = useState(false)
-  const [themePref, setThemePref] = useState('system')
-  const [compactMode, setCompactMode] = useState(true)
+  const { setTheme } = useTheme()
+  const [prefs, setPrefs] = useState<AgentPreferences>(() => ({ ...DEFAULT_PREFERENCES, ...readLocalPreferences() }))
+  const [prefsError, setPrefsError] = useState<string | null>(null)
+  const { askBeforeSend, askBeforeSpend, notifyDesktop, notifyApprovals, notifySchedules, compactMode } = prefs
+  const themePref = prefs.theme
+  const updatePrefs = (patch: Partial<AgentPreferences>) => {
+    setPrefs((prev) => ({ ...prev, ...patch }))
+    setPrefsError(null)
+    void savePreferences(patch).catch(() => setPrefsError('Saved on this device, but could not sync your settings. Please try again.'))
+  }
+  const setAskBeforeSend = (v: boolean) => updatePrefs({ askBeforeSend: v })
+  const setAskBeforeSpend = (v: boolean) => updatePrefs({ askBeforeSpend: v })
+  const setNotifyDesktop = (v: boolean) => updatePrefs({ notifyDesktop: v })
+  const setNotifyApprovals = (v: boolean) => updatePrefs({ notifyApprovals: v })
+  const setNotifySchedules = (v: boolean) => updatePrefs({ notifySchedules: v })
+  const setCompactMode = (v: boolean) => updatePrefs({ compactMode: v })
+  const setThemePref = (v: ThemePreference) => {
+    applyTheme(v)
+    setTheme(v)
+    updatePrefs({ theme: v })
+  }
+
+  useEffect(() => {
+    if (!open) return
+    const ac = new AbortController()
+    let changed = false
+    const onChanged = () => { changed = true }
+    window.addEventListener('transovo:preferences-changed', onChanged)
+    void loadPreferences(ac.signal).then((loaded) => {
+      if (!ac.signal.aborted && !changed) setPrefs(loaded)
+    }).catch(() => {})
+    return () => {
+      ac.abort()
+      window.removeEventListener('transovo:preferences-changed', onChanged)
+    }
+  }, [open])
   const [automations, setAutomations] = useState<AutoRow[]>([])
   const [colorPreview, setColorPreview] = useState<TovoCubeColorwayId | null>(null)
   const [colorSaving, setColorSaving] = useState<TovoCubeColorwayId | null>(null)
@@ -237,21 +270,9 @@ export function AgentSettingsDrawer({
         .catch(() => {})
     }
     if (tab === 'schedule') {
-      void Promise.all([
-        fetch(gbUrl(`responsibilities?agent=${encodeURIComponent(agent.id)}`), { cache: 'no-store' })
-          .then((r) => (r.ok ? r.json() : null))
-          .catch(() => null),
-        fetch('/api/agent-lab/automations/automations', { cache: 'no-store' })
-          .then((r) => (r.ok ? r.json() : null))
-          .catch(() => null),
-      ]).then(([respData, autoData]) => {
-        setResponsibilities(Array.isArray(respData?.items) ? respData.items : [])
-        const rows = Array.isArray(autoData?.items)
-          ? autoData.items
-          : Array.isArray(autoData?.workflows)
-            ? autoData.workflows
-            : []
-        setAutomations(rows)
+      void loadAgentSchedule(agent.id).then((d) => {
+        setResponsibilities(d.responsibilities)
+        setAutomations(d.automations)
       })
     }
   }, [open, tab, agent?.id, loadSoulAndInbox])
@@ -467,10 +488,27 @@ export function AgentSettingsDrawer({
               </p>
             </div>
           </div>
-          <Button type="button" size="icon-sm" variant="ghost" onClick={onClose} aria-label="Close settings">
-            <X className="size-4" />
-          </Button>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              data-testid="settings-new-agent"
+              className="h-8 gap-1 px-2.5 text-xs max-md:h-11"
+              onClick={() => {
+                onClose()
+                window.dispatchEvent(new CustomEvent(NEW_AGENT_OPEN_EVENT))
+              }}
+            >
+              <Plus className="size-3.5" /> New Agent
+            </Button>
+            <Button type="button" size="icon-sm" variant="ghost" onClick={onClose} aria-label="Close settings" className="max-md:size-11">
+              <X className="size-4" />
+            </Button>
+          </div>
         </div>
+
+        {prefsError ? <p role="alert" className="border-b border-border bg-destructive/10 px-4 py-2 text-xs text-destructive">{prefsError}</p> : null}
 
         {/* Mobile horizontal tab strip */}
         <div className="flex gap-1 overflow-x-auto border-b border-border bg-[#f8fafc] px-3 py-2 md:hidden dark:bg-muted/30" role="tablist">
@@ -834,7 +872,7 @@ export function AgentSettingsDrawer({
 
           {tab === 'computer' ? (
             <div className="space-y-4">
-              <div className="rounded-xl border border-border bg-[#f8fafc] p-4">
+              <div className="rounded-xl border border-border bg-[#f8fafc] p-4 dark:bg-muted/20">
                 <h3 className="text-sm font-semibold text-foreground">Sandbox Computer &amp; Live Screen</h3>
                 <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
                   {effectiveAgent.name} runs commands, code, and browser sessions inside an isolated Linux sandbox. Watch or take over the screen live anytime.
@@ -1260,9 +1298,9 @@ export function AgentSettingsDrawer({
                     <p className="text-xs font-medium text-foreground">Theme</p>
                     <p className="text-[11px] text-muted-foreground">Match your system or pick a fixed appearance.</p>
                   </div>
-                  <Select value={themePref} onValueChange={(v) => v && setThemePref(v)}>
-                    <SelectTrigger className="h-8 w-36 bg-white text-xs dark:bg-background">
-                      <SelectValue />
+                  <Select value={themePref} onValueChange={(v) => { if (v === 'light' || v === 'dark' || v === 'system') setThemePref(v) }}>
+                    <SelectTrigger aria-label="Theme" className="h-8 w-36 max-md:h-11 bg-white text-xs dark:bg-background">
+                      <SelectValue>{themePref === 'dark' ? 'Dark' : themePref === 'light' ? 'Light' : 'Follow System'}</SelectValue>
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="system" className="text-xs">Follow System</SelectItem>

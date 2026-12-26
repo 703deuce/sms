@@ -1,6 +1,7 @@
 import 'server-only'
 import { createCipheriv, createDecipheriv, createHash, createHmac } from 'node:crypto'
 import { jobDir, safeWorkspacePath } from '@/lib/server/agent-lab'
+import { attachmentPaths, cleanUploadedFilename } from '@/lib/agent-lab/repeat'
 
 /**
  * Opaque file links (chattest-batch 2026-11-28). A file link the customer sees must not show the server folder or the
@@ -52,6 +53,15 @@ export function pathFromToken(token: string | null, expectedOwnerScope?: string)
 export function fileLink(path: string, download = false, ownerScope?: string): string | null {
   const t = fileToken(path, ownerScope)
   return t ? `/api/agent-lab/file?f=${t}${download ? '&download=1' : ''}` : null
+}
+
+/** Exact encrypted links for the files a customer attached to a stored message. */
+export function sentAttachmentLinks(text: string): { name: string; url: string; downloadUrl: string }[] {
+  return attachmentPaths(text).flatMap((path) => {
+    const url = fileLink(path)
+    const downloadUrl = fileLink(path, true)
+    return url && downloadUrl ? [{ name: cleanUploadedFilename(path), url, downloadUrl }] : []
+  })
 }
 
 /** A plain title from a file name: "pricing-sheet.pdf" -> "Pricing sheet (PDF)". */

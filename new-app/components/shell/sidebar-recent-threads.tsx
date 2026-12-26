@@ -44,6 +44,7 @@ import { Input } from '@/components/ui/input'
 import { conversationsListUrl, fetchAgentLabConversations } from '@/lib/agent-lab-conversations-cache'
 
 export const AGENT_THREADS_CHANGED_EVENT = 'transovo:agent-threads-changed'
+export const AGENT_NEW_THREAD_EVENT = 'transovo:agent-new-thread'
 
 type AgentConv = {
   id: string
@@ -216,10 +217,10 @@ export function SidebarRecentThreads() {
 
   // Sync /app/agent-lab last 5 chats only (event-driven, zero polling; Load more fetches 5 more each time)
   const agentMapRef = useRef<{ map: Record<string, string>; default_id: string }>({ map: {}, default_id: '' })
-  const refreshAgentThreads = useCallback(async () => {
+  const refreshAgentThreads = useCallback(async (reuse = false) => {
     try {
       const [convData, mapRes] = await Promise.all([
-        fetchAgentLabConversations<AgentConv>(conversationsListUrl()),
+        fetchAgentLabConversations<AgentConv>(conversationsListUrl(), { reuse }),
         fetch('/api/agent-lab/gb14/agents/conversation-map', { cache: 'no-store' }),
       ])
       const mapData = mapRes.ok
@@ -269,7 +270,7 @@ export function SidebarRecentThreads() {
   useEffect(() => {
     if (!onAgentLab) return
     // Defer slightly so the sidebar recent-threads request never competes with the open chat's first paint.
-    const timer = window.setTimeout(() => void refreshAgentThreads(), 150)
+    const timer = window.setTimeout(() => void refreshAgentThreads(true), 150)
     const onChanged = () => void refreshAgentThreads()
     window.addEventListener(AGENT_THREADS_CHANGED_EVENT, onChanged)
     return () => {
@@ -595,6 +596,14 @@ export function SidebarRecentThreads() {
           <Button variant="ghost" size="icon-xs"
             type="button"
             onClick={() => {
+              if (onAgentLab) {
+                const ev = new Event(AGENT_NEW_THREAD_EVENT, { cancelable: true })
+                window.dispatchEvent(ev)
+                if (ev.defaultPrevented) {
+                  closePhone()
+                  return
+                }
+              }
               const sp = new URLSearchParams()
               if (currentAgentId) sp.set('agent', currentAgentId)
               sp.set('new', '1')
