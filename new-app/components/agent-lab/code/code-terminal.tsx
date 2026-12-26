@@ -363,14 +363,14 @@ export function CodeTerminal({
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden bg-[#fafcff] text-[#0b1f33] dark:bg-card dark:text-foreground" data-testid="code-terminal">
-      <div className="flex items-center justify-between gap-2 border-b border-blue-100/90 bg-gradient-to-r from-[#eef4ff] via-[#f6f9ff] to-[#edf4ff] px-3 py-1.5 text-xs text-[#0b1f33] shadow-[inset_0_1px_0_rgba(255,255,255,0.85)] md:px-4 dark:border-border dark:from-card dark:via-card dark:to-card">
-        <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto">
+      <div className={cn("flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-blue-100/90 bg-gradient-to-r from-[#eef4ff] via-[#f6f9ff] to-[#edf4ff] px-3 py-1.5 text-xs text-[#0b1f33] shadow-[inset_0_1px_0_rgba(255,255,255,0.85)] md:px-4 dark:border-border dark:from-card dark:via-card dark:to-card", minimized && "flex-nowrap")}>
+        <div className="flex min-w-0 flex-1 basis-64 items-center gap-1.5 overflow-x-auto">
           <span className="mr-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-[#2563EB] via-[#1D4ED8] to-[#06B6D4] text-white shadow-[0_2px_8px_-2px_rgba(37,99,235,0.55)]">
             <TerminalIcon className="size-3" />
           </span>
           <span className="mr-1 hidden shrink-0 text-[11.5px] font-semibold tracking-tight text-[#0b1f33] sm:inline dark:text-foreground">Terminal</span>
           {tabs.map((t) => (
-            <div key={t.id} className="inline-flex items-center">
+            <div key={t.id} className="inline-flex shrink-0 items-center">
               <Button
                 type="button"
                 size="xs"
@@ -379,6 +379,8 @@ export function CodeTerminal({
                   ? 'h-6 gap-1.5 rounded-lg border border-blue-200/80 bg-white px-2.5 text-[11px] font-semibold text-[#0b1f33] shadow-[0_1px_3px_rgba(37,99,235,0.12)] hover:bg-white'
                   : 'h-6 gap-1.5 rounded-lg px-2 text-[11px] text-slate-600 hover:bg-white/70 hover:text-[#0b1f33]'}
                 onClick={() => setActiveTab(t.id)}
+                aria-label={t.label}
+                aria-pressed={activeTab === t.id}
               >
                 {activeTab === t.id ? <span className="size-1.5 rounded-full bg-emerald-500 shadow-[0_0_6px_rgba(16,185,129,0.65)]" /> : null}
                 <span>{t.label}</span>
@@ -411,7 +413,7 @@ export function CodeTerminal({
             type="button"
             size="icon-xs"
             variant="ghost"
-            className="size-6 text-slate-500 hover:text-blue-600"
+            className="size-6 shrink-0 text-slate-500 hover:text-blue-600"
             aria-label="New terminal tab"
             title="New terminal tab"
             onClick={addTab}
@@ -420,7 +422,7 @@ export function CodeTerminal({
           </Button>
         </div>
 
-        <span className="flex shrink-0 items-center gap-1.5">
+        <span className="ml-auto flex min-w-0 max-w-full shrink-0 items-center gap-1.5">
           <Button
             type="button"
             size="xs"
