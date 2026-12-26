@@ -134,7 +134,7 @@ function DialogContent({
       if (!content || !content.hasAttribute('data-open') || !target || content.contains(target)) return
       const dialogs = document.querySelectorAll<HTMLElement>('[data-slot="dialog-content"][data-open]')
       if (dialogs[dialogs.length - 1] !== content) return
-      if (target.closest('[data-slot="dialog-content"], [data-base-ui-portal] [role="listbox"], [data-base-ui-portal] [role="menu"]')) return
+      if (target.closest('[data-slot="dialog-content"], [data-base-ui-portal] [role="listbox"], [data-base-ui-portal] [role="menu"], [data-slot="select-content"]')) return
       if (target.hasAttribute('data-base-ui-focus-guard')) return
       const items = dialogTabbables(content)
       ;(items[0] ?? content).focus()

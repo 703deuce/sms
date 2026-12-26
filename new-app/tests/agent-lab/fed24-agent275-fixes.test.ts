@@ -170,3 +170,23 @@ describe('FE-275-09 polish', () => {
     expect(chat).toContain('onToggleTerminalMinimize={() => setTerminalMinimized((m) => !m)}')
   })
 })
+
+describe('FE-275-07 voice picker focus', () => {
+  it('allows focus to remain in a select popup opened from a dialog', () => {
+    const dialog = read('components/ui/dialog.tsx')
+    const line = dialog.split('\n').find((l) => l.includes('target.closest(')) ?? ''
+    const selector = line.split("'")[1]
+    const popup = document.createElement('div')
+    popup.setAttribute('data-slot', 'select-content')
+    document.body.appendChild(popup)
+    const outside = document.createElement('button')
+    document.body.appendChild(outside)
+    try {
+      expect(popup.closest(selector)).toBe(popup)
+      expect(outside.closest(selector)).toBeNull()
+    } finally {
+      popup.remove()
+      outside.remove()
+    }
+  })
+})
