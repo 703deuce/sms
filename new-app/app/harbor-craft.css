@@ -707,7 +707,7 @@ html:has([data-harbor-public="pricing"]) [data-pricing-card] > div:first-child >
     flex-wrap: wrap;
     align-content: flex-start;
     gap: 8px;
-    min-height: 64px;
+    min-height: 32px;
   }
 }
 [data-pricing-card] { border-radius: 20px; }
@@ -849,5 +849,80 @@ html:has([data-harbor-public="pricing"]) [data-marketing] main {
   html:has([data-harbor-craft="app"]) [data-testid="agent-settings-drawer"] > div:last-child > div:first-child > div:first-child > .tovo-avatar {
     width: 32px;
     height: 32px;
+  }
+}
+
+/* Follow-up refinements from the live deployment. */
+@media (min-width: 768px) {
+  @container agentchat (max-width: 720px) {
+    html:has([data-harbor-craft="app"]) [data-testid="agent-desktop-header"] [data-testid="agent-switcher-trigger"][data-testid] > span.min-w-0 > span:not(:first-child):not([data-testid="agent-working-status"]) {
+      display: none;
+    }
+  }
+  @container agentchat (min-width: 720.1px) and (max-width: 1160px) {
+    html:has([data-harbor-craft="app"]) [data-testid="agent-desktop-header"] :is([data-testid="agent-terminal-toggle"], [data-testid="agent-files-toggle"], [data-testid="agent-panels-menu-btn"], [data-testid="agent-dock-reopen-btn"], [data-testid="agent-voice-call-btn"]) > span:not([data-slot="badge"]) {
+      display: none;
+    }
+    html:has([data-harbor-craft="app"]) [data-testid="agent-desktop-header"] > div:first-child > div:has(> [data-testid="agent-switcher-trigger"]) {
+      flex: 1 1 auto;
+      min-width: 150px;
+    }
+    html:has([data-harbor-craft="app"]) [data-testid="agent-desktop-header"] [data-testid="agent-switcher-trigger"] > span.min-w-0 > span:not(:first-child):not([data-testid="agent-working-status"]) {
+      display: none;
+    }
+  }
+}
+
+html:has([data-harbor-craft="app"]) [data-project-card] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+html:has([data-harbor-craft="app"]) [data-project-card] > a:first-child { display: contents; }
+html:has([data-harbor-craft="app"]) [data-project-card] > a:first-child > :first-child {
+  grid-column: 1 / -1;
+  grid-row: 1;
+}
+html:has([data-harbor-craft="app"]) [data-project-card] > a:first-child > div.absolute {
+  position: static;
+  grid-column: 2;
+  grid-row: 2;
+  padding: 16px 16px 0 0;
+  align-self: start;
+  z-index: 1;
+}
+html:has([data-harbor-craft="app"]) [data-project-card] > div:last-child {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  min-width: 0;
+}
+html:has([data-harbor-craft="app"]) [data-project-card] > div:last-child > div:first-child > a:first-child {
+  padding-right: 96px;
+}
+
+@media (max-width: 767px) {
+  html:has([data-harbor-craft="app"]) :is([data-slot="dialog-close"], [data-slot="sheet-close"], button[aria-label="Close"]) {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  html:has([data-harbor-craft="app"]) [data-testid="agent-composer-card"] textarea {
+    min-height: 44px;
+    font-size: 16px;
+  }
+  html:has([data-harbor-craft="app"]) input[type="color"] {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  html:has([data-harbor-craft="app"]) [data-testid="agent-settings-drawer"] > div:last-child > div:first-child[class] {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "title close"
+      "desc new";
+  }
+  html:has([data-harbor-craft="app"]) [data-testid="agent-settings-drawer"] > div:last-child > div:first-child > div:first-child > :first-child {
+    display: none;
+  }
+  html:has([data-harbor-craft="app"]) [data-testid="agent-settings-drawer"] > div:last-child > div:first-child h2 {
+    font-size: 16px;
+    line-height: 22px;
   }
 }
