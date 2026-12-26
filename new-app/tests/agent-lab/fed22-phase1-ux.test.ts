@@ -62,7 +62,7 @@ describe('P2-02 one working line and the composer Stop', () => {
     const dock = read('components/agent-lab/agent-lab-progress.tsx')
     expect(dock).not.toContain('worker-status-stop')
     expect(dock).not.toContain('onStopWorker')
-    expect(chat).toContain("workerLine={primaryBgWorker ? 'Working on your request' : null}")
+    expect(chat).toContain('workerLine={workerStatus.line}')
   })
 
   it('keeps the inline composer Stop and cascades it to the turn, workers, and jobs', () => {

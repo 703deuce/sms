@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { subscribeAgentsEvents } from '@/lib/agent-lab-agents-events'
+import { subscribeNotificationsEvents } from '@/lib/agent-lab-notifications-events'
 import type { Overview } from '@/lib/agent-lab/ops'
 
 export type Loadable<T> = { data: T | null; error: string | null; loading: boolean; reload: () => void }
@@ -76,11 +77,13 @@ export function usePolled<T>(url: string | null): Loadable<T> {
     window.addEventListener(NEEDS_YOU_CHANGED, maybe)
     window.addEventListener('focus', maybe)
     document.addEventListener('visibilitychange', onVis)
-    // Shared SSE singleton (/api/agent-lab/gb14/agents/events): one connection for the page, no timers.
+    // Shared SSE singletons (/api/agent-lab/gb14/agents/events + /api/agent-lab/notifications/events): zero timers.
     const offSse = subscribeAgentsEvents(maybe)
+    const offNotifSse = subscribeNotificationsEvents(() => maybe())
     return () => {
       alive.current = false
       offSse()
+      offNotifSse()
       window.removeEventListener(LIVE_ACTIVITY, maybe)
       window.removeEventListener(TEAM_CHANGED, maybe)
       window.removeEventListener(NEEDS_YOU_CHANGED, maybe)

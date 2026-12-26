@@ -143,7 +143,7 @@ export async function requireConversationWorkerAccess(
 
 export async function launcherWorkerJson<T>(
   path: string,
-  opts: { method?: 'GET' | 'POST'; customer: string; body?: unknown; timeoutMs?: number },
+  opts: { method?: 'GET' | 'POST' | 'DELETE'; customer: string; body?: unknown; timeoutMs?: number },
 ): Promise<T> {
   const token = requireLauncherToken()
   const method = opts.method ?? (opts.body === undefined ? 'GET' : 'POST')
@@ -237,8 +237,8 @@ export async function proxyWorkerEventsSse(
       status: 200,
       headers: {
         'Content-Type': 'text/event-stream; charset=utf-8',
+        'Content-Encoding': 'identity',
         'Cache-Control': 'no-cache, no-transform',
-        Connection: 'keep-alive',
         'X-Accel-Buffering': 'no',
       },
     })

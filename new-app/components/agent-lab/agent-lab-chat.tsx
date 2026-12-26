@@ -36,6 +36,16 @@ import { Textarea } from '@/components/ui/textarea'
 import { cn } from '@/lib/utils'
 import { AgentAvatar } from '@/components/agent-lab/team/agent-avatar'
 import { AGENT_SWITCHER_OPEN_EVENT, AgentSwitcher, NEW_AGENT_OPEN_EVENT } from '@/components/agent-lab/agent-switcher'
+import { ProjectSwitcher, type AgentLabProjectItem } from '@/components/agent-lab/project-switcher'
+import { subscribeNotificationsEvents } from '@/lib/agent-lab-notifications-events'
+import {
+  VOICE_WORKER_COMPLETE_EVENT,
+  deriveWorkerStatusLine,
+  parseTurnAborted,
+  parseTurnStatus,
+  parseVoiceWorkerComplete,
+  type TurnStatusEvent,
+} from '@/lib/agent-lab/m5-events'
 import type { AgentSettingsTab } from '@/components/agent-lab/agent-settings-drawer'
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
@@ -965,6 +975,9 @@ export function AgentLabChat() {
   const [filesOpen, setFilesOpen] = useState(false)
   const [connectedCount, setConnectedCount] = useState<number | null>(null)
   const [stoppingRun, setStoppingRun] = useState(false)
+  const [activeProjectSlug, setActiveProjectSlug] = useState<string | null>(null)
+  const [turnStatus, setTurnStatus] = useState<TurnStatusEvent | null>(null)
+  const [voiceHandoffBanner, setVoiceHandoffBanner] = useState<{ id: string; summary: string } | null>(null)
   // Threads: the New chat picker is open, and the screen is a fresh (not yet saved) thread rather than the main chat.
   const [pickerOpen, setPickerOpen] = useState(false)
   const [freshThread, setFreshThread] = useState(false)
@@ -1753,9 +1766,20 @@ export function AgentLabChat() {
     void pollJobs(activeId, jobsAbortRef.current?.signal)
   }, [activeId, pollJobs])
 
-  // Non-blocking background workers: pure push SSE stream (zero polling, cleanly closed on unmount/switch).
+  // Zero-polling notifications push stream: refresh team/needs-you state when responsibility_created arrives.
+  useEffect(() => {
+    return subscribeNotificationsEvents((payload) => {
+      if (payload && (payload.kind === 'responsibility_created' || payload.event === 'responsibility_created')) {
+        agentsQ.reload()
+      }
+    })
+  }, [agentsQ])
+
+  // Non-blocking background workers & M5 turn/voice SSE: pure push stream (zero polling, cleanly closed on unmount/switch).
   useEffect(() => {
     setBgWorkers([])
+    setTurnStatus(null)
+    setVoiceHandoffBanner(null)
     if (!activeId || !WORKER_UUID_RE.test(activeId)) return
 
     let closed = false
@@ -1810,6 +1834,47 @@ export function AgentLabChat() {
     ]) {
       es.addEventListener(name, onWorkerFrame)
     }
+    // M5 P2-04: single plain-English working status line from turn_status (zero per-worker chips).
+    es.addEventListener('turn_status', (ev: MessageEvent) => {
+      if (closed) return
+      const parsed = parseTurnStatus(typeof ev.data === 'string' ? ev.data : '{}')
+      if (!parsed) return
+      if (parsed.project_slug) setActiveProjectSlug(parsed.project_slug)
+      setTurnStatus(parsed.active_workers > 0 ? parsed : null)
+    })
+    // M5 P2-18: Cascade Stop confirmation clears working line & inline Stop button immediately.
+    const onTurnAborted = (ev: MessageEvent) => {
+      if (closed) return
+      parseTurnAborted(typeof ev.data === 'string' ? ev.data : '{}', ev.type)
+      setTurnStatus(null)
+      setBgWorkers((prev) =>
+        prev.map((w) => (w.status === 'running' || w.status === 'queued' ? { ...w, status: 'aborted' } : w)),
+      )
+      setJobsActiveCount(0)
+      setStatus('idle')
+      setSending(false)
+      setStoppingRun(false)
+    }
+    es.addEventListener('turn_aborted', onTurnAborted)
+    es.addEventListener('cancelled_by_user', onTurnAborted)
+    // M5 P2-05: Voice worker handoff/summary smoothly surfaces in chat and notifies voice-call UI.
+    es.addEventListener('voice_worker_complete', (ev: MessageEvent) => {
+      if (closed) return
+      const parsed = parseVoiceWorkerComplete(typeof ev.data === 'string' ? ev.data : '{}')
+      if (!parsed) return
+      setTurnStatus(null)
+      if (parsed.project_slug) setActiveProjectSlug(parsed.project_slug)
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent(VOICE_WORKER_COMPLETE_EVENT, { detail: parsed }))
+      }
+      if (parsed.spoken_summary) {
+        setVoiceHandoffBanner({
+          id: parsed.full_message_id || `voice-${Date.now()}`,
+          summary: parsed.spoken_summary,
+        })
+      }
+      void loadHistory(activeId, { reset: false }).catch(() => {})
+    })
     es.addEventListener('lagged', () => {
       if (!closed) void resyncSnapshot()
     })
@@ -1818,7 +1883,7 @@ export function AgentLabChat() {
       closed = true
       es.close()
     }
-  }, [activeId])
+  }, [activeId, loadHistory])
 
   /**
    * Side panels (jobs strip, hand-offs, checklist, desktop notice): loaded when the chat opens and once when a turn
@@ -2431,7 +2496,11 @@ export function AgentLabChat() {
     [bgWorkers],
   )
   const primaryBgWorker = activeBgWorkers[0] ?? null
-  const backgroundActive = jobsActiveCount > 0 || activeBgWorkers.length > 0
+  const workerStatus = useMemo(
+    () => deriveWorkerStatusLine(turnStatus, primaryBgWorker),
+    [turnStatus, primaryBgWorker],
+  )
+  const backgroundActive = jobsActiveCount > 0 || activeBgWorkers.length > 0 || workerStatus.active
   // For the needs-you card: what is still moving while the agent waits on the user, said in words. The agent itself is
   // blocked on the hand-off, so only background jobs count; with none, it is honestly paused.
   const meanwhileLine = useMemo(() => {
@@ -2446,9 +2515,10 @@ export function AgentLabChat() {
   const headerLine = useMemo(() => {
     if (!headerBusy) return ''
     if (running || sending) return deriveProgress(items, true, { needsYou: handoffWaiting || !!takeoverToken }).line
+    if (turnStatus?.summary_line && turnStatus.active_workers > 0) return turnStatus.summary_line
     if (primaryBgWorker) return primaryBgWorker.label || primaryBgWorker.title || 'Working in background'
     return deriveProgress(items, true, { needsYou: handoffWaiting || !!takeoverToken }).line
-  }, [items, headerBusy, running, sending, primaryBgWorker, handoffWaiting, takeoverToken])
+  }, [items, headerBusy, running, sending, turnStatus, primaryBgWorker, handoffWaiting, takeoverToken])
   const headerSubtitle = handoffWaiting || takeoverToken ? 'Needs you' : headerBusy ? shortWorkingSubtitle(headerLine) : null
   const isMainChat = Boolean(activeId && currentAgent?.conversation_id === activeId)
   const activeTitle = !activeId || isMainChat
@@ -2953,6 +3023,7 @@ export function AgentLabChat() {
         }),
         fetch(`/api/agent-lab/conversations/${id}/jobs/cancel`, { method: 'POST' }),
       ])
+      setTurnStatus(null)
       setBgWorkers((prev) =>
         prev.map((w) => (w.status === 'running' || w.status === 'queued' ? { ...w, status: 'aborted' } : w)),
       )
@@ -2963,6 +3034,18 @@ export function AgentLabChat() {
       setStoppingRun(false)
     }
   }, [activeId, stoppingRun])
+
+  const handleSelectProject = useCallback(
+    (project: AgentLabProjectItem | null) => {
+      setActiveProjectSlug(project?.slug ?? null)
+      if (project?.chat_id && project.chat_id !== activeId) {
+        freshChat.current = false
+        setFreshThread(false)
+        setActiveId(project.chat_id)
+      }
+    },
+    [activeId],
+  )
 
   const filesBody = (
     <>
@@ -3321,6 +3404,14 @@ export function AgentLabChat() {
                 </Button>
               </div>
             </div>
+            <div className="border-t border-slate-200/75 bg-slate-50/75 dark:border-border dark:bg-muted/30">
+              <ProjectSwitcher
+                activeChatId={activeId}
+                activeProjectSlug={activeProjectSlug}
+                onSelectProject={handleSelectProject}
+                variant="mobile"
+              />
+            </div>
           </div>
           <div className="relative z-30 flex h-14 shrink-0 flex-nowrap items-center justify-between gap-3 overflow-visible border-b border-slate-200/85 bg-white/95 px-3.5 shadow-[0_1px_12px_-6px_rgba(15,23,42,0.10)] backdrop-blur-md max-md:hidden md:px-4 dark:border-border dark:bg-background/90" data-testid="agent-desktop-header">
             <div className="flex min-w-0 flex-1 items-center gap-2">
@@ -3338,6 +3429,12 @@ export function AgentLabChat() {
                 }}
                 working={running || backgroundActive || sending}
                 statusLine={running || backgroundActive || sending ? `${agentName} is working` : null}
+              />
+              <ProjectSwitcher
+                activeChatId={activeId}
+                activeProjectSlug={activeProjectSlug}
+                onSelectProject={handleSelectProject}
+                variant="desktop"
               />
               {activeGroupRoom ? (
                 <Badge variant="outline" className="hidden items-center gap-1 border-blue-200 bg-blue-50/70 px-2 py-0.5 text-[11px] font-medium text-blue-700 sm:inline-flex">
@@ -3781,6 +3878,34 @@ export function AgentLabChat() {
           {showTakeover && takeoverToken ? (
             <TakeoverViewer token={takeoverToken} reason={takeover.info?.reason} agentName={agentName} onClose={() => setShowTakeover(false)} onDone={finishTakeover} />
           ) : null}
+          {voiceHandoffBanner ? (
+            <div
+              data-testid="voice-worker-complete-banner"
+              role="status"
+              aria-live="polite"
+              className="mx-auto mb-1.5 flex w-full max-w-3xl items-start justify-between gap-2.5 rounded-xl border border-blue-200/90 bg-blue-50/75 px-3 py-2 text-xs text-slate-800 shadow-2xs dark:border-blue-500/30 dark:bg-blue-500/10 dark:text-foreground"
+            >
+              <div className="flex min-w-0 items-start gap-2">
+                <AudioLines className="mt-0.5 size-3.5 shrink-0 text-blue-600" />
+                <div className="min-w-0">
+                  <p className="font-semibold text-blue-900 dark:text-blue-200">Voice update</p>
+                  <p className="mt-0.5 leading-relaxed text-slate-700 dark:text-foreground/90">
+                    {voiceHandoffBanner.summary}
+                  </p>
+                </div>
+              </div>
+              <Button
+                type="button"
+                size="icon-xs"
+                variant="ghost"
+                aria-label="Dismiss voice update"
+                className="size-6 shrink-0 text-slate-500 hover:bg-blue-100/70 hover:text-slate-900"
+                onClick={() => setVoiceHandoffBanner(null)}
+              >
+                <X className="size-3.5" />
+              </Button>
+            </div>
+          ) : null}
           <ProgressDock
             items={items}
             live={running || sending}
@@ -3790,8 +3915,8 @@ export function AgentLabChat() {
             stats={showDetail}
             freshSince={sentAt}
             agent={currentAgent}
-            workerLine={primaryBgWorker ? 'Working on your request' : null}
-            workerStartedAt={primaryBgWorker ? (primaryBgWorker.started_at_ms ?? primaryBgWorker.created_at_ms) : null}
+            workerLine={workerStatus.line}
+            workerStartedAt={workerStatus.startedAt}
           />
           {attachments.length ? (
             <div className="flex shrink-0 flex-wrap gap-1.5 border-t border-border px-3 pt-2">
