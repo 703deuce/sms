@@ -14,25 +14,37 @@ export async function GET(request: Request) {
   if (!auth.ok) return auth.response
 
   const origin = publicAppOrigin(request)
+  const oauthAvailable = isSlackOAuthConfigured()
   const install = await getInstallForCustomer(auth.customerId)
 
   if (!install) {
     const suggestedInstallId = generateSlackInstallId()
+    const eventsUrl = `${origin}/api/agent-lab/slack/events/${suggestedInstallId}`
+    const interactionsUrl = `${origin}/api/agent-lab/slack/interactions/${suggestedInstallId}`
     return Response.json({
+      status: 'disconnected',
       connected: false,
-      oauthConfigured: isSlackOAuthConfigured(),
+      mode: null,
+      install_id: suggestedInstallId,
+      events_url: eventsUrl,
+      interactions_url: interactionsUrl,
+      oauth_available: oauthAvailable,
+      oauthConfigured: oauthAvailable,
       install: null,
       manualSetup: {
         suggestedInstallId,
-        eventsUrl: `${origin}/api/agent-lab/slack/events/${suggestedInstallId}`,
-        interactionsUrl: `${origin}/api/agent-lab/slack/interactions/${suggestedInstallId}`,
+        eventsUrl,
+        interactionsUrl,
       },
     })
   }
 
+  const safe = toSafeInstallView(install, origin)
   return Response.json({
+    status: safe.status,
     connected: install.status === 'connected',
-    oauthConfigured: isSlackOAuthConfigured(),
-    install: toSafeInstallView(install, origin),
+    oauth_available: oauthAvailable,
+    oauthConfigured: oauthAvailable,
+    install: safe,
   })
 }

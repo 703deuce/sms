@@ -8,6 +8,12 @@ export type SlackInstallWithRoutes = SlackInstall & { routes: SlackRoute[] }
 
 export type SafeSlackRouteView = {
   id: string
+  channel_id: string
+  channel_name: string
+  agent_id: string
+  project_slug: string | null
+  require_mention: boolean
+  post_responsibility_updates: boolean
   channelId: string
   channelName: string
   agentId: string
@@ -18,21 +24,35 @@ export type SafeSlackRouteView = {
 
 export type SafeSlackInstallView = {
   id: string
+  install_id: string
   installId: string
+  customer_id: string
   customerId: string
   mode: 'oauth' | 'manual'
+  team_id: string
   teamId: string
+  team_name: string
   teamName: string
+  bot_user_id: string
   botUserId: string
+  installer_slack_user_id: string | null
   installerSlackUserId: string | null
   status: string
+  approvals_in_slack: boolean
   approvalsInSlack: boolean
+  allowed_slack_user_ids: string[]
   allowedSlackUserIds: string[]
+  default_agent_id: string | null
   defaultAgentId: string | null
+  bot_token_saved: boolean
+  signing_secret_saved: boolean
   hasBotToken: boolean
   hasSigningSecret: boolean
+  events_url: string
+  interactions_url: string
   eventsUrl: string
   interactionsUrl: string
+  oauth_available: boolean
   routes: SafeSlackRouteView[]
   createdAt: string
   updatedAt: string
@@ -70,31 +90,56 @@ export function isSlackOAuthConfigured(): boolean {
 export function toSafeInstallView(install: SlackInstallWithRoutes, origin = publicAppOrigin()): SafeSlackInstallView {
   const mode = install.mode === 'oauth' ? 'oauth' : 'manual'
   const base = origin.replace(/\/+$/, '')
+  const hasBotToken = Boolean(install.botTokenEnc)
+  const hasSigningSecret =
+    mode === 'oauth' ? Boolean(process.env.SLACK_SIGNING_SECRET?.trim()) : Boolean(install.signingSecretEnc)
+  const eventsUrl =
+    mode === 'oauth'
+      ? `${base}/api/agent-lab/slack/events`
+      : `${base}/api/agent-lab/slack/events/${encodeURIComponent(install.id)}`
+  const interactionsUrl =
+    mode === 'oauth'
+      ? `${base}/api/agent-lab/slack/interactions`
+      : `${base}/api/agent-lab/slack/interactions/${encodeURIComponent(install.id)}`
   return {
     id: install.id,
+    install_id: install.id,
     installId: install.id,
+    customer_id: install.customerId,
     customerId: install.customerId,
     mode,
+    team_id: install.teamId,
     teamId: install.teamId,
+    team_name: install.teamName,
     teamName: install.teamName,
+    bot_user_id: install.botUserId,
     botUserId: install.botUserId,
+    installer_slack_user_id: install.installerSlackUserId ?? null,
     installerSlackUserId: install.installerSlackUserId ?? null,
     status: install.status,
+    approvals_in_slack: install.approvalsInSlack,
     approvalsInSlack: install.approvalsInSlack,
+    allowed_slack_user_ids: [...install.allowedSlackUserIds],
     allowedSlackUserIds: [...install.allowedSlackUserIds],
+    default_agent_id: install.defaultAgentId ?? null,
     defaultAgentId: install.defaultAgentId ?? null,
-    hasBotToken: Boolean(install.botTokenEnc),
-    hasSigningSecret: mode === 'oauth' ? Boolean(process.env.SLACK_SIGNING_SECRET?.trim()) : Boolean(install.signingSecretEnc),
-    eventsUrl:
-      mode === 'oauth'
-        ? `${base}/api/agent-lab/slack/events`
-        : `${base}/api/agent-lab/slack/events/${encodeURIComponent(install.id)}`,
-    interactionsUrl:
-      mode === 'oauth'
-        ? `${base}/api/agent-lab/slack/interactions`
-        : `${base}/api/agent-lab/slack/interactions/${encodeURIComponent(install.id)}`,
+    bot_token_saved: hasBotToken,
+    signing_secret_saved: hasSigningSecret,
+    hasBotToken,
+    hasSigningSecret,
+    events_url: eventsUrl,
+    interactions_url: interactionsUrl,
+    eventsUrl,
+    interactionsUrl,
+    oauth_available: isSlackOAuthConfigured(),
     routes: (install.routes ?? []).map((r) => ({
       id: r.id,
+      channel_id: r.channelId,
+      channel_name: r.channelName,
+      agent_id: r.agentId,
+      project_slug: r.projectSlug ?? null,
+      require_mention: r.requireMention,
+      post_responsibility_updates: r.postResponsibilityUpdates,
       channelId: r.channelId,
       channelName: r.channelName,
       agentId: r.agentId,

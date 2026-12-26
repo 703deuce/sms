@@ -3,6 +3,7 @@ import { redactSlackSecrets } from '@/lib/server/slack/crypto'
 import { slackAuthTest } from '@/lib/server/slack/slack-api'
 import {
   deleteInstallForCustomer,
+  getDecryptedBotToken,
   getInstallForCustomer,
   isSlackOAuthConfigured,
   publicAppOrigin,
@@ -29,9 +30,12 @@ export async function GET(request: Request) {
 
   const install = await getInstallForCustomer(auth.customerId)
   const origin = publicAppOrigin(request)
+  const oauthAvailable = isSlackOAuthConfigured()
   return Response.json({
+    status: install ? install.status : 'disconnected',
     connected: Boolean(install && install.status === 'connected'),
-    oauthConfigured: isSlackOAuthConfigured(),
+    oauth_available: oauthAvailable,
+    oauthConfigured: oauthAvailable,
     install: install ? toSafeInstallView(install, origin) : null,
   })
 }
@@ -40,37 +44,32 @@ export async function POST(request: Request) {
   const auth = await resolveSlackCustomer(request)
   if (!auth.ok) return auth.response
 
-  const body = (await request.json().catch(() => null)) as {
-    botToken?: unknown
-    signingSecret?: unknown
-    installerSlackUserId?: unknown
-    allowedSlackUserIds?: unknown
-    approvalsInSlack?: unknown
-    defaultAgentId?: unknown
-    installId?: unknown
-    verify?: unknown
-    teamId?: unknown
-    teamName?: unknown
-    botUserId?: unknown
-  } | null
-
+  const body = (await request.json().catch(() => null)) as Record<string, unknown> | null
   if (!body || typeof body !== 'object') {
     return Response.json({ error: 'Invalid JSON body' }, { status: 400 })
   }
 
-  const botToken = String(body.botToken ?? '').trim()
-  const signingSecret = String(body.signingSecret ?? '').trim()
+  const existing = await getInstallForCustomer(auth.customerId)
+  const rawBotToken = String(body.bot_token ?? body.botToken ?? '').trim()
+  const rawSigningSecret = String(body.signing_secret ?? body.signingSecret ?? '').trim()
+
+  const botToken = rawBotToken || (existing ? getDecryptedBotToken(existing) : '')
+  const signingSecret = rawSigningSecret || (existing?.mode === 'manual' ? '' : '')
+
   if (!botToken || !botToken.startsWith('xoxb-')) {
     return Response.json({ error: 'A valid Slack Bot User OAuth Token (xoxb-...) is required.' }, { status: 400 })
   }
-  if (!signingSecret || signingSecret.length < 16) {
+  if (!rawSigningSecret && !(existing && existing.mode === 'manual' && existing.signingSecretEnc)) {
+    return Response.json({ error: 'A valid Slack Signing Secret is required.' }, { status: 400 })
+  }
+  if (rawSigningSecret && rawSigningSecret.length < 16) {
     return Response.json({ error: 'A valid Slack Signing Secret is required.' }, { status: 400 })
   }
 
   const skipAuthTest = body.verify === false && hasValidInternalApiKey(request)
-  let teamId = String(body.teamId ?? '').trim()
-  let teamName = String(body.teamName ?? '').trim()
-  let botUserId = String(body.botUserId ?? '').trim()
+  let teamId = String(body.team_id ?? body.teamId ?? '').trim()
+  let teamName = String(body.team_name ?? body.teamName ?? '').trim()
+  let botUserId = String(body.bot_user_id ?? body.botUserId ?? '').trim()
 
   if (!skipAuthTest) {
     try {
@@ -88,17 +87,16 @@ export async function POST(request: Request) {
     return Response.json({ error: 'teamId, teamName, and botUserId are required when verify=false' }, { status: 400 })
   }
 
-  const allowedSlackUserIds = Array.isArray(body.allowedSlackUserIds)
-    ? body.allowedSlackUserIds.map((s) => String(s))
-    : undefined
+  const rawAllow = body.allowed_slack_user_ids ?? body.allowedSlackUserIds
+  const allowedSlackUserIds = Array.isArray(rawAllow) ? rawAllow.map((s) => String(s)) : undefined
+  const rawInstaller = body.installer_slack_user_id ?? body.installerSlackUserId
   const installerSlackUserId =
-    typeof body.installerSlackUserId === 'string' && body.installerSlackUserId.trim()
-      ? body.installerSlackUserId.trim()
-      : undefined
+    typeof rawInstaller === 'string' && rawInstaller.trim() ? rawInstaller.trim() : undefined
+  const rawDefaultAgent = body.default_agent_id ?? body.defaultAgentId
   const defaultAgentId =
-    typeof body.defaultAgentId === 'string' && body.defaultAgentId.trim()
-      ? body.defaultAgentId.trim()
-      : undefined
+    typeof rawDefaultAgent === 'string' && rawDefaultAgent.trim() ? rawDefaultAgent.trim() : undefined
+  const rawApprovals = body.approvals_in_slack ?? body.approvalsInSlack
+  const rawInstallId = body.install_id ?? body.installId
 
   try {
     const saved = await upsertSlackInstall({
@@ -108,18 +106,21 @@ export async function POST(request: Request) {
       teamName,
       botUserId,
       botToken,
-      signingSecret,
+      signingSecret: signingSecret || null,
       installerSlackUserId,
       allowedSlackUserIds,
-      approvalsInSlack: typeof body.approvalsInSlack === 'boolean' ? body.approvalsInSlack : true,
+      approvalsInSlack: typeof rawApprovals === 'boolean' ? rawApprovals : true,
       defaultAgentId,
-      installId: typeof body.installId === 'string' ? body.installId : undefined,
+      installId: typeof rawInstallId === 'string' ? rawInstallId : undefined,
     })
 
+    const safe = toSafeInstallView(saved, publicAppOrigin(request))
     return Response.json({
       ok: true,
       connected: true,
-      install: toSafeInstallView(saved, publicAppOrigin(request)),
+      status: safe.status,
+      oauth_available: safe.oauth_available,
+      install: safe,
     })
   } catch (err) {
     const status = (err as { status?: number })?.status || 500
@@ -134,29 +135,28 @@ export async function PATCH(request: Request) {
   const auth = await resolveSlackCustomer(request)
   if (!auth.ok) return auth.response
 
-  const body = (await request.json().catch(() => null)) as {
-    approvalsInSlack?: unknown
-    allowedSlackUserIds?: unknown
-    defaultAgentId?: unknown
-  } | null
+  const body = (await request.json().catch(() => null)) as Record<string, unknown> | null
   if (!body || typeof body !== 'object') {
     return Response.json({ error: 'Invalid JSON body' }, { status: 400 })
   }
 
+  const rawApprovals = body.approvals_in_slack ?? body.approvalsInSlack
+  const rawAllow = body.allowed_slack_user_ids ?? body.allowedSlackUserIds
+  const rawDefaultAgent = body.default_agent_id ?? body.defaultAgentId
+
   const updated = await updateSlackInstallSettings(auth.customerId, {
-    ...(typeof body.approvalsInSlack === 'boolean' ? { approvalsInSlack: body.approvalsInSlack } : {}),
-    ...(Array.isArray(body.allowedSlackUserIds)
-      ? { allowedSlackUserIds: body.allowedSlackUserIds.map((s) => String(s)) }
-      : {}),
-    ...(body.defaultAgentId !== undefined
-      ? { defaultAgentId: body.defaultAgentId === null ? null : String(body.defaultAgentId) }
+    ...(typeof rawApprovals === 'boolean' ? { approvalsInSlack: rawApprovals } : {}),
+    ...(Array.isArray(rawAllow) ? { allowedSlackUserIds: rawAllow.map((s) => String(s)) } : {}),
+    ...(rawDefaultAgent !== undefined
+      ? { defaultAgentId: rawDefaultAgent === null ? null : String(rawDefaultAgent) }
       : {}),
   })
 
   if (!updated) {
     return Response.json({ error: 'No Slack workspace is connected.' }, { status: 404 })
   }
-  return Response.json({ ok: true, install: toSafeInstallView(updated, publicAppOrigin(request)) })
+  const safe = toSafeInstallView(updated, publicAppOrigin(request))
+  return Response.json({ ok: true, status: safe.status, install: safe })
 }
 
 export async function DELETE(request: Request) {
@@ -164,5 +164,5 @@ export async function DELETE(request: Request) {
   if (!auth.ok) return auth.response
 
   const deleted = await deleteInstallForCustomer(auth.customerId)
-  return Response.json({ ok: true, disconnected: deleted })
+  return Response.json({ ok: true, status: 'disconnected', disconnected: deleted })
 }

@@ -15,7 +15,15 @@ export async function GET(request: Request) {
 
   try {
     const botToken = getDecryptedBotToken(install)
-    const channels = await slackListChannels(botToken)
+    const raw = await slackListChannels(botToken)
+    const channels = raw.map((c) => ({
+      id: c.id,
+      name: c.name,
+      is_private: c.isPrivate,
+      is_member: c.isMember,
+      isPrivate: c.isPrivate,
+      isMember: c.isMember,
+    }))
     return Response.json({ channels })
   } catch (err) {
     return Response.json(
